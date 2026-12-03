@@ -21,6 +21,15 @@ public static class SecretWriter
     private const string ConfigSectionName = ConfigKeys.Section;
 
     /// <summary>
+    /// <c>Agent:UseWindowsTrustStore</c> on a brand-new config. The POCO default stays <c>false</c>, which is what
+    /// an upgrade adds to an existing config, so only new installs change behaviour.
+    /// </summary>
+    internal const bool FreshInstallUseWindowsTrustStore = true;
+
+    /// <summary><c>Agent:UseConnectionProxy</c> on a brand-new config; same split as <see cref="FreshInstallUseWindowsTrustStore"/>.</summary>
+    internal const bool FreshInstallUseConnectionProxy = true;
+
+    /// <summary>
     /// Processes the secret based on mode, then writes appsettings.json.
     /// Preserves existing fields (CustomArguments, DebugMode, CompactLog, MaxRetries, ProcessMitigations, ...)
     /// if the file exists, and otherwise writes their defaults (<c>"111"</c> for ProcessMitigations).
@@ -44,9 +53,17 @@ public static class SecretWriter
         var jenkins = BuildJenkinsSection(
             configSecret, mode, server, agentName, javaPath, dpapiScope, controllerCertThumbprint, existingJenkins);
 
+        string ProtectProxyPassword(string plain) => ProcessProxyPassword(plain, mode, dpapiScope, serviceAccount);
+
+        if (optionalFields?.ProxyPassword is null)
+        {
+            ReprotectProxyPassword(jenkins, existingJenkins, mode, dpapiScope, ProtectProxyPassword);
+        }
+
         if (optionalFields is not null)
         {
-            ApplyFields(jenkins, optionalFields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null });
+            ApplyFields(jenkins, optionalFields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null },
+                ProtectProxyPassword);
         }
 
         WriteRoot(configPath, existingRoot, jenkins);
@@ -105,12 +122,74 @@ public static class SecretWriter
             ? (JsonObject)existingJenkins.DeepClone()
             : new JsonObject();
 
-        ApplyFields(jenkins, fields);
+        ApplyFields(jenkins, fields, plain => ProtectWithConfiguredMode(jenkins, plain));
         WriteRoot(configPath, existingRoot, jenkins);
     }
 
+    /// <summary>
+    /// A merged proxy password is protected exactly like the agent secret already in the file: with its
+    /// <c>Secret:Mode</c> and <c>Secret:DpapiScope</c>. Refused when the file states no valid mode, rather than
+    /// falling back to the enum default - which is <c>Unprotected</c>, i.e. plaintext. For TPM the key already
+    /// exists and carries the service account's grant from the full write, so no account is needed here.
+    /// </summary>
+    private static string ProtectWithConfiguredMode(JsonObject jenkins, string plain)
+    {
+        var secret = ExistingObject(jenkins, ConfigKeys.Secret.Name);
+        if (!Enum.TryParse<SecretMode>(ExistingString(secret, ConfigKeys.Secret.Mode), ignoreCase: true, out var mode)
+            || !Enum.IsDefined(mode))
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.Connection.ProxyPasswordPath} can only be merged into a config that already has a valid "
+                + $"{ConfigKeys.Secret.ModePath}: it is protected with the agent secret's mode. Write the full config first.");
+        }
+
+        _ = Enum.TryParse<DpapiScope>(ExistingString(secret, ConfigKeys.Secret.DpapiScope), ignoreCase: true, out var scope);
+        return ProcessProxyPassword(plain, mode, scope, serviceAccount: null);
+    }
+
+    /// <summary>
+    /// A full write that changes <c>Secret:Mode</c> or <c>Secret:DpapiScope</c> without supplying a new proxy
+    /// password would otherwise preserve a value protected the OLD way, which the service then cannot read. So
+    /// the old value is unprotected and protected again the new way; when that is impossible (decryptable only
+    /// by another identity, say) the write is refused with what to do, instead of storing a dead credential.
+    /// As with the agent secret, a value left in an old pointer store (env var, Credential Manager) stays there.
+    /// </summary>
+    private static void ReprotectProxyPassword(JsonObject jenkins, JsonObject? existingJenkins,
+        SecretMode mode, DpapiScope scope, Func<string, string> protect)
+    {
+        var existingConnection = ExistingObject(existingJenkins, ConfigKeys.Connection.Name);
+        var existingSecret = ExistingObject(existingJenkins, ConfigKeys.Secret.Name);
+        var stored = ExistingString(existingConnection, ConfigKeys.Connection.ProxyPassword);
+        if (string.IsNullOrWhiteSpace(stored)
+            || !Enum.TryParse<SecretMode>(ExistingString(existingSecret, ConfigKeys.Secret.Mode), ignoreCase: true, out var oldMode))
+        {
+            return;
+        }
+
+        _ = Enum.TryParse<DpapiScope>(ExistingString(existingSecret, ConfigKeys.Secret.DpapiScope), ignoreCase: true, out var oldScope);
+        if (oldMode == mode && (mode != SecretMode.Dpapi || oldScope == scope))
+        {
+            return;
+        }
+
+        string plain;
+        try
+        {
+            plain = SecretResolver.ResolveValue(stored, oldMode, oldScope, ConfigKeys.Connection.ProxyPasswordPath);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or CryptographicException)
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.Connection.ProxyPasswordPath} is protected with the previous {ConfigKeys.Secret.ModePath} and could "
+                + "not be read to protect it with the new one. Supply the proxy password again (--proxy-password-env).", ex);
+        }
+
+        GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] = protect(plain);
+    }
+
     // The one statement of where each optional field lives, shared by MergeConfig and WriteConfig.
-    private static void ApplyFields(JsonObject jenkins, ConfigMergeFields fields)
+    // protectProxyPassword turns a plaintext proxy password into what is stored for the secret mode in force.
+    private static void ApplyFields(JsonObject jenkins, ConfigMergeFields fields, Func<string, string> protectProxyPassword)
     {
         if (fields.Url is { } url)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Url] = url;
@@ -140,6 +219,18 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Logging.Name)[ConfigKeys.Logging.RetainedLogs] = retained;
         if (fields.MaxRetries is { } maxRetries)
             GetOrCreate(jenkins, ConfigKeys.Recovery.Name)[ConfigKeys.Recovery.MaxRetries] = maxRetries;
+        if (fields.Proxy is { } proxy)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Proxy] = proxy;
+        if (fields.ProxyBypass is { } bypass)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyBypass] = bypass;
+        if (fields.ProxyUsername is { } proxyUsername)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyUsername] = proxyUsername;
+        if (fields.ProxyPassword is { } proxyPassword)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] = protectProxyPassword(proxyPassword);
+        if (fields.UseWindowsTrustStore is { } trustStore)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseWindowsTrustStore] = trustStore;
+        if (fields.UseConnectionProxy is { } connectionProxy)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseConnectionProxy] = connectionProxy;
     }
 
     /// <summary>
@@ -246,10 +337,25 @@ public static class SecretWriter
         string? serviceAccount) => mode switch
     {
         SecretMode.Dpapi => ProtectDpapi(secret, dpapiScope),
-        SecretMode.EnvironmentVariable => StoreEnvironmentVariable(secret),
-        SecretMode.CredentialManager => StoreCredentialManager(secret),
+        SecretMode.EnvironmentVariable => StoreEnvironmentVariable(secret, EnvVarName),
+        SecretMode.CredentialManager => StoreCredentialManager(secret, CredTargetName),
         SecretMode.Tpm => TpmSecretProtector.Protect(secret, serviceAccount),
         SecretMode.Unprotected => secret,
+        _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown SecretMode.")
+    };
+
+    /// <summary>
+    /// The stored form of <c>Connection:ProxyPassword</c>: the agent secret's protection, applied with the proxy
+    /// password's own pointer-store names so the two never overwrite each other. Internal for the tests.
+    /// </summary>
+    internal static string ProcessProxyPassword(string password, SecretMode mode, DpapiScope dpapiScope,
+        string? serviceAccount) => mode switch
+    {
+        SecretMode.Dpapi => ProtectDpapi(password, dpapiScope),
+        SecretMode.EnvironmentVariable => StoreEnvironmentVariable(password, SecretStoreNames.ProxyPasswordEnvironmentVariable),
+        SecretMode.CredentialManager => StoreCredentialManager(password, SecretStoreNames.ProxyPasswordCredentialTarget),
+        SecretMode.Tpm => TpmSecretProtector.Protect(password, serviceAccount),
+        SecretMode.Unprotected => password,
         _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown SecretMode.")
     };
 
@@ -294,7 +400,14 @@ public static class SecretWriter
                 [ConfigKeys.Connection.Method] = ExistingMethod(conn),
                 [ConfigKeys.Connection.AgentName] = agentName ?? ExistingString(conn, ConfigKeys.Connection.AgentName),
                 [ConfigKeys.Connection.ControllerCertThumbprint] =
-                    controllerCertThumbprint ?? ExistingString(conn, ConfigKeys.Connection.ControllerCertThumbprint)
+                    controllerCertThumbprint ?? ExistingString(conn, ConfigKeys.Connection.ControllerCertThumbprint),
+                // Preserved: a full write (rotating the secret, say) used to drop Proxy/ProxyBypass back to their
+                // defaults here, because the section is rebuilt from the keys listed. The proxy password is the
+                // stored form; ReprotectProxyPassword handles a change of Secret:Mode.
+                [ConfigKeys.Connection.Proxy] = ExistingString(conn, ConfigKeys.Connection.Proxy),
+                [ConfigKeys.Connection.ProxyBypass] = ExistingString(conn, ConfigKeys.Connection.ProxyBypass),
+                [ConfigKeys.Connection.ProxyUsername] = ExistingString(conn, ConfigKeys.Connection.ProxyUsername),
+                [ConfigKeys.Connection.ProxyPassword] = ExistingString(conn, ConfigKeys.Connection.ProxyPassword)
             },
             [ConfigKeys.Secret.Name] = new JsonObject
             {
@@ -308,7 +421,14 @@ public static class SecretWriter
                 [ConfigKeys.Agent.JavaPath] = javaPath ?? ExistingString(agent, ConfigKeys.Agent.JavaPath),
                 [ConfigKeys.Agent.CustomArguments] = ExistingString(agent, ConfigKeys.Agent.CustomArguments),
                 [ConfigKeys.Agent.JvmArguments] = ExistingString(agent, ConfigKeys.Agent.JvmArguments),
-                [ConfigKeys.Agent.DataDirectory] = ExistingString(agent, ConfigKeys.Agent.DataDirectory)
+                [ConfigKeys.Agent.DataDirectory] = ExistingString(agent, ConfigKeys.Agent.DataDirectory),
+                // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
+                // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
+                // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
+                [ConfigKeys.Agent.UseWindowsTrustStore] = ExistingValue(agent, ConfigKeys.Agent.UseWindowsTrustStore,
+                    existingJenkins is null ? FreshInstallUseWindowsTrustStore : new AgentSettings().UseWindowsTrustStore),
+                [ConfigKeys.Agent.UseConnectionProxy] = ExistingValue(agent, ConfigKeys.Agent.UseConnectionProxy,
+                    existingJenkins is null ? FreshInstallUseConnectionProxy : new AgentSettings().UseConnectionProxy)
             },
             [ConfigKeys.Hardening.Name] = new JsonObject
             {
@@ -388,11 +508,11 @@ public static class SecretWriter
         return Convert.ToBase64String(encrypted);
     }
 
-    private static string StoreEnvironmentVariable(string secret)
+    private static string StoreEnvironmentVariable(string secret, string name)
     {
         try
         {
-            Environment.SetEnvironmentVariable(EnvVarName, secret, EnvironmentVariableTarget.Machine);
+            Environment.SetEnvironmentVariable(name, secret, EnvironmentVariableTarget.Machine);
         }
         catch (SecurityException ex)
         {
@@ -400,23 +520,23 @@ public static class SecretWriter
                 "Setting a machine-level environment variable requires administrator privileges.", ex);
         }
 
-        return EnvVarName;
+        return name;
     }
 
-    private static string StoreCredentialManager(string secret)
+    private static string StoreCredentialManager(string secret, string target)
     {
         try
         {
-            CredentialManager.SaveCredentials(CredTargetName, new NetworkCredential(CredUserName, secret));
+            CredentialManager.SaveCredentials(target, new NetworkCredential(CredUserName, secret));
         }
         catch (Exception ex) when (ex is not ArgumentException)
         {
             throw new InvalidOperationException(
-                $"Failed to save credential to Windows Credential Manager target '{CredTargetName}'. " +
+                $"Failed to save credential to Windows Credential Manager target '{target}'. " +
                 "Ensure the process has sufficient privileges.", ex);
         }
 
-        return CredTargetName;
+        return target;
     }
 }
 
@@ -443,4 +563,22 @@ public sealed record ConfigMergeFields
     public bool? CompactLog { get; init; }
     public int? RetainedLogs { get; init; }
     public int? MaxRetries { get; init; }
+
+    public string? Proxy { get; init; }
+    public string? ProxyBypass { get; init; }
+    public string? ProxyUsername { get; init; }
+
+    /// <summary>PLAINTEXT. Protected with the config's secret mode on its way into the file; never written as given.</summary>
+    public string? ProxyPassword { get; init; }
+
+    public bool? UseWindowsTrustStore { get; init; }
+    public bool? UseConnectionProxy { get; init; }
+
+    // A record's compiler-generated PrintMembers - behind ToString(), and so behind any log line or assertion
+    // message that formats this value - would print every property, the plaintext proxy password included.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(nameof(ProxyPassword)).Append(" = ").Append(ProxyPassword is null ? "null" : SecretRedactor.Replacement);
+        return true;
+    }
 }
