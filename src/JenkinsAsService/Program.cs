@@ -204,13 +204,30 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
 
     // Resolved eagerly so a malformed address fails at startup with a clear message, rather than on the
     // first download attempt where it would look like an unreachable controller.
-    var proxy = ProxyResolver.Create(jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey]);
-    LogProxySelection(proxyMode, (proxy as WebProxy)?.Address);
+    var proxy = ProxyResolver.Create(
+        jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey], ResolveProxyCredentials(jenkinsConfig, proxyMode));
+    LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
     // Pinning and the proxy both replace parts of the primary handler, so they are applied in ONE callback —
     // calling ConfigurePrimaryHttpMessageHandler twice would leave the later handler discarding the earlier.
     jarClient.ConfigurePrimaryHttpMessageHandler(
         () => BuildJarHandler(proxyMode, proxy, pinning ? thumbprint : null));
+}
+
+// Connection:ProxyUsername/ProxyPassword for the jar download, so it authenticates to the proxy exactly as the
+// agent does. Only for an explicit proxy - anything else is a configuration ValidateBoundSettings rejects right
+// after the host is built, so it is not second-guessed here. The password is unprotected with the agent
+// secret's mode and lives only in the NetworkCredential; it is never logged.
+static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsConfig, ProxyMode proxyMode)
+{
+    var settings = jenkinsConfig.Get<ServiceSettings>() ?? new ServiceSettings();
+    if (proxyMode != ProxyMode.Explicit || string.IsNullOrEmpty(settings.Connection.ProxyUsername)
+        || string.IsNullOrWhiteSpace(settings.Connection.ProxyPassword))
+    {
+        return null;
+    }
+
+    return new NetworkCredential(settings.Connection.ProxyUsername, new SecretResolver().ResolveProxyPassword(settings));
 }
 
 static SocketsHttpHandler BuildJarHandler(ProxyMode proxyMode, IWebProxy? proxy, string? pinnedThumbprint)
@@ -285,7 +302,7 @@ static void ConfigureTelemetry(HostApplicationBuilder builder)
 
 // Worth a line at startup: a proxy that is configured but cannot reach the controller is otherwise
 // indistinguishable from the controller being down.
-static void LogProxySelection(ProxyMode mode, Uri? address)
+static void LogProxySelection(ProxyMode mode, Uri? address, bool authenticated)
 {
     switch (mode)
     {
@@ -293,7 +310,9 @@ static void LogProxySelection(ProxyMode mode, Uri? address)
             Log.Information("Proxy: bypassed for the {Jar} download (Connection:Proxy = direct)", JarFileName);
             break;
         case ProxyMode.Explicit when address is not null:
-            Log.Information("Proxy: {Address} for the {Jar} download", address, JarFileName);
+            // Whether credentials are in use, never what they are. The address cannot carry userinfo: it is rejected.
+            Log.Information("Proxy: {Address} for the {Jar} download{Auth}", address, JarFileName,
+                authenticated ? " (authenticated)" : "");
             break;
         default:
             break; // ProxyMode.System — the inherited proxy is not ours to describe.

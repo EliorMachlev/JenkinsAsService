@@ -63,6 +63,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private string _resolvedSecret = "";
     private string[] _secretPatterns = [];
     private string? _secretFilePath;
+    private string _proxyPassword = "";
+    private string? _proxyCredentialsFilePath;
+    private AgentJvmPlan _jvmPlan = new([], false, []);
     private ConnectionMethod _effectiveMethod;
     private bool _currentRunReachedStability;
     private bool _hasStartedOnce;
@@ -142,6 +145,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _stopping = true;
         KillAgent();
         AgentSecretFile.Delete(_secretFilePath);
+        AgentSecretFile.Delete(_proxyCredentialsFilePath);
         _logger.LogWarning("Jenkins Agent stopped");
         await base.StopAsync(cancellationToken);
     }
@@ -186,8 +190,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         _resolvedSecret = _secretResolver.Resolve(_settings);
-        // Every encoded form of the secret, computed once — the redaction runs on every output line.
-        _secretPatterns = SecretRedactor.BuildPatterns(_resolvedSecret);
+        ResolveProxyPassword();
+        // Every encoded form of every secret, computed once — the redaction runs on every output line. The
+        // user:password pair is included because its Base64 is exactly what a Proxy-Authorization header carries.
+        _secretPatterns = SecretRedactor.BuildPatternsForAll(
+            _resolvedSecret, _proxyPassword, HasProxyCredentials ? ProxyCredentialPair : null);
         _logger.LogInformation("Secret resolved via {Mode} mode", _settings.Secret.Mode);
 
         _dataDir = DataPaths.ResolveDataDirectory(_settings.Agent.DataDirectory);
@@ -199,6 +206,45 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _effectiveMethod = AgentTransport.InitialMethod(_settings.Connection.Method);
         _logger.LogInformation("Connection method: {Configured} (starting transport: {Effective})",
             _settings.Connection.Method, _effectiveMethod);
+
+        PlanJvmOptions();
+    }
+
+    private bool HasProxyCredentials => _proxyPassword.Length > 0;
+
+    private string ProxyCredentialPair => $"{_settings.Connection.ProxyUsername}:{_proxyPassword}";
+
+    // The proxy password is protected with the agent secret's mode. ServiceSettingsValidator has already
+    // enforced that it comes with a user name and an explicit proxy; the decrypted value is checked here.
+    private void ResolveProxyPassword()
+    {
+        if (string.IsNullOrEmpty(_settings.Connection.ProxyUsername))
+        {
+            return;
+        }
+
+        _proxyPassword = _secretResolver.ResolveProxyPassword(_settings);
+        if (ProxyCredentialRules.CheckPassword(_proxyPassword) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+    }
+
+    // The JVM flags derived from the native settings, decided once: none of their inputs change while the
+    // service runs. Each warning is a conflict with Agent:JvmArguments or a setting the JVM cannot express.
+    private void PlanJvmOptions()
+    {
+        _jvmPlan = AgentJvmOptions.Build(_settings, HasProxyCredentials);
+        foreach (var warning in _jvmPlan.Warnings)
+        {
+            _logger.LogWarning("{Warning}", warning);
+        }
+
+        _logger.LogInformation(
+            "Agent JVM: Windows trust store {TrustStore}, proxy from Connection:Proxy {Proxy}, proxy credentials {Credentials}",
+            _settings.Agent.UseWindowsTrustStore ? "on" : "off",
+            _settings.Agent.UseConnectionProxy ? "on" : "off",
+            _jvmPlan.PassProxyCredentials ? "passed via argument file" : "not passed");
     }
 
     private void ResolveJavaPath()
@@ -253,6 +299,17 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void AddAgentArguments(ProcessStartInfo psi, string jarPath, string normalizedUrl)
     {
         // JVM options must precede -jar: after it the JVM passes everything to the agent as program arguments.
+        // The derived flags first; AgentJvmOptions has already dropped any group the operator sets by hand.
+        foreach (var arg in _jvmPlan.Arguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        if (_jvmPlan.PassProxyCredentials)
+        {
+            psi.ArgumentList.Add(ResolveProxyCredentialsArgument());
+        }
+
         foreach (var arg in AgentArgumentParser.Parse(_settings.Agent.JvmArguments))
         {
             psi.ArgumentList.Add(arg);
@@ -319,6 +376,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _secretFilePath = AgentSecretFile.Write(
             _dataDir, _resolvedSecret, msg => _logger.LogWarning("{Warning}", msg));
         return SecretFileArgPrefix + _secretFilePath;
+    }
+
+    /// <summary>
+    /// Returns <c>@&lt;file&gt;</c>: a java argument file holding <c>-DproxyCredentials=user:password</c>, written
+    /// with the secret file's ACL. Always a file, whatever <see cref="SecretSettings.ViaFile"/> says: remoting has no
+    /// file form for <c>-proxyCredentials</c>, so the alternative is the process table, and every JDK that runs a
+    /// current agent (9+) expands argument files. The path is not a secret; the file is deleted at shutdown.
+    /// </summary>
+    private string ResolveProxyCredentialsArgument()
+    {
+        _proxyCredentialsFilePath = AgentSecretFile.Write(
+            _dataDir, AgentSecretFile.ProxyCredentialsFileName,
+            AgentJvmOptions.ProxyCredentialsArgumentFile(_settings.Connection.ProxyUsername, _proxyPassword),
+            msg => _logger.LogWarning("{Warning}", msg));
+        return SecretFileArgPrefix + _proxyCredentialsFilePath;
     }
 
     internal void ParseAgentOutput(string line)

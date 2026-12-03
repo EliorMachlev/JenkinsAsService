@@ -207,8 +207,46 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Fact]
+    public async Task Derived_agent_flags_and_the_proxy_argument_file_precede_the_operators_JvmArguments()
+    {
+        const string sentinel = "S3ntinel-Pr0xy-Pa55";
+        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns(sentinel);
+        var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx256m", configure: s =>
+        {
+            s.Connection.Proxy = "proxy:3128";
+            s.Connection.ProxyUsername = "svc";
+            s.Connection.ProxyPassword = "stored";
+            s.Agent.UseWindowsTrustStore = true;
+            s.Agent.UseConnectionProxy = true;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var args = _launcher.LastStartInfo!.ArgumentList.ToList();
+        var jar = args.IndexOf("-jar");
+        var trustStore = args.IndexOf("-Djavax.net.ssl.trustStoreType=Windows-ROOT");
+        var proxyHost = args.IndexOf("-Dhttps.proxyHost=proxy");
+        var argFile = args.FindIndex(a => a.StartsWith('@') && a.EndsWith(AgentSecretFile.ProxyCredentialsFileName));
+        var user = args.IndexOf("-Xmx256m");
+
+        trustStore.Should().BeInRange(0, jar - 1);
+        proxyHost.Should().BeGreaterThan(trustStore);
+        argFile.Should().BeGreaterThan(proxyHost, "the credentials travel in an argument file");
+        user.Should().BeInRange(argFile + 1, jar - 1, "the operator's own JVM arguments come last and win");
+        args.Should().NotContain(a => a.Contains(sentinel, StringComparison.Ordinal), "the password never reaches the process table");
+
+        var file = args[argFile][1..];
+        File.ReadAllText(file).Should().Contain("-DproxyCredentials=svc:" + sentinel);
+
+        await StopQuietly(worker);
+        File.Exists(file).Should().BeFalse("the argument file is deleted at shutdown");
+    }
+
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
-        string jvmArgs = "", string customArgs = "")
+        string jvmArgs = "", string customArgs = "", Action<ServiceSettings>? configure = null)
     {
         var settings = new ServiceSettings
         {
@@ -218,6 +256,7 @@ public sealed class SupervisionLoopTests : IDisposable
             Hardening = new() { SanitizeEnvironment = false },
             Recovery = new() { MaxRetries = maxRetries }
         };
+        configure?.Invoke(settings);
 
         return new JenkinsAgentWorker(
             Substitute.For<ILogger<JenkinsAgentWorker>>(),

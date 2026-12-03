@@ -28,12 +28,16 @@ internal static class ConfigKeys
         internal const string ControllerCertThumbprint = "ControllerCertThumbprint";
         internal const string Proxy = "Proxy";
         internal const string ProxyBypass = "ProxyBypass";
+        internal const string ProxyUsername = "ProxyUsername";
+        internal const string ProxyPassword = "ProxyPassword";
 
         internal const string UrlPath = Name + ":" + Url;
         internal const string AgentNamePath = Name + ":" + AgentName;
         internal const string ControllerCertThumbprintPath = Name + ":" + ControllerCertThumbprint;
         internal const string ProxyPath = Name + ":" + Proxy;
         internal const string ProxyBypassPath = Name + ":" + ProxyBypass;
+        internal const string ProxyUsernamePath = Name + ":" + ProxyUsername;
+        internal const string ProxyPasswordPath = Name + ":" + ProxyPassword;
     }
 
     internal static class Secret
@@ -55,9 +59,13 @@ internal static class ConfigKeys
         internal const string CustomArguments = "CustomArguments";
         internal const string JvmArguments = "JvmArguments";
         internal const string DataDirectory = "DataDirectory";
+        internal const string UseWindowsTrustStore = "UseWindowsTrustStore";
+        internal const string UseConnectionProxy = "UseConnectionProxy";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
         internal const string DataDirectoryPath = Name + ":" + DataDirectory;
+        internal const string UseWindowsTrustStorePath = Name + ":" + UseWindowsTrustStore;
+        internal const string UseConnectionProxyPath = Name + ":" + UseConnectionProxy;
     }
 
     internal static class Hardening

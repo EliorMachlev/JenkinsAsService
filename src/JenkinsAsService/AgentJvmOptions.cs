@@ -1,0 +1,370 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Globalization;
+using System.Text;
+
+namespace JenkinsAsService;
+
+/// <summary>One <c>-D</c> system property the service derives for the agent JVM.</summary>
+internal readonly record struct JvmSystemProperty(string Name, string Value)
+{
+    internal string ToArgument() => $"-D{Name}={Value}";
+}
+
+/// <summary>
+/// Properties derived from one setting, together with every property name that setting <em>owns</em>. A group
+/// is added or dropped as a whole: an operator who already sets any owned name in <c>Agent:JvmArguments</c> is
+/// configuring that concern by hand, and mixing their half with ours (their trust store file with our
+/// <c>Windows-ROOT</c> type, their <c>https.proxyHost</c> with our <c>http.proxyHost</c>) would produce a
+/// combination neither side asked for.
+/// </summary>
+internal sealed record JvmPropertyGroup(string Setting, IReadOnlyList<JvmSystemProperty> Properties, IReadOnlySet<string> OwnedNames);
+
+/// <summary>What the service adds to the agent's JVM command line, and what it has to say about it.</summary>
+/// <param name="Arguments">The derived <c>-D</c> flags, in order, to place before <c>-jar</c>.</param>
+/// <param name="PassProxyCredentials">
+/// True when the proxy credentials are to be handed to the agent (through an ACL-restricted java argument
+/// file, never on the command line).
+/// </param>
+/// <param name="Warnings">Conflicts and settings that could not be expressed for the JVM. Never contain a secret.</param>
+internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings);
+
+/// <summary>
+/// Turns the native agent settings (<c>Agent:UseWindowsTrustStore</c>, <c>Agent:UseConnectionProxy</c> with
+/// <c>Connection:Proxy</c> / <c>ProxyBypass</c> / <c>ProxyUsername</c>) into JVM flags emitted before
+/// <c>-jar</c>. Pure: no I/O, no logging, no secrets in its output, so every rule is unit-testable.
+/// <para>
+/// <c>Agent:JvmArguments</c> stays the escape hatch and <strong>always wins</strong>: a derived group whose
+/// property the operator already sets there is not added, and a warning says so.
+/// </para>
+/// </summary>
+internal static class AgentJvmOptions
+{
+    internal const string TrustStoreTypeName = "javax.net.ssl.trustStoreType";
+    internal const string TrustStoreName = "javax.net.ssl.trustStore";
+    internal const string WindowsTrustStoreType = "Windows-ROOT";
+
+    /// <summary>
+    /// <c>NONE</c> tells JSSE there is no trust store <em>file</em>. Without it JSSE would still look for
+    /// <c>jssecacerts</c>/<c>cacerts</c> and try to load that file as a <c>Windows-ROOT</c> store.
+    /// </summary>
+    internal const string NoTrustStoreFile = "NONE";
+
+    internal const string UseSystemProxiesName = "java.net.useSystemProxies";
+    internal const string HttpProxyHostName = "http.proxyHost";
+    internal const string HttpProxyPortName = "http.proxyPort";
+    internal const string HttpsProxyHostName = "https.proxyHost";
+    internal const string HttpsProxyPortName = "https.proxyPort";
+    internal const string NonProxyHostsName = "http.nonProxyHosts";
+    internal const string SocksProxyHostName = "socksProxyHost";
+    internal const string SocksProxyPortName = "socksProxyPort";
+    internal const string SocksNonProxyHostsName = "socksNonProxyHosts";
+
+    /// <summary>
+    /// The system property remoting's <c>Launcher</c> reads as the default of <c>-proxyCredentials</c>
+    /// (<c>public String proxyCredentials = System.getProperty("proxyCredentials")</c>). Setting it is what lets
+    /// the credentials travel in a java argument file instead of on the agent's command line.
+    /// </summary>
+    internal const string ProxyCredentialsName = "proxyCredentials";
+
+    /// <summary>The agent option the same credentials can be given with; an operator's own one wins.</summary>
+    internal const string ProxyCredentialsAgentOption = "-proxyCredentials";
+
+    /// <summary>
+    /// The JDK's own <c>http.nonProxyHosts</c> default. Setting the property replaces it, so it is appended to keep
+    /// loopback direct, matching the jar download's <c>BypassProxyOnLocal</c>.
+    /// </summary>
+    internal const string LocalNonProxyHosts = "localhost|127.*|[::1]";
+
+    private const int DefaultHttpProxyPort = 80;
+    private const int DefaultSocksProxyPort = 1080;
+    private const char NonProxySeparator = '|';
+    private const char Wildcard = '*';
+
+    private static readonly HashSet<string> TrustStoreOwned = new(StringComparer.Ordinal)
+    {
+        TrustStoreName, TrustStoreTypeName, "javax.net.ssl.trustStoreProvider", "javax.net.ssl.trustStorePassword",
+    };
+
+    private static readonly HashSet<string> ProxyOwned = new(StringComparer.Ordinal)
+    {
+        UseSystemProxiesName, HttpProxyHostName, HttpProxyPortName, HttpsProxyHostName, HttpsProxyPortName,
+        NonProxyHostsName, SocksProxyHostName, SocksProxyPortName, SocksNonProxyHostsName, "socksProxyVersion",
+    };
+
+    private static readonly HashSet<string> SocksSchemes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "socks", "socks4", "socks4a", "socks5",
+    };
+
+    /// <summary>What kind of explicit proxy <c>Connection:Proxy</c> names, as far as the JVM is concerned.</summary>
+    internal enum ExplicitProxyKind
+    {
+        /// <summary>A plain HTTP proxy: <c>http(s).proxyHost</c>. The only kind remoting authenticates to.</summary>
+        Http,
+
+        /// <summary>A SOCKS proxy: <c>socksProxyHost</c>.</summary>
+        Socks,
+
+        /// <summary>Anything else (e.g. <c>https://</c>, a TLS connection to the proxy): the JDK has no flag for it.</summary>
+        Unsupported,
+    }
+
+    // ─── Whole plan ────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The flags for <paramref name="settings"/>. <paramref name="hasProxyCredentials"/> says whether a proxy user
+    /// name and a resolved password exist; the values themselves never enter this class.
+    /// </summary>
+    internal static AgentJvmPlan Build(ServiceSettings settings, bool hasProxyCredentials)
+    {
+        var warnings = new List<string>();
+        var groups = new List<JvmPropertyGroup>();
+        var userNames = UserPropertyNames(AgentArgumentParser.Parse(settings.Agent.JvmArguments));
+
+        if (settings.Agent.UseWindowsTrustStore)
+        {
+            groups.Add(TrustStore());
+        }
+
+        JvmPropertyGroup? proxyGroup = null;
+        var proxyKind = (ExplicitProxyKind?)null;
+        if (settings.Agent.UseConnectionProxy)
+        {
+            proxyGroup = Proxy(settings.Connection.Proxy, settings.Connection.ProxyBypass, warnings, out proxyKind);
+            if (proxyGroup is not null)
+            {
+                groups.Add(proxyGroup);
+            }
+        }
+
+        var arguments = new List<string>();
+        var proxyGroupDropped = false;
+        foreach (var group in groups)
+        {
+            var conflicts = group.OwnedNames.Where(userNames.Contains).Order(StringComparer.Ordinal).ToList();
+            if (conflicts.Count > 0)
+            {
+                warnings.Add(
+                    $"{group.Setting}: {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} already sets "
+                    + string.Join(", ", conflicts.Select(n => "-D" + n))
+                    + $"; the flags {group.Setting} derives are not added ({ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} wins).");
+                proxyGroupDropped |= ReferenceEquals(group, proxyGroup);
+                continue;
+            }
+
+            arguments.AddRange(group.Properties.Select(p => p.ToArgument()));
+        }
+
+        var passCredentials = hasProxyCredentials
+            && settings.Agent.UseConnectionProxy
+            && CredentialsReachAgent(settings, proxyKind, proxyGroupDropped, userNames, warnings);
+
+        return new AgentJvmPlan(arguments, passCredentials, warnings);
+    }
+
+    /// <summary>
+    /// Whether the proxy credentials can go to the agent. They are withheld - with a warning - wherever passing
+    /// them would either do nothing or send them somewhere other than <c>Connection:Proxy</c>.
+    /// </summary>
+    private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind, bool proxyGroupDropped,
+        HashSet<string> userNames, List<string> warnings)
+    {
+        const string setting = ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ProxyUsername;
+
+        if (kind != ExplicitProxyKind.Http)
+        {
+            // Remoting sends credentials only as an HTTP Proxy-Authorization header. Validation already insists
+            // on an explicit proxy, so this is the SOCKS / unsupported-scheme case.
+            warnings.Add($"{setting}: proxy credentials are passed to the agent only for an http:// proxy; "
+                         + "the agent connects without them (the jar download still uses them).");
+            return false;
+        }
+
+        if (proxyGroupDropped)
+        {
+            // The operator routes the agent through a proxy of their own choosing; credentials meant for
+            // Connection:Proxy must not be presented to it.
+            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} "
+                         + "sets its own proxy flags and the credentials belong to Connection:Proxy.");
+            return false;
+        }
+
+        var ownCredentials = userNames.Contains(ProxyCredentialsName)
+            || AgentArgumentParser.Parse(settings.Agent.CustomArguments)
+                .Any(a => a.Equals(ProxyCredentialsAgentOption, StringComparison.Ordinal));
+        if (ownCredentials)
+        {
+            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} "
+                         + $"or {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.CustomArguments} already supplies proxy credentials (yours win).");
+            return false;
+        }
+
+        return true;
+    }
+
+    // ─── Trust store (#129) ────────────────────────────────────────────────────
+
+    internal static JvmPropertyGroup TrustStore() => new(
+        ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseWindowsTrustStore,
+        [new(TrustStoreTypeName, WindowsTrustStoreType), new(TrustStoreName, NoTrustStoreFile)],
+        TrustStoreOwned);
+
+    // ─── Proxy (#128) ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The proxy group for <paramref name="proxy"/>: system &rarr; <c>java.net.useSystemProxies=true</c>;
+    /// direct &rarr; nothing (<c>null</c>: the JVM default is a direct connection); explicit &rarr; host/port flags
+    /// plus the translated bypass list. <paramref name="kind"/> is the explicit proxy's kind, else null.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An explicit address that does not parse.</exception>
+    internal static JvmPropertyGroup? Proxy(string? proxy, string? bypass, List<string> warnings, out ExplicitProxyKind? kind)
+    {
+        const string setting = ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseConnectionProxy;
+        kind = null;
+
+        switch (ProxyResolver.ClassifyMode(proxy))
+        {
+            case ProxyMode.Direct:
+                return null;
+            case ProxyMode.System:
+                return new JvmPropertyGroup(setting, [new(UseSystemProxiesName, "true")], ProxyOwned);
+        }
+
+        var uri = ProxyResolver.ParseAddress(proxy!);
+        kind = KindOf(uri);
+        var host = uri.Host;
+        var entries = ProxyResolver.ParseBypassList(bypass);
+
+        switch (kind)
+        {
+            case ExplicitProxyKind.Http:
+            {
+                var port = Port(uri, DefaultHttpProxyPort);
+                var properties = new List<JvmSystemProperty>
+                {
+                    new(HttpProxyHostName, host), new(HttpProxyPortName, port),
+                    new(HttpsProxyHostName, host), new(HttpsProxyPortName, port),
+                };
+                if (NonProxyHosts(entries, warnings) is { } nonProxy)
+                {
+                    properties.Add(new(NonProxyHostsName, nonProxy));
+                }
+
+                return new JvmPropertyGroup(setting, properties, ProxyOwned);
+            }
+
+            case ExplicitProxyKind.Socks:
+            {
+                var properties = new List<JvmSystemProperty>
+                {
+                    new(SocksProxyHostName, host), new(SocksProxyPortName, Port(uri, DefaultSocksProxyPort)),
+                };
+                if (NonProxyHosts(entries, warnings) is { } nonProxy)
+                {
+                    properties.Add(new(SocksNonProxyHostsName, nonProxy));
+                }
+
+                return new JvmPropertyGroup(setting, properties, ProxyOwned);
+            }
+
+            default:
+                // The scheme is not a secret, and naming it is what tells the operator why nothing happened.
+                warnings.Add($"{setting}: the JVM has no proxy flag for a '{uri.Scheme}' proxy, so the agent is given "
+                             + $"none; set them in {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} if needed.");
+                return null;
+        }
+    }
+
+    internal static ExplicitProxyKind KindOf(Uri proxy) =>
+        proxy.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ? ExplicitProxyKind.Http
+        : SocksSchemes.Contains(proxy.Scheme) ? ExplicitProxyKind.Socks
+        : ExplicitProxyKind.Unsupported;
+
+    private static string Port(Uri uri, int fallback) =>
+        (uri.Port > 0 ? uri.Port : fallback).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Translates <c>Connection:ProxyBypass</c> entries into the JVM's <c>|</c>-separated
+    /// <c>nonProxyHosts</c> syntax, with <see cref="LocalNonProxyHosts"/> appended. Null when there are no entries,
+    /// which leaves the JDK default (loopback only) in place.
+    /// <para>
+    /// The JDK accepts a <c>*</c> only at the start and/or end of an entry. An entry it cannot express (a
+    /// wildcard in the middle, a bare <c>*</c>, a <c>|</c> or whitespace) is left out with a warning rather
+    /// than silently matching something else; the jar download still honours it.
+    /// </para>
+    /// </summary>
+    internal static string? NonProxyHosts(IReadOnlyList<string> entries, List<string> warnings)
+    {
+        if (entries.Count == 0)
+        {
+            return null;
+        }
+
+        var kept = new List<string>();
+        foreach (var entry in entries)
+        {
+            if (IsExpressibleInJvm(entry))
+            {
+                kept.Add(entry);
+            }
+            else
+            {
+                // A host pattern is not a secret; without it the operator cannot tell which entry to fix.
+                warnings.Add($"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}: entry '{entry}' cannot be "
+                             + "expressed in the JVM's nonProxyHosts (a '*' is allowed only at the start or end), so the "
+                             + "agent proxies that host; the jar download still bypasses it.");
+            }
+        }
+
+        kept.Add(LocalNonProxyHosts);
+        return string.Join(NonProxySeparator, kept);
+    }
+
+    private static bool IsExpressibleInJvm(string entry)
+    {
+        if (entry.Any(c => c == NonProxySeparator || char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            return false;
+        }
+
+        // At most one leading and one trailing wildcard around a non-empty, wildcard-free middle.
+        var start = entry.StartsWith(Wildcard) ? 1 : 0;
+        var end = entry.EndsWith(Wildcard) ? entry.Length - 1 : entry.Length;
+        var inner = end > start ? entry[start..end] : "";
+        return inner.Length > 0 && !inner.Contains(Wildcard, StringComparison.Ordinal);
+    }
+
+    // ─── Conflict detection ────────────────────────────────────────────────────
+
+    /// <summary>The <c>-D</c> property name of a JVM argument (<c>-Dname=value</c> or <c>-Dname</c>), else null.</summary>
+    internal static string? PropertyName(string argument)
+    {
+        if (!argument.StartsWith("-D", StringComparison.Ordinal) || argument.Length <= 2)
+        {
+            return null;
+        }
+
+        var equals = argument.IndexOf('=', StringComparison.Ordinal);
+        var name = equals < 0 ? argument[2..] : argument[2..equals];
+        return name.Length == 0 ? null : name;
+    }
+
+    private static HashSet<string> UserPropertyNames(IEnumerable<string> jvmArguments) =>
+        new(jvmArguments.Select(PropertyName).OfType<string>(), StringComparer.Ordinal);
+
+    // ─── Proxy credentials ─────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The content of the java argument file (<c>java @file</c>, JDK 9+) that carries the proxy credentials as
+    /// the <see cref="ProxyCredentialsName"/> system property. One double-quoted argument: inside quotes the
+    /// launcher treats a backslash as an escape, so <c>\</c> and <c>"</c> are escaped. Control characters are
+    /// refused by <see cref="ProxyCredentialRules"/> before this is reached.
+    /// </summary>
+    internal static string ProxyCredentialsArgumentFile(string username, string password)
+    {
+        var argument = new StringBuilder("-D").Append(ProxyCredentialsName).Append('=')
+            .Append(username).Append(':').Append(password).ToString();
+        return "\"" + argument.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    }
+}
