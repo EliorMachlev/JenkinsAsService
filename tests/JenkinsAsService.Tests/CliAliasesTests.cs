@@ -62,6 +62,18 @@ public class CliAliasesTests
     }
 
     [Fact]
+    public void Service_lifecycle_options_get_their_aliases_without_moving_any_other()
+    {
+        // Appended to the table, so every earlier alias is where it was; these are the ones they take.
+        UpdateSecretCommand.Aliases["--stop-timeout"].Should().Be("--st");
+        UpdateSecretCommand.Aliases["--delayed-auto-start"].Should().Be("--del");
+        UpdateSecretCommand.Aliases["--dependencies"].Should().Be("--dep");
+        UpdateSecretCommand.Aliases["--debug"].Should().Be("--de");
+        UpdateSecretCommand.Aliases["--dpapi-scope"].Should().Be("--d");
+        UpdateSecretCommand.Aliases["--silent"].Should().Be("--si");
+    }
+
+    [Fact]
     public void Every_alias_is_unique_and_never_shadows_a_long_option()
     {
         foreach (var aliases in new[] { UpdateSecretCommand.Aliases, GrantDataAccessCommand.Aliases, ConfigureRecoveryCommand.Aliases })
