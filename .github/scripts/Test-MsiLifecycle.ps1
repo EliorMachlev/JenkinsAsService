@@ -194,7 +194,8 @@ $listener.Start()
 $controllerUrl = "https://127.0.0.1:$(([System.Net.IPEndPoint]$listener.LocalEndpoint).Port)"
 try {
     Invoke-Msi -LogName 'install-v1' `
-        -Arguments (@('/i', $V1Msi) + $installProperties + "JENKINS_URL=$controllerUrl" + 'JENKINS_AGENT_NAME=ci-node')
+        -Arguments (@('/i', $V1Msi) + $installProperties + "JENKINS_URL=$controllerUrl" + 'JENKINS_AGENT_NAME=ci-node' +
+            'JENKINS_DELAYED_AUTO_START=1' + 'JENKINS_SERVICE_DEPENDENCIES=Tcpip')
 }
 finally {
     $listener.Stop()
@@ -246,6 +247,18 @@ Assert-That ($failure -match 'RESTART') `
 Assert-That ($failure -match 'RESET_PERIOD.*86400') `
     "SCM failure count resets after a day"
 
+# Jenkins:Service, applied by the same custom action (issues #133/#134): read back from the SCM's own registry
+# key, for the same reason as the failure actions above. The pre-shutdown timeout is the default stop timeout
+# (10 s) plus the 15 s margin; the other two come from the properties passed to the install.
+function Assert-ServiceLifecycle([string]$When) {
+    $key = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName" -ErrorAction SilentlyContinue
+    Assert-That ($key.PreshutdownTimeout -eq 25000) `
+        "SCM pre-shutdown timeout is 25000 ms $When - found '$($key.PreshutdownTimeout)'"
+    Assert-That ($key.DelayedAutostart -eq 1) "delayed automatic start is on $When (JENKINS_DELAYED_AUTO_START=1)"
+    Assert-That (@($key.DependOnService) -contains 'Tcpip') `
+        "the service depends on Tcpip $When (JENKINS_SERVICE_DEPENDENCIES=Tcpip)"
+}
+Assert-ServiceLifecycle -When 'after install'
 # The low-privilege service account must be able to WRITE here: this is where agent.jar is cached, the
 # logs are written, the secret file lives and the agent -workDir is created. Inheritance must stay on, or
 # the folder loses the SYSTEM/Administrators full control it inherits - which is why the config file's
@@ -319,6 +332,9 @@ Assert-That ((Get-RecordedLocation -Platform $Platform -Name 'DataPath') -eq "$d
 
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 Assert-That ($null -ne $service -and $service.Status -eq 'Running') "service is Running after the upgrade"
+# The upgrade passed no properties: ConfigureRecovery re-applies Jenkins:Service from the preserved config to
+# the freshly registered service, so the settings survive rather than reverting to the SCM defaults.
+Assert-ServiceLifecycle -When 'after the upgrade'
 
 # Unconditional: an absent product is a failure, not a reason to skip the check. The previous `if ($installed)`
 # guard meant a lookup that found nothing silently reported success.
