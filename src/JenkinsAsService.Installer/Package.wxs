@@ -88,6 +88,30 @@
          JasSkipVerificationArg below. -->
     <Property Id="JENKINS_SKIP_VERIFICATION" Secure="yes" />
 
+    <!-- ─── Agent network settings (Network Options page; WriteNetwork1/2) ───
+         JENKINS_PROXY / JENKINS_PROXY_BYPASS are Connection:Proxy / ProxyBypass: empty leaves the written value
+         alone (the system proxy on a fresh install); "system" or "direct" may be given explicitly. The proxy
+         credentials are Connection:ProxyUsername / ProxyPassword and need an explicit proxy, or update-secret
+         fails the install. The password is Hidden, like the agent secret, and reaches update-secret on the
+         WriteNetwork2 command line (HideTarget) - the same accepted trade-off as WriteConfig (see below);
+         update-secret protects it with the agent secret's mode before it is written.
+         JENKINS_WINDOWS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY are Agent:UseWindowsTrustStore /
+         UseConnectionProxy. NO default and no empty-value restore: empty means "not specified", which keeps the
+         fresh-install default (on) that WriteConfig writes; 0 / false turns one off. They are not checkbox
+         properties themselves - the wizard's boxes are JAS_TRUST_STORE_BOX / JAS_AGENT_PROXY_BOX (UI-only, seeded
+         below), and Next writes 1 or 0 here - because for a checkbox empty means "unchecked", and an unset
+         property on a silent install must not switch a default-on setting off. -->
+    <Property Id="JENKINS_PROXY" Secure="yes" />
+    <Property Id="JENKINS_PROXY_BYPASS" Secure="yes" />
+    <Property Id="JENKINS_PROXY_USERNAME" Secure="yes" />
+    <Property Id="JENKINS_PROXY_PASSWORD" Secure="yes" Hidden="yes" />
+    <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
+    <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
+    <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property
+         (empty = unchecked = off). Ticked, the proxy credentials are also handed to the agent JVM, where they are
+         a system property; see AgentSettings.PassProxyCredentials for the exposure that opt-in accepts. -->
+    <Property Id="JENKINS_PASS_PROXY_CREDENTIALS" Secure="yes" />
+
     <!-- Opt-in for replacing an installed product with the OTHER architecture's package. Off by default and
          required in both the wizard and a silent install; see the gate in InstallLocation.wxs for why. -->
     <Property Id="FORCE_UPGRADE" Secure="yes" />
@@ -148,6 +172,16 @@
     <SetProperty Id="JENKINS_MIT_SYS32" Action="SeedMitigationSys32" Value="1" Before="CostFinalize"
                  Sequence="ui"
                  Condition="NOT (JENKINS_MITIGATIONS = &quot;000&quot; OR JENKINS_MITIGATIONS = &quot;010&quot; OR JENKINS_MITIGATIONS = &quot;100&quot; OR JENKINS_MITIGATIONS = &quot;110&quot;)" />
+
+    <!-- ─── Seed the Network Options checkboxes ───
+         Ticked (the fresh-install default) unless the incoming property says off, in which case the box is left
+         unset, which is how an MSI checkbox renders cleared. ~= is case-insensitive equality, matching the values
+         update-secret reads as false. UI sequence only, like the mitigation seeds: a silent install never draws
+         the page and hands the property straight to WriteNetwork1. -->
+    <SetProperty Id="JAS_TRUST_STORE_BOX" Action="SeedTrustStoreBox" Value="1" Before="CostFinalize" Sequence="ui"
+                 Condition="NOT (JENKINS_WINDOWS_TRUST_STORE ~= &quot;0&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;false&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;no&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;off&quot;)" />
+    <SetProperty Id="JAS_AGENT_PROXY_BOX" Action="SeedAgentProxyBox" Value="1" Before="CostFinalize" Sequence="ui"
+                 Condition="NOT (JENKINS_USE_CONNECTION_PROXY ~= &quot;0&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;false&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;no&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;off&quot;)" />
 
     <!-- Prefill the Java Path field from JAVA_HOME so the wizard shows the detected JDK and how it was found.
          UI sequence only and gated on an empty value, so a silent install that sets no explicit java path
@@ -245,6 +279,21 @@
                   ExeCommand='update-secret --silent --merge --custom-args "[JENKINS_CUSTOM_ARGS]" --allowed-env "[JENKINS_ALLOWED_ENV]" --mitigations "[JENKINS_MITIGATIONS]" --agent-name "[JENKINS_AGENT_NAME]"'
                   Execute="deferred" Impersonate="no" />
 
+    <!-- Agent network settings (Network Options page), merged like the advanced fields and split for the same
+         255-character reason. WriteNetwork1 runs first so the proxy is in the file before WriteNetwork2 adds
+         credentials: update-secret refuses credentials without an explicit proxy, and checks that against the
+         file as it will be after the merge. WriteNetwork2 carries the proxy password: the property is Hidden
+         and the custom action hides its formatted target from the log (HideTarget); update-secret protects the
+         password with the Secret:Mode WriteConfig just wrote. -->
+    <CustomAction Id="WriteNetwork1"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --proxy "[JENKINS_PROXY]" --proxy-bypass "[JENKINS_PROXY_BYPASS]" --use-connection-proxy "[JENKINS_USE_CONNECTION_PROXY]" --windows-trust-store "[JENKINS_WINDOWS_TRUST_STORE]"'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="WriteNetwork2"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --proxy-username "[JENKINS_PROXY_USERNAME]" --proxy-password "[JENKINS_PROXY_PASSWORD]" --pass-proxy-credentials "[JENKINS_PASS_PROXY_CREDENTIALS]"'
+                  Execute="deferred" Impersonate="no" HideTarget="yes" />
+
     <!-- Upgrade-only CA: on a major upgrade the existing appsettings.json is left in place (it is CA-generated,
          not a tracked MSI file). This reconciles it to the current schema (adds new settings at their defaults,
          prunes settings the schema no longer defines) and preserves existing values and the secret. Runs as
@@ -298,6 +347,8 @@
       <Custom Action="WriteAdvanced2" After="WriteAdvanced1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="SetDataDir" After="WriteAdvanced3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on
            disk) and Before StartServices (so the full config exists before SCM launches the service). -->
       <Custom Action="UpgradeConfig" After="SetDataDir" Condition="WIX_UPGRADE_DETECTED" />

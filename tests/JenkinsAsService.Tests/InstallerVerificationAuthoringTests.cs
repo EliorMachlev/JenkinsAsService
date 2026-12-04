@@ -63,7 +63,7 @@ public class InstallerVerificationAuthoringTests
 
     public static TheoryData<string> UpdateSecretActions => new()
     {
-        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "UpgradeConfig", "SetDataDir"
+        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "UpgradeConfig", "SetDataDir", "WriteNetwork1", "WriteNetwork2"
     };
 
     [Theory]
@@ -179,7 +179,7 @@ public class InstallerVerificationAuthoringTests
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
     // [PROP] substitution, as msiexec formats a deferred EXE custom action's command line.
-    private static string Format(string command, Func<string, string> value) =>
+    internal static string Format(string command, Func<string, string> value) =>
         Regex.Replace(command, @"\[([A-Za-z_][A-Za-z0-9_.]*)\]", m => value(m.Groups[1].Value));
 
     /// <summary>
@@ -187,7 +187,7 @@ public class InstallerVerificationAuthoringTests
     /// separates outside quotes; 2n backslashes before a quote give n backslashes and the quote toggles quoting;
     /// 2n+1 give n and a literal quote; other backslashes are literal. A quoted empty string is an argument.
     /// </summary>
-    private static string[] Split(string commandLine)
+    internal static string[] Split(string commandLine)
     {
         var args = new List<string>();
         var current = new StringBuilder();
@@ -254,7 +254,7 @@ public class InstallerVerificationAuthoringTests
         return [.. args];
     }
 
-    private static XDocument Load(string file)
+    internal static XDocument Load(string file)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
