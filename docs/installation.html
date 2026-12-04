@@ -249,7 +249,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
     </div>
 
     <h3 id="msi-dialog-flow">MSI Dialog Flow</h3>
-    <p><code>LicenseAgreementDlg</code> &rarr; <code>InstallDirDlg</code> &rarr; <code>JenkinsConfigDlg</code> &rarr; <code>SecurityOptionsDlg</code> &rarr; <code>AdvancedOptionsDlg</code> &rarr; <code>VerifyReadyDlg</code></p>
+    <p><code>LicenseAgreementDlg</code> &rarr; <code>InstallDirDlg</code> &rarr; <code>JenkinsConfigDlg</code> &rarr; <code>SecurityOptionsDlg</code> &rarr; <code>AdvancedOptionsDlg</code> &rarr; <code>NetworkOptionsDlg</code> &rarr; <code>VerifyReadyDlg</code></p>
     <p><code>RequiredFieldDlg</code> interrupts the flow when a mandatory field (URL, secret) is left empty. The Advanced Options page covers transport, certificate pin, <code>Secret:ViaFile</code>, environment sanitization, logging and recovery &mdash; applied after the main config write by three deferred <code>update-secret --merge</code> custom actions (split only to stay under the MSI 255-character command-line limit), which run before the service starts.</p>
 
     <h3 id="msi-structure">MSI Structure</h3>
@@ -280,7 +280,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           </tr>
           <tr>
             <td><code>ConfigDialog.wxs</code></td>
-            <td>Custom dialogs: <code>JenkinsConfigDlg</code> (URL/secret/name/Java), <code>SecurityOptionsDlg</code> (secret mode radio group), <code>AdvancedOptionsDlg</code> (optional settings) and <code>RequiredFieldDlg</code> (empty-field guard), plus the deferred <code>update-secret</code> custom actions that apply them</td>
+            <td>Custom dialogs: <code>JenkinsConfigDlg</code> (URL/secret/name/Java), <code>SecurityOptionsDlg</code> (secret mode radio group), <code>AdvancedOptionsDlg</code> (optional settings), <code>NetworkOptionsDlg</code> (agent TLS trust, proxy, proxy credentials) and <code>RequiredFieldDlg</code> (empty-field guard), plus the deferred <code>update-secret</code> custom actions that apply them</td>
           </tr>
           <tr>
             <td><code>License.rtf</code></td>
@@ -428,6 +428,29 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           <tr><td><code>JENKINS_COMPACT_LOG</code></td><td>&mdash;</td><td><code>Logging:CompactLog</code> &mdash; CLEF JSON output</td></tr>
           <tr><td><code>JENKINS_RETAINED_LOGS</code></td><td><code>3</code></td><td><code>Logging:RetainedLogs</code></td></tr>
           <tr><td><code>JENKINS_MAX_RETRIES</code></td><td><code>0</code></td><td><code>Recovery:MaxRetries</code> (0 = infinite)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The <strong>Agent Network</strong> page maps to these, applied by two more merge custom actions (<code>WriteNetwork1</code>, then <code>WriteNetwork2</code>, which carries the proxy password and hides its command line from the MSI log). Empty means "not specified": the fresh-install default stays.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>Default</th>
+            <th>Sets</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>JENKINS_PROXY</code></td><td>&mdash; (system proxy)</td><td><code>Connection:Proxy</code> &mdash; <code>host:port</code>, a URL without credentials, <code>system</code> or <code>direct</code></td></tr>
+          <tr><td><code>JENKINS_PROXY_BYPASS</code></td><td>&mdash;</td><td><code>Connection:ProxyBypass</code></td></tr>
+          <tr><td><code>JENKINS_PROXY_USERNAME</code></td><td>&mdash;</td><td><code>Connection:ProxyUsername</code>; needs an explicit proxy and a password, or the install fails</td></tr>
+          <tr><td><code>JENKINS_PROXY_PASSWORD</code></td><td>&mdash;</td><td><code>Connection:ProxyPassword</code>, protected with <code>JENKINS_SECRET_MODE</code>. Hidden, like <code>JENKINS_SECRET</code>, with the same command-line trade-off</td></tr>
+          <tr><td><code>JENKINS_WINDOWS_TRUST_STORE</code></td><td>&mdash; (on)</td><td><code>Agent:UseWindowsTrustStore</code>; <code>0</code> turns it off</td></tr>
+          <tr><td><code>JENKINS_USE_CONNECTION_PROXY</code></td><td>&mdash; (on)</td><td><code>Agent:UseConnectionProxy</code>; <code>0</code> turns it off</td></tr>
+          <tr><td><code>JENKINS_PASS_PROXY_CREDENTIALS</code></td><td>&mdash; (off)</td><td><code>Agent:PassProxyCredentials</code>; <code>1</code> opts in. See <a href="configuration.html#proxy-credentials">Proxy credentials</a> for what that exposes</td></tr>
         </tbody>
       </table>
     </div>

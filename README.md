@@ -97,6 +97,10 @@ msiexec /i JenkinsAsService_x64.msi /qn `
 | `JENKINS_AGENT_NAME` | No | Hostname | Agent node name in Jenkins |
 | `JENKINS_JAVA_PATH` | No | `JAVA_HOME` | Path to JDK `bin` folder |
 | `JENKINS_SKIP_VERIFICATION` | No | — (verify) | `1` skips the reachability and `java.exe` checks (the URL's format is still enforced) |
+| `JENKINS_PROXY` / `JENKINS_PROXY_BYPASS` | No | — (system proxy) | `Connection:Proxy` / `ProxyBypass` |
+| `JENKINS_PROXY_USERNAME` / `JENKINS_PROXY_PASSWORD` | No | — | Proxy credentials (need an explicit proxy); the password is Hidden and stored protected like the secret |
+| `JENKINS_WINDOWS_TRUST_STORE` / `JENKINS_USE_CONNECTION_PROXY` | No | — (on) | `0` turns off the agent's Windows trust store / proxy flags |
+| `JENKINS_PASS_PROXY_CREDENTIALS` | No | — (off) | `1` also hands the proxy credentials to the agent JVM ([what that exposes](https://jenkinsasservice.machlev.org/configuration.html#proxy-credentials)) |
 
 > **Breaking:** the install verifies what it writes — `JENKINS_URL` must be absolute with an explicit port **and answer a TCP connect within 5 s**, and a non-empty `JENKINS_JAVA_PATH` must contain `java.exe` — and any failure **fails the install** (silent installs included), with the reason in the Application event log (source `JenkinsAsService`). The check runs as SYSTEM, ignores `Connection:Proxy`, and the controller may be down for maintenance: add `JENKINS_SKIP_VERIFICATION=1` (wizard: *Skip verifying the URL and Java path* on Advanced Options) to install as before. `update-secret` behaves the same way and takes `--skip-verification-steps` / `--svs`. See [Input verification](https://jenkinsasservice.machlev.org/configuration.html#input-verification).
 
@@ -171,8 +175,10 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 | `Connection:Method` | No | `Auto` | Agent transport: `Auto` (WebSocket first, fall back to direct TCP inbound), `WebSocket`, or `Https` (direct TCP inbound) |
 | `Connection:AgentName` | No | Hostname | Node name in Jenkins (case-sensitive) |
 | `Connection:ControllerCertThumbprint` | No | *(empty)* | SHA-256 thumbprint to pin the controller TLS cert (empty = chain validation) |
-| `Connection:Proxy` | No | *(empty)* | Proxy for the `agent.jar` download: empty = system proxy, `direct` = bypass, or `host:port`. The Java agent's own connection needs JVM flags via `Agent:CustomArguments` |
+| `Connection:Proxy` | No | *(empty)* | Proxy for the `agent.jar` download and, with `Agent:UseConnectionProxy`, the Java agent's own connection: empty = system proxy, `direct` = bypass, or `host:port` (no credentials in it) |
 | `Connection:ProxyBypass` | No | *(empty)* | Hosts skipping an explicit proxy (`;`/`,`-separated, `*` wildcards) |
+| `Connection:ProxyUsername` | No | *(empty)* | User name for an authenticating explicit proxy (with `Connection:ProxyPassword`) |
+| `Connection:ProxyPassword` | No | *(empty)* | Proxy password, protected with `Secret:Mode` like the agent secret; never logged |
 | `Secret:Value` | Yes | — | JNLP secret (or ciphertext / env-var name / credential target, per `Secret:Mode`) |
 | `Secret:Mode` | No | `Unprotected` | `Unprotected`, `Dpapi`, `Tpm`, `EnvironmentVariable`, or `CredentialManager` |
 | `Secret:DpapiScope` | No | `Machine` | `Machine` or `User` (only when `Secret:Mode` is `Dpapi`) |
@@ -180,6 +186,9 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 | `Agent:JavaPath` | No | `JAVA_HOME` | Path to JDK `bin` folder |
 | `Agent:CustomArguments` | No | *(empty)* | Extra `java.exe` args (supports quoted values and escaped quotes) |
 | `Agent:DataDirectory` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\` |
+| `Agent:UseWindowsTrustStore` | No | `false` (fresh install `true`) | Agent JVM trusts the Windows certificate store (`-Djavax.net.ssl.trustStoreType=Windows-ROOT`) |
+| `Agent:UseConnectionProxy` | No | `false` (fresh install `true`) | Agent JVM gets proxy flags derived from `Connection:Proxy` / `ProxyBypass` |
+| `Agent:PassProxyCredentials` | No | `false` | Opt-in: also hand the proxy credentials to the agent JVM (off the process table, but a JVM system property) |
 | `Hardening:SanitizeEnvironment` | No | `true` | Launch the agent with a deny-by-default environment (curated allow-list only) |
 | `Hardening:AllowedEnvironmentVariables` | No | *(empty)* | Extra env var names (`;`/`,`-separated) to pass through when sanitizing |
 | `Logging:DebugMode` | No | `false` | Verbose Java agent output in logs. **Applied live** — no service restart needed |
