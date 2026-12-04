@@ -45,6 +45,17 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
         var agent = Jenkins().GetProperty("Agent");
         agent.GetProperty("UseWindowsTrustStore").GetBoolean().Should().BeTrue();
         agent.GetProperty("UseConnectionProxy").GetBoolean().Should().BeTrue();
+        agent.GetProperty("PassProxyCredentials").GetBoolean().Should().BeFalse("handing credentials to the agent JVM is opt-in, fresh installs included");
+    }
+
+    [Fact]
+    public void A_full_write_keeps_an_operators_credentials_opt_in()
+    {
+        Seed("{\"Jenkins\":{\"Agent\":{\"PassProxyCredentials\":true},\"Secret\":{\"Value\":\"x\",\"Mode\":\"Unprotected\"}}}");
+
+        SecretWriter.WriteConfig(_tempDir, "rotated", SecretMode.Unprotected, Url, null, null);
+
+        Jenkins().GetProperty("Agent").GetProperty("PassProxyCredentials").GetBoolean().Should().BeTrue();
     }
 
     [Fact]

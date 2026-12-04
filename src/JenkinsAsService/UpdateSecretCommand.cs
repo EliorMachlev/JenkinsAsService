@@ -46,6 +46,8 @@ public static class UpdateSecretCommand
         ("--proxy-password-env", (s, _, v) => s.ProxyPasswordEnv = NullIfBlank(v)),
         ("--windows-trust-store", (s, o, v) => s.UseWindowsTrustStore = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse)),
         ("--use-connection-proxy", (s, o, v) => s.UseConnectionProxy = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse)),
+        // A plain bool: off is its default everywhere, so an empty (unticked) value may mean false.
+        ("--pass-proxy-credentials", (s, o, v) => s.PassProxyCredentials = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
     ];
 
     private static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -62,7 +64,8 @@ public static class UpdateSecretCommand
     // the last one that should be reachable by a near-miss. --svs reads as its initials instead.
     // The proxy options are chosen too, for a different reason: the --proxy-password* pair is a secret and keeps
     // its full name (reserving --p/--pr/--pro, as the --secret* family reserves --s/--se/--sec), which leaves no
-    // allocatable prefix for its non-secret siblings. Their initials it is.
+    // allocatable prefix for its non-secret siblings. Their initials it is; --pass-proxy-credentials gets its
+    // initials too, rather than an allocated --pa that reads like the start of "password".
     private static readonly Dictionary<string, string> ExplicitAliases =
         new(StringComparer.Ordinal)
         {
@@ -70,6 +73,7 @@ public static class UpdateSecretCommand
             ["--proxy"] = "--px",
             ["--proxy-bypass"] = "--pb",
             ["--proxy-username"] = "--pu",
+            ["--pass-proxy-credentials"] = "--ppc",
         };
 
     // The options whose value may legitimately read like a help flag: free-form text. For every other value
@@ -168,7 +172,12 @@ public static class UpdateSecretCommand
                                                   off this command line). The proxy-password options have no short alias.
           --w, --windows-trust-store <bool>       Agent JVM trusts the Windows certificate store (true/false)
           --use, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Connection:Proxy (true/false)
-          --h, --help                             Show this help
+          --ppc, --pass-proxy-credentials <bool>  Also hand the proxy credentials to the agent JVM (default false). They
+                                                  stay off the process table (java argument file) but become a JVM
+                                                  system property: readable by code in the agent, shown on the
+                                                  controller's node System Information page, and offered to any HTTP
+                                                  auth challenge the agent receives. Never for a bypassed controller.
+          --h, --help                            Show this help
         """;
 
     // Env var used to pass impersonation password in silent mode (avoids command-line exposure)
@@ -222,6 +231,7 @@ public static class UpdateSecretCommand
         public string? ProxyPasswordEnv;
         public bool? UseWindowsTrustStore;
         public bool? UseConnectionProxy;
+        public bool? PassProxyCredentials;
 
         /// <summary>
         /// The plaintext proxy password from --proxy-password or --proxy-password-env, resolved once by
@@ -401,7 +411,8 @@ public static class UpdateSecretCommand
         ProxyUsername = s.ProxyUsername,
         ProxyPassword = s.ProxyPassword,
         UseWindowsTrustStore = s.UseWindowsTrustStore,
-        UseConnectionProxy = s.UseConnectionProxy
+        UseConnectionProxy = s.UseConnectionProxy,
+        PassProxyCredentials = s.PassProxyCredentials
     };
 
     // ─── Argument parsing ────────────────────────────────────────────────────

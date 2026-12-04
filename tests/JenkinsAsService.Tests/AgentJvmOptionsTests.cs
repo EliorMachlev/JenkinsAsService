@@ -6,13 +6,15 @@ namespace JenkinsAsService.Tests;
 public class AgentJvmOptionsTests
 {
     private static ServiceSettings Settings(bool trustStore = false, bool connectionProxy = false,
-        string proxy = "", string bypass = "", string jvmArgs = "", string customArgs = "") => new()
+        string proxy = "", string bypass = "", string jvmArgs = "", string customArgs = "",
+        bool passCredentials = true, string url = "https://jenkins.corp.example:8443") => new()
     {
-        Connection = new() { Url = "https://jenkins:8443", Proxy = proxy, ProxyBypass = bypass },
+        Connection = new() { Url = url, Proxy = proxy, ProxyBypass = bypass },
         Agent = new()
         {
             UseWindowsTrustStore = trustStore,
             UseConnectionProxy = connectionProxy,
+            PassProxyCredentials = passCredentials,
             JvmArguments = jvmArgs,
             CustomArguments = customArgs
         }
@@ -196,6 +198,59 @@ public class AgentJvmOptionsTests
 
         plan.PassProxyCredentials.Should().BeFalse();
         plan.Warnings.Should().ContainSingle().Which.Should().Contain("yours win").And.NotContain("me:mine");
+    }
+
+    // ─── Security review: opt-in, and never to a controller reached without the proxy ───
+
+    [Fact]
+    public void Passing_credentials_to_the_agent_is_opt_in_and_off_by_default()
+    {
+        new AgentSettings().PassProxyCredentials.Should().BeFalse();
+
+        var plan = AgentJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", passCredentials: false), hasProxyCredentials: true);
+
+        plan.PassProxyCredentials.Should().BeFalse();
+        plan.Arguments.Should().NotContain(a => a.Contains("proxyCredentials", StringComparison.Ordinal));
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("Agent:PassProxyCredentials is off");
+    }
+
+    [Theory]
+    [InlineData("https://localhost:8443", "")]
+    [InlineData("https://127.0.0.1:8443", "")]
+    [InlineData("https://[::1]:8443", "")]
+    [InlineData("https://jenkins.corp.example:8443", "*.corp.example")]
+    [InlineData("https://jenkins.corp.example:8443", "JENKINS.CORP.EXAMPLE")]
+    [InlineData("https://jenkins.corp.example:8443", "jenkins.*")]
+    [InlineData("https://jenkins.corp.example:8443", "*corp*")]
+    public void Credentials_are_withheld_when_the_controller_is_loopback_or_bypassed(string url, string bypass)
+    {
+        var plan = AgentJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass, url: url), hasProxyCredentials: true);
+
+        plan.PassProxyCredentials.Should().BeFalse("remoting's authenticator would offer them to the controller");
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("loopback or matched by Connection:ProxyBypass");
+    }
+
+    [Theory]
+    [InlineData("other.corp.example")]
+    [InlineData("*.internal")]
+    [InlineData("je*ns.corp.example")] // not expressible in nonProxyHosts: the JVM proxies the controller
+    public void Credentials_are_passed_when_no_honoured_bypass_entry_matches_the_controller(string bypass)
+    {
+        AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass), hasProxyCredentials: true)
+            .PassProxyCredentials.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("https://jenkins.corp.example:8443", "", false)]
+    [InlineData("https://localhost:8443", "", true)]
+    [InlineData("https://127.10.0.1:8443", "", true)]
+    [InlineData("https://build.corp.example:8443", "*.example;x", true)]
+    [InlineData("not a url", "", true)]
+    public void ControllerBypassesProxy_follows_the_JVM_rules(string url, string bypass, bool expected)
+    {
+        AgentJvmOptions.ControllerBypassesProxy(url, bypass).Should().Be(expected);
     }
 
     [Fact]

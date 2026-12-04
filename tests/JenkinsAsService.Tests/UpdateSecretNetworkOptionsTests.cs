@@ -68,6 +68,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("--proxy", "--px")]
     [InlineData("--proxy-bypass", "--pb")]
     [InlineData("--proxy-username", "--pu")]
+    [InlineData("--pass-proxy-credentials", "--ppc")]
     public void Each_option_has_its_alias(string option, string alias)
     {
         UpdateSecretCommand.Aliases.Resolve(alias).Should().Be(option);
@@ -248,6 +249,18 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
             .Should().Be(0);
 
         Jenkins().GetProperty("Connection").GetProperty("ProxyUsername").GetString().Should().Be("svc");
+    }
+
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData("", false)] // an unticked MSI checkbox: off, which is also the default
+    public void Merge_writes_the_credentials_opt_in(string raw, bool expected)
+    {
+        SeedDpapiConfig();
+
+        Run("--silent", "--merge", "--pass-proxy-credentials", raw).Should().Be(0);
+
+        Jenkins().GetProperty("Agent").GetProperty("PassProxyCredentials").GetBoolean().Should().Be(expected);
     }
 
     // ─── Full silent write ──────────────────────────────────────────────

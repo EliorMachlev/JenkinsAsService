@@ -61,11 +61,13 @@ internal static class ConfigKeys
         internal const string DataDirectory = "DataDirectory";
         internal const string UseWindowsTrustStore = "UseWindowsTrustStore";
         internal const string UseConnectionProxy = "UseConnectionProxy";
+        internal const string PassProxyCredentials = "PassProxyCredentials";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
         internal const string DataDirectoryPath = Name + ":" + DataDirectory;
         internal const string UseWindowsTrustStorePath = Name + ":" + UseWindowsTrustStore;
         internal const string UseConnectionProxyPath = Name + ":" + UseConnectionProxy;
+        internal const string PassProxyCredentialsPath = Name + ":" + PassProxyCredentials;
     }
 
     internal static class Hardening

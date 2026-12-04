@@ -219,6 +219,7 @@ public sealed class SupervisionLoopTests : IDisposable
             s.Connection.ProxyPassword = "stored";
             s.Agent.UseWindowsTrustStore = true;
             s.Agent.UseConnectionProxy = true;
+            s.Agent.PassProxyCredentials = true;
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -243,6 +244,31 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await StopQuietly(worker);
         File.Exists(file).Should().BeFalse("the argument file is deleted at shutdown");
+    }
+
+    [Fact]
+    public async Task Without_the_opt_in_no_proxy_credentials_reach_the_agent_command_line()
+    {
+        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns("S3ntinel-Pr0xy-Pa55");
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Connection.Proxy = "proxy:3128";
+            s.Connection.ProxyUsername = "svc";
+            s.Connection.ProxyPassword = "stored";
+            s.Agent.UseConnectionProxy = true;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var args = _launcher.LastStartInfo!.ArgumentList.ToList();
+        args.Should().Contain("-Dhttps.proxyHost=proxy", "the proxy flags do not depend on the opt-in");
+        args.Should().NotContain(a => a.EndsWith(AgentSecretFile.ProxyCredentialsFileName, StringComparison.Ordinal));
+        args.Should().NotContain(a => a.Contains("proxyCredentials", StringComparison.Ordinal));
+        File.Exists(Path.Combine(_dataDir, AgentSecretFile.ProxyCredentialsFileName)).Should().BeFalse();
+
+        await StopQuietly(worker);
     }
 
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,

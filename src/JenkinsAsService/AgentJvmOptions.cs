@@ -24,7 +24,7 @@ internal sealed record JvmPropertyGroup(string Setting, IReadOnlyList<JvmSystemP
 /// <param name="Arguments">The derived <c>-D</c> flags, in order, to place before <c>-jar</c>.</param>
 /// <param name="PassProxyCredentials">
 /// True when the proxy credentials are to be handed to the agent (through an ACL-restricted java argument
-/// file, never on the command line).
+/// file, never on the command line). Only with <c>Agent:PassProxyCredentials</c> opted in.
 /// </param>
 /// <param name="Warnings">Conflicts and settings that could not be expressed for the JVM. Never contain a secret.</param>
 internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings);
@@ -164,13 +164,30 @@ internal static class AgentJvmOptions
     }
 
     /// <summary>
-    /// Whether the proxy credentials can go to the agent. They are withheld - with a warning - wherever passing
-    /// them would either do nothing or send them somewhere other than <c>Connection:Proxy</c>.
+    /// Whether the proxy credentials can go to the agent. Opt-in (<c>Agent:PassProxyCredentials</c>), because once
+    /// in the agent JVM they are a system property any code there can read, the controller shows it on the
+    /// node's System Information page, and remoting installs a process-wide <c>java.net.Authenticator</c> that is
+    /// not scoped to the proxy - it answers every HTTP authentication challenge with them. Even when opted in they
+    /// are withheld - with a warning - wherever passing them would do nothing or send them somewhere other than
+    /// <c>Connection:Proxy</c>, including a controller the agent reaches without the proxy.
     /// </summary>
     private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind, bool proxyGroupDropped,
         HashSet<string> userNames, List<string> warnings)
     {
         const string setting = ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ProxyUsername;
+        const string optIn = ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.PassProxyCredentials;
+
+        if (!settings.Agent.PassProxyCredentials)
+        {
+            if (kind == ExplicitProxyKind.Http && !proxyGroupDropped)
+            {
+                warnings.Add($"{setting}: not passed to the agent because {optIn} is off; the agent reaches the proxy "
+                             + $"without credentials (the jar download still uses them). Turn {optIn} on to pass them, "
+                             + "accepting that they become a system property of the agent JVM.");
+            }
+
+            return false;
+        }
 
         if (kind != ExplicitProxyKind.Http)
         {
@@ -200,7 +217,54 @@ internal static class AgentJvmOptions
             return false;
         }
 
+        if (ControllerBypassesProxy(settings.Connection.Url, settings.Connection.ProxyBypass))
+        {
+            // The agent connects to the controller directly, and remoting's authenticator is not scoped to the
+            // proxy: the credentials would go to the controller (or whatever challenges it) instead.
+            warnings.Add($"{setting}: not passed to the agent, because the controller host is loopback or matched by "
+                         + $"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}, so the agent does not use the "
+                         + "proxy and the credentials would be offered to the controller instead.");
+            return false;
+        }
+
         return true;
+    }
+
+    /// <summary>
+    /// True when the agent JVM would reach <paramref name="controllerUrl"/>'s host without the proxy: a loopback
+    /// host (the JDK's default <c>localhost|127.*|[::1]</c>) or one matched by a <c>ProxyBypass</c> entry the JVM
+    /// honours, with the JVM's matching rules (case-insensitive; <c>*</c> only at the start and/or end). An entry
+    /// the JVM cannot express is not in its <c>nonProxyHosts</c>, so the agent proxies that host. A URL that does
+    /// not parse counts as bypassed: withholding is the safe answer, and validation has already refused it.
+    /// </summary>
+    internal static bool ControllerBypassesProxy(string? controllerUrl, string? bypass)
+    {
+        if (!Uri.TryCreate(controllerUrl, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+        {
+            return true;
+        }
+
+        var host = uri.Host;
+        if (uri.IsLoopback || MatchesNonProxyEntry(host, "localhost") || MatchesNonProxyEntry(host, "127.*"))
+        {
+            return true;
+        }
+
+        return ProxyResolver.ParseBypassList(bypass).Where(IsExpressibleInJvm).Any(entry => MatchesNonProxyEntry(host, entry));
+    }
+
+    private static bool MatchesNonProxyEntry(string host, string entry)
+    {
+        var leading = entry.StartsWith(Wildcard);
+        var trailing = entry.Length > 1 && entry.EndsWith(Wildcard);
+        var core = entry[(leading ? 1 : 0)..(trailing ? entry.Length - 1 : entry.Length)];
+        return (leading, trailing) switch
+        {
+            (true, true) => host.Contains(core, StringComparison.OrdinalIgnoreCase),
+            (true, false) => host.EndsWith(core, StringComparison.OrdinalIgnoreCase),
+            (false, true) => host.StartsWith(core, StringComparison.OrdinalIgnoreCase),
+            _ => host.Equals(core, StringComparison.OrdinalIgnoreCase),
+        };
     }
 
     // ─── Trust store (#129) ────────────────────────────────────────────────────

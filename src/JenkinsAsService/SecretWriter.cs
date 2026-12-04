@@ -231,6 +231,8 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseWindowsTrustStore] = trustStore;
         if (fields.UseConnectionProxy is { } connectionProxy)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseConnectionProxy] = connectionProxy;
+        if (fields.PassProxyCredentials is { } passCredentials)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.PassProxyCredentials] = passCredentials;
     }
 
     /// <summary>
@@ -428,7 +430,10 @@ public static class SecretWriter
                 [ConfigKeys.Agent.UseWindowsTrustStore] = ExistingValue(agent, ConfigKeys.Agent.UseWindowsTrustStore,
                     existingJenkins is null ? FreshInstallUseWindowsTrustStore : new AgentSettings().UseWindowsTrustStore),
                 [ConfigKeys.Agent.UseConnectionProxy] = ExistingValue(agent, ConfigKeys.Agent.UseConnectionProxy,
-                    existingJenkins is null ? FreshInstallUseConnectionProxy : new AgentSettings().UseConnectionProxy)
+                    existingJenkins is null ? FreshInstallUseConnectionProxy : new AgentSettings().UseConnectionProxy),
+                // Opt-in everywhere, fresh installs included: see AgentSettings.PassProxyCredentials.
+                [ConfigKeys.Agent.PassProxyCredentials] = ExistingValue(agent, ConfigKeys.Agent.PassProxyCredentials,
+                    new AgentSettings().PassProxyCredentials)
             },
             [ConfigKeys.Hardening.Name] = new JsonObject
             {
@@ -573,6 +578,7 @@ public sealed record ConfigMergeFields
 
     public bool? UseWindowsTrustStore { get; init; }
     public bool? UseConnectionProxy { get; init; }
+    public bool? PassProxyCredentials { get; init; }
 
     // A record's compiler-generated PrintMembers - behind ToString(), and so behind any log line or assertion
     // message that formats this value - would print every property, the plaintext proxy password included.

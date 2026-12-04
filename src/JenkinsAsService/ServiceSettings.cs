@@ -150,6 +150,19 @@ public sealed class AgentSettings
     /// </para>
     /// </summary>
     public bool UseConnectionProxy { get; set; }
+
+    /// <summary>
+    /// Opt-in (default <c>false</c>, fresh installs included): hand <see cref="ConnectionSettings.ProxyUsername"/> /
+    /// <see cref="ConnectionSettings.ProxyPassword"/> to the agent JVM as well, for an authenticating <c>http://</c>
+    /// proxy. Remoting accepts proxy credentials only as <c>-proxyCredentials user:pass</c> or the
+    /// <c>proxyCredentials</c> system property, neither with a file form, so they travel as
+    /// <c>-DproxyCredentials</c> inside an ACL-restricted java argument file - off the process table - but are then
+    /// a system property of the agent JVM: readable by any code running in it, shown on the controller's System
+    /// Information page for the node, and offered by remoting's process-wide authenticator to every HTTP
+    /// authentication challenge the agent JVM receives, not only the proxy's. Never passed when the controller
+    /// host is bypassed or loopback. Off: the jar download still authenticates; the agent does not.
+    /// </summary>
+    public bool PassProxyCredentials { get; set; }
 }
 
 /// <summary>Process-hardening toggles for the spawned agent (<c>Jenkins:Hardening</c>).</summary>
