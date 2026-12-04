@@ -243,14 +243,34 @@ internal static partial class AgentJvmOptions
             return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         }
 
-        try
+        // Java spells some charsets differently from .NET: Cp1252/MS932 (code pages), UTF_8 (underscores).
+        foreach (var candidate in new[] { name, JavaAlias(name) })
         {
-            return System.Text.Encoding.GetEncoding(name);
+            try
+            {
+                return System.Text.Encoding.GetEncoding(candidate);
+            }
+            catch (ArgumentException)
+            {
+                if (CodePagesEncodingProvider.Instance.GetEncoding(candidate) is { } found)
+                {
+                    return found;
+                }
+            }
         }
-        catch (ArgumentException)
+
+        return null;
+    }
+
+    // Cp1252 -> windows-1252; underscores -> hyphens (UTF_16 -> UTF-16). Anything else is returned unchanged.
+    private static string JavaAlias(string name)
+    {
+        if (name.Length > 2 && name.StartsWith("Cp", StringComparison.OrdinalIgnoreCase) && name[2..].All(char.IsAsciiDigit))
         {
-            return CodePagesEncodingProvider.Instance.GetEncoding(name);
+            return "windows-" + name[2..];
         }
+
+        return name.Replace('_', '-');
     }
 
     [GeneratedRegex(@"^(\d{1,19})([kKmMgGtT])$", RegexOptions.CultureInvariant)]

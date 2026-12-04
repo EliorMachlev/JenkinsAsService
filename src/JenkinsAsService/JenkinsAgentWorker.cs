@@ -328,6 +328,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         var heapDumpDirectory = _settings.Agent.HeapDumpOnOutOfMemory
             ? HeapDumpDirectory.Prepare(_dataDir, msg => _logger.LogWarning("{Warning}", msg))
             : null;
+        if (heapDumpDirectory is null)
+        {
+            // Switched off: dumps from earlier runs hold the agent's heap (and its secret), so do not leave them.
+            HeapDumpDirectory.Clear(_dataDir, msg => _logger.LogWarning("{Warning}", msg));
+        }
 
         var jvm = AgentJvmOptions.Build(_settings.Agent, _javaMajor, heapDumpDirectory, userJvmArguments);
 
@@ -338,8 +343,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             foreach (var conflict in jvm.Conflicts)
             {
                 _logger.LogWarning(
-                    "{Setting} is overridden by {Flag} in {Source}; the value from {Source2} is used",
-                    conflict.Setting, conflict.Flag, ConfigKeys.Agent.JvmArgumentsPath, ConfigKeys.Agent.JvmArgumentsPath);
+                    "{Setting} is overridden by {Flag} in {Source}; the {Source} value is used",
+                    conflict.Setting, conflict.Flag, ConfigKeys.Agent.JvmArgumentsPath);
             }
         }
 

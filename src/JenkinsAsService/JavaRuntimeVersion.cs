@@ -37,7 +37,11 @@ internal static class JavaRuntimeVersion
         readFile ??= TryReadReleaseFile;
 
         var home = Path.GetDirectoryName(Path.GetDirectoryName(javaExe));
-        var parent = string.IsNullOrEmpty(home) ? null : Path.GetDirectoryName(home);
+        // Only a JDK 8's jre\bin\java.exe keeps its release file one level up; any other layout that lacks one
+        // must not pick up a neighbouring JDK's file.
+        var parent = !string.IsNullOrEmpty(home) && string.Equals(Path.GetFileName(home), "jre", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(home)
+            : null;
 
         foreach (var root in new[] { home, parent })
         {

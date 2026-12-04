@@ -185,6 +185,8 @@ public class AgentJvmOptionsTests
         utf8.GetPreamble().Should().BeEmpty();
 
         AgentJvmOptions.ResolveOutputEncoding("windows-1252")!.CodePage.Should().Be(1252);
+        AgentJvmOptions.ResolveOutputEncoding("Cp1252")!.CodePage.Should().Be(1252, "Java spells it Cp1252");
+        AgentJvmOptions.ResolveOutputEncoding("UTF_16")!.CodePage.Should().Be(1200);
         AgentJvmOptions.ResolveOutputEncoding("x-java-only-charset").Should().BeNull("an unknown name leaves the reader's default");
         AgentJvmOptions.ResolveOutputEncoding("").Should().BeNull();
     }

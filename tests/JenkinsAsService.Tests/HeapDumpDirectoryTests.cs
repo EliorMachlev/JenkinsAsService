@@ -52,6 +52,21 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
+    public void Clear_removes_every_dump_and_does_not_create_a_missing_folder()
+    {
+        var dir = DataPaths.ResolveHeapDumpDirectory(_dataDir);
+        File.WriteAllText(Path.Combine(dir, "java_pid1.hprof"), "dump");
+
+        HeapDumpDirectory.Clear(_dataDir);
+
+        Directory.GetFiles(dir, "*.hprof").Should().BeEmpty();
+
+        Directory.Delete(dir, recursive: true);
+        HeapDumpDirectory.Clear(_dataDir);
+        Directory.Exists(dir).Should().BeFalse();
+    }
+
+    [Fact]
     public void Prepare_applies_the_retention_cap()
     {
         var dir = DataPaths.ResolveHeapDumpDirectory(_dataDir);

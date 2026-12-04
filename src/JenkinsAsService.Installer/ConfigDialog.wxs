@@ -273,7 +273,7 @@
              default, so neither needs a Property row. Applied by WriteAdvanced4. The rows above were
              tightened by a few units each to make room for this one. -->
         <Control Id="HeapLabel" Type="Text" X="15" Y="200" Width="82" Height="13" NoPrefix="yes"
-                 Text="Max heap (512m/1g):" />
+                 Text="Max heap:" />
         <Control Id="HeapEdit" Type="Edit" X="100" Y="198" Width="40" Height="16" Property="JENKINS_MAX_HEAP" />
         <Control Id="ExitOnOomCheck" Type="CheckBox" X="150" Y="198" Width="98" Height="16"
                  Property="JENKINS_EXIT_ON_OOM" CheckBoxValue="1" Text="Exit JVM on OOM" />

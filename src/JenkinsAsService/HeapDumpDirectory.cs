@@ -48,6 +48,19 @@ internal static class HeapDumpDirectory
     }
 
     /// <summary>
+    /// Deletes every dump left in the folder (heap dumps hold the agent's memory, secret included) without
+    /// creating it. Used when dumping is switched off. Never throws.
+    /// </summary>
+    internal static void Clear(string dataDirectory, Action<string>? warn = null)
+    {
+        var directory = Path.Combine(dataDirectory, DataPaths.HeapDumpFolderName); // the non-creating resolve
+        if (Directory.Exists(directory))
+        {
+            Prune(directory, 0, warn);
+        }
+    }
+
+    /// <summary>
     /// Deletes every <c>*.hprof</c> in <paramref name="directory"/> except the <paramref name="keep"/> newest
     /// (by last write time). Returns the paths deleted. Never throws.
     /// </summary>

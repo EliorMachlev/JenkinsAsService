@@ -55,6 +55,8 @@ public class JavaRuntimeVersionTests
     {
         JavaRuntimeVersion.Detect(@"C:\nowhere\bin\java.exe", _ => null).Should().BeNull();
         JavaRuntimeVersion.Detect(@"C:\nowhere\bin\java.exe", _ => "garbage").Should().BeNull();
+        JavaRuntimeVersion.Detect(@"C:\Java\jlink-rt\bin\java.exe", p => p == @"C:\Java\release" ? "JAVA_VERSION=\"1.8.0_1\"" : null)
+            .Should().BeNull("only a jre folder looks one level up");
         JavaRuntimeVersion.Detect(null).Should().BeNull();
         JavaRuntimeVersion.Detect("").Should().BeNull();
         JavaRuntimeVersion.Detect("java.exe").Should().BeNull("a bare file name has no runtime folder");
