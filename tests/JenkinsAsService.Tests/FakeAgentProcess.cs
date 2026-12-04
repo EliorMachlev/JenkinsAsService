@@ -44,7 +44,61 @@ internal sealed class FakeAgentProcess : IAgentProcess
         _exit.TrySetResult();
     }
 
+    /// <summary>How the fake answers a stop signal. The default exits with code 0, as java.exe does on CTRL+C.</summary>
+    public GracefulExit OnGracefulExit { get; init; } = GracefulExit.Exits;
+
+    /// <summary>What <see cref="RunningProcesses"/> reports while the fake has not exited.</summary>
+    public IReadOnlyList<string> Survivors { get; init; } = ["java (1)", "cmd (2)"];
+
+    public int GracefulExitRequests;
+    public int KillAllCount;
+
+    public bool RequestGracefulExit(out string? failure)
+    {
+        Interlocked.Increment(ref GracefulExitRequests);
+        failure = null;
+        switch (OnGracefulExit)
+        {
+            case GracefulExit.CannotSignal:
+                failure = "AttachConsole failed: test";
+                return false;
+            case GracefulExit.Exits:
+                SignalExit(0);
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    public async Task<bool> WaitForTreeExitAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        await Task.WhenAny(_exit.Task, Task.Delay(timeout, cancellationToken));
+        cancellationToken.ThrowIfCancellationRequested();
+        return _exit.Task.IsCompleted;
+    }
+
+    public IReadOnlyList<string> RunningProcesses() => HasExited ? [] : Survivors;
+
+    /// <summary>Counted as a kill too: callers that only care that the agent was killed still see one.</summary>
+    public void KillAll()
+    {
+        Interlocked.Increment(ref KillAllCount);
+        Kill();
+    }
+
     public void Dispose() => Interlocked.Increment(ref DisposeCount);
+}
+
+internal enum GracefulExit
+{
+    /// <summary>Exits as soon as it is signalled.</summary>
+    Exits,
+
+    /// <summary>Accepts the signal and keeps running (a build process that will not stop) until killed.</summary>
+    Ignores,
+
+    /// <summary>The signal cannot be delivered.</summary>
+    CannotSignal,
 }
 
 /// <summary>

@@ -428,6 +428,8 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           <tr><td><code>JENKINS_COMPACT_LOG</code></td><td>&mdash;</td><td><code>Logging:CompactLog</code> &mdash; CLEF JSON output</td></tr>
           <tr><td><code>JENKINS_RETAINED_LOGS</code></td><td><code>3</code></td><td><code>Logging:RetainedLogs</code></td></tr>
           <tr><td><code>JENKINS_MAX_RETRIES</code></td><td><code>0</code></td><td><code>Recovery:MaxRetries</code> (0 = infinite)</td></tr>
+          <tr><td><code>JENKINS_DELAYED_AUTO_START</code></td><td>&mdash;</td><td><code>Service:DelayedAutoStart</code> &mdash; <code>1</code> = delayed automatic start (fresh install; applied to the service by <a href="configuration.html#cli-configure-recovery"><code>configure-recovery</code></a>)</td></tr>
+          <tr><td><code>JENKINS_SERVICE_DEPENDENCIES</code></td><td>&mdash;</td><td><code>Service:Dependencies</code> &mdash; services to start first, <code>;</code> or <code>,</code> separated. Each must exist, or the install fails naming it (reason in the Application event log)</td></tr>
         </tbody>
       </table>
     </div>

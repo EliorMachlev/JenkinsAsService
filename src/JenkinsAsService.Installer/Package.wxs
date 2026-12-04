@@ -69,6 +69,11 @@
     <Property Id="JENKINS_COMPACT_LOG" Secure="yes" />
     <Property Id="JENKINS_RETAINED_LOGS" Value="$(var.JasDefaultRetainedLogs)" Secure="yes" />
     <Property Id="JENKINS_MAX_RETRIES" Value="$(var.JasDefaultMaxRetries)" Secure="yes" />
+    <!-- Service start-up (Jenkins:Service), written to the config by WriteAdvanced4 and applied to the SCM by
+         ConfigureRecovery. JENKINS_DELAYED_AUTO_START is a checkbox property: no default and no empty-value
+         restore, empty is "unchecked". JENKINS_SERVICE_DEPENDENCIES has no default either: empty is "none". -->
+    <Property Id="JENKINS_DELAYED_AUTO_START" Secure="yes" />
+    <Property Id="JENKINS_SERVICE_DEPENDENCIES" Secure="yes" />
 
     <!-- ─── Service identity (least privilege). Default: virtual service account 'NT SERVICE\Jenkins'.
          For a password-based or gMSA account override SERVICE_ACCOUNT='DOMAIN\svc' (+ '$' for gMSA) and
@@ -244,6 +249,15 @@
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --custom-args "[JENKINS_CUSTOM_ARGS]" --allowed-env "[JENKINS_ALLOWED_ENV]" --mitigations "[JENKINS_MITIGATIONS]" --agent-name "[JENKINS_AGENT_NAME]"'
                   Execute="deferred" Impersonate="no" />
+    <!-- Service start-up settings. Only WRITTEN here, to Jenkins:Service in the config: ConfigureRecovery, which
+         runs after InstallServices on install, upgrade and repair, reads them back and applies them to the SCM,
+         checking that every named dependency exists (a missing one fails the install, naming it). The config is
+         the source of truth, so an upgrade re-applies what the config holds and a later edit takes effect by
+         re-running configure-recovery. -->
+    <CustomAction Id="WriteAdvanced4"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --delayed-auto-start "[JENKINS_DELAYED_AUTO_START]" --dependencies "[JENKINS_SERVICE_DEPENDENCIES]"'
+                  Execute="deferred" Impersonate="no" />
 
     <!-- Upgrade-only CA: on a major upgrade the existing appsettings.json is left in place (it is CA-generated,
          not a tracked MSI file). This reconciles it to the current schema (adds new settings at their defaults,
@@ -297,7 +311,8 @@
       <Custom Action="WriteAdvanced1" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced2" After="WriteAdvanced1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="SetDataDir" After="WriteAdvanced3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced4" After="WriteAdvanced3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="SetDataDir" After="WriteAdvanced4" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on
            disk) and Before StartServices (so the full config exists before SCM launches the service). -->
       <Custom Action="UpgradeConfig" After="SetDataDir" Condition="WIX_UPGRADE_DETECTED" />

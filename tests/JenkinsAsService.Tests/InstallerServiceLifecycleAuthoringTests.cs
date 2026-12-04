@@ -1,0 +1,136 @@
+// Copyright (c) 2024 All rights reserved
+using System.Xml.Linq;
+using FluentAssertions;
+
+namespace JenkinsAsService.Tests;
+
+/// <summary>
+/// Static checks on how the MSI carries <c>Jenkins:Service</c> (issue #134): JENKINS_DELAYED_AUTO_START and
+/// JENKINS_SERVICE_DEPENDENCIES are written to the config by WriteAdvanced4 on a fresh install and applied to the
+/// SCM by ConfigureRecovery, which runs on install, upgrade and repair and reads the config. Each command line is
+/// formatted and split as msiexec and the exe would and parsed by the real parser. Whether the SCM really ends up
+/// configured is asserted by Test-MsiLifecycle.ps1 on a genuine install.
+/// </summary>
+public class InstallerServiceLifecycleAuthoringTests
+{
+    private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
+    private const string DelayedProperty = "JENKINS_DELAYED_AUTO_START";
+    private const string DependenciesProperty = "JENKINS_SERVICE_DEPENDENCIES";
+
+    [Theory]
+    [InlineData(DelayedProperty)]
+    [InlineData(DependenciesProperty)]
+    public void The_properties_are_secure_with_no_default_and_no_restore(string name)
+    {
+        var package = InstallerVerificationAuthoringTests.Load("Package.wxs");
+
+        var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
+        ((string?)property.Attribute("Secure")).Should().Be("yes", "it must survive the UI-to-execute handoff");
+        property.Attribute("Value").Should().BeNull("empty is 'unchecked' / 'no dependencies'");
+        package.Descendants(Wix + "SetProperty").Should().NotContain(s => Id(s) == name);
+    }
+
+    [Fact]
+    public void WriteAdvanced4_carries_both_properties_into_the_config()
+    {
+        var values = new Dictionary<string, string> { [DelayedProperty] = "1", [DependenciesProperty] = "Tcpip; Dnscache" };
+
+        var parsed = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
+            InstallerVerificationAuthoringTests.Format(
+                InstallerVerificationAuthoringTests.Command("WriteAdvanced4"), p => values.GetValueOrDefault(p, ""))));
+
+        parsed.Should().NotBeNull();
+        parsed!.Merge.Should().BeTrue("it must not touch the secret WriteConfig wrote");
+        parsed.DelayedAutoStart.Should().BeTrue();
+        parsed.Dependencies.Should().Be("Tcpip;Dnscache");
+    }
+
+    [Fact]
+    public void With_both_unset_WriteAdvanced4_writes_the_defaults()
+    {
+        var parsed = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
+            InstallerVerificationAuthoringTests.Format(InstallerVerificationAuthoringTests.Command("WriteAdvanced4"), _ => "")));
+
+        parsed!.DelayedAutoStart.Should().BeFalse("an unticked checkbox is false");
+        parsed.Dependencies.Should().BeNull("empty is unset, which leaves the shipped default of none");
+    }
+
+    [Fact]
+    public void WriteAdvanced4_runs_on_a_fresh_install_before_the_service_is_installed()
+    {
+        var rows = Sequence();
+        var row = rows.Single(c => (string?)c.Attribute("Action") == "WriteAdvanced4");
+
+        ((string?)row.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED",
+            "like WriteAdvanced1-3: an upgrade keeps the config, and ConfigureRecovery re-applies it");
+        ((string?)row.Attribute("After")).Should().Be("WriteAdvanced3");
+        ((string?)rows.Single(c => (string?)c.Attribute("Action") == "SetDataDir").Attribute("After"))
+            .Should().Be("WriteAdvanced4", "the write chain stays a single ordered line");
+    }
+
+    [Fact]
+    public void ConfigureRecovery_still_applies_the_config_after_InstallServices_on_every_non_uninstall_path()
+    {
+        // The lifecycle settings ride on this action: it reads Jenkins:Service from the config, so it needs no
+        // new arguments, and its existing window (after InstallServices, before StartServices) is the right one.
+        InstallerVerificationAuthoringTests.Command("ConfigureRecovery").Should().Be("configure-recovery");
+
+        var rows = Sequence();
+        ((string?)rows.Single(c => (string?)c.Attribute("Action") == "ConfigureRecovery").Attribute("Condition"))
+            .Should().Be("NOT REMOVE=\"ALL\"");
+    }
+
+    [Fact]
+    public void The_wizard_offers_both_on_Advanced_Options()
+    {
+        var controls = InstallerVerificationAuthoringTests.Load("ConfigDialog.wxs").Descendants(Wix + "Dialog")
+            .Single(d => Id(d) == "AdvancedOptionsDlg").Elements(Wix + "Control").ToList();
+
+        var box = controls.Single(c => (string?)c.Attribute("Property") == DelayedProperty);
+        ((string?)box.Attribute("Type")).Should().Be("CheckBox");
+        ((string?)box.Attribute("CheckBoxValue")).Should().Be("1");
+
+        ((string?)controls.Single(c => (string?)c.Attribute("Property") == DependenciesProperty).Attribute("Type"))
+            .Should().Be("Edit");
+    }
+
+    [Fact]
+    public void No_two_controls_on_Advanced_Options_overlap()
+    {
+        // The page was full; making room for the new row moved others. Overlapping MSI controls draw over each
+        // other and can steal clicks, and nothing else would notice.
+        var rects = InstallerVerificationAuthoringTests.Load("ConfigDialog.wxs").Descendants(Wix + "Dialog")
+            .Single(d => Id(d) == "AdvancedOptionsDlg").Elements(Wix + "Control")
+            .Where(c => (string?)c.Attribute("Type") is not ("Line" or "Bitmap"))
+            .Select(c => (Id: Id(c)!, X: Int(c, "X"), Y: Int(c, "Y"), W: Int(c, "Width"), H: Int(c, "Height")))
+            .ToList();
+
+        foreach (var a in rects)
+        {
+            foreach (var b in rects.Where(b => string.CompareOrdinal(a.Id, b.Id) < 0))
+            {
+                var overlap = a.X < b.X + b.W && b.X < a.X + a.W && a.Y < b.Y + b.H && b.Y < a.Y + a.H;
+                overlap.Should().BeFalse($"{a.Id} and {b.Id} overlap");
+            }
+        }
+    }
+
+    [Fact]
+    public void The_bundle_forwards_both_properties()
+    {
+        var forwarded = InstallerVerificationAuthoringTests.Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
+            .DescendantNodes().OfType<XProcessingInstruction>()
+            .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith("JasForwardedSettings", StringComparison.Ordinal))
+            .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim());
+
+        forwarded.Should().Contain([DelayedProperty, DependenciesProperty]);
+    }
+
+    private static List<XElement> Sequence() =>
+        InstallerVerificationAuthoringTests.Load("Package.wxs").Descendants(Wix + "InstallExecuteSequence")
+            .Elements(Wix + "Custom").ToList();
+
+    private static int Int(XElement e, string attribute) => int.Parse((string)e.Attribute(attribute)!, System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string? Id(XElement e) => (string?)e.Attribute("Id");
+}
