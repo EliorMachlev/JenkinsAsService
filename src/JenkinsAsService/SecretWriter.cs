@@ -220,7 +220,18 @@ public static class SecretWriter
         if (fields.MaxRetries is { } maxRetries)
             GetOrCreate(jenkins, ConfigKeys.Recovery.Name)[ConfigKeys.Recovery.MaxRetries] = maxRetries;
         if (fields.Proxy is { } proxy)
+        {
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Proxy] = proxy;
+            if (ProxyCredentialRules.ProxyDiscardsCredentials(proxy))
+            {
+                // Moving to the system proxy or 'direct' ends the credentials: they have no meaning there and the
+                // cross-field rule would refuse the config. Values supplied in this same write are applied
+                // below, and then refused by that rule.
+                GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyUsername] = "";
+                GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] = "";
+                GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.PassProxyCredentials] = false;
+            }
+        }
         if (fields.ProxyBypass is { } bypass)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyBypass] = bypass;
         if (fields.ProxyUsername is { } proxyUsername)

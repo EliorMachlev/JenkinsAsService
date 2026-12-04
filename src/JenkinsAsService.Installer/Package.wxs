@@ -105,6 +105,13 @@
     <Property Id="JENKINS_PROXY_BYPASS" Secure="yes" />
     <Property Id="JENKINS_PROXY_USERNAME" Secure="yes" />
     <Property Id="JENKINS_PROXY_PASSWORD" Secure="yes" Hidden="yes" />
+    <!-- The password is spliced between quotes on the WriteNetwork2 command line, where a '"' ends the argument and a
+         trailing '\' escapes the closing quote - either would store a different password (or fail the install).
+         Refuse both up front; the update-secret environment-variable option has no such limit. -->
+    <!-- MSI condition strings cannot contain a quote, so the character comes from a property. -->
+    <Property Id="JAS_DOUBLE_QUOTE" Value="&quot;" />
+    <Launch Condition="Installed OR NOT (JENKINS_PROXY_PASSWORD &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_PROXY_PASSWORD &gt;&gt; &quot;\&quot;)"
+            Message="The proxy password cannot contain a double quote or end with a backslash when set through the installer. Set it afterwards with: JenkinsAsService.exe update-secret --proxy-password-env NAME." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
     <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property

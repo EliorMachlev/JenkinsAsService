@@ -119,6 +119,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ValidateSettings();
             ResolveJavaPath();
 
+            // A crash, kill or power loss skips the delete in StopAsync and leaves the files below on disk -
+            // possibly holding a credential from before the operator changed how it is stored. Start clean.
+            AgentSecretFile.Delete(Path.Join(_dataDir, AgentSecretFile.FileName));
+            AgentSecretFile.Delete(Path.Join(_dataDir, AgentSecretFile.ProxyCredentialsFileName));
+
             // Connect, download and start are all handled inside the supervision loop's bring-up path, so a
             // transient outage at boot (DNS/network not up yet, Jenkins mid-restart) retries with backoff
             // instead of faulting the whole service.

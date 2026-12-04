@@ -43,6 +43,14 @@ internal static class ProxyCredentialRules
         return CheckUsername(username!);
     }
 
+    /// <summary>
+    /// True when writing <paramref name="proxy"/> (the system proxy, empty, or <c>direct</c>/<c>none</c>) leaves
+    /// no proxy for credentials to belong to, so a stored username/password is cleared with it.
+    /// </summary>
+    internal static bool ProxyDiscardsCredentials(string proxy) => ClassifyModeOf(proxy) != ProxyMode.Explicit;
+
+    private static ProxyMode ClassifyModeOf(string proxy) => ProxyResolver.ClassifyMode(proxy);
+
     internal static string? CheckUsername(string username) =>
         IsPrintableAscii(username) && !username.Contains(UserPasswordSeparator, StringComparison.Ordinal)
             ? null

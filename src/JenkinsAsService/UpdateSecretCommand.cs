@@ -1088,9 +1088,12 @@ public static class UpdateSecretCommand
 
         var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
         var proxy = args.Proxy ?? existing?[ConfigKeys.Connection.ProxyPath];
-        var username = args.ProxyUsername ?? existing?[ConfigKeys.Connection.ProxyUsernamePath];
+        // Switching to the system proxy or 'direct' clears the stored credentials (SecretWriter), so judge the
+        // config as it will be: only values supplied in this run survive such a switch.
+        var cleared = args.Proxy is not null && ProxyCredentialRules.ProxyDiscardsCredentials(args.Proxy);
+        var username = args.ProxyUsername ?? (cleared ? null : existing?[ConfigKeys.Connection.ProxyUsernamePath]);
         var hasPassword = args.ProxyPassword is not null
-                          || !string.IsNullOrEmpty(existing?[ConfigKeys.Connection.ProxyPasswordPath]);
+                          || (!cleared && !string.IsNullOrEmpty(existing?[ConfigKeys.Connection.ProxyPasswordPath]));
 
         if (ProxyCredentialRules.CheckSettings(proxy, username, hasPassword) is not { } problem)
         {

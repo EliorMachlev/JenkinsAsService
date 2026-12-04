@@ -129,6 +129,23 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
         SecretResolver.ResolveValue(stored, SecretMode.Dpapi, DpapiScope.Machine, "test").Should().Be(Sentinel);
     }
 
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("none")]
+    [InlineData("")] // the CLI turns "system" into this before it reaches the writer
+    public void Moving_to_no_explicit_proxy_clears_the_stored_credentials(string proxy)
+    {
+        Seed("{\"Jenkins\":{\"Connection\":{\"Proxy\":\"http://p:3128\",\"ProxyUsername\":\"u\",\"ProxyPassword\":\"x\"},"
+             + "\"Agent\":{\"PassProxyCredentials\":true},\"Secret\":{\"Value\":\"x\",\"Mode\":\"Unprotected\"}}}");
+
+        SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { Proxy = proxy });
+
+        var connection = Jenkins().GetProperty("Connection");
+        connection.GetProperty("ProxyUsername").GetString().Should().BeEmpty();
+        connection.GetProperty("ProxyPassword").GetString().Should().BeEmpty();
+        Jenkins().GetProperty("Agent").GetProperty("PassProxyCredentials").GetBoolean().Should().BeFalse();
+    }
+
     [Fact]
     public void A_merged_password_is_refused_without_a_secret_mode_in_the_file()
     {

@@ -227,7 +227,18 @@ static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsC
         return null;
     }
 
-    return new NetworkCredential(settings.Connection.ProxyUsername, new SecretResolver().ResolveProxyPassword(settings));
+    try
+    {
+        return new NetworkCredential(settings.Connection.ProxyUsername, new SecretResolver().ResolveProxyPassword(settings));
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
+                                   or System.ComponentModel.Win32Exception)
+    {
+        // Name the setting, not the cause: the inner message can quote a store or variable name.
+        throw new InvalidOperationException(
+            $"{ConfigKeys.Connection.ProxyPasswordPath} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
+            + "Supply it again with update-secret --proxy-password-env.");
+    }
 }
 
 static SocketsHttpHandler BuildJarHandler(ProxyMode proxyMode, IWebProxy? proxy, string? pinnedThumbprint)
