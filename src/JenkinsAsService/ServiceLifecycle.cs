@@ -80,10 +80,10 @@ internal static class ServiceLifecycle
         var names = new List<string>();
         foreach (var name in value.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (name.Length > MaxServiceNameLength || name.IndexOfAny(['/', '\\']) >= 0 || name.Any(char.IsControl))
+            if (name.Length > MaxServiceNameLength || name.IndexOfAny(['/', '\\', '"', '%']) >= 0 || name.Any(char.IsControl))
             {
                 error = $"each entry must be a service name: at most {MaxServiceNameLength} characters, "
-                        + "with no '/', '\\' or control characters";
+                        + "with no '/', '\\', '\"', '%' or control characters";
                 return null;
             }
 

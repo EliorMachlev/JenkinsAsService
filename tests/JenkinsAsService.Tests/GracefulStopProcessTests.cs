@@ -19,14 +19,22 @@ public sealed class GracefulStopProcessTests
     [Fact]
     public async Task Ctrl_c_stops_a_console_child_started_like_the_agent()
     {
-        using var agent = Start("ping", "-t", "127.0.0.1");
-        await Task.Delay(300); // let it reach its loop
+        var (agent, ready) = StartWithReadiness("ping", "-t", "127.0.0.1");
+        using var disposeAgent = agent;
+        try
+        {
+            await ready; // it printed its first reply, so it is in its loop
 
-        agent.RequestGracefulExit(out var failure).Should().BeTrue(failure);
+            agent.RequestGracefulExit(out var failure).Should().BeTrue(failure);
 
-        (await agent.WaitForTreeExitAsync(Generous, CancellationToken.None))
-            .Should().BeTrue("ping exits on CTRL+C, so the tree drains without a kill");
-        agent.HasExited.Should().BeTrue();
+            (await agent.WaitForTreeExitAsync(Generous, CancellationToken.None))
+                .Should().BeTrue("ping exits on CTRL+C, so the tree drains without a kill");
+            agent.HasExited.Should().BeTrue();
+        }
+        finally
+        {
+            agent.KillAll(); // a failed assertion must not leave `ping -t` running
+        }
     }
 
     [Fact]
@@ -34,14 +42,22 @@ public sealed class GracefulStopProcessTests
     {
         // The event reaches every process on the target's console, the sender included while attached. Reaching
         // the assertions at all is the test: the default handler would have ended the test host.
-        using var agent = Start("ping", "-t", "127.0.0.1");
-        await Task.Delay(300);
+        var (agent, ready) = StartWithReadiness("ping", "-t", "127.0.0.1");
+        using var disposeAgent = agent;
+        try
+        {
+            await ready;
 
-        agent.RequestGracefulExit(out _).Should().BeTrue();
-        agent.RequestGracefulExit(out _).Should().BeTrue("a second request is harmless");
-        await agent.WaitForTreeExitAsync(Generous, CancellationToken.None);
+            agent.RequestGracefulExit(out _).Should().BeTrue();
+            agent.RequestGracefulExit(out _).Should().BeTrue("a second request is harmless");
+            await agent.WaitForTreeExitAsync(Generous, CancellationToken.None);
 
-        Environment.HasShutdownStarted.Should().BeFalse();
+            Environment.HasShutdownStarted.Should().BeFalse();
+        }
+        finally
+        {
+            agent.KillAll();
+        }
     }
 
     [Fact]
@@ -117,7 +133,19 @@ public sealed class GracefulStopProcessTests
         agent.RequestGracefulExit(out _).Should().BeTrue();
     }
 
-    private static IAgentProcess Start(string fileName, params string[] arguments)
+    // The agent plus a task that completes once it has written a line to stdout - an observed signal that it
+    // is running its loop, in place of a fixed delay. Faults (rather than hangs) after Generous.
+    private static (IAgentProcess Agent, Task Ready) StartWithReadiness(string fileName, params string[] arguments)
+    {
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agent = Start(fileName, arguments, _ => ready.TrySetResult());
+        return (agent, ready.Task.WaitAsync(Generous));
+    }
+
+    private static IAgentProcess Start(string fileName, params string[] arguments) =>
+        Start(fileName, arguments, _ => { });
+
+    private static IAgentProcess Start(string fileName, string[] arguments, Action<string> onOutput)
     {
         var psi = new ProcessStartInfo(fileName)
         {
@@ -131,7 +159,7 @@ public sealed class GracefulStopProcessTests
             psi.ArgumentList.Add(argument);
         }
 
-        return new AgentProcessLauncher().Start(psi, _ => { });
+        return new AgentProcessLauncher().Start(psi, onOutput);
     }
 
     // cmd that, after a short pause, starts a long-running ping. The pause matters: the job is assigned just
@@ -139,28 +167,26 @@ public sealed class GracefulStopProcessTests
     // takes far longer than that to start a build; cmd does not, so it is made to wait.
     private static async Task<IAgentProcess> StartParentWithLongChild()
     {
-        var agent = Start("cmd.exe", "/c", "ping -n 2 127.0.0.1 >nul & ping -n 60 127.0.0.1");
-        await Task.Delay(TimeSpan.FromSeconds(1.5));
-        await WaitUntil(() => agent.RunningProcesses().Any(p => p.StartsWith("PING", StringComparison.OrdinalIgnoreCase)));
+        // The first ping's output goes to nul, so the first line on stdout is the long ping's: it is running,
+        // and was started after the job was assigned.
+        var (agent, ready) = StartWithReadiness("cmd.exe", "/c", "ping -n 2 127.0.0.1 >nul & ping -n 60 127.0.0.1");
+        try
+        {
+            await ready;
+        }
+        catch
+        {
+            agent.KillAll();
+            agent.Dispose();
+            throw;
+        }
+
         return agent;
     }
+
     private static int OrphanId(IAgentProcess agent)
     {
         var entry = agent.RunningProcesses().First(p => p.StartsWith("PING", StringComparison.OrdinalIgnoreCase));
         return int.Parse(entry[(entry.LastIndexOf('(') + 1)..^1], System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var sw = Stopwatch.StartNew();
-        while (!condition())
-        {
-            if (sw.Elapsed > Generous)
-            {
-                throw new TimeoutException("Condition not met within the timeout.");
-            }
-
-            await Task.Delay(50);
-        }
     }
 }

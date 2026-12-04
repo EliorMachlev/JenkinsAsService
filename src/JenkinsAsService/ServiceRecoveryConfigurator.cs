@@ -79,7 +79,8 @@ public static class ServiceRecoveryConfigurator
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            log?.Invoke($"Error: could not configure recovery actions for the --service service: {ex.Message}");
+            log?.Invoke($"Error: could not configure recovery actions for the --service service: {ex.Message} "
+                + "(settings applied before the failure were not rolled back)");
             return false;
         }
     }

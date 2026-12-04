@@ -160,6 +160,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             {
                 await StopAgentGracefully(Volatile.Read(ref _agent), cancellationToken);
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Whatever went wrong while waiting, the kill and the secret-file delete below still run.
+                _logger.LogWarning(ex, "Graceful stop failed; killing the agent");
+            }
             finally
             {
                 mine.SetResult();

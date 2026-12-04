@@ -200,7 +200,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             {
                 return _process.HasExited && (_job?.ActiveProcessCount ?? 0) == 0;
             }
-            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or Win32Exception or NotSupportedException)
             {
                 return true;
             }
@@ -218,7 +218,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
                 IReadOnlyList<int> ids = _job is not null ? _job.ProcessIds() : _process.HasExited ? [] : [_process.Id];
                 return ids.Select(Describe).OfType<string>().ToList();
             }
-            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or Win32Exception or NotSupportedException)
             {
                 return [];
             }
@@ -233,7 +233,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
                 using var process = Process.GetProcessById(id);
                 return $"{process.ProcessName} ({id})";
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
             {
                 return null;
             }

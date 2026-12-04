@@ -116,10 +116,18 @@ internal static class ConfigureRecoveryCommand
             return null;
         }
 
+        var serviceSection = jenkins.GetSection(ConfigKeys.Service.Name);
+        if (serviceSection.GetSection(ConfigKeys.Service.Dependencies).GetChildren().Any())
+        {
+            error = $"Error: {ConfigKeys.Section}:{ConfigKeys.Service.Name}:{ConfigKeys.Service.Dependencies} "
+                    + "must be a string of service names, not a list or object. Nothing was changed.";
+            return null;
+        }
+
         WindowsServiceSettings settings;
         try
         {
-            settings = jenkins.GetSection(ConfigKeys.Service.Name).Get<WindowsServiceSettings>() ?? new WindowsServiceSettings();
+            settings = serviceSection.Get<WindowsServiceSettings>() ?? new WindowsServiceSettings();
         }
         catch (InvalidOperationException)
         {

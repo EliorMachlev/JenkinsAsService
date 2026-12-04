@@ -36,6 +36,10 @@ internal sealed class PreshutdownServiceLifetime : WindowsServiceLifetime
     /// <summary>SERVICE_CONTROL_PRESHUTDOWN.</summary>
     internal const int ControlPreshutdown = 0x0000000F;
 
+    // The host's wait is _stopWaitHint long; SCM's hung-service clock must outlast it, or a stop that uses its
+    // whole budget races SCM's own timeout.
+    private static readonly TimeSpan StopWaitHintMargin = TimeSpan.FromSeconds(10);
+
     private readonly TimeSpan _stopWaitHint;
 
     public PreshutdownServiceLifetime(IHostEnvironment environment, IHostApplicationLifetime applicationLifetime,
@@ -93,7 +97,7 @@ internal sealed class PreshutdownServiceLifetime : WindowsServiceLifetime
         // guard is for the unexpected, and must not turn a stop into a failed one.
         try
         {
-            RequestAdditionalTime(_stopWaitHint);
+            RequestAdditionalTime(_stopWaitHint + StopWaitHintMargin);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
         {

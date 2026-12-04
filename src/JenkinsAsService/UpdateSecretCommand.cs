@@ -941,6 +941,14 @@ public static class UpdateSecretCommand
             return null;
         }
 
+        if (names.Count == 0)
+        {
+            // Only separators (",,;"): not blank and not "none", so not a request to clear the list.
+            Console.Error.WriteLine($"Error: {option}: no service name was given (use 'none' to clear the list).");
+            state.Failed = true;
+            return null;
+        }
+
         return ServiceLifecycle.FormatDependencies(names);
     }
 

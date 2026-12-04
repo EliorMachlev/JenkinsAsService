@@ -388,7 +388,21 @@ public static class SecretWriter
     {
         try
         {
-            return existing?[key]?.GetValue<T>() ?? fallback;
+            var node = existing?[key];
+            if (node is JsonValue value && value.TryGetValue<string>(out var text))
+            {
+                // The configuration binder accepts "60" and "true" for a number/bool; GetValue<T> does not.
+                try
+                {
+                    return (T)Convert.ChangeType(text.Trim(), typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+                }
+                catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+                {
+                    return fallback;
+                }
+            }
+
+            return node?.GetValue<T>() ?? fallback;
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException)
         {

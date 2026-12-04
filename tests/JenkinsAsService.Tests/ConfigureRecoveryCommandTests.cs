@@ -55,6 +55,27 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
+    public void A_list_valued_Dependencies_is_an_error_not_a_silent_clear()
+    {
+        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Service": { "Dependencies": ["Tcpip"] } } }""");
+
+        ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
+
+        error.Should().Contain("Service:Dependencies").And.Contain("string");
+    }
+
+    [Fact]
+    public void A_string_Dependencies_is_still_accepted()
+    {
+        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Service": { "Dependencies": "Tcpip" } } }""");
+
+        var lifecycle = ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error);
+
+        error.Should().BeNull();
+        lifecycle!.Dependencies.Should().Equal("Tcpip");
+    }
+
+    [Fact]
     public void An_unreadable_config_applies_only_the_failure_actions_with_a_warning()
     {
         // Half-written: must not clear dependencies an operator set, so no lifecycle at all.
