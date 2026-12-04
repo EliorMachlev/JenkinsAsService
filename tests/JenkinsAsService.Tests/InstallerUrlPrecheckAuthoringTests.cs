@@ -40,6 +40,9 @@ public class InstallerUrlPrecheckAuthoringTests
         "jenkins.example.com:8080",
         "jenkins.example.com",
         "localhost:8080",
+        // No "//" after the scheme. Uri.TryCreate may parse these, so what rejects them is ControllerUrl's textual
+        // port scan, which sees no "host:port" authority in them. If a runtime ever accepted one, this row fails
+        // (A_url_without_a_scheme_is_stopped_on_the_page) and the pre-check must be loosened, not the row dropped.
         "http:jenkins.example.com:8080",
         "http:/jenkins.example.com:8080",
     };
