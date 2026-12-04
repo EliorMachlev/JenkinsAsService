@@ -172,6 +172,7 @@ static IHost BuildHost(string[] args, string basePath)
         Path.Combine(basePath, ConfigFileName), optional: true, reloadOnChange: true);
 
     builder.Services.AddWindowsService(options => options.ServiceName = ServiceName);
+    ConfigureServiceLifetime(builder, builder.Configuration.GetSection(ConfigSectionName));
     builder.Services.Configure<ServiceSettings>(builder.Configuration.GetSection(ConfigSectionName));
 
     ConfigureJarDownloadClient(builder, builder.Configuration.GetSection(ConfigSectionName));
@@ -179,6 +180,34 @@ static IHost BuildHost(string[] args, string basePath)
     ConfigureTelemetry(builder);
 
     return builder.Build();
+}
+
+// Service:StopTimeoutSeconds bounds the worker's graceful stop (signal, wait, kill). The host must wait longer
+// than that: HostOptions.ShutdownTimeout bounds every hosted service's StopAsync, and the service lifetime reports
+// STOPPED once it elapses - after which the process may exit mid-wait and orphan the agent tree instead of killing
+// it. Read here, not from the bound options, because HostOptions is fixed when the host is built. A malformed value
+// takes the default; the worker's own binding reports it.
+static void ConfigureServiceLifetime(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig)
+{
+    int? configured;
+    try
+    {
+        configured = jenkinsConfig.GetValue<int?>(ConfigKeys.Service.StopTimeoutSecondsPath);
+    }
+    catch (InvalidOperationException)
+    {
+        configured = null;
+    }
+
+    var stopTimeout = ServiceLifecycle.ResolveStopTimeoutSeconds(configured ?? ServiceLifecycle.DefaultStopTimeoutSeconds);
+    builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = ServiceLifecycle.HostShutdownTimeout(stopTimeout));
+
+    // Replaces the lifetime AddWindowsService registered (the last registration wins), adding pre-shutdown so a
+    // reboot gets the same graceful stop as `sc stop`. Only under SCM, exactly where AddWindowsService acts.
+    if (OperatingSystem.IsWindows() && Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+    {
+        builder.Services.AddSingleton<IHostLifetime, PreshutdownServiceLifetime>();
+    }
 }
 
 // The agent.jar client is the only outbound HTTP in the service, and the only place transport policy

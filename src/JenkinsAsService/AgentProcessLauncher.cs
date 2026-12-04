@@ -28,6 +28,27 @@ public interface IAgentProcess : IDisposable
 
     /// <summary>Kills the whole process tree. Never throws — an already-exited or unkillable process is logged upstream.</summary>
     void Kill();
+
+    /// <summary>
+    /// Asks the agent to exit on its own (CTRL+C, which the JVM treats as SIGINT). Returns at once; false with
+    /// <paramref name="failure"/> set when the request could not be delivered. Never throws.
+    /// </summary>
+    bool RequestGracefulExit(out string? failure);
+
+    /// <summary>
+    /// Waits until the agent and every process it started have exited. True when they have; false when
+    /// <paramref name="timeout"/> elapsed first. Throws <see cref="OperationCanceledException"/> on cancellation.
+    /// </summary>
+    Task<bool> WaitForTreeExitAsync(TimeSpan timeout, CancellationToken cancellationToken);
+
+    /// <summary>The processes of the tree still running, as <c>name (pid)</c>, for the log. Never throws.</summary>
+    IReadOnlyList<string> RunningProcesses();
+
+    /// <summary>
+    /// <see cref="Kill"/>, plus every process the agent started that has outlived it. Used by a deliberate stop;
+    /// the crash path keeps <see cref="Kill"/>, so a build step that survives an agent crash still survives it.
+    /// </summary>
+    void KillAll();
 }
 
 /// <summary>Production launcher backed by <see cref="System.Diagnostics.Process"/>.</summary>
@@ -58,6 +79,13 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Process _process;
 
+        // How often a stop re-checks the job while it waits for the tree to drain.
+        private static readonly TimeSpan TreePollInterval = TimeSpan.FromMilliseconds(250);
+
+        // Null when the job could not be created; everything then falls back to java.exe and its live tree.
+        private AgentJobObject? _job;
+        private volatile bool _disposed;
+
         public SystemAgentProcess(ProcessStartInfo startInfo, Action<string> onOutputLine)
         {
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
@@ -78,7 +106,11 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 
         public void Start()
         {
-            _process.Start();
+            // So java.exe inherits "process CTRL+C" rather than "ignore it"; see ConsoleCtrlSignal.
+            ConsoleCtrlSignal.StartChild(_process.Start);
+            // As early as possible, so the build processes the agent starts are inherited into the job. A
+            // failure only costs the graceful stop its view of orphans; see AgentJobObject.
+            _job = AgentJobObject.TryCreateFor(_process, out _);
             // Defensive: if the process already exited between Start() and the subscription above
             // (extremely rare), fire the signal now so the watchdog doesn't wait.
             if (_process.HasExited)
@@ -115,6 +147,112 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             }
         }
 
-        public void Dispose() => _process.Dispose();
+        public bool RequestGracefulExit(out string? failure)
+        {
+            failure = null;
+            int id;
+            try
+            {
+                if (_disposed || _process.HasExited)
+                {
+                    return true; // nothing left to ask
+                }
+
+                id = _process.Id;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
+
+            return ConsoleCtrlSignal.TrySendCtrlC(id, out failure);
+        }
+
+        public async Task<bool> WaitForTreeExitAsync(TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            var deadline = Stopwatch.StartNew();
+            while (true)
+            {
+                if (TreeHasExited())
+                {
+                    return true;
+                }
+
+                var remaining = timeout - deadline.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    return false;
+                }
+
+                await Task.Delay(remaining < TreePollInterval ? remaining : TreePollInterval, cancellationToken);
+            }
+        }
+
+        // java.exe gone and, when there is a job, nothing left in it.
+        private bool TreeHasExited()
+        {
+            if (_disposed)
+            {
+                return true;
+            }
+
+            try
+            {
+                return _process.HasExited && (_job?.ActiveProcessCount ?? 0) == 0;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                return true;
+            }
+        }
+
+        public IReadOnlyList<string> RunningProcesses()
+        {
+            if (_disposed)
+            {
+                return [];
+            }
+
+            try
+            {
+                IReadOnlyList<int> ids = _job is not null ? _job.ProcessIds() : _process.HasExited ? [] : [_process.Id];
+                return ids.Select(Describe).OfType<string>().ToList();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                return [];
+            }
+        }
+
+        // "name (pid)", or null for a process that exited in the meantime. Names only: a command line could
+        // carry the agent secret (Secret:ViaFile off) or a build's own.
+        private static string? Describe(int id)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(id);
+                return $"{process.ProcessName} ({id})";
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        public void KillAll()
+        {
+            Kill();
+            if (!_disposed)
+            {
+                _job?.TerminateAll();
+            }
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            _job?.Dispose();
+            _process.Dispose();
+        }
     }
 }

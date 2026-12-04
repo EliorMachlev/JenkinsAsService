@@ -207,8 +207,158 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    // ─── Graceful stop (Service:StopTimeoutSeconds) ─────────────────────────────
+
+    [Fact]
+    public async Task Stop_signals_the_agent_and_cuts_nothing_off_when_it_exits_in_time()
+    {
+        var agent = new FakeAgentProcess(); // exits on the signal
+        _launcher.Enqueue(agent);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var sw = Stopwatch.StartNew();
+        await StopQuietly(worker);
+
+        agent.GracefulExitRequests.Should().Be(1);
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "an agent that exits on the signal is not waited for");
+        agent.KillAllCount.Should().Be(1, "the stop still reaps the tree, which is a no-op once it has exited");
+        agent.DisposeCount.Should().Be(1);
+        logger.Messages.Should().Contain(m => m.Contains("exited within the stop timeout"));
+        logger.Messages.Should().NotContain(m => m.Contains("still running"));
+        _launcher.StartCount.Should().Be(1, "the signal-induced exit is a stop, not a crash to recover from");
+    }
+
+    [Fact]
+    public async Task Stop_kills_what_is_still_running_when_the_stop_timeout_runs_out_and_names_it()
+    {
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores, Survivors = ["java (41)", "msbuild (42)"] };
+        _launcher.Enqueue(agent);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+        worker.UseStopTimeoutForTests(TimeSpan.FromMilliseconds(300));
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var sw = Stopwatch.StartNew();
+        await StopQuietly(worker);
+
+        sw.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(250), "the stop waits out the timeout first");
+        agent.KillAllCount.Should().Be(1, "what is left after the timeout is killed");
+        agent.DisposeCount.Should().Be(1);
+        logger.Messages.Should().Contain(m => m.Contains("still running") && m.Contains("msbuild (42)"),
+            "the log must say what the stop cut off");
+        _launcher.StartCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Stop_timeout_of_zero_kills_at_once_without_a_signal()
+    {
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
+        _launcher.Enqueue(agent);
+
+        var worker = CreateWorker(maxRetries: 0, stopTimeoutSeconds: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await StopQuietly(worker);
+
+        agent.GracefulExitRequests.Should().Be(0, "0 means kill immediately, without a stop signal");
+        agent.KillAllCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Stop_kills_at_once_when_the_signal_cannot_be_delivered()
+    {
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.CannotSignal };
+        _launcher.Enqueue(agent);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var sw = Stopwatch.StartNew();
+        await StopQuietly(worker);
+
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5),
+            "nothing will exit on its own without the signal, so the 10 s timeout is not waited out");
+        agent.KillAllCount.Should().Be(1);
+        logger.Messages.Should().Contain(m => m.Contains("Could not send the stop signal"));
+    }
+
+    [Fact]
+    public async Task Host_deadline_during_the_stop_wait_kills_at_once()
+    {
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
+        _launcher.Enqueue(agent);
+
+        var worker = CreateWorker(maxRetries: 0, stopTimeoutSeconds: ServiceLifecycle.MaxStopTimeoutSeconds);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            await worker.StopAsync(deadline.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // base.StopAsync observes the same cancelled token.
+        }
+
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "the host's deadline overrides the stop timeout");
+        agent.KillAllCount.Should().Be(1, "a cut-short wait must still reap the tree");
+    }
+
+    [Fact]
+    public async Task Concurrent_stops_signal_the_agent_once()
+    {
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
+        _launcher.Enqueue(agent);
+
+        var worker = CreateWorker(maxRetries: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+        worker.UseStopTimeoutForTests(TimeSpan.FromMilliseconds(200));
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => worker.StopAsync(CancellationToken.None))));
+
+        agent.GracefulExitRequests.Should().Be(1, "later stop calls await the first one's wait instead of starting another");
+        agent.KillCount.Should().Be(1);
+        agent.DisposeCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        _ = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 987_654);
+
+        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Service.StopTimeoutSecondsPath))
+            .Which.Should().NotContain("987654");
+    }
+
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
-        string jvmArgs = "", string customArgs = "")
+        string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,
+        int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds)
     {
         var settings = new ServiceSettings
         {
@@ -216,11 +366,12 @@ public sealed class SupervisionLoopTests : IDisposable
             Secret = new() { Value = "cipher", Mode = SecretMode.Unprotected, ViaFile = false },
             Agent = new() { JavaPath = _javaDir, DataDirectory = _dataDir, JvmArguments = jvmArgs, CustomArguments = customArgs },
             Hardening = new() { SanitizeEnvironment = false },
-            Recovery = new() { MaxRetries = maxRetries }
+            Recovery = new() { MaxRetries = maxRetries },
+            Service = new() { StopTimeoutSeconds = stopTimeoutSeconds }
         };
 
         return new JenkinsAgentWorker(
-            Substitute.For<ILogger<JenkinsAgentWorker>>(),
+            logger ?? Substitute.For<ILogger<JenkinsAgentWorker>>(),
             Options.Create(settings),
             _downloader,
             _connectivity,
