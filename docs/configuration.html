@@ -192,6 +192,24 @@
             <td><code>0</code></td>
             <td>Maximum consecutive agent <em>crashes</em> before the watchdog gives up and stops the service (so Windows Service Recovery / SCM can act, instead of leaving a dead agent behind a still-running service). A controller that is merely unreachable is retried indefinitely and does <strong>not</strong> count toward this limit. <code>0</code> = infinite (recommended).</td>
           </tr>
+          <tr>
+            <td><code>Service:StopTimeoutSeconds</code></td>
+            <td>No</td>
+            <td><code>10</code></td>
+            <td>How long a stop waits, after sending the agent CTRL+C, for it and the build processes it started to exit before killing what is left; <code>0</code>&ndash;<code>600</code>, <code>0</code> = kill at once without a signal. Also sets the SCM pre-shutdown timeout (this value + 15&nbsp;s), so a reboot gets the same graceful stop. Out of range is clamped with a warning. See <a href="#graceful-stop">Graceful stop</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Service:DelayedAutoStart</code></td>
+            <td>No</td>
+            <td><code>false</code></td>
+            <td>Delayed automatic start: SCM starts the service shortly after the other automatic services instead of with them. Applied by <a href="#cli-configure-recovery"><code>configure-recovery</code></a>.</td>
+          </tr>
+          <tr>
+            <td><code>Service:Dependencies</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>Services SCM must start before this one (e.g. a VPN client, or the service behind a mapped drive the builds use), separated by <code>;</code> or <code>,</code>. Each must exist, or <code>configure-recovery</code> (and so the install) fails naming it. Empty = none. Applied by <a href="#cli-configure-recovery"><code>configure-recovery</code></a>.</td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -231,6 +249,11 @@
     },
     "Recovery": {
       "MaxRetries": 0
+    },
+    "Service": {
+      "StopTimeoutSeconds": 10,
+      "DelayedAutoStart": false,
+      "Dependencies": ""
     }
   },
   "Telemetry": {
@@ -536,6 +559,11 @@
   --compact-log &lt;bool&gt;   Logging:CompactLog — CLEF JSON output
   --retained-logs &lt;n&gt;    Logging:RetainedLogs (default: 3)
   --max-retries &lt;n&gt;      Recovery:MaxRetries (0 = infinite)
+  --stop-timeout &lt;s&gt;     Service:StopTimeoutSeconds (0-600, default: 10)
+  --delayed-auto-start &lt;bool&gt;
+                         Service:DelayedAutoStart
+  --dependencies &lt;names&gt; Service:Dependencies (; or , separated; "none" clears the list)
+                         These three take effect through configure-recovery
 
   Modes
   --silent               Non-interactive (all values from flags)
@@ -549,7 +577,7 @@
                          Skip the reachability and java.exe checks; the URL format is still enforced (see Input verification)
   --help                 Show usage</code></pre>
     <p><strong>Errors name, never echo.</strong> A rejected option is reported by its name and what it accepts (<code>--mitigations: expected three characters, each 0 or 1</code>), and an unrecognised argument by its position. The offending value is never printed &mdash; it may be a secret, a secret-file path or the name of the variable holding one. <strong>One exemption:</strong> a failed <a href="#input-verification">verification</a> prints the URL or Java path it checked, because neither is a secret and the operator needs to see which value failed; the URL is shown <em>without</em> its userinfo (<code>https://user:pass@host:8443</code> is printed as <code>https://host:8443</code>), since credentials embedded in a URL are. A stray <code>@</code> outside a well-formed authority (<code>https://alice/pass@host:8443</code>) is treated the same way: everything up to it is hidden and shown as <code>***@</code>.</p>
-    <p><strong>Short forms.</strong> Every option except the three secret inputs also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help. <code>--skip-verification-steps</code> is the one exception to the prefix rule: its alias is <code>--svs</code>, chosen rather than allocated, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code> (adding it moved no other alias). <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
+    <p><strong>Short forms.</strong> Every option except the three secret inputs also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--st</code>&nbsp;stop-timeout &middot; <code>--del</code>&nbsp;delayed-auto-start &middot; <code>--dep</code>&nbsp;dependencies &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help. <code>--skip-verification-steps</code> is the one exception to the prefix rule: its alias is <code>--svs</code>, chosen rather than allocated, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code> (adding it moved no other alias). <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
     <p><code>--merge</code>, <code>--set-data-dir</code> and <code>--upgrade</code> exist because an MSI custom-action command line is capped at 255 characters &mdash; the installer splits the work across several calls. They are equally usable in a hand-rolled deployment script.</p>
 
     <h3 id="input-verification">Input verification</h3>
@@ -615,7 +643,22 @@
   --service &lt;name&gt;       Service to configure (default: Jenkins)
   --help                 Show usage</code></pre>
     <p>Tells the Windows Service Control Manager to restart the service on each of its first three consecutive failures, 10&nbsp;seconds apart, resetting the failure count after a day without one. This is the <em>outer</em> half of the recovery story: the built-in watchdog restarts a crashed Jenkins agent, while these actions cover the service process itself dying &mdash; including the case where the watchdog gives up after <code>Recovery:MaxRetries</code> and stops the service deliberately so SCM can take over.</p>
+    <p>It also applies the <code>Jenkins:Service</code> settings that live in the SCM rather than in the service, read from <code>appsettings.json</code> beside the exe: the <strong>pre-shutdown timeout</strong> (<code>Service:StopTimeoutSeconds</code> + 15&nbsp;s), <strong>delayed automatic start</strong> (<code>Service:DelayedAutoStart</code>) and the <strong>dependencies</strong> (<code>Service:Dependencies</code>). Every named dependency is checked to exist first; a missing one changes nothing, exits 1 and names the service (on stderr and in the Application event log). If the config cannot be read, only the failure actions are applied, with a warning, so a half-written file cannot clear dependencies an operator set.</p>
+    <p><strong>The config file is the source of truth.</strong> The MSI runs this command on install, upgrade and repair, so an upgrade re-applies what the config holds (a major upgrade deletes and re-creates the service, which would otherwise reset all three). After editing <code>Jenkins:Service</code> by hand, or with <code>update-secret --stop-timeout/--delayed-auto-start/--dependencies</code>, run <code>JenkinsAsService.exe configure-recovery</code> as an administrator for it to take effect: the service runs as a low-privilege account and cannot change its own SCM configuration. A change made with <code>sc.exe config</code> alone is overwritten by the next upgrade or repair.</p>
     <p>The MSI applies it on install, upgrade and repair. Run it by hand after a manual install, or to restore the actions if they have been cleared. See <a href="troubleshooting.html#service-recovery-windows-level">Troubleshooting &rarr; Service Recovery</a>.</p>
+
+    <h3 id="graceful-stop">Graceful stop and system shutdown</h3>
+    <p>When the service is stopped (<code>sc stop</code>, the Services console, an upgrade, or a reboot) it does not kill the agent outright. It sends <code>java.exe</code> <strong>CTRL+C</strong>, which the JVM treats as SIGINT: shutdown hooks run and the agent disconnects from the controller. It then waits up to <code>Service:StopTimeoutSeconds</code> (default 10) for the agent <em>and every process it started</em> to exit, and kills whatever is still running when the time is up. The log says which: either that everything exited in time, or <em>Stop timeout (10s) reached; killing 2 process(es) still running: msbuild (4120), cmd (3388)</em>. <code>0</code> skips the signal and kills at once (the behaviour before this setting existed).</p>
+    <p><strong>System shutdown.</strong> Windows gives services only a few seconds in total at shutdown. The service therefore also accepts <code>SERVICE_CONTROL_PRESHUTDOWN</code>, which is sent earlier and waited for up to the service's pre-shutdown timeout; <code>configure-recovery</code> sets that to the stop timeout plus 15&nbsp;s (time to kill what is left and flush the log). The pre-shutdown is handled as an ordinary stop, so a reboot gets exactly the graceful stop described above.</p>
+    <div class="callout callout-warning">
+      <div class="callout-title">What the timeout can and cannot do</div>
+      <ul>
+        <li><strong>Only the agent receives the signal.</strong> The JDK starts build processes with <code>CREATE_NO_WINDOW</code>, so each has a console of its own and never sees the CTRL+C. The timeout gives builds that are about to finish the chance to finish, and lets step processes that outlive the agent by design (durable-task <code>bat</code>/<code>sh</code> steps) end on their own; it does not ask them to stop.</li>
+        <li><strong>The controller sees a disconnect.</strong> The agent leaving is what the controller observes; a running build is not handed back or put on hold. Letting builds drain cleanly would mean taking the node offline through the controller's API first, which needs controller credentials this service deliberately does not have.</li>
+        <li><strong>Processes that left the agent's job are not waited for.</strong> The service tracks the agent's processes in a Windows job object (so it still sees build processes once <code>java.exe</code> has exited). A tool that starts a child with <code>CREATE_BREAKAWAY_FROM_JOB</code> is allowed to, and that child is outside what the stop waits for and kills, as it always was. A crash, as opposed to a stop, still kills only the live process tree: a build step that outlives a crashed agent is left running, as before.</li>
+        <li><strong>The host's own limit.</strong> The service host is given the stop timeout plus 15&nbsp;s; if that runs out first, the wait is cut short and everything is killed.</li>
+      </ul>
+    </div>
 
     <div class="callout callout-note">
       <div class="callout-title">Why these are commands rather than installer authoring</div>
