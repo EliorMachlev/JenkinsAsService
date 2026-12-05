@@ -65,7 +65,8 @@ public static class UpdateSecretCommand
     // The proxy options are chosen too, for a different reason: the --proxy-password* pair is a secret and keeps
     // its full name (reserving --p/--pr/--pro, as the --secret* family reserves --s/--se/--sec), which leaves no
     // allocatable prefix for its non-secret siblings. Their initials it is; --pass-proxy-credentials gets its
-    // initials too, rather than an allocated --pa that reads like the start of "password".
+    // initials too, rather than an allocated --pa that reads like the start of "password". --use-connection-proxy
+    // would be allocated --use, one letter from --us (username), so it is --ucp.
     private static readonly Dictionary<string, string> ExplicitAliases =
         new(StringComparer.Ordinal)
         {
@@ -74,6 +75,7 @@ public static class UpdateSecretCommand
             ["--proxy-bypass"] = "--pb",
             ["--proxy-username"] = "--pu",
             ["--pass-proxy-credentials"] = "--ppc",
+            ["--use-connection-proxy"] = "--ucp",
         };
 
     // The options whose value may legitimately read like a help flag: free-form text. For every other value
@@ -171,7 +173,7 @@ public static class UpdateSecretCommand
           --proxy-password-env <var>              Read the proxy password from the named environment variable (keeps it
                                                   off this command line). The proxy-password options have no short alias.
           --w, --windows-trust-store <bool>       Agent JVM trusts the Windows certificate store (true/false)
-          --use, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Connection:Proxy (true/false)
+          --ucp, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Connection:Proxy (true/false)
           --ppc, --pass-proxy-credentials <bool>  Also hand the proxy credentials to the agent JVM (default false). They
                                                   stay off the process table (java argument file) but become a JVM
                                                   system property: readable by code in the agent, shown on the

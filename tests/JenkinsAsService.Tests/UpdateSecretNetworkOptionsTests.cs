@@ -64,7 +64,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
 
     [Theory]
     [InlineData("--windows-trust-store", "--w")]
-    [InlineData("--use-connection-proxy", "--use")]
+    [InlineData("--use-connection-proxy", "--ucp")]
     [InlineData("--proxy", "--px")]
     [InlineData("--proxy-bypass", "--pb")]
     [InlineData("--proxy-username", "--pu")]
