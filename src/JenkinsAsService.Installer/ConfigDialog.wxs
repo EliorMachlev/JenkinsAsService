@@ -74,10 +74,39 @@
           <Publish Event="NewDialog" Value="InstallDirDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Event="SpawnDialog" Value="RequiredFieldDlg" Order="1"
+          <!-- A format pre-check of the URL, so the two commonest mistakes are caught HERE instead of failing
+               the install at WriteConfig with the reason in the event log. It is written in Windows Installer
+               condition syntax because nothing else can run on this button (see the SkipVerificationCheck
+               note on Advanced Options), and that syntax has substring tests but no way to locate the
+               authority, so it CANNOT restate ControllerUrl's rule. It is deliberately a weaker, one-sided
+               approximation: every rejection below is one that update-secret's verifier also makes, never
+               the other way round, so it can block nothing the install would accept.
+                 Port:   the URL has "://" but no colon followed by a digit anywhere. With "://" present, a URL
+                         the verifier accepts has its port written as ":<digits>" after the host.
+                 Scheme: the URL has neither "://" nor a backslash (jenkins.example.com:8080). Backslash forms
+                         are left alone because ControllerUrl currently accepts some of them.
+               Everything else - credentials, a port-less IPv6 literal, a colon only in the path - is left to
+               the install-time check, which stays the authority and which no checkbox can skip.
+               InstallerUrlPrecheckAuthoringTests evaluates these rows against ControllerUrl and the verifier
+               on a table of good and bad URLs, so the two cannot drift apart silently. -->
+          <!-- The colon-digit test is split over two rows into a scratch property only because the ten
+               alternatives in one condition overflow the 255 characters ControlEvent.Condition allows (ICE03). -->
+          <Publish Property="JAS_URL_PROBLEM" Value="{}" Order="1" />
+          <Publish Property="JAS_URL_PORT_DIGIT" Value="{}" Order="2" />
+          <Publish Property="JAS_URL_PORT_DIGIT" Value="1" Order="3"
+                   Condition="JENKINS_URL &gt;&lt; &quot;:0&quot; OR JENKINS_URL &gt;&lt; &quot;:1&quot; OR JENKINS_URL &gt;&lt; &quot;:2&quot; OR JENKINS_URL &gt;&lt; &quot;:3&quot; OR JENKINS_URL &gt;&lt; &quot;:4&quot;" />
+          <Publish Property="JAS_URL_PORT_DIGIT" Value="1" Order="4"
+                   Condition="JENKINS_URL &gt;&lt; &quot;:5&quot; OR JENKINS_URL &gt;&lt; &quot;:6&quot; OR JENKINS_URL &gt;&lt; &quot;:7&quot; OR JENKINS_URL &gt;&lt; &quot;:8&quot; OR JENKINS_URL &gt;&lt; &quot;:9&quot;" />
+          <Publish Property="JAS_URL_PROBLEM" Value="must include an explicit port" Order="5"
+                   Condition="JENKINS_URL &gt;&lt; &quot;://&quot; AND NOT JAS_URL_PORT_DIGIT" />
+          <Publish Property="JAS_URL_PROBLEM" Value="must start with a scheme and //, such as https://" Order="6"
+                   Condition="NOT (JENKINS_URL &gt;&lt; &quot;://&quot;) AND NOT (JENKINS_URL &gt;&lt; &quot;\&quot;)" />
+          <Publish Event="SpawnDialog" Value="RequiredFieldDlg" Order="7"
                    Condition="NOT JENKINS_URL OR NOT JENKINS_SECRET" />
-          <Publish Event="NewDialog" Value="SecurityOptionsDlg" Order="2"
-                   Condition="JENKINS_URL AND JENKINS_SECRET" />
+          <Publish Event="SpawnDialog" Value="UrlFormatDlg" Order="8"
+                   Condition="JENKINS_URL AND JENKINS_SECRET AND JAS_URL_PROBLEM" />
+          <Publish Event="NewDialog" Value="SecurityOptionsDlg" Order="9"
+                   Condition="JENKINS_URL AND JENKINS_SECRET AND NOT JAS_URL_PROBLEM" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -164,6 +193,19 @@
         <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="40" NoPrefix="yes"
                  Text="Jenkins URL and Agent Secret are both required. Please fill them in before continuing." />
         <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes"
+                 Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <!-- Modal shown when the URL fails the format pre-check on the config page (see its Next button). OK only,
+           no Skip: a format failure is never skippable, in the wizard as in update-secret, because it needs no
+           network and the service would refuse the URL at start anyway. The reason is the text the Next
+           button stored in JAS_URL_PROBLEM; the example is ControllerUrl.Example. -->
+      <Dialog Id="UrlFormatDlg" Width="260" Height="95" Title="[ProductName] Setup" NoMinimize="yes">
+        <Control Id="Text" Type="Text" X="15" Y="12" Width="230" Height="48" NoPrefix="yes"
+                 Text="The Jenkins URL [JAS_URL_PROBLEM]. Example: https://jenkins.example.com:8443" />
+        <Control Id="OK" Type="PushButton" X="100" Y="68" Width="56" Height="17" Default="yes" Cancel="yes"
                  Text="OK">
           <Publish Event="EndDialog" Value="Return" />
         </Control>
@@ -260,9 +302,14 @@
              this package may use are EXE ones (no native CA DLLs, see the .wixproj), an EXE custom action can
              neither set a property nor return anything but pass/fail, and a failing one in the UI sequence
              ends the whole install rather than returning to this page. The exe is not even on disk yet while
-             the wizard runs. So the choice is made up front: unticked (the default), a URL that is malformed or
-             unreachable, or a Java path without java.exe, fails the install with the reason in the
-             Application event log; ticked, both are written unchecked. -->
+             the wizard runs. A built-in search cannot stand in for it either: a DirectorySearch whose path is
+             [JENKINS_JAVA_PATH] is formatted, but Windows Installer resolves every search once per session, and
+             re-running AppSearch from a button replays the FIRST run's results (measured through
+             Session.DoAction: a typed path, and a registry value an EXE could have written, both came back
+             as they were before the change). So the choice is made up front: unticked (the default), a URL
+             that is malformed or unreachable, or a Java path without java.exe, fails the install with the
+             reason in the Application event log; ticked, both are written unchecked. The one part checked on
+             the config page's Next is a format pre-check of the URL, written as conditions (see there). -->
         <Control Id="SkipVerificationCheck" Type="CheckBox" X="15" Y="181" Width="340" Height="16"
                  Property="JENKINS_SKIP_VERIFICATION" CheckBoxValue="1"
                  Text="Skip verifying the URL and Java path (controller offline or proxy-only)" />
