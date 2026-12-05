@@ -28,12 +28,16 @@ internal static class ConfigKeys
         internal const string ControllerCertThumbprint = "ControllerCertThumbprint";
         internal const string Proxy = "Proxy";
         internal const string ProxyBypass = "ProxyBypass";
+        internal const string ProxyUsername = "ProxyUsername";
+        internal const string ProxyPassword = "ProxyPassword";
 
         internal const string UrlPath = Name + ":" + Url;
         internal const string AgentNamePath = Name + ":" + AgentName;
         internal const string ControllerCertThumbprintPath = Name + ":" + ControllerCertThumbprint;
         internal const string ProxyPath = Name + ":" + Proxy;
         internal const string ProxyBypassPath = Name + ":" + ProxyBypass;
+        internal const string ProxyUsernamePath = Name + ":" + ProxyUsername;
+        internal const string ProxyPasswordPath = Name + ":" + ProxyPassword;
     }
 
     internal static class Secret
@@ -59,6 +63,9 @@ internal static class ConfigKeys
         internal const string ExitOnOutOfMemory = "ExitOnOutOfMemory";
         internal const string HeapDumpOnOutOfMemory = "HeapDumpOnOutOfMemory";
         internal const string Encoding = "Encoding";
+        internal const string UseWindowsTrustStore = "UseWindowsTrustStore";
+        internal const string UseConnectionProxy = "UseConnectionProxy";
+        internal const string PassProxyCredentials = "PassProxyCredentials";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
         internal const string DataDirectoryPath = Name + ":" + DataDirectory;
@@ -67,6 +74,9 @@ internal static class ConfigKeys
         internal const string ExitOnOutOfMemoryPath = Name + ":" + ExitOnOutOfMemory;
         internal const string HeapDumpOnOutOfMemoryPath = Name + ":" + HeapDumpOnOutOfMemory;
         internal const string EncodingPath = Name + ":" + Encoding;
+        internal const string UseWindowsTrustStorePath = Name + ":" + UseWindowsTrustStore;
+        internal const string UseConnectionProxyPath = Name + ":" + UseConnectionProxy;
+        internal const string PassProxyCredentialsPath = Name + ":" + PassProxyCredentials;
     }
 
     internal static class Hardening

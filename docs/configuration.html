@@ -94,13 +94,25 @@
             <td><code>Connection:Proxy</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Proxy for the <code>agent.jar</code> download. Empty inherits the system/WinHTTP proxy; <code>direct</code> (or <code>none</code>) bypasses proxies entirely; anything else is an explicit address. See <a href="#proxy">Proxy</a>.</td>
+            <td>Proxy for the <code>agent.jar</code> download and, with <code>Agent:UseConnectionProxy</code>, for the Java agent's own connection. Empty inherits the system/WinHTTP proxy; <code>direct</code> (or <code>none</code>) bypasses proxies entirely; anything else is an explicit address, which must not contain credentials. See <a href="#proxy">Proxy</a>.</td>
           </tr>
           <tr>
             <td><code>Connection:ProxyBypass</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Hosts that bypass an explicit <code>Connection:Proxy</code> &mdash; semicolon/comma-separated, <code>*</code> wildcards allowed. Ignored unless an explicit proxy is set.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:ProxyUsername</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>User name for an explicit proxy that requires HTTP Basic authentication. Printable ASCII, no <code>:</code>. Only valid together with <code>Connection:ProxyPassword</code> and an explicit <code>Connection:Proxy</code>. See <a href="#proxy-credentials">Proxy credentials</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:ProxyPassword</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>Proxy password, <strong>protected like the agent secret</strong>: stored with <code>Secret:Mode</code> / <code>Secret:DpapiScope</code> (ciphertext, or the name of the env var / Credential Manager entry holding it). Never logged. Write it with <code>update-secret --proxy-password-env</code>. See <a href="#proxy-credentials">Proxy credentials</a>.</td>
           </tr>
           <tr>
             <td><code>Secret:Value</code></td>
@@ -142,7 +154,7 @@
             <td><code>Agent:JvmArguments</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Options for the JVM itself, placed <em>before</em> <code>-jar</code>. Same syntax as <code>Agent:CustomArguments</code>. Example: <code>-Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=8080</code>. Config-file only; no installer or <code>update-secret</code> option. The escape hatch for anything without a dedicated setting: where it sets the same option as one of the settings below, it wins (see <a href="#agent-jvm">Agent JVM runtime</a>).</td>
+            <td>Options for the JVM itself, placed <em>before</em> <code>-jar</code>. Same syntax as <code>Agent:CustomArguments</code>. Example: <code>-Xmx512m</code>. The escape hatch for anything without a dedicated setting, and it <strong>always wins</strong>: where it sets the same option as one of the settings below, the setting's own flag is dropped (a flag group derived from <code>Agent:UseWindowsTrustStore</code> or <code>Agent:UseConnectionProxy</code> is dropped, with a warning, if any of its properties is set here). See <a href="#agent-jvm">Agent JVM runtime</a>. Config-file only; no installer or <code>update-secret</code> option.</td>
           </tr>
           <tr>
             <td><code>Agent:MaxHeap</code></td>
@@ -173,6 +185,24 @@
             <td>No</td>
             <td><code>%ProgramData%\JenkinsAsService</code></td>
             <td>Writable directory root for runtime artifacts, kept separate from the read-only install folder. Holds logs + secret file at the root, the cached <code>agent.jar</code> under <code>agent\</code>, and the Jenkins <code>-workDir</code> under <code>work\</code>. Env vars are expanded. The MSI sets this to the chosen <code>DATAFOLDER</code>. See <a href="#data-dir-split">Data directory split</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:UseWindowsTrustStore</code></td>
+            <td>No</td>
+            <td><code>false</code> (fresh install: <code>true</code>)</td>
+            <td>The agent JVM trusts the <strong>Windows certificate store</strong> instead of the JDK's <code>cacerts</code>: <code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code>. A corporate CA deployed to Windows (GPO) is then trusted by the agent as it already is by the jar download. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:UseConnectionProxy</code></td>
+            <td>No</td>
+            <td><code>false</code> (fresh install: <code>true</code>)</td>
+            <td>The agent JVM gets proxy flags derived from <code>Connection:Proxy</code> / <code>ProxyBypass</code>, so one setting drives the jar download and the agent's own connection. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:PassProxyCredentials</code></td>
+            <td>No</td>
+            <td><code>false</code> (every install)</td>
+            <td><strong>Opt-in.</strong> Also hand the proxy credentials to the agent JVM. They stay off the process table but become a JVM system property; read <a href="#proxy-credentials">Proxy credentials</a> before turning it on.</td>
           </tr>
           <tr>
             <td><code>Hardening:SanitizeEnvironment</code></td>
@@ -229,7 +259,9 @@
       "AgentName": "",
       "ControllerCertThumbprint": "",
       "Proxy": "",
-      "ProxyBypass": ""
+      "ProxyBypass": "",
+      "ProxyUsername": "",
+      "ProxyPassword": ""
     },
     "Secret": {
       "Value": "your-agent-secret-here",
@@ -242,6 +274,9 @@
       "CustomArguments": "",
       "JvmArguments": "",
       "DataDirectory": "",
+      "UseWindowsTrustStore": true,
+      "UseConnectionProxy": true,
+      "PassProxyCredentials": false,
       "MaxHeap": "",
       "ExitOnOutOfMemory": false,
       "HeapDumpOnOutOfMemory": false,
@@ -446,7 +481,7 @@
     </div>
 
     <h3 id="proxy">Proxy</h3>
-    <p><code>Connection:Proxy</code> controls how the service reaches the controller to fetch <code>agent.jar</code>:</p>
+    <p><code>Connection:Proxy</code> controls how the service reaches the controller to fetch <code>agent.jar</code> and, with <code>Agent:UseConnectionProxy</code> on, how the Java agent itself does (see <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>):</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -463,16 +498,61 @@
           </tr>
           <tr>
             <td><code>proxy.example.com:8080</code><br><code>http://proxy.example.com:8080</code></td>
-            <td>Use this proxy. A bare <code>host:port</code> is accepted and assumed <code>http</code>. A malformed value fails at <strong>startup</strong> with a clear message rather than looking like an unreachable controller later.</td>
+            <td>Use this proxy. A bare <code>host:port</code> is accepted and assumed <code>http</code>. A malformed value fails at <strong>startup</strong> with a clear message rather than looking like an unreachable controller later. <strong>Credentials in the address are refused</strong> (<code>http://user:pass@proxy:8080</code> fails with "must not contain credentials"): they would sit in <code>appsettings.json</code> in clear text and end up in the agent's JVM flags. Use <code>Connection:ProxyUsername</code> / <code>ProxyPassword</code>, which are stored protected. This is a tightening: a config that carried them now fails at service start.</td>
           </tr>
         </tbody>
       </table>
     </div>
     <p><code>Connection:ProxyBypass</code> lists hosts that skip an explicit proxy &mdash; semicolon- or comma-separated, with <code>*</code> wildcards, e.g. <code>*.corp.local;jenkins.internal</code>. Local addresses always bypass. The chosen proxy is logged at startup, so a misrouted download is visible in the first few lines of <code>agent.log</code>.</p>
     <div class="callout callout-warning">
-      <div class="callout-title">This covers the jar download only &mdash; not the agent's own connection</div>
-      <p>These settings apply to the .NET-side <code>agent.jar</code> download. The Java agent's long-lived connection to the controller is the <strong>JVM's</strong>, and ignores them entirely. To route that through a proxy as well, pass the JVM's own flags via <a href="#settings-reference"><code>Agent:JvmArguments</code></a>, for example <code>-Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=8080 -Dhttp.nonProxyHosts="*.corp.local"</code>. A node whose jar downloads succeed but which never comes online is the classic symptom of configuring one and not the other.</p>
+      <div class="callout-title">The agent's own connection needs <code>Agent:UseConnectionProxy</code></div>
+      <p>The Java agent's long-lived connection to the controller is the <strong>JVM's</strong>. With <code>Agent:UseConnectionProxy</code> on (the fresh-install default) the service derives the JVM's proxy flags from these same settings. With it off (an upgraded config keeps it off) the agent ignores them, and a node whose jar downloads succeed but which never comes online is the classic symptom.</p>
     </div>
+
+    <h3 id="agent-tls-proxy">Agent TLS trust and proxy</h3>
+    <p>Two native settings shape the Java agent's command line, so the common corporate setup (an internal CA, an outbound proxy) needs nothing in <code>Agent:JvmArguments</code>. Both default to <code>false</code> in the schema, which is what an MSI upgrade adds to an existing config, so an upgraded agent launches exactly as before; a fresh install writes <code>true</code> for both.</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Setting</th><th>Flags added before <code>-jar</code></th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Agent:UseWindowsTrustStore</code></td>
+            <td><code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code> &mdash; the JVM trusts the Windows Trusted Root store (<code>NONE</code> stops JSSE looking for a <code>cacerts</code> file to load as that store).</td>
+          </tr>
+          <tr>
+            <td><code>Agent:UseConnectionProxy</code>, proxy empty</td>
+            <td><code>-Djava.net.useSystemProxies=true</code></td>
+          </tr>
+          <tr>
+            <td><code>Agent:UseConnectionProxy</code>, <code>direct</code></td>
+            <td>none (the JVM default is a direct connection)</td>
+          </tr>
+          <tr>
+            <td><code>Agent:UseConnectionProxy</code>, <code>http://host:port</code></td>
+            <td><code>-Dhttp.proxyHost -Dhttp.proxyPort -Dhttps.proxyHost -Dhttps.proxyPort</code> (port 80 if none is written), plus <code>-Dhttp.nonProxyHosts</code> from <code>ProxyBypass</code> with <code>localhost|127.*|[::1]</code> appended</td>
+          </tr>
+          <tr>
+            <td><code>Agent:UseConnectionProxy</code>, <code>socks5://host:port</code></td>
+            <td><code>-DsocksProxyHost -DsocksProxyPort</code> (1080 if none) and <code>-DsocksNonProxyHosts</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p><strong><code>Agent:JvmArguments</code> always wins.</strong> If it sets any property a group owns (for example your own <code>-Djavax.net.ssl.trustStore=…</code>, or <code>-Dhttps.proxyHost=…</code>), that whole group is left out and a warning says so; mixing half of yours with half of ours would produce a combination neither side asked for. Other limits, each logged as a warning at startup: the JVM has no flag for an <code>https://</code> (TLS) proxy, so none is added; a <code>ProxyBypass</code> entry the JVM cannot express (a <code>*</code> in the middle, a bare <code>*</code>) is left out of <code>nonProxyHosts</code>, so the agent proxies that host while the jar download still bypasses it. The derived flags and their warnings are logged once at startup.</p>
+
+    <h3 id="proxy-credentials">Proxy credentials</h3>
+    <p><code>Connection:ProxyUsername</code> / <code>Connection:ProxyPassword</code> authenticate to an explicit proxy with HTTP Basic. Both or neither, and only with an explicit <code>Connection:Proxy</code>: anything else fails at startup and in <code>update-secret</code>, and no message ever contains either value. The password is stored the way the agent secret is (same <code>Secret:Mode</code>; under Environment Variable and Credential Manager modes it has its own names, <code>JENKINS_PROXY_PASSWORD</code> and <code>JenkinsAsService/ProxyPassword</code>, which <code>purge</code> removes), is resolved at startup, and is redacted from every log line in its plain, URL-encoded, XML-escaped and Base64 forms, together with the Base64 <code>user:password</code> pair a <code>Proxy-Authorization</code> header carries.</p>
+    <p><strong>The <code>agent.jar</code> download</strong> always uses them (<code>WebProxy.Credentials</code>).</p>
+    <p><strong>The Java agent</strong> gets them only when you opt in with <code>Agent:PassProxyCredentials</code> (default <code>false</code>, fresh installs included), because of how remoting accepts them:</p>
+    <ul>
+      <li>Remoting takes proxy credentials only as <code>-proxyCredentials user:password</code> or as the <code>proxyCredentials</code> system property. Neither has a file form (the <code>@file</code> form exists only for <code>-secret</code>).</li>
+      <li>The service therefore writes <code>-DproxyCredentials=user:password</code> into a <strong>java argument file</strong> (<code>.agent-proxy.args</code> in the data folder, with the same ACL as the secret file, deleted on service stop) and passes <code>@&lt;file&gt;</code>. The JVM expands it internally, so the credentials are <strong>not on the process table</strong>.</li>
+      <li>But they are then a <strong>system property of the agent JVM</strong>: readable by any code running in that JVM, and shown on the controller's <em>System Information</em> page for the node to anyone allowed to see it.</li>
+      <li>Remoting installs a process-wide <code>java.net.Authenticator</code> that is <strong>not scoped to the proxy</strong>: it answers <em>every</em> HTTP authentication challenge the agent JVM receives with these credentials.</li>
+    </ul>
+    <p>Even when opted in, they are withheld (with a warning) when the controller host is loopback or matched by a <code>ProxyBypass</code> entry the JVM honours, since the agent then talks to the controller directly and would offer them to it; for a SOCKS or <code>https://</code> proxy; when <code>Agent:JvmArguments</code> sets its own proxy flags; and when you already supply <code>-DproxyCredentials</code> or <code>-proxyCredentials</code> yourself. With the opt-in off, an authenticating proxy will refuse the agent's connection: the startup warning says so. Use a dedicated, low-privilege proxy account if you opt in.</p>
 
     <h3 id="live-debug">Turning debug logging on without a restart</h3>
     <p><code>Logging:DebugMode</code> is re-read while the service runs. Edit <code>appsettings.json</code>, save, and within a second or two the log level changes &mdash; the service logs <em>"Logging:DebugMode changed to true &mdash; log level is now Debug. No restart required."</em> and starts emitting the verbose Java agent output.</p>
@@ -598,6 +678,18 @@
                          Agent:HeapDumpOnOutOfMemory
   --encoding &lt;charset&gt;   Agent:Encoding, e.g. UTF-8 ("default" clears it; not on the installer pages)
 
+  Agent network (also collected by the installer's Agent Network page)
+  --proxy &lt;value&gt;        Connection:Proxy: host:port or a URL (no credentials in it),
+                         'system' (writes empty: the system proxy) or 'direct'
+  --proxy-bypass &lt;hosts&gt; Connection:ProxyBypass
+  --proxy-username &lt;u&gt;   Connection:ProxyUsername (needs an explicit proxy and a password)
+  --proxy-password &lt;p&gt;   Connection:ProxyPassword, stored protected with the secret's mode
+  --proxy-password-env &lt;var&gt;
+                         Read the proxy password from the named environment variable
+  --windows-trust-store &lt;bool&gt;     Agent:UseWindowsTrustStore (empty = unchanged)
+  --use-connection-proxy &lt;bool&gt;    Agent:UseConnectionProxy (empty = unchanged)
+  --pass-proxy-credentials &lt;bool&gt;  Agent:PassProxyCredentials (opt-in; see Proxy credentials)
+
   Modes
   --silent               Non-interactive (all values from flags)
   --impersonate          Run the write as a different user (Credential Manager / User-scope DPAPI)
@@ -610,7 +702,7 @@
                          Skip the reachability and java.exe checks; the URL format is still enforced (see Input verification)
   --help                 Show usage</code></pre>
     <p><strong>Errors name, never echo.</strong> A rejected option is reported by its name and what it accepts (<code>--mitigations: expected three characters, each 0 or 1</code>), and an unrecognised argument by its position. The offending value is never printed &mdash; it may be a secret, a secret-file path or the name of the variable holding one. <strong>One exemption:</strong> a failed <a href="#input-verification">verification</a> prints the URL or Java path it checked, because neither is a secret and the operator needs to see which value failed; the URL is shown <em>without</em> its userinfo (<code>https://user:pass@host:8443</code> is printed as <code>https://host:8443</code>), since credentials embedded in a URL are. A stray <code>@</code> outside a well-formed authority (<code>https://alice/pass@host:8443</code>) is treated the same way: everything up to it is hidden and shown as <code>***@</code>.</p>
-    <p><strong>Short forms.</strong> Every option except the three secret inputs also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--max</code>&nbsp;max-heap &middot; <code>--e</code>&nbsp;exit-on-oom &middot; <code>--en</code>&nbsp;encoding &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help. Two options are exceptions to the prefix rule, with aliases chosen rather than allocated: <code>--skip-verification-steps</code> is <code>--svs</code>, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code>; <code>--heap-dump-on-oom</code> is <code>--hd</code>, because the allocated <code>--h</code> would have taken help's alias (neither moved any other alias). <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
+    <p><strong>Short forms.</strong> Every option except the three secret inputs also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--max</code>&nbsp;max-heap &middot; <code>--e</code>&nbsp;exit-on-oom &middot; <code>--en</code>&nbsp;encoding &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help &middot; <code>--w</code>&nbsp;windows-trust-store. The proxy options have chosen aliases instead: <code>--px</code>&nbsp;proxy &middot; <code>--pb</code>&nbsp;proxy-bypass &middot; <code>--pu</code>&nbsp;proxy-username &middot; <code>--ppc</code>&nbsp;pass-proxy-credentials &middot; <code>--ucp</code>&nbsp;use-connection-proxy. <code>--proxy-password</code> and <code>--proxy-password-env</code> are secret inputs like the <code>--secret*</code> family: full names only, with <code>--p</code>/<code>--pr</code>/<code>--pro</code> reserved. Two more options are exceptions to the prefix rule, with aliases chosen rather than allocated: <code>--skip-verification-steps</code> is <code>--svs</code>, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code>; <code>--heap-dump-on-oom</code> is <code>--hd</code>, because the allocated <code>--h</code> would have taken help's alias (neither moved any other alias). <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
     <p><code>--merge</code>, <code>--set-data-dir</code> and <code>--upgrade</code> exist because an MSI custom-action command line is capped at 255 characters &mdash; the installer splits the work across several calls. They are equally usable in a hand-rolled deployment script.</p>
 
     <h3 id="input-verification">Input verification</h3>

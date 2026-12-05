@@ -292,18 +292,30 @@ string             SidecarFileName   { get; }            // agent.jar.etag | age
 ProxyMode  ClassifyMode(string? proxy);
 Uri        ParseAddress(string address);
 string[]   ParseBypassList(string? bypass);
-IWebProxy? Create(string? proxy, string? bypass);
+IWebProxy? Create(string? proxy, string? bypass, ICredentials? credentials = null);
 string     ToBypassRegex(string entry);</code></pre>
     <p><strong>File:</strong> <code>ProxyResolver.cs</code>. Turns <code>Connection:Proxy</code> / <code>Connection:ProxyBypass</code> into the proxy attached to the jar client's handler. Parsing is split out from the HTTP wiring because it is unit-testable policy, and a silently misparsed value looks exactly like an unreachable controller. Operator-facing behaviour is documented under <a href="configuration.html#proxy">Configuration &rarr; Proxy</a>.</p>
     <ul>
       <li><strong><code>ClassifyMode</code></strong> &mdash; empty/whitespace &rarr; <code>System</code> (inherit the machine/WinHTTP proxy); <code>direct</code> or <code>none</code>, case-insensitively &rarr; <code>Direct</code>; anything else &rarr; <code>Explicit</code>.</li>
-      <li><strong><code>ParseAddress</code></strong> &mdash; a bare <code>host:port</code> is given the <code>http</code> scheme, since that is how proxies are conventionally written. An unparseable value throws at <em>startup</em>, not on the first download.</li>
-      <li><strong><code>Create</code></strong> &mdash; returns <code>null</code> for <code>System</code> and <code>Direct</code>: the first leaves the handler default alone, and the second is expressed by the caller clearing <code>UseProxy</code>, not by an empty <code>WebProxy</code>.</li>
+      <li><strong><code>ParseAddress</code></strong> &mdash; a bare <code>host:port</code> is given the <code>http</code> scheme, since that is how proxies are conventionally written. An unparseable value throws at <em>startup</em>, not on the first download, and so does an address carrying <code>user:pass@</code> (not echoed): credentials have a protected home in <code>Connection:ProxyUsername</code> / <code>ProxyPassword</code>.</li>
+      <li><strong><code>Create</code></strong> &mdash; returns <code>null</code> for <code>System</code> and <code>Direct</code>: the first leaves the handler default alone, and the second is expressed by the caller clearing <code>UseProxy</code>, not by an empty <code>WebProxy</code>. For an explicit proxy, <code>credentials</code> (the resolved proxy user and password) become <code>WebProxy.Credentials</code>.</li>
     </ul>
     <div class="callout callout-note">
       <div class="callout-title">Why bypass entries become URI-shaped regexes</div>
       <p><code>WebProxy.BypassList</code> holds <em>regular expressions</em>, not wildcards, and matches them against the <strong>whole URI</strong> (<code>https://host:8443/path</code>) &mdash; not the hostname. A host-only pattern therefore never matches anything, silently. <code>ToBypassRegex</code> escapes the entry, reinstates <code>*</code> as <code>[^/]*</code>, and wraps it as <code>^[^:]+://&lt;host&gt;(:[0-9]+)?(/.*)?$</code>, so <code>*.corp.local</code> matches <code>https://jenkins.corp.local:8443/</code> but not <code>https://evil-corp.local.example.com/</code>.</p>
     </div>
+
+    <h3 id="agentjvmoptions"><code>AgentJvmOptions</code></h3>
+    <pre data-lang="csharp"><code>AgentJvmPlan     Build(ServiceSettings settings, bool hasProxyCredentials);
+JvmPropertyGroup TrustStore();
+JvmPropertyGroup? Proxy(string? proxy, string? bypass, List&lt;string&gt; warnings, out ExplicitProxyKind? kind);
+string?          NonProxyHosts(IReadOnlyList&lt;string&gt; entries, List&lt;string&gt; warnings);
+bool             ControllerBypassesProxy(string? controllerUrl, string? bypass);
+string           ProxyCredentialsArgumentFile(string username, string password);</code></pre>
+    <p><strong>File:</strong> <code>AgentJvmOptions.cs</code>. Turns <code>Agent:UseWindowsTrustStore</code>, <code>Agent:UseConnectionProxy</code> and <code>Agent:PassProxyCredentials</code> into the <code>-D</code> flags the worker places before <code>-jar</code>, plus the warnings to log. Pure: no I/O, and no secret ever enters it (<code>hasProxyCredentials</code> is a bool). Flags come in <em>groups</em> that own a set of property names; a group whose name <code>Agent:JvmArguments</code> already sets is dropped whole. <code>ControllerBypassesProxy</code> applies the JVM's <code>nonProxyHosts</code> rules (loopback, and leading/trailing <code>*</code> only) to the controller host: when it matches, the credentials are withheld, because remoting's authenticator is not scoped to the proxy. <code>ProxyCredentialsArgumentFile</code> is the content of the java <code>@argfile</code> the worker writes with the secret file's ACL. See <a href="configuration.html#agent-tls-proxy">Agent TLS trust and proxy</a>.</p>
+
+    <h3 id="proxycredentialrules"><code>ProxyCredentialRules</code></h3>
+    <p><strong>File:</strong> <code>ProxyCredentialRules.cs</code>. <code>CheckSettings(proxy, username, hasPassword)</code> (both or neither, only with an explicit proxy), <code>CheckUsername</code> (printable ASCII, no <code>:</code>) and <code>CheckPassword</code> (printable ASCII). Each returns <code>null</code> or a message naming the setting and the rule, never the value. Shared by the startup validator, the worker (on the resolved password) and <code>update-secret</code>.</p>
 
     <h3 id="certificatethumbprintvalidator"><code>CertificateThumbprintValidator</code></h3>
     <p><code>Normalize(thumbprint)</code> strips colons/spaces and upper-cases; <code>Matches(certificate, expectedThumbprint)</code> compares the certificate's SHA-256 thumbprint against it. Wired in <code>Program.cs</code> as the <code>RemoteCertificateValidationCallback</code> of the jar client's <code>SocketsHttpHandler</code> when a thumbprint is configured &mdash; the pin <em>replaces</em> chain trust for that connection.</p>

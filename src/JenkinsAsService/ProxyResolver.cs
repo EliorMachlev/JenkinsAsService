@@ -27,8 +27,8 @@ internal enum ProxyMode
 /// controller.
 /// </para>
 /// <para>
-/// Only the .NET-side <c>agent.jar</c> download is affected. The Java agent's own control-channel connection
-/// is the JVM's business and needs <c>-Dhttps.proxyHost=...</c> style flags via <c>Agent:JvmArguments</c>.
+/// This builds the .NET-side <c>agent.jar</c> download's proxy. The Java agent's own connection is given the
+/// same proxy as JVM flags by <see cref="AgentProxyJvmOptions"/> when <c>Agent:UseConnectionProxy</c> is on.
 /// </para>
 /// </summary>
 internal static class ProxyResolver
@@ -87,10 +87,20 @@ internal static class ProxyResolver
 
         if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
         {
+            // Echoed without any user:pass@ part: the value may carry credentials, and those are a secret.
             throw new InvalidOperationException(
-                $"Connection:Proxy is not a valid proxy address: '{address}'. " +
+                $"Connection:Proxy is not a valid proxy address: '{ControllerUrl.WithoutUserInfo(address)}'. " +
                 "Use host:port, or a full URL such as http://proxy.example.com:8080. " +
                 "Leave it empty to use the system proxy, or set it to 'direct' to bypass proxies entirely.");
+        }
+
+        // Credentials in the address would sit in appsettings.json in clear text and, once derived into JVM
+        // flags, on the agent's command line. They have a protected home instead. Not echoed.
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new InvalidOperationException(
+                "Connection:Proxy must not contain credentials. Set Connection:ProxyUsername and " +
+                "Connection:ProxyPassword (protected like the agent secret) instead.");
         }
 
         return uri;
@@ -106,15 +116,17 @@ internal static class ProxyResolver
     /// The proxy to attach to the download handler, or <c>null</c> to leave the handler's default (system)
     /// behaviour alone. <see cref="ProxyMode.Direct"/> returns an empty <see cref="WebProxy"/>, which is how
     /// .NET expresses "no proxy" &mdash; the caller must still disable proxy use for a true bypass.
+    /// <paramref name="credentials"/> (from <c>Connection:ProxyUsername</c>/<c>ProxyPassword</c>) authenticate to
+    /// an explicit proxy; validation guarantees they are only ever configured with one.
     /// </summary>
-    internal static IWebProxy? Create(string? proxy, string? bypass)
+    internal static IWebProxy? Create(string? proxy, string? bypass, ICredentials? credentials = null)
     {
         if (ClassifyMode(proxy) != ProxyMode.Explicit)
         {
             return null; // System: inherit the handler default. Direct: the caller clears UseProxy instead.
         }
 
-        var result = new WebProxy(ParseAddress(proxy!)) { BypassProxyOnLocal = true };
+        var result = new WebProxy(ParseAddress(proxy!)) { BypassProxyOnLocal = true, Credentials = credentials };
 
         var entries = ParseBypassList(bypass);
         if (entries.Length > 0)

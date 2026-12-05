@@ -18,13 +18,27 @@ internal static class AgentSecretFile
     internal const string FileName = ".agent-secret";
 
     /// <summary>
+    /// The java argument file (<c>java @file</c>) holding <c>-DproxyCredentials=user:password</c>. Remoting can read
+    /// the agent secret from a file (<c>-secret @file</c>) but has no such form for <c>-proxyCredentials</c>; the
+    /// JVM launcher's own argument-file expansion is what keeps those credentials off the process table instead.
+    /// </summary>
+    internal const string ProxyCredentialsFileName = ".agent-proxy.args";
+
+    /// <summary>
     /// Writes <paramref name="secret"/> (no BOM, no trailing newline) to <see cref="FileName"/> in
     /// <paramref name="directory"/>, overwriting any existing file, then best-effort restricts its ACL
     /// to SYSTEM / Administrators / the writing identity. Returns the full path written.
     /// </summary>
-    internal static string Write(string directory, string secret, Action<string>? warn = null)
+    internal static string Write(string directory, string secret, Action<string>? warn = null) =>
+        Write(directory, FileName, secret, warn);
+
+    /// <summary>
+    /// The same ACL-restricted write under another name - used for the java argument file that carries the proxy
+    /// credentials (<see cref="ProxyCredentialsFileName"/>), which needs exactly the secret file's protection.
+    /// </summary>
+    internal static string Write(string directory, string fileName, string secret, Action<string>? warn)
     {
-        var path = Path.Combine(directory, FileName);
+        var path = Path.Combine(directory, fileName);
         // UTF-8 without BOM: a BOM would be read by the agent as part of the secret and break the handshake.
         File.WriteAllText(path, secret, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 

@@ -69,6 +69,26 @@ internal static class SecretPurger
         };
 
     /// <summary>
+    /// Removes the out-of-config <c>Connection:ProxyPassword</c>, which is stored with the agent secret's
+    /// <paramref name="mode"/> but under its own names (<see cref="SecretStoreNames.ProxyPasswordEnvironmentVariable"/>,
+    /// <see cref="SecretStoreNames.ProxyPasswordCredentialTarget"/>). Under TPM it is ciphertext in the config,
+    /// sealed by the agent secret's key, which <see cref="Purge"/> removes; like Unprotected and Dpapi it goes
+    /// with the config file.
+    /// </summary>
+    internal static SecretStoreOutcome PurgeProxyPassword(SecretMode mode, string? configuredValue, Action<string> report) =>
+        mode switch
+        {
+            SecretMode.EnvironmentVariable => PurgeEnvironmentVariable(
+                TargetOrDefault(configuredValue, SecretStoreNames.ProxyPasswordEnvironmentVariable), report),
+
+            SecretMode.CredentialManager => PurgeCredential(
+                TargetOrDefault(configuredValue, SecretStoreNames.ProxyPasswordCredentialTarget), report),
+
+            _ => Report(report, SecretStoreOutcome.InConfigFile,
+                $"Secret mode {mode}: the proxy password, if any, is in {ConfigKeys.FileName} and goes with it."),
+        };
+
+    /// <summary>
     /// The live target name, falling back to the shipped default. A corrupt or already-deleted config leaves
     /// no name, and the default is still worth attempting — it is where an unmodified install put it.
     /// </summary>

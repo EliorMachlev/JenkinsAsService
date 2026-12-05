@@ -57,6 +57,14 @@ internal static class SecretRedactor
         return [.. forms.OrderByDescending(f => f.Length)];
     }
 
+    /// <summary>
+    /// <see cref="BuildPatterns(string?)"/> for several secrets at once (the agent secret, the proxy password and
+    /// the <c>user:password</c> pair whose Base64 is a <c>Proxy-Authorization</c> header), merged and re-sorted
+    /// longest first across all of them - so one secret's short form cannot carve up another's long one.
+    /// </summary>
+    internal static string[] BuildPatternsForAll(params string?[] secrets) =>
+        [.. secrets.SelectMany(BuildPatterns).Distinct(StringComparer.Ordinal).OrderByDescending(f => f.Length)];
+
     /// <summary>Applies <see cref="XmlEscapes"/> in order, mirroring how a controller would escape the value.</summary>
     private static string XmlEscape(string value)
     {

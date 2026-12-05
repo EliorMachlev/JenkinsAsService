@@ -81,6 +81,9 @@ internal sealed class UpdateSecretVerifier
     /// <summary>Records a failure through the sink given at construction (in addition to the caller's stderr).</summary>
     internal void Record(VerificationFailure failure) => _recordFailure(failure.Message);
 
+    /// <summary>Records a refusal that is not one of the three checks (e.g. a proxy-credential rule) the same way.</summary>
+    internal void Record(string message) => _recordFailure(message);
+
     /// <summary>
     /// Runs every applicable check and returns the failures, in option order: the URL when
     /// <paramref name="url"/> is non-blank, the Java path when <paramref name="javaPath"/> is. Blank means

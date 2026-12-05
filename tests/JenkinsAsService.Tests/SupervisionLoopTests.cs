@@ -208,6 +208,70 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task Derived_agent_flags_and_the_proxy_argument_file_precede_the_operators_JvmArguments()
+    {
+        const string sentinel = "S3ntinel-Pr0xy-Pa55";
+        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns(sentinel);
+        var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx256m", configure: s =>
+        {
+            s.Connection.Proxy = "proxy:3128";
+            s.Connection.ProxyUsername = "svc";
+            s.Connection.ProxyPassword = "stored";
+            s.Agent.UseWindowsTrustStore = true;
+            s.Agent.UseConnectionProxy = true;
+            s.Agent.PassProxyCredentials = true;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var args = _launcher.LastStartInfo!.ArgumentList.ToList();
+        var jar = args.IndexOf("-jar");
+        var trustStore = args.IndexOf("-Djavax.net.ssl.trustStoreType=Windows-ROOT");
+        var proxyHost = args.IndexOf("-Dhttps.proxyHost=proxy");
+        var argFile = args.FindIndex(a => a.StartsWith('@') && a.EndsWith(AgentSecretFile.ProxyCredentialsFileName));
+        var user = args.IndexOf("-Xmx256m");
+
+        trustStore.Should().BeInRange(0, jar - 1);
+        proxyHost.Should().BeGreaterThan(trustStore);
+        argFile.Should().BeGreaterThan(proxyHost, "the credentials travel in an argument file");
+        user.Should().BeInRange(argFile + 1, jar - 1, "the operator's own JVM arguments come last and win");
+        args.Should().NotContain(a => a.Contains(sentinel, StringComparison.Ordinal), "the password never reaches the process table");
+
+        var file = args[argFile][1..];
+        File.ReadAllText(file).Should().Contain("-DproxyCredentials=svc:" + sentinel);
+
+        await StopQuietly(worker);
+        File.Exists(file).Should().BeFalse("the argument file is deleted at shutdown");
+    }
+
+    [Fact]
+    public async Task Without_the_opt_in_no_proxy_credentials_reach_the_agent_command_line()
+    {
+        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns("S3ntinel-Pr0xy-Pa55");
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Connection.Proxy = "proxy:3128";
+            s.Connection.ProxyUsername = "svc";
+            s.Connection.ProxyPassword = "stored";
+            s.Agent.UseConnectionProxy = true;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var args = _launcher.LastStartInfo!.ArgumentList.ToList();
+        args.Should().Contain("-Dhttps.proxyHost=proxy", "the proxy flags do not depend on the opt-in");
+        args.Should().NotContain(a => a.EndsWith(AgentSecretFile.ProxyCredentialsFileName, StringComparison.Ordinal));
+        args.Should().NotContain(a => a.Contains("proxyCredentials", StringComparison.Ordinal));
+        File.Exists(Path.Combine(_dataDir, AgentSecretFile.ProxyCredentialsFileName)).Should().BeFalse();
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task Native_jvm_settings_precede_JvmArguments_which_win_a_shared_key()
     {
         // java.exe sits in <temp>\bin with a JDK 17 release file one level up, as in a real JDK.
@@ -215,13 +279,13 @@ public sealed class SupervisionLoopTests : IDisposable
         var bin = Directory.CreateDirectory(Path.Combine(_javaDir, "bin")).FullName;
         File.WriteAllText(Path.Combine(bin, "java.exe"), "stub");
 
-        var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx4g -Dhttps.proxyHost=proxy", configure: a =>
+        var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx4g -Dhttps.proxyHost=proxy", configure: s =>
         {
-            a.JavaPath = bin;
-            a.MaxHeap = "1g";
-            a.ExitOnOutOfMemory = true;
-            a.HeapDumpOnOutOfMemory = true;
-            a.Encoding = "UTF-8";
+            s.Agent.JavaPath = bin;
+            s.Agent.MaxHeap = "1g";
+            s.Agent.ExitOnOutOfMemory = true;
+            s.Agent.HeapDumpOnOutOfMemory = true;
+            s.Agent.Encoding = "UTF-8";
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -263,7 +327,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
-        string jvmArgs = "", string customArgs = "", Action<AgentSettings>? configure = null)
+        string jvmArgs = "", string customArgs = "", Action<ServiceSettings>? configure = null)
     {
         var settings = new ServiceSettings
         {
@@ -273,7 +337,7 @@ public sealed class SupervisionLoopTests : IDisposable
             Hardening = new() { SanitizeEnvironment = false },
             Recovery = new() { MaxRetries = maxRetries }
         };
-        configure?.Invoke(settings.Agent);
+        configure?.Invoke(settings);
 
         return new JenkinsAgentWorker(
             Substitute.For<ILogger<JenkinsAgentWorker>>(),
