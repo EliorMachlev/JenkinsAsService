@@ -28,7 +28,7 @@ internal enum ProxyMode
 /// </para>
 /// <para>
 /// This builds the .NET-side <c>agent.jar</c> download's proxy. The Java agent's own connection is given the
-/// same proxy as JVM flags by <see cref="AgentJvmOptions"/> when <c>Agent:UseConnectionProxy</c> is on.
+/// same proxy as JVM flags by <see cref="AgentProxyJvmOptions"/> when <c>Agent:UseConnectionProxy</c> is on.
 /// </para>
 /// </summary>
 internal static class ProxyResolver

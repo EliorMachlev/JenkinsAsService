@@ -5,269 +5,189 @@ namespace JenkinsAsService.Tests;
 
 public class AgentJvmOptionsTests
 {
-    private static ServiceSettings Settings(bool trustStore = false, bool connectionProxy = false,
-        string proxy = "", string bypass = "", string jvmArgs = "", string customArgs = "",
-        bool passCredentials = true, string url = "https://jenkins.corp.example:8443") => new()
-    {
-        Connection = new() { Url = url, Proxy = proxy, ProxyBypass = bypass },
-        Agent = new()
-        {
-            UseWindowsTrustStore = trustStore,
-            UseConnectionProxy = connectionProxy,
-            PassProxyCredentials = passCredentials,
-            JvmArguments = jvmArgs,
-            CustomArguments = customArgs
-        }
-    };
+    private const string DumpDir = @"C:\ProgramData\JenkinsAsService\heapdumps";
 
-    // ─── Defaults ───────────────────────────────────────────────────────
+    private static JvmOptions Build(AgentSettings agent, int? major = 21, string? heapDumpDir = DumpDir, params string[] user) =>
+        AgentJvmOptions.Build(agent, major, heapDumpDir, user);
 
     [Fact]
-    public void Both_settings_off_by_default_so_an_upgraded_config_launches_the_agent_unchanged()
+    public void Default_settings_emit_nothing()
     {
-        var defaults = new AgentSettings();
-        defaults.UseWindowsTrustStore.Should().BeFalse();
-        defaults.UseConnectionProxy.Should().BeFalse();
+        // The POCO defaults are what an upgraded config carries: no option may appear that was not there before.
+        var jvm = Build(new AgentSettings());
 
-        var plan = AgentJvmOptions.Build(new ServiceSettings(), hasProxyCredentials: false);
-        plan.Arguments.Should().BeEmpty();
-        plan.PassProxyCredentials.Should().BeFalse();
-        plan.Warnings.Should().BeEmpty();
+        jvm.Arguments.Should().BeEmpty();
+        jvm.Conflicts.Should().BeEmpty();
+        jvm.OutputEncoding.Should().BeNull();
     }
 
-    // ─── Trust store (#129) ─────────────────────────────────────────────
+    [Fact]
+    public void Memory_settings_emit_their_options_in_a_fixed_order()
+    {
+        var jvm = Build(new AgentSettings { MaxHeap = " 1g ", ExitOnOutOfMemory = true, HeapDumpOnOutOfMemory = true });
+
+        jvm.Arguments.Should().Equal(
+            "-Xmx1g",
+            "-XX:+ExitOnOutOfMemoryError",
+            "-XX:+HeapDumpOnOutOfMemoryError",
+            "-XX:HeapDumpPath=" + DumpDir);
+    }
 
     [Fact]
-    public void Windows_trust_store_emits_type_and_NONE_file()
+    public void Heap_dump_without_a_folder_still_enables_the_dump()
     {
-        var plan = AgentJvmOptions.Build(Settings(trustStore: true), hasProxyCredentials: false);
-
-        plan.Arguments.Should().Equal(
-            "-Djavax.net.ssl.trustStoreType=Windows-ROOT",
-            "-Djavax.net.ssl.trustStore=NONE");
-        plan.Warnings.Should().BeEmpty();
+        Build(new AgentSettings { HeapDumpOnOutOfMemory = true }, heapDumpDir: null)
+            .Arguments.Should().Equal("-XX:+HeapDumpOnOutOfMemoryError");
     }
 
     [Theory]
-    [InlineData("-Djavax.net.ssl.trustStore=C:\\certs\\store.jks")]
-    [InlineData("-Djavax.net.ssl.trustStoreType=PKCS12")]
-    [InlineData("-Djavax.net.ssl.trustStorePassword=x")]
-    public void A_hand_set_trust_store_property_drops_the_whole_group_with_a_warning(string userFlag)
+    [InlineData(8, new[] { "file.encoding", "sun.jnu.encoding" })]
+    [InlineData(10, new[] { "file.encoding", "sun.jnu.encoding" })]
+    [InlineData(11, new[] { "file.encoding" })]
+    [InlineData(17, new[] { "file.encoding" })]
+    [InlineData(18, new[] { "file.encoding" })]
+    [InlineData(19, new[] { "file.encoding", "stdout.encoding", "stderr.encoding" })]
+    [InlineData(21, new[] { "file.encoding", "stdout.encoding", "stderr.encoding" })]
+    [InlineData(25, new[] { "file.encoding", "stdout.encoding", "stderr.encoding" })]
+    public void Encoding_emits_only_the_properties_the_detected_jdk_honours(int major, string[] properties)
     {
-        var plan = AgentJvmOptions.Build(Settings(trustStore: true, jvmArgs: userFlag + " -Xmx256m"), false);
+        var jvm = Build(new AgentSettings { Encoding = "UTF-8" }, major);
 
-        plan.Arguments.Should().BeEmpty("mixing the operator's trust store with ours would be a combination neither asked for");
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("Agent:UseWindowsTrustStore").And.Contain("wins");
-    }
-
-    // ─── Proxy (#128) ───────────────────────────────────────────────────
-
-    [Fact]
-    public void Proxy_flag_off_derives_nothing_even_with_a_proxy_configured()
-    {
-        AgentJvmOptions.Build(Settings(proxy: "proxy:3128"), false).Arguments.Should().BeEmpty();
+        jvm.Arguments.Should().Equal(properties.Select(p => $"-D{p}=UTF-8"));
+        jvm.OutputEncoding.Should().Be("UTF-8");
     }
 
     [Fact]
-    public void System_proxy_uses_java_system_proxies()
+    public void An_undetected_jdk_gets_every_encoding_property()
     {
-        AgentJvmOptions.Build(Settings(connectionProxy: true), false).Arguments
-            .Should().Equal("-Djava.net.useSystemProxies=true");
+        // An unknown -D is ignored by every JVM, so over-emitting is harmless; under-emitting garbles output.
+        Build(new AgentSettings { Encoding = "UTF-8" }, major: null).Arguments.Should().Equal(
+            "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8");
+    }
+
+    [Fact]
+    public void A_key_already_in_JvmArguments_wins_and_is_reported_without_its_value()
+    {
+        var agent = new AgentSettings { MaxHeap = "1g", ExitOnOutOfMemory = true, Encoding = "UTF-8" };
+
+        var jvm = Build(agent, 21, DumpDir, "-Xmx4g", "-XX:-ExitOnOutOfMemoryError", "-Dstdout.encoding=Cp1252");
+
+        jvm.Arguments.Should().Equal("-Dfile.encoding=UTF-8", "-Dstderr.encoding=UTF-8");
+        jvm.Conflicts.Should().Equal(
+            new JvmOptionConflict(ConfigKeys.Agent.MaxHeapPath, "-Xmx"),
+            new JvmOptionConflict(ConfigKeys.Agent.ExitOnOutOfMemoryPath, "-XX:ExitOnOutOfMemoryError"),
+            new JvmOptionConflict(ConfigKeys.Agent.EncodingPath, "-Dstdout.encoding"));
+        jvm.OutputEncoding.Should().BeNull("which charset the output uses now depends on the operator's option");
+    }
+
+    [Fact]
+    public void MaxHeapSize_is_recognised_as_the_long_form_of_Xmx()
+    {
+        var jvm = Build(new AgentSettings { MaxHeap = "1g" }, 21, DumpDir, "-XX:MaxHeapSize=2g");
+
+        jvm.Arguments.Should().BeEmpty();
+        jvm.Conflicts.Should().ContainSingle().Which.Flag.Should().Be("-Xmx");
+    }
+
+    [Fact]
+    public void A_user_heap_dump_path_overrides_only_the_path()
+    {
+        var jvm = Build(new AgentSettings { HeapDumpOnOutOfMemory = true }, 21, DumpDir, @"-XX:HeapDumpPath=D:\dumps");
+
+        jvm.Arguments.Should().Equal("-XX:+HeapDumpOnOutOfMemoryError");
+        jvm.Conflicts.Should().ContainSingle().Which.Flag.Should().Be("-XX:HeapDumpPath");
+    }
+
+    [Fact]
+    public void Unrelated_user_options_do_not_conflict()
+    {
+        var jvm = Build(new AgentSettings { MaxHeap = "1g", Encoding = "UTF-8" }, 21, DumpDir,
+            "-Xms512m", "-Dhttps.proxyHost=proxy", "-XX:+UseG1GC", "-verbose:gc");
+
+        jvm.Conflicts.Should().BeEmpty();
+        jvm.Arguments.Should().Contain("-Xmx1g");
     }
 
     [Theory]
-    [InlineData("direct")]
-    [InlineData("NONE")]
-    public void Direct_derives_nothing(string proxy)
-    {
-        var plan = AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: proxy), false);
-        plan.Arguments.Should().BeEmpty();
-        plan.Warnings.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Http_proxy_sets_http_and_https_host_and_port()
-    {
-        AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy.corp:3128"), false).Arguments
-            .Should().Equal(
-                "-Dhttp.proxyHost=proxy.corp", "-Dhttp.proxyPort=3128",
-                "-Dhttps.proxyHost=proxy.corp", "-Dhttps.proxyPort=3128");
-    }
-
-    [Fact]
-    public void Http_proxy_without_a_port_defaults_to_80()
-    {
-        AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: "http://proxy.corp"), false).Arguments
-            .Should().Contain("-Dhttp.proxyPort=80");
-    }
-
-    [Fact]
-    public void Bypass_list_becomes_nonProxyHosts_with_loopback_kept()
-    {
-        var plan = AgentJvmOptions.Build(
-            Settings(connectionProxy: true, proxy: "proxy:3128", bypass: "*.corp.local; build-01 ,10.*"), false);
-
-        plan.Arguments.Should().Contain("-Dhttp.nonProxyHosts=*.corp.local|build-01|10.*|localhost|127.*|[::1]");
-        plan.Warnings.Should().BeEmpty();
-    }
-
-    [Theory]
-    [InlineData("a*b.corp")]
-    [InlineData("*")]
-    [InlineData("**")]
-    public void Bypass_entries_the_JVM_cannot_express_are_skipped_with_a_warning(string entry)
-    {
-        var warnings = new List<string>();
-        AgentJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings).Should().Be("ok.corp|localhost|127.*|[::1]");
-        warnings.Should().ContainSingle().Which.Should().Contain("ProxyBypass");
-    }
-
-    [Fact]
-    public void Socks_proxy_sets_socks_host_and_default_port()
-    {
-        var plan = AgentJvmOptions.Build(
-            Settings(connectionProxy: true, proxy: "socks5://gw.corp", bypass: "*.local"), false);
-
-        plan.Arguments.Should().Equal(
-            "-DsocksProxyHost=gw.corp", "-DsocksProxyPort=1080",
-            "-DsocksNonProxyHosts=*.local|localhost|127.*|[::1]");
-    }
-
-    [Fact]
-    public void An_https_proxy_scheme_derives_nothing_and_says_why()
-    {
-        var plan = AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: "https://proxy:443"), false);
-
-        plan.Arguments.Should().BeEmpty();
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("'https'");
-    }
-
-    [Fact]
-    public void A_hand_set_proxy_property_drops_the_proxy_group_but_keeps_the_trust_store()
-    {
-        var plan = AgentJvmOptions.Build(
-            Settings(trustStore: true, connectionProxy: true, proxy: "proxy:3128", jvmArgs: "-Dhttps.proxyHost=other"), false);
-
-        plan.Arguments.Should().Equal(
-            "-Djavax.net.ssl.trustStoreType=Windows-ROOT", "-Djavax.net.ssl.trustStore=NONE");
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("-Dhttps.proxyHost");
-    }
-
-    // ─── Proxy credentials (#122) ───────────────────────────────────────
-
-    [Fact]
-    public void Credentials_are_passed_for_an_http_proxy()
-    {
-        AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy:3128"), hasProxyCredentials: true)
-            .PassProxyCredentials.Should().BeTrue();
-    }
-
-    [Fact]
-    public void Credentials_are_not_passed_when_the_agent_proxy_flag_is_off()
-    {
-        var plan = AgentJvmOptions.Build(Settings(proxy: "proxy:3128"), hasProxyCredentials: true);
-        plan.PassProxyCredentials.Should().BeFalse();
-        plan.Warnings.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Credentials_are_withheld_from_a_socks_proxy()
-    {
-        var plan = AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: "socks5://gw:1080"), true);
-        plan.PassProxyCredentials.Should().BeFalse();
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("http:// proxy");
-    }
-
-    [Fact]
-    public void Credentials_are_withheld_when_the_operator_routes_the_agent_through_their_own_proxy()
-    {
-        var plan = AgentJvmOptions.Build(
-            Settings(connectionProxy: true, proxy: "proxy:3128", jvmArgs: "-Dhttp.proxyHost=elsewhere"), true);
-
-        plan.PassProxyCredentials.Should().BeFalse("credentials for Connection:Proxy must not go to another proxy");
-        plan.Warnings.Should().HaveCount(2);
-    }
-
-    [Theory]
-    [InlineData("-DproxyCredentials=me:mine", "")]
-    [InlineData("", "-proxyCredentials me:mine")]
-    public void The_operators_own_credentials_win(string jvmArgs, string customArgs)
-    {
-        var plan = AgentJvmOptions.Build(
-            Settings(connectionProxy: true, proxy: "proxy:3128", jvmArgs: jvmArgs, customArgs: customArgs), true);
-
-        plan.PassProxyCredentials.Should().BeFalse();
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("yours win").And.NotContain("me:mine");
-    }
-
-    // ─── Security review: opt-in, and never to a controller reached without the proxy ───
-
-    [Fact]
-    public void Passing_credentials_to_the_agent_is_opt_in_and_off_by_default()
-    {
-        new AgentSettings().PassProxyCredentials.Should().BeFalse();
-
-        var plan = AgentJvmOptions.Build(
-            Settings(connectionProxy: true, proxy: "proxy:3128", passCredentials: false), hasProxyCredentials: true);
-
-        plan.PassProxyCredentials.Should().BeFalse();
-        plan.Arguments.Should().NotContain(a => a.Contains("proxyCredentials", StringComparison.Ordinal));
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("Agent:PassProxyCredentials is off");
-    }
-
-    [Theory]
-    [InlineData("https://localhost:8443", "")]
-    [InlineData("https://127.0.0.1:8443", "")]
-    [InlineData("https://[::1]:8443", "")]
-    [InlineData("https://jenkins.corp.example:8443", "*.corp.example")]
-    [InlineData("https://jenkins.corp.example:8443", "JENKINS.CORP.EXAMPLE")]
-    [InlineData("https://jenkins.corp.example:8443", "jenkins.*")]
-    [InlineData("https://jenkins.corp.example:8443", "*corp*")]
-    public void Credentials_are_withheld_when_the_controller_is_loopback_or_bypassed(string url, string bypass)
-    {
-        var plan = AgentJvmOptions.Build(
-            Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass, url: url), hasProxyCredentials: true);
-
-        plan.PassProxyCredentials.Should().BeFalse("remoting's authenticator would offer them to the controller");
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("loopback or matched by Connection:ProxyBypass");
-    }
-
-    [Theory]
-    [InlineData("other.corp.example")]
-    [InlineData("*.internal")]
-    [InlineData("je*ns.corp.example")] // not expressible in nonProxyHosts: the JVM proxies the controller
-    public void Credentials_are_passed_when_no_honoured_bypass_entry_matches_the_controller(string bypass)
-    {
-        AgentJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass), hasProxyCredentials: true)
-            .PassProxyCredentials.Should().BeTrue();
-    }
-
-    [Theory]
-    [InlineData("https://jenkins.corp.example:8443", "", false)]
-    [InlineData("https://localhost:8443", "", true)]
-    [InlineData("https://127.10.0.1:8443", "", true)]
-    [InlineData("https://build.corp.example:8443", "*.example;x", true)]
-    [InlineData("not a url", "", true)]
-    public void ControllerBypassesProxy_follows_the_JVM_rules(string url, string bypass, bool expected)
-    {
-        AgentJvmOptions.ControllerBypassesProxy(url, bypass).Should().Be(expected);
-    }
-
-    [Fact]
-    public void Argument_file_is_one_quoted_argument_with_backslash_and_quote_escaped()
-    {
-        AgentJvmOptions.ProxyCredentialsArgumentFile(@"DOMAIN\svc", "p\"a ss")
-            .Should().Be("\"-DproxyCredentials=DOMAIN\\\\svc:p\\\"a ss\"");
-    }
-
-    [Theory]
-    [InlineData("-Dfoo=bar", "foo")]
-    [InlineData("-Dfoo", "foo")]
-    [InlineData("-D=bar", null)]
-    [InlineData("-Xmx1g", null)]
+    [InlineData("-Xmx512m", "-Xmx")]
+    [InlineData("-XX:MaxHeapSize=1g", "-Xmx")]
+    [InlineData("-XX:+ExitOnOutOfMemoryError", "-XX:ExitOnOutOfMemoryError")]
+    [InlineData("-XX:-ExitOnOutOfMemoryError", "-XX:ExitOnOutOfMemoryError")]
+    [InlineData("-XX:HeapDumpPath=C:\\x", "-XX:HeapDumpPath")]
+    [InlineData("-Dfile.encoding=UTF-8", "-Dfile.encoding")]
+    [InlineData("-Dflag", "-Dflag")]
+    [InlineData("-Xms512m", null)]
+    [InlineData("-XX:", null)]
     [InlineData("-D", null)]
-    public void PropertyName_reads_the_name_of_a_D_flag(string argument, string? expected)
+    [InlineData("-D=x", null)]
+    [InlineData("-jar", null)]
+    [InlineData("", null)]
+    public void OptionKey_names_the_setting_an_option_controls(string option, string? key)
     {
-        AgentJvmOptions.PropertyName(argument).Should().Be(expected);
+        AgentJvmOptions.OptionKey(option).Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(null, true)]
+    [InlineData("512m", true)]
+    [InlineData("1g", true)]
+    [InlineData("1G", true)]
+    [InlineData("2048k", true)]
+    [InlineData("2m", true)]
+    [InlineData("1t", true)]
+    [InlineData(" 1g ", true)]
+    [InlineData("1m", false)]
+    [InlineData("1024", false)]
+    [InlineData("1.5g", false)]
+    [InlineData("-1g", false)]
+    [InlineData("0g", false)]
+    [InlineData("1gb", false)]
+    [InlineData("g", false)]
+    [InlineData("1 g", false)]
+    [InlineData("99999999999999999999g", false)]
+    [InlineData("9999999999t", false)]
+    public void MaxHeap_is_a_whole_number_with_a_unit_of_at_least_2m(string? value, bool valid)
+    {
+        AgentJvmOptions.IsValidMaxHeap(value).Should().Be(valid);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(null, true)]
+    [InlineData("UTF-8", true)]
+    [InlineData("windows-1252", true)]
+    [InlineData("x-windows-950", true)]
+    [InlineData("ISO_8859-1:1987", true)]
+    [InlineData("Cp1252", true)]
+    [InlineData("-Dx=y", false)]
+    [InlineData("UTF 8", false)]
+    [InlineData("\"UTF-8\"", false)]
+    [InlineData("UTF-8 -Xmx1t", false)]
+    public void Encoding_is_a_java_charset_name(string? value, bool valid)
+    {
+        AgentJvmOptions.IsValidEncoding(value).Should().Be(valid);
+    }
+
+    [Fact]
+    public void Encoding_names_longer_than_64_characters_are_refused()
+    {
+        AgentJvmOptions.IsValidEncoding(new string('a', 64)).Should().BeTrue();
+        AgentJvmOptions.IsValidEncoding(new string('a', 65)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Output_encoding_resolves_utf8_without_a_bom_and_code_pages_without_registration()
+    {
+        var utf8 = AgentJvmOptions.ResolveOutputEncoding("utf-8");
+        utf8.Should().NotBeNull();
+        utf8!.WebName.Should().Be("utf-8");
+        utf8.GetPreamble().Should().BeEmpty();
+
+        AgentJvmOptions.ResolveOutputEncoding("windows-1252")!.CodePage.Should().Be(1252);
+        AgentJvmOptions.ResolveOutputEncoding("Cp1252")!.CodePage.Should().Be(1252, "Java spells it Cp1252");
+        AgentJvmOptions.ResolveOutputEncoding("UTF_16")!.CodePage.Should().Be(1200);
+        AgentJvmOptions.ResolveOutputEncoding("x-java-only-charset").Should().BeNull("an unknown name leaves the reader's default");
+        AgentJvmOptions.ResolveOutputEncoding("").Should().BeNull();
     }
 }

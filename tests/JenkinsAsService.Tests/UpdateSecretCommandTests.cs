@@ -567,6 +567,10 @@ public class UpdateSecretCommandTests : IDisposable
         new[] { "--silent", "--merge", "--mitigations", Sentinel },
         new[] { "--silent", "--merge", "--via-file", Sentinel },
         new[] { "--silent", "--merge", "--max-retries", Sentinel },
+        new[] { "--silent", "--merge", "--max-heap", Sentinel },
+        new[] { "--silent", "--merge", "--exit-on-oom", Sentinel },
+        new[] { "--silent", "--merge", "--heap-dump-on-oom", Sentinel },
+        new[] { "--silent", "--merge", "--encoding", Sentinel + " " + Sentinel }, // the bare sentinel is a valid charset name
         // An unrecognised argument may be a misplaced value - a secret given without its option.
         new[] { "--silent", Sentinel },
         // Secret-source pointers: neither the variable name nor the file path is echoed.

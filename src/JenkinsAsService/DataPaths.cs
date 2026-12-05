@@ -50,6 +50,14 @@ internal static class DataPaths
     internal static string ResolveWorkDirectory(string dataDirectory) =>
         EnsureDirectory(Path.Combine(dataDirectory, WorkFolderName));
 
+    /// <summary>Subfolder the agent JVM writes heap dumps into when <c>Agent:HeapDumpOnOutOfMemory</c> is on.
+    /// Inside the data directory, so uninstall's purge removes it with the rest of the tree.</summary>
+    internal const string HeapDumpFolderName = "heapdumps";
+
+    /// <summary>Returns (creating best-effort) the heap-dump subfolder under the data directory.</summary>
+    internal static string ResolveHeapDumpDirectory(string dataDirectory) =>
+        EnsureDirectory(Path.Combine(dataDirectory, HeapDumpFolderName));
+
     private static string EnsureDirectory(string dir)
     {
         try

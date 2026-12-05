@@ -69,6 +69,13 @@
     <Property Id="JENKINS_COMPACT_LOG" Secure="yes" />
     <Property Id="JENKINS_RETAINED_LOGS" Value="$(var.JasDefaultRetainedLogs)" Secure="yes" />
     <Property Id="JENKINS_MAX_RETRIES" Value="$(var.JasDefaultMaxRetries)" Secure="yes" />
+    <!-- Agent JVM runtime (Agent:MaxHeap / ExitOnOutOfMemory / HeapDumpOnOutOfMemory), applied by
+         WriteAdvanced4. All three default to "not set": MaxHeap empty is the JVM's own default heap, and the
+         two checkboxes are opt-in, so empty is both "unchecked" and the ServiceSettings default - which is why
+         none of them has a Property value or an empty-value restore below. -->
+    <Property Id="JENKINS_MAX_HEAP" Secure="yes" />
+    <Property Id="JENKINS_EXIT_ON_OOM" Secure="yes" />
+    <Property Id="JENKINS_HEAP_DUMP_ON_OOM" Secure="yes" />
 
     <!-- ─── Service identity (least privilege). Default: virtual service account 'NT SERVICE\Jenkins'.
          For a password-based or gMSA account override SERVICE_ACCOUNT='DOMAIN\svc' (+ '$' for gMSA) and
@@ -263,7 +270,7 @@
                   ExeCommand='update-secret --silent --set-data-dir "[DATAFOLDER]\"'
                   Execute="deferred" Impersonate="no" />
 
-    <!-- Advanced optional fields, applied via the update-secret merge flag. Split across three CAs purely to
+    <!-- Advanced optional fields, applied via the update-secret merge flag. Split across four CAs purely to
          keep each authored command under the MSI 255-char Target limit.
          EVERY [PROPERTY] expansion in every ExeCommand on this page is quoted, without exception. An empty
          one otherwise collapses to nothing and its flag swallows the NEXT flag as a value, so one blank
@@ -284,6 +291,12 @@
     <CustomAction Id="WriteAdvanced3"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --custom-args "[JENKINS_CUSTOM_ARGS]" --allowed-env "[JENKINS_ALLOWED_ENV]" --mitigations "[JENKINS_MITIGATIONS]" --agent-name "[JENKINS_AGENT_NAME]"'
+                  Execute="deferred" Impersonate="no" />
+    <!-- The agent JVM settings: a fourth merge, because WriteAdvanced3 has no room left under the limit. An
+         unset JENKINS_MAX_HEAP arrives as "" and is not applied; an unticked box arrives as "" and writes false. -->
+    <CustomAction Id="WriteAdvanced4"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --max-heap "[JENKINS_MAX_HEAP]" --exit-on-oom "[JENKINS_EXIT_ON_OOM]" --heap-dump-on-oom "[JENKINS_HEAP_DUMP_ON_OOM]"'
                   Execute="deferred" Impersonate="no" />
 
     <!-- Agent network settings (Network Options page), merged like the advanced fields and split for the same
@@ -341,10 +354,10 @@
          the standard StartServices action. If appsettings.json / the data dir aren't written yet, the service
          fails its pre-flight config validation, StartServices reports failure, and the install rolls back.
          Writing config before StartServices is the fix — do not move these back to Before=InstallFinalize.
-         WriteConfig/WriteAdvanced1/2/3/SetDataDir run on fresh install only (Condition NOT Installed AND NOT
+         WriteConfig/WriteAdvanced1-4/SetDataDir run on fresh install only (Condition NOT Installed AND NOT
          WIX_UPGRADE_DETECTED) — NOT Installed excludes repair (msiexec /f, ARP Repair, component self-heal),
          where Installed is true and WIX_UPGRADE_DETECTED is unset, so these CAs must not re-run and blow away
-         the existing secret with an empty write. WriteAdvanced1/2/3 apply the optional fields via the
+         the existing secret with an empty write. WriteAdvanced1-4 apply the optional fields via the
          update-secret merge flag between WriteConfig (required fields) and SetDataDir (data directory),
          preserving that ordering guarantee. UpgradeConfig runs on upgrade only (Condition WIX_UPGRADE_DETECTED)
          and performs the non-destructive reconcile instead of rewriting the full config. -->
@@ -353,7 +366,8 @@
       <Custom Action="WriteAdvanced1" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced2" After="WriteAdvanced1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="SetDataDir" After="WriteAdvanced3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced4" After="WriteAdvanced3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="SetDataDir" After="WriteAdvanced4" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on

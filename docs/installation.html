@@ -428,6 +428,9 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           <tr><td><code>JENKINS_COMPACT_LOG</code></td><td>&mdash;</td><td><code>Logging:CompactLog</code> &mdash; CLEF JSON output</td></tr>
           <tr><td><code>JENKINS_RETAINED_LOGS</code></td><td><code>3</code></td><td><code>Logging:RetainedLogs</code></td></tr>
           <tr><td><code>JENKINS_MAX_RETRIES</code></td><td><code>0</code></td><td><code>Recovery:MaxRetries</code> (0 = infinite)</td></tr>
+          <tr><td><code>JENKINS_MAX_HEAP</code></td><td>&mdash;</td><td><code>Agent:MaxHeap</code> &mdash; maximum JVM heap, e.g. <code>1g</code> (empty = JVM default; a malformed size fails the install)</td></tr>
+          <tr><td><code>JENKINS_EXIT_ON_OOM</code></td><td>&mdash;</td><td><code>Agent:ExitOnOutOfMemory</code> &mdash; end the JVM on <code>OutOfMemoryError</code> so the watchdog restarts it</td></tr>
+          <tr><td><code>JENKINS_HEAP_DUMP_ON_OOM</code></td><td>&mdash;</td><td><code>Agent:HeapDumpOnOutOfMemory</code> &mdash; heap dump into the data folder's <code>heapdumps\</code></td></tr>
         </tbody>
       </table>
     </div>

@@ -59,12 +59,21 @@ internal static class ConfigKeys
         internal const string CustomArguments = "CustomArguments";
         internal const string JvmArguments = "JvmArguments";
         internal const string DataDirectory = "DataDirectory";
+        internal const string MaxHeap = "MaxHeap";
+        internal const string ExitOnOutOfMemory = "ExitOnOutOfMemory";
+        internal const string HeapDumpOnOutOfMemory = "HeapDumpOnOutOfMemory";
+        internal const string Encoding = "Encoding";
         internal const string UseWindowsTrustStore = "UseWindowsTrustStore";
         internal const string UseConnectionProxy = "UseConnectionProxy";
         internal const string PassProxyCredentials = "PassProxyCredentials";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
         internal const string DataDirectoryPath = Name + ":" + DataDirectory;
+        internal const string JvmArgumentsPath = Name + ":" + JvmArguments;
+        internal const string MaxHeapPath = Name + ":" + MaxHeap;
+        internal const string ExitOnOutOfMemoryPath = Name + ":" + ExitOnOutOfMemory;
+        internal const string HeapDumpOnOutOfMemoryPath = Name + ":" + HeapDumpOnOutOfMemory;
+        internal const string EncodingPath = Name + ":" + Encoding;
         internal const string UseWindowsTrustStorePath = Name + ":" + UseWindowsTrustStore;
         internal const string UseConnectionProxyPath = Name + ":" + UseConnectionProxy;
         internal const string PassProxyCredentialsPath = Name + ":" + PassProxyCredentials;

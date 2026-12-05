@@ -2,433 +2,280 @@
 
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace JenkinsAsService;
 
-/// <summary>One <c>-D</c> system property the service derives for the agent JVM.</summary>
-internal readonly record struct JvmSystemProperty(string Name, string Value)
-{
-    internal string ToArgument() => $"-D{Name}={Value}";
-}
+/// <summary>A JVM option a native setting would have emitted, skipped because <c>Agent:JvmArguments</c> already sets it.</summary>
+/// <param name="Setting">The setting that was overridden, e.g. <c>Agent:MaxHeap</c>.</param>
+/// <param name="Flag">The option key both name, e.g. <c>-Xmx</c> or <c>-Dfile.encoding</c> (never its value).</param>
+internal readonly record struct JvmOptionConflict(string Setting, string Flag);
 
-/// <summary>
-/// Properties derived from one setting, together with every property name that setting <em>owns</em>. A group
-/// is added or dropped as a whole: an operator who already sets any owned name in <c>Agent:JvmArguments</c> is
-/// configuring that concern by hand, and mixing their half with ours (their trust store file with our
-/// <c>Windows-ROOT</c> type, their <c>https.proxyHost</c> with our <c>http.proxyHost</c>) would produce a
-/// combination neither side asked for.
-/// </summary>
-internal sealed record JvmPropertyGroup(string Setting, IReadOnlyList<JvmSystemProperty> Properties, IReadOnlySet<string> OwnedNames);
-
-/// <summary>What the service adds to the agent's JVM command line, and what it has to say about it.</summary>
-/// <param name="Arguments">The derived <c>-D</c> flags, in order, to place before <c>-jar</c>.</param>
-/// <param name="PassProxyCredentials">
-/// True when the proxy credentials are to be handed to the agent (through an ACL-restricted java argument
-/// file, never on the command line). Only with <c>Agent:PassProxyCredentials</c> opted in.
+/// <summary>The JVM options the native <c>Agent</c> settings produce, ahead of the operator's own <c>Agent:JvmArguments</c>.</summary>
+/// <param name="Arguments">Options to place before <c>Agent:JvmArguments</c> and <c>-jar</c>, in order.</param>
+/// <param name="Conflicts">Options skipped because <c>Agent:JvmArguments</c> sets the same key; the operator's value wins.</param>
+/// <param name="OutputEncoding">
+/// The charset the agent's stdout/stderr will be written in, when these options fully decide it (an encoding is
+/// configured and none of its options was overridden); null otherwise, and the reader keeps its default.
 /// </param>
-/// <param name="Warnings">Conflicts and settings that could not be expressed for the JVM. Never contain a secret.</param>
-internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings);
+internal sealed record JvmOptions(
+    IReadOnlyList<string> Arguments, IReadOnlyList<JvmOptionConflict> Conflicts, string? OutputEncoding);
 
 /// <summary>
-/// Turns the native agent settings (<c>Agent:UseWindowsTrustStore</c>, <c>Agent:UseConnectionProxy</c> with
-/// <c>Connection:Proxy</c> / <c>ProxyBypass</c> / <c>ProxyUsername</c>) into JVM flags emitted before
-/// <c>-jar</c>. Pure: no I/O, no logging, no secrets in its output, so every rule is unit-testable.
+/// Builds the JVM options behind the native settings <c>Agent:MaxHeap</c>, <c>Agent:ExitOnOutOfMemory</c>,
+/// <c>Agent:HeapDumpOnOutOfMemory</c> and <c>Agent:Encoding</c>, and states their validation rules once (the
+/// startup validator and <c>update-secret</c> both use them). Pure: no I/O, no logging.
 /// <para>
-/// <c>Agent:JvmArguments</c> stays the escape hatch and <strong>always wins</strong>: a derived group whose
-/// property the operator already sets there is not added, and a warning says so.
+/// <c>Agent:JvmArguments</c> stays the escape hatch. When it already sets an option a native setting would
+/// emit (same <c>-X</c>/<c>-XX</c>/<c>-D</c> key), the native one is skipped and reported as a
+/// <see cref="JvmOptionConflict"/>: the operator wrote that value explicitly, so it wins.
+/// </para>
+/// <para>
+/// Encoding options per JDK (<see cref="EncodingProperties"/>):
+/// <list type="bullet">
+/// <item><c>file.encoding</c> — every version. Before JDK 18 it is the default charset (file contents, and
+/// the agent's stdout/stderr when redirected, as here); from JDK 18 the default is already UTF-8 (JEP 400).</item>
+/// <item><c>sun.jnu.encoding</c> (file names) — up to JDK 10 only. JDK 11+ overwrite it with the platform
+/// value whatever the command line says, so it is not emitted there.</item>
+/// <item><c>stdout.encoding</c>/<c>stderr.encoding</c> — JDK 19+, where they were introduced and where
+/// redirected output no longer follows <c>file.encoding</c>. JDK 18 still follows <c>file.encoding</c>.</item>
+/// </list>
+/// An undetected version gets all four: an unknown <c>-D</c> property is ignored by every JVM, so the only
+/// cost of the extra ones is noise in the launch command.
 /// </para>
 /// </summary>
-internal static class AgentJvmOptions
+internal static partial class AgentJvmOptions
 {
-    internal const string TrustStoreTypeName = "javax.net.ssl.trustStoreType";
-    internal const string TrustStoreName = "javax.net.ssl.trustStore";
-    internal const string WindowsTrustStoreType = "Windows-ROOT";
+    internal const string MaxHeapOption = "-Xmx";
+    internal const string ExitOnOutOfMemoryOption = "-XX:+ExitOnOutOfMemoryError";
+    internal const string HeapDumpOnOutOfMemoryOption = "-XX:+HeapDumpOnOutOfMemoryError";
+    internal const string HeapDumpPathOption = "-XX:HeapDumpPath=";
 
-    /// <summary>
-    /// <c>NONE</c> tells JSSE there is no trust store <em>file</em>. Without it JSSE would still look for
-    /// <c>jssecacerts</c>/<c>cacerts</c> and try to load that file as a <c>Windows-ROOT</c> store.
-    /// </summary>
-    internal const string NoTrustStoreFile = "NONE";
+    internal const string FileEncodingProperty = "file.encoding";
+    internal const string JnuEncodingProperty = "sun.jnu.encoding";
+    internal const string StdoutEncodingProperty = "stdout.encoding";
+    internal const string StderrEncodingProperty = "stderr.encoding";
 
-    internal const string UseSystemProxiesName = "java.net.useSystemProxies";
-    internal const string HttpProxyHostName = "http.proxyHost";
-    internal const string HttpProxyPortName = "http.proxyPort";
-    internal const string HttpsProxyHostName = "https.proxyHost";
-    internal const string HttpsProxyPortName = "https.proxyPort";
-    internal const string NonProxyHostsName = "http.nonProxyHosts";
-    internal const string SocksProxyHostName = "socksProxyHost";
-    internal const string SocksProxyPortName = "socksProxyPort";
-    internal const string SocksNonProxyHostsName = "socksNonProxyHosts";
+    /// <summary>First JDK that ignores <c>-Dsun.jnu.encoding</c> (the platform value overwrites it).</summary>
+    internal const int FirstJdkIgnoringJnuEncoding = 11;
 
-    /// <summary>
-    /// The system property remoting's <c>Launcher</c> reads as the default of <c>-proxyCredentials</c>
-    /// (<c>public String proxyCredentials = System.getProperty("proxyCredentials")</c>). Setting it is what lets
-    /// the credentials travel in a java argument file instead of on the agent's command line.
-    /// </summary>
-    internal const string ProxyCredentialsName = "proxyCredentials";
+    /// <summary>First JDK with <c>stdout.encoding</c>/<c>stderr.encoding</c>.</summary>
+    internal const int FirstJdkWithStdStreamEncoding = 19;
 
-    /// <summary>The agent option the same credentials can be given with; an operator's own one wins.</summary>
-    internal const string ProxyCredentialsAgentOption = "-proxyCredentials";
+    /// <summary>The JVM refuses a maximum heap below 2 MB.</summary>
+    private const long MinimumHeapBytes = 2L * 1024 * 1024;
 
-    /// <summary>
-    /// The JDK's own <c>http.nonProxyHosts</c> default. Setting the property replaces it, so it is appended to keep
-    /// loopback direct, matching the jar download's <c>BypassProxyOnLocal</c>.
-    /// </summary>
-    internal const string LocalNonProxyHosts = "localhost|127.*|[::1]";
+    private const string XxPrefix = "-XX:";
+    private const string MaxHeapSizeXx = "MaxHeapSize";
 
-    private const int DefaultHttpProxyPort = 80;
-    private const int DefaultSocksProxyPort = 1080;
-    private const char NonProxySeparator = '|';
-    private const char Wildcard = '*';
+    /// <summary>The setting value that makes the CLI write an empty (JVM default) value; empty itself means "unset".</summary>
+    internal const string DefaultKeyword = "default";
 
-    private static readonly HashSet<string> TrustStoreOwned = new(StringComparer.Ordinal)
+    internal static JvmOptions Build(AgentSettings agent, int? javaMajor, string? heapDumpDirectory,
+        IEnumerable<string> userJvmArguments)
     {
-        TrustStoreName, TrustStoreTypeName, "javax.net.ssl.trustStoreProvider", "javax.net.ssl.trustStorePassword",
-    };
-
-    private static readonly HashSet<string> ProxyOwned = new(StringComparer.Ordinal)
-    {
-        UseSystemProxiesName, HttpProxyHostName, HttpProxyPortName, HttpsProxyHostName, HttpsProxyPortName,
-        NonProxyHostsName, SocksProxyHostName, SocksProxyPortName, SocksNonProxyHostsName, "socksProxyVersion",
-    };
-
-    private static readonly HashSet<string> SocksSchemes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "socks", "socks4", "socks4a", "socks5",
-    };
-
-    /// <summary>What kind of explicit proxy <c>Connection:Proxy</c> names, as far as the JVM is concerned.</summary>
-    internal enum ExplicitProxyKind
-    {
-        /// <summary>A plain HTTP proxy: <c>http(s).proxyHost</c>. The only kind remoting authenticates to.</summary>
-        Http,
-
-        /// <summary>A SOCKS proxy: <c>socksProxyHost</c>.</summary>
-        Socks,
-
-        /// <summary>Anything else (e.g. <c>https://</c>, a TLS connection to the proxy): the JDK has no flag for it.</summary>
-        Unsupported,
-    }
-
-    // ─── Whole plan ────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// The flags for <paramref name="settings"/>. <paramref name="hasProxyCredentials"/> says whether a proxy user
-    /// name and a resolved password exist; the values themselves never enter this class.
-    /// </summary>
-    internal static AgentJvmPlan Build(ServiceSettings settings, bool hasProxyCredentials)
-    {
-        var warnings = new List<string>();
-        var groups = new List<JvmPropertyGroup>();
-        var userNames = UserPropertyNames(AgentArgumentParser.Parse(settings.Agent.JvmArguments));
-
-        if (settings.Agent.UseWindowsTrustStore)
-        {
-            groups.Add(TrustStore());
-        }
-
-        JvmPropertyGroup? proxyGroup = null;
-        var proxyKind = (ExplicitProxyKind?)null;
-        if (settings.Agent.UseConnectionProxy)
-        {
-            proxyGroup = Proxy(settings.Connection.Proxy, settings.Connection.ProxyBypass, warnings, out proxyKind);
-            if (proxyGroup is not null)
-            {
-                groups.Add(proxyGroup);
-            }
-        }
-
+        var userKeys = new HashSet<string>(userJvmArguments.Select(OptionKey).OfType<string>(), StringComparer.Ordinal);
         var arguments = new List<string>();
-        var proxyGroupDropped = false;
-        foreach (var group in groups)
+        var conflicts = new List<JvmOptionConflict>();
+
+        void Add(string setting, string option)
         {
-            var conflicts = group.OwnedNames.Where(userNames.Contains).Order(StringComparer.Ordinal).ToList();
-            if (conflicts.Count > 0)
+            var key = OptionKey(option)!;
+            if (userKeys.Contains(key))
             {
-                warnings.Add(
-                    $"{group.Setting}: {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} already sets "
-                    + string.Join(", ", conflicts.Select(n => "-D" + n))
-                    + $"; the flags {group.Setting} derives are not added ({ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} wins).");
-                proxyGroupDropped |= ReferenceEquals(group, proxyGroup);
-                continue;
-            }
-
-            arguments.AddRange(group.Properties.Select(p => p.ToArgument()));
-        }
-
-        var passCredentials = hasProxyCredentials
-            && settings.Agent.UseConnectionProxy
-            && CredentialsReachAgent(settings, proxyKind, proxyGroupDropped, userNames, warnings);
-
-        return new AgentJvmPlan(arguments, passCredentials, warnings);
-    }
-
-    /// <summary>
-    /// Whether the proxy credentials can go to the agent. Opt-in (<c>Agent:PassProxyCredentials</c>), because once
-    /// in the agent JVM they are a system property any code there can read, the controller shows it on the
-    /// node's System Information page, and remoting installs a process-wide <c>java.net.Authenticator</c> that is
-    /// not scoped to the proxy - it answers every HTTP authentication challenge with them. Even when opted in they
-    /// are withheld - with a warning - wherever passing them would do nothing or send them somewhere other than
-    /// <c>Connection:Proxy</c>, including a controller the agent reaches without the proxy.
-    /// </summary>
-    private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind, bool proxyGroupDropped,
-        HashSet<string> userNames, List<string> warnings)
-    {
-        const string setting = ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ProxyUsername;
-        const string optIn = ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.PassProxyCredentials;
-
-        if (!settings.Agent.PassProxyCredentials)
-        {
-            if (kind == ExplicitProxyKind.Http && !proxyGroupDropped)
-            {
-                warnings.Add($"{setting}: not passed to the agent because {optIn} is off; the agent reaches the proxy "
-                             + $"without credentials (the jar download still uses them). Turn {optIn} on to pass them, "
-                             + "accepting that they become a system property of the agent JVM.");
-            }
-
-            return false;
-        }
-
-        if (kind != ExplicitProxyKind.Http)
-        {
-            // Remoting sends credentials only as an HTTP Proxy-Authorization header. Validation already insists
-            // on an explicit proxy, so this is the SOCKS / unsupported-scheme case.
-            warnings.Add($"{setting}: proxy credentials are passed to the agent only for an http:// proxy; "
-                         + "the agent connects without them (the jar download still uses them).");
-            return false;
-        }
-
-        if (proxyGroupDropped)
-        {
-            // The operator routes the agent through a proxy of their own choosing; credentials meant for
-            // Connection:Proxy must not be presented to it.
-            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} "
-                         + "sets its own proxy flags and the credentials belong to Connection:Proxy.");
-            return false;
-        }
-
-        var ownCredentials = userNames.Contains(ProxyCredentialsName)
-            || AgentArgumentParser.Parse(settings.Agent.CustomArguments)
-                .Any(a => a.Equals(ProxyCredentialsAgentOption, StringComparison.Ordinal));
-        if (ownCredentials)
-        {
-            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} "
-                         + $"or {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.CustomArguments} already supplies proxy credentials (yours win).");
-            return false;
-        }
-
-        if (ControllerBypassesProxy(settings.Connection.Url, settings.Connection.ProxyBypass))
-        {
-            // The agent connects to the controller directly, and remoting's authenticator is not scoped to the
-            // proxy: the credentials would go to the controller (or whatever challenges it) instead.
-            warnings.Add($"{setting}: not passed to the agent, because the controller host is loopback or matched by "
-                         + $"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}, so the agent does not use the "
-                         + "proxy and the credentials would be offered to the controller instead.");
-            return false;
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// True when the agent JVM would reach <paramref name="controllerUrl"/>'s host without the proxy: a loopback
-    /// host (the JDK's default <c>localhost|127.*|[::1]</c>) or one matched by a <c>ProxyBypass</c> entry the JVM
-    /// honours, with the JVM's matching rules (case-insensitive; <c>*</c> only at the start and/or end). An entry
-    /// the JVM cannot express is not in its <c>nonProxyHosts</c>, so the agent proxies that host. A URL that does
-    /// not parse counts as bypassed: withholding is the safe answer, and validation has already refused it.
-    /// </summary>
-    internal static bool ControllerBypassesProxy(string? controllerUrl, string? bypass)
-    {
-        if (!Uri.TryCreate(controllerUrl, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
-        {
-            return true;
-        }
-
-        var host = uri.Host;
-        if (uri.IsLoopback || MatchesNonProxyEntry(host, "localhost") || MatchesNonProxyEntry(host, "127.*"))
-        {
-            return true;
-        }
-
-        return ProxyResolver.ParseBypassList(bypass).Where(IsExpressibleInJvm).Any(entry => MatchesNonProxyEntry(host, entry));
-    }
-
-    private static bool MatchesNonProxyEntry(string host, string entry)
-    {
-        var leading = entry.StartsWith(Wildcard);
-        var trailing = entry.Length > 1 && entry.EndsWith(Wildcard);
-        var core = entry[(leading ? 1 : 0)..(trailing ? entry.Length - 1 : entry.Length)];
-        return (leading, trailing) switch
-        {
-            (true, true) => host.Contains(core, StringComparison.OrdinalIgnoreCase),
-            (true, false) => host.EndsWith(core, StringComparison.OrdinalIgnoreCase),
-            (false, true) => host.StartsWith(core, StringComparison.OrdinalIgnoreCase),
-            _ => host.Equals(core, StringComparison.OrdinalIgnoreCase),
-        };
-    }
-
-    // ─── Trust store (#129) ────────────────────────────────────────────────────
-
-    internal static JvmPropertyGroup TrustStore() => new(
-        ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseWindowsTrustStore,
-        [new(TrustStoreTypeName, WindowsTrustStoreType), new(TrustStoreName, NoTrustStoreFile)],
-        TrustStoreOwned);
-
-    // ─── Proxy (#128) ──────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// The proxy group for <paramref name="proxy"/>: system &rarr; <c>java.net.useSystemProxies=true</c>;
-    /// direct &rarr; nothing (<c>null</c>: the JVM default is a direct connection); explicit &rarr; host/port flags
-    /// plus the translated bypass list. <paramref name="kind"/> is the explicit proxy's kind, else null.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">An explicit address that does not parse.</exception>
-    internal static JvmPropertyGroup? Proxy(string? proxy, string? bypass, List<string> warnings, out ExplicitProxyKind? kind)
-    {
-        const string setting = ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseConnectionProxy;
-        kind = null;
-
-        switch (ProxyResolver.ClassifyMode(proxy))
-        {
-            case ProxyMode.Direct:
-                return null;
-            case ProxyMode.System:
-                return new JvmPropertyGroup(setting, [new(UseSystemProxiesName, "true")], ProxyOwned);
-        }
-
-        var uri = ProxyResolver.ParseAddress(proxy!);
-        kind = KindOf(uri);
-        var host = uri.Host;
-        var entries = ProxyResolver.ParseBypassList(bypass);
-
-        switch (kind)
-        {
-            case ExplicitProxyKind.Http:
-            {
-                var port = Port(uri, DefaultHttpProxyPort);
-                var properties = new List<JvmSystemProperty>
-                {
-                    new(HttpProxyHostName, host), new(HttpProxyPortName, port),
-                    new(HttpsProxyHostName, host), new(HttpsProxyPortName, port),
-                };
-                if (NonProxyHosts(entries, warnings) is { } nonProxy)
-                {
-                    properties.Add(new(NonProxyHostsName, nonProxy));
-                }
-
-                return new JvmPropertyGroup(setting, properties, ProxyOwned);
-            }
-
-            case ExplicitProxyKind.Socks:
-            {
-                var properties = new List<JvmSystemProperty>
-                {
-                    new(SocksProxyHostName, host), new(SocksProxyPortName, Port(uri, DefaultSocksProxyPort)),
-                };
-                if (NonProxyHosts(entries, warnings) is { } nonProxy)
-                {
-                    properties.Add(new(SocksNonProxyHostsName, nonProxy));
-                }
-
-                return new JvmPropertyGroup(setting, properties, ProxyOwned);
-            }
-
-            default:
-                // The scheme is not a secret, and naming it is what tells the operator why nothing happened.
-                warnings.Add($"{setting}: the JVM has no proxy flag for a '{uri.Scheme}' proxy, so the agent is given "
-                             + $"none; set them in {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} if needed.");
-                return null;
-        }
-    }
-
-    internal static ExplicitProxyKind KindOf(Uri proxy) =>
-        proxy.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ? ExplicitProxyKind.Http
-        : SocksSchemes.Contains(proxy.Scheme) ? ExplicitProxyKind.Socks
-        : ExplicitProxyKind.Unsupported;
-
-    private static string Port(Uri uri, int fallback) =>
-        (uri.Port > 0 ? uri.Port : fallback).ToString(CultureInfo.InvariantCulture);
-
-    /// <summary>
-    /// Translates <c>Connection:ProxyBypass</c> entries into the JVM's <c>|</c>-separated
-    /// <c>nonProxyHosts</c> syntax, with <see cref="LocalNonProxyHosts"/> appended. Null when there are no entries,
-    /// which leaves the JDK default (loopback only) in place.
-    /// <para>
-    /// The JDK accepts a <c>*</c> only at the start and/or end of an entry. An entry it cannot express (a
-    /// wildcard in the middle, a bare <c>*</c>, a <c>|</c> or whitespace) is left out with a warning rather
-    /// than silently matching something else; the jar download still honours it.
-    /// </para>
-    /// </summary>
-    internal static string? NonProxyHosts(IReadOnlyList<string> entries, List<string> warnings)
-    {
-        if (entries.Count == 0)
-        {
-            return null;
-        }
-
-        var kept = new List<string>();
-        foreach (var entry in entries)
-        {
-            if (IsExpressibleInJvm(entry))
-            {
-                kept.Add(entry);
+                conflicts.Add(new JvmOptionConflict(setting, key));
             }
             else
             {
-                // A host pattern is not a secret; without it the operator cannot tell which entry to fix.
-                warnings.Add($"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}: entry '{entry}' cannot be "
-                             + "expressed in the JVM's nonProxyHosts (a '*' is allowed only at the start or end), so the "
-                             + "agent proxies that host; the jar download still bypasses it.");
+                arguments.Add(option);
             }
         }
 
-        kept.Add(LocalNonProxyHosts);
-        return string.Join(NonProxySeparator, kept);
-    }
-
-    private static bool IsExpressibleInJvm(string entry)
-    {
-        if (entry.Any(c => c == NonProxySeparator || char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (!string.IsNullOrWhiteSpace(agent.MaxHeap))
         {
-            return false;
+            Add(ConfigKeys.Agent.MaxHeapPath, MaxHeapOption + agent.MaxHeap.Trim());
         }
 
-        // At most one leading and one trailing wildcard around a non-empty, wildcard-free middle.
-        var start = entry.StartsWith(Wildcard) ? 1 : 0;
-        var end = entry.EndsWith(Wildcard) ? entry.Length - 1 : entry.Length;
-        var inner = end > start ? entry[start..end] : "";
-        return inner.Length > 0 && !inner.Contains(Wildcard, StringComparison.Ordinal);
+        if (agent.ExitOnOutOfMemory)
+        {
+            Add(ConfigKeys.Agent.ExitOnOutOfMemoryPath, ExitOnOutOfMemoryOption);
+        }
+
+        if (agent.HeapDumpOnOutOfMemory)
+        {
+            Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpOnOutOfMemoryOption);
+            if (!string.IsNullOrWhiteSpace(heapDumpDirectory))
+            {
+                Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
+            }
+        }
+
+        string? outputEncoding = null;
+        if (!string.IsNullOrWhiteSpace(agent.Encoding))
+        {
+            var encoding = agent.Encoding.Trim();
+            var before = conflicts.Count;
+            foreach (var property in EncodingProperties(javaMajor))
+            {
+                Add(ConfigKeys.Agent.EncodingPath, $"-D{property}={encoding}");
+            }
+
+            // Every option that decides the output charset was ours, so the reader can decode it exactly. If the
+            // operator overrode one of them, which charset wins depends on the JDK - leave the reader alone.
+            outputEncoding = conflicts.Count == before ? encoding : null;
+        }
+
+        return new JvmOptions(arguments, conflicts, outputEncoding);
     }
 
-    // ─── Conflict detection ────────────────────────────────────────────────────
-
-    /// <summary>The <c>-D</c> property name of a JVM argument (<c>-Dname=value</c> or <c>-Dname</c>), else null.</summary>
-    internal static string? PropertyName(string argument)
+    /// <summary>The encoding properties to emit for a JDK major version, or all of them when it is unknown.</summary>
+    internal static IReadOnlyList<string> EncodingProperties(int? javaMajor)
     {
-        if (!argument.StartsWith("-D", StringComparison.Ordinal) || argument.Length <= 2)
+        var properties = new List<string> { FileEncodingProperty };
+        if (javaMajor is null || javaMajor < FirstJdkIgnoringJnuEncoding)
+        {
+            properties.Add(JnuEncodingProperty);
+        }
+
+        if (javaMajor is null || javaMajor >= FirstJdkWithStdStreamEncoding)
+        {
+            properties.Add(StdoutEncodingProperty);
+            properties.Add(StderrEncodingProperty);
+        }
+
+        return properties;
+    }
+
+    /// <summary>
+    /// The key an option sets, for conflict detection: <c>-Xmx512m</c> → <c>-Xmx</c> (and so does
+    /// <c>-XX:MaxHeapSize=…</c>, its long form), <c>-XX:+Name</c> / <c>-XX:-Name</c> / <c>-XX:Name=v</c> →
+    /// <c>-XX:Name</c>, <c>-Dname=v</c> → <c>-Dname</c>. Null for anything else (it cannot collide).
+    /// </summary>
+    internal static string? OptionKey(string? option)
+    {
+        if (string.IsNullOrEmpty(option))
         {
             return null;
         }
 
-        var equals = argument.IndexOf('=', StringComparison.Ordinal);
-        var name = equals < 0 ? argument[2..] : argument[2..equals];
-        return name.Length == 0 ? null : name;
+        if (option.StartsWith(MaxHeapOption, StringComparison.Ordinal))
+        {
+            return MaxHeapOption;
+        }
+
+        if (option.StartsWith(XxPrefix, StringComparison.Ordinal))
+        {
+            var name = option[XxPrefix.Length..].TrimStart('+', '-');
+            var equals = name.IndexOf('=', StringComparison.Ordinal);
+            name = equals >= 0 ? name[..equals] : name;
+            if (name.Length == 0)
+            {
+                return null;
+            }
+
+            return string.Equals(name, MaxHeapSizeXx, StringComparison.Ordinal) ? MaxHeapOption : XxPrefix + name;
+        }
+
+        if (option.StartsWith("-D", StringComparison.Ordinal) && option.Length > 2)
+        {
+            var equals = option.IndexOf('=', StringComparison.Ordinal);
+            return equals > 2 ? option[..equals] : equals < 0 ? option : null;
+        }
+
+        return null;
     }
-
-    private static HashSet<string> UserPropertyNames(IEnumerable<string> jvmArguments) =>
-        new(jvmArguments.Select(PropertyName).OfType<string>(), StringComparer.Ordinal);
-
-    // ─── Proxy credentials ─────────────────────────────────────────────────────
 
     /// <summary>
-    /// The content of the java argument file (<c>java @file</c>, JDK 9+) that carries the proxy credentials as
-    /// the <see cref="ProxyCredentialsName"/> system property. One double-quoted argument: inside quotes the
-    /// launcher treats a backslash as an escape, so <c>\</c> and <c>"</c> are escaped. Control characters are
-    /// refused by <see cref="ProxyCredentialRules"/> before this is reached.
+    /// Whether <paramref name="value"/> is a usable <c>Agent:MaxHeap</c>: empty (JVM default), or a whole
+    /// number followed by <c>k</c>/<c>m</c>/<c>g</c>/<c>t</c> (any case) of at least 2 MB. A bare number is
+    /// refused: the JVM reads it as bytes, so <c>1024</c> would mean one kilobyte, not what was meant.
     /// </summary>
-    internal static string ProxyCredentialsArgumentFile(string username, string password)
+    internal static bool IsValidMaxHeap(string? value)
     {
-        var argument = new StringBuilder("-D").Append(ProxyCredentialsName).Append('=')
-            .Append(username).Append(':').Append(password).ToString();
-        return "\"" + argument.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var match = MaxHeapPattern().Match(value.Trim());
+        if (!match.Success || !long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var amount))
+        {
+            return false;
+        }
+
+        var shift = char.ToLowerInvariant(match.Groups[2].Value[0]) switch
+        {
+            'k' => 10,
+            'm' => 20,
+            'g' => 30,
+            _ => 40
+        };
+
+        // Above this the shift overflows a long; no machine has that much memory anyway.
+        return amount <= long.MaxValue >> shift && amount << shift >= MinimumHeapBytes;
     }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a usable <c>Agent:Encoding</c>: empty (JVM default), or a Java
+    /// charset name - a letter or digit followed by letters, digits and <c>. : _ + -</c>, at most 64
+    /// characters. Whether the JVM actually supports that charset is the JVM's call; this keeps quotes,
+    /// spaces and option-looking text off the command line.
+    /// </summary>
+    internal static bool IsValidEncoding(string? value) =>
+        string.IsNullOrWhiteSpace(value) || EncodingPattern().IsMatch(value.Trim());
+
+    /// <summary>
+    /// The .NET encoding to decode the agent's output with, for a Java charset name, or null when .NET does
+    /// not know it (the reader then keeps its default, as before this setting existed). Code pages such as
+    /// <c>windows-1252</c> come from the in-box code-pages provider, used directly rather than registered
+    /// process-wide.
+    /// </summary>
+    internal static Encoding? ResolveOutputEncoding(string? javaCharset)
+    {
+        if (string.IsNullOrWhiteSpace(javaCharset))
+        {
+            return null;
+        }
+
+        var name = javaCharset.Trim();
+        if (name.Equals("UTF-8", StringComparison.OrdinalIgnoreCase) || name.Equals("UTF8", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        }
+
+        // Java spells some charsets differently from .NET: Cp1252/MS932 (code pages), UTF_8 (underscores).
+        foreach (var candidate in new[] { name, JavaAlias(name) })
+        {
+            try
+            {
+                return System.Text.Encoding.GetEncoding(candidate);
+            }
+            catch (ArgumentException)
+            {
+                if (CodePagesEncodingProvider.Instance.GetEncoding(candidate) is { } found)
+                {
+                    return found;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // Cp1252 -> windows-1252; underscores -> hyphens (UTF_16 -> UTF-16). Anything else is returned unchanged.
+    private static string JavaAlias(string name)
+    {
+        if (name.Length > 2 && name.StartsWith("Cp", StringComparison.OrdinalIgnoreCase) && name[2..].All(char.IsAsciiDigit))
+        {
+            return "windows-" + name[2..];
+        }
+
+        return name.Replace('_', '-');
+    }
+
+    [GeneratedRegex(@"^(\d{1,19})([kKmMgGtT])$", RegexOptions.CultureInvariant)]
+    private static partial Regex MaxHeapPattern();
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9.:_+\-]{0,63}$", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodingPattern();
 }

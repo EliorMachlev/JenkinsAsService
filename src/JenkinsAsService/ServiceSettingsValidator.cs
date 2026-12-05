@@ -5,7 +5,8 @@ namespace JenkinsAsService;
 /// <summary>
 /// Validates the mandatory <see cref="ServiceSettings"/> required to start the agent: the controller URL
 /// (present, parseable, with an explicit non-default port) and a non-empty secret, plus the proxy settings
-/// (a parseable explicit <c>Connection:Proxy</c>, and proxy credentials only with one).
+/// (a parseable explicit <c>Connection:Proxy</c>, and proxy credentials only with one) and the format of the
+/// native JVM settings (<c>Agent:MaxHeap</c>, <c>Agent:Encoding</c>).
 /// </summary>
 internal static class ServiceSettingsValidator
 {
@@ -32,6 +33,23 @@ internal static class ServiceSettingsValidator
         }
 
         ValidateProxy(settings.Connection);
+
+        // The JVM options behind these are built at every agent start; a bad value fails here, once, with the
+        // setting named, instead of as a JVM that refuses to start and a watchdog restarting it forever.
+        // The value itself is not echoed (see CLAUDE.md: messages name the setting and say why).
+        if (!AgentJvmOptions.IsValidMaxHeap(settings.Agent.MaxHeap))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.MaxHeapPath}' must be a whole number followed by k, m, g or t (e.g. 512m or 1g), " +
+                "at least 2m. Leave it empty for the JVM default.");
+        }
+
+        if (!AgentJvmOptions.IsValidEncoding(settings.Agent.Encoding))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.EncodingPath}' must be a charset name such as UTF-8 (letters, digits and . : _ + -, " +
+                "starting with a letter or digit). Leave it empty for the JVM default.");
+        }
     }
 
     /// <summary>
