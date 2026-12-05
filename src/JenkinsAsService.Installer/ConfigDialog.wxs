@@ -226,22 +226,22 @@
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
 
         <!-- Data directory -->
-        <Control Id="DataLabel" Type="Text" X="15" Y="60" Width="130" Height="13" NoPrefix="yes"
+        <Control Id="DataLabel" Type="Text" X="15" Y="54" Width="130" Height="13" NoPrefix="yes"
                  Text="Data Directory:" />
-        <Control Id="DataEdit" Type="Edit" X="150" Y="58" Width="205" Height="16" Property="DATAFOLDER" />
+        <Control Id="DataEdit" Type="Edit" X="150" Y="52" Width="205" Height="16" Property="DATAFOLDER" />
 
         <!-- Custom java args -->
-        <Control Id="ArgsLabel" Type="Text" X="15" Y="82" Width="130" Height="13" NoPrefix="yes"
+        <Control Id="ArgsLabel" Type="Text" X="15" Y="74" Width="130" Height="13" NoPrefix="yes"
                  Text="Custom Java Args:" />
-        <Control Id="ArgsEdit" Type="Edit" X="150" Y="80" Width="205" Height="16" Property="JENKINS_CUSTOM_ARGS" />
+        <Control Id="ArgsEdit" Type="Edit" X="150" Y="72" Width="205" Height="16" Property="JENKINS_CUSTOM_ARGS" />
 
         <!-- Allowed env vars: only meaningful when the child environment is being sanitized, so grey it out
              whenever the Sanitize checkbox below is cleared. The Disable/Enable conditions re-evaluate as the
              JENKINS_SANITIZE_ENV property toggles. Sanitize defaults on, so the field starts enabled. -->
-        <Control Id="EnvLabel" Type="Text" X="15" Y="104" Width="130" Height="13" NoPrefix="yes"
+        <Control Id="EnvLabel" Type="Text" X="15" Y="94" Width="130" Height="13" NoPrefix="yes"
                  Text="Allowed Env Vars:"
                  DisableCondition="NOT JENKINS_SANITIZE_ENV" EnableCondition="JENKINS_SANITIZE_ENV" />
-        <Control Id="EnvEdit" Type="Edit" X="150" Y="102" Width="205" Height="16" Property="JENKINS_ALLOWED_ENV"
+        <Control Id="EnvEdit" Type="Edit" X="150" Y="92" Width="205" Height="16" Property="JENKINS_ALLOWED_ENV"
                  DisableCondition="NOT JENKINS_SANITIZE_ENV" EnableCondition="JENKINS_SANITIZE_ENV" />
 
         <!-- Process hardening: Full or Custom, and when Custom the three image-load mitigations become
@@ -258,9 +258,9 @@
              so an operator who clears two boxes and then goes back to Full still gets 111.
              MITIGATIONS_MODE is UI-only and never reaches a custom action; the three digits are what the
              exe is given. -->
-        <Control Id="MitigationLabel" Type="Text" X="15" Y="126" Width="118" Height="13" NoPrefix="yes"
+        <Control Id="MitigationLabel" Type="Text" X="15" Y="114" Width="118" Height="13" NoPrefix="yes"
                  Text="Process Hardening:" />
-        <Control Id="MitigationGroup" Type="RadioButtonGroup" X="136" Y="124" Width="219" Height="16"
+        <Control Id="MitigationGroup" Type="RadioButtonGroup" X="136" Y="112" Width="219" Height="16"
                  Property="JENKINS_MITIGATIONS_MODE">
           <RadioButtonGroup Property="JENKINS_MITIGATIONS_MODE">
             <RadioButton Value="Full" X="0" Y="0" Width="90" Height="16" Text="Full (recommended)" />
@@ -272,28 +272,28 @@
              prefer-System32. Only the first has build-visible consequences (a build step that loads tooling
              or a native DLL from a UNC path or mapped drive fails under the service), which is the reason
              this page offers them separately at all. -->
-        <Control Id="MitRemoteCheck" Type="CheckBox" X="24" Y="142" Width="108" Height="16"
+        <Control Id="MitRemoteCheck" Type="CheckBox" X="24" Y="129" Width="108" Height="16"
                  Property="JENKINS_MIT_REMOTE" CheckBoxValue="1" Text="Block network DLLs"
                  DisableCondition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;"
                  EnableCondition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
-        <Control Id="MitLowLabelCheck" Type="CheckBox" X="136" Y="142" Width="112" Height="16"
+        <Control Id="MitLowLabelCheck" Type="CheckBox" X="136" Y="129" Width="112" Height="16"
                  Property="JENKINS_MIT_LOWLABEL" CheckBoxValue="1" Text="Block low-integrity"
                  DisableCondition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;"
                  EnableCondition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
-        <Control Id="MitSys32Check" Type="CheckBox" X="252" Y="142" Width="103" Height="16"
+        <Control Id="MitSys32Check" Type="CheckBox" X="252" Y="129" Width="103" Height="16"
                  Property="JENKINS_MIT_SYS32" CheckBoxValue="1" Text="Prefer System32"
                  DisableCondition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;"
                  EnableCondition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
 
         <!-- Checkboxes -->
-        <Control Id="SanitizeCheck" Type="CheckBox" X="15" Y="164" Width="340" Height="16"
+        <Control Id="SanitizeCheck" Type="CheckBox" X="15" Y="147" Width="340" Height="16"
                  Property="JENKINS_SANITIZE_ENV" CheckBoxValue="1"
                  Text="Sanitize the agent child environment (recommended)" />
         <!-- The two logging boxes share a row to make room for the verification box below. -->
-        <Control Id="DebugCheck" Type="CheckBox" X="15" Y="182" Width="165" Height="16"
+        <Control Id="DebugCheck" Type="CheckBox" X="15" Y="164" Width="165" Height="16"
                  Property="JENKINS_DEBUG" CheckBoxValue="1"
                  Text="Verbose (debug) agent logging" />
-        <Control Id="CompactCheck" Type="CheckBox" X="185" Y="182" Width="170" Height="16"
+        <Control Id="CompactCheck" Type="CheckBox" X="185" Y="164" Width="170" Height="16"
                  Property="JENKINS_COMPACT_LOG" CheckBoxValue="1"
                  Text="Compact JSON log format" />
 
@@ -310,9 +310,22 @@
              that is malformed or unreachable, or a Java path without java.exe, fails the install with the
              reason in the Application event log; ticked, both are written unchecked. The one part checked on
              the config page's Next is a format pre-check of the URL, written as conditions (see there). -->
-        <Control Id="SkipVerificationCheck" Type="CheckBox" X="15" Y="200" Width="340" Height="16"
+        <Control Id="SkipVerificationCheck" Type="CheckBox" X="15" Y="181" Width="340" Height="16"
                  Property="JENKINS_SKIP_VERIFICATION" CheckBoxValue="1"
                  Text="Skip verifying the URL and Java path (controller offline or proxy-only)" />
+
+        <!-- Agent JVM runtime: Agent:MaxHeap (-Xmx; free text, so a malformed size is refused by update-secret
+             and fails the install, like a malformed JENKINS_MITIGATIONS on a silent one) and the two opt-in
+             OutOfMemoryError boxes. Both boxes start cleared: empty is "unchecked" and also the ServiceSettings
+             default, so neither needs a Property row. Applied by WriteAdvanced4. The rows above were
+             tightened by a few units each to make room for this one. -->
+        <Control Id="HeapLabel" Type="Text" X="15" Y="200" Width="82" Height="13" NoPrefix="yes"
+                 Text="Max heap:" />
+        <Control Id="HeapEdit" Type="Edit" X="100" Y="198" Width="40" Height="16" Property="JENKINS_MAX_HEAP" />
+        <Control Id="ExitOnOomCheck" Type="CheckBox" X="150" Y="198" Width="98" Height="16"
+                 Property="JENKINS_EXIT_ON_OOM" CheckBoxValue="1" Text="Exit JVM on OOM" />
+        <Control Id="HeapDumpCheck" Type="CheckBox" X="252" Y="198" Width="103" Height="16"
+                 Property="JENKINS_HEAP_DUMP_ON_OOM" CheckBoxValue="1" Text="Heap dump on OOM" />
 
         <!-- Numeric fields on one row. Integer="yes" is load-bearing: these are the only free-text inputs
              parsed as a number, so they were the only way the wizard could reach update-secret's
@@ -322,13 +335,13 @@
              (Property-table default plus a SetProperty restore before CostFinalize), so neither renders
              empty. It does not replace the parser check: msiexec JENKINS_MAX_RETRIES=fifty never touches
              this dialog. -->
-        <Control Id="RetainLabel" Type="Text" X="15" Y="220" Width="120" Height="13" NoPrefix="yes"
+        <Control Id="RetainLabel" Type="Text" X="15" Y="218" Width="120" Height="13" NoPrefix="yes"
                  Text="Retained log files:" />
-        <Control Id="RetainEdit" Type="Edit" X="138" Y="218" Width="40" Height="16" Integer="yes"
+        <Control Id="RetainEdit" Type="Edit" X="138" Y="216" Width="40" Height="16" Integer="yes"
                  Property="JENKINS_RETAINED_LOGS" />
-        <Control Id="RetryLabel" Type="Text" X="195" Y="220" Width="120" Height="13" NoPrefix="yes"
+        <Control Id="RetryLabel" Type="Text" X="195" Y="218" Width="120" Height="13" NoPrefix="yes"
                  Text="Max retries (0=&#x221E;):" />
-        <Control Id="RetryEdit" Type="Edit" X="315" Y="218" Width="40" Height="16" Integer="yes"
+        <Control Id="RetryEdit" Type="Edit" X="315" Y="216" Width="40" Height="16" Integer="yes"
                  Property="JENKINS_MAX_RETRIES" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />

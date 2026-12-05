@@ -59,6 +59,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private string _agentDir = "";
     private string _workDir = "";
     private string _javaExe = "";
+    private int? _javaMajor;
+    private bool _jvmOptionConflictsLogged;
     private string _agentName = "";
     private string _resolvedSecret = "";
     private string[] _secretPatterns = [];
@@ -205,6 +207,18 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         _javaExe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, Environment.GetEnvironmentVariable("JAVA_HOME"));
         _logger.LogDebug("Resolved Java at: '{Path}'", Path.GetDirectoryName(_javaExe));
+
+        // Decides which encoding options the JVM is given; unknown is safe (it gets all of them, see AgentJvmOptions).
+        _javaMajor = JavaRuntimeVersion.Detect(_javaExe);
+        if (_javaMajor is { } major)
+        {
+            _logger.LogInformation("Java runtime: major version {Major}", major);
+        }
+        else
+        {
+            _logger.LogInformation("Java runtime version could not be detected (no readable 'release' file); " +
+                                   "version-specific JVM options fall back to the set every JVM accepts");
+        }
     }
 
     private async Task TestConnectivity(CancellationToken ct)
@@ -253,9 +267,26 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void AddAgentArguments(ProcessStartInfo psi, string jarPath, string normalizedUrl)
     {
         // JVM options must precede -jar: after it the JVM passes everything to the agent as program arguments.
-        foreach (var arg in AgentArgumentParser.Parse(_settings.Agent.JvmArguments))
+        // The native settings (MaxHeap, ExitOnOutOfMemory, HeapDumpOnOutOfMemory, Encoding) go first, then the
+        // operator's JvmArguments; an option both would set is emitted once, from JvmArguments.
+        var userJvmArguments = AgentArgumentParser.Parse(_settings.Agent.JvmArguments);
+        var jvm = BuildJvmOptions(userJvmArguments);
+        foreach (var arg in jvm.Arguments)
         {
             psi.ArgumentList.Add(arg);
+        }
+
+        foreach (var arg in userJvmArguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        // Decode the agent's output in the charset the options above made it write; left at the default when
+        // no encoding is configured or JvmArguments overrode one of its options (then it is not ours to know).
+        if (AgentJvmOptions.ResolveOutputEncoding(jvm.OutputEncoding) is { } outputEncoding)
+        {
+            psi.StandardOutputEncoding = outputEncoding;
+            psi.StandardErrorEncoding = outputEncoding;
         }
 
         psi.ArgumentList.Add(ArgJar);
@@ -288,6 +319,36 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             psi.ArgumentList.Add(arg);
         }
+    }
+
+    private JvmOptions BuildJvmOptions(IReadOnlyList<string> userJvmArguments)
+    {
+        // Prepared (created, ACL-restricted, pruned to the newest dumps) before every start, so the folder the
+        // JVM is pointed at exists and a crash loop cannot fill the disk with dumps.
+        var heapDumpDirectory = _settings.Agent.HeapDumpOnOutOfMemory
+            ? HeapDumpDirectory.Prepare(_dataDir, msg => _logger.LogWarning("{Warning}", msg))
+            : null;
+        if (heapDumpDirectory is null)
+        {
+            // Switched off: dumps from earlier runs hold the agent's heap (and its secret), so do not leave them.
+            HeapDumpDirectory.Clear(_dataDir, msg => _logger.LogWarning("{Warning}", msg));
+        }
+
+        var jvm = AgentJvmOptions.Build(_settings.Agent, _javaMajor, heapDumpDirectory, userJvmArguments);
+
+        // Once per service run: the settings are startup-only, so every restart would repeat the same lines.
+        if (!_jvmOptionConflictsLogged)
+        {
+            _jvmOptionConflictsLogged = true;
+            foreach (var conflict in jvm.Conflicts)
+            {
+                _logger.LogWarning(
+                    "{Setting} is overridden by {Flag} in {Source}; the {Source} value is used",
+                    conflict.Setting, conflict.Flag, ConfigKeys.Agent.JvmArgumentsPath);
+            }
+        }
+
+        return jvm;
     }
 
     // Logs the full java command line at Debug level for diagnostics, with the resolved secret redacted.

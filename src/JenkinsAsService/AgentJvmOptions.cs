@@ -1,0 +1,281 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace JenkinsAsService;
+
+/// <summary>A JVM option a native setting would have emitted, skipped because <c>Agent:JvmArguments</c> already sets it.</summary>
+/// <param name="Setting">The setting that was overridden, e.g. <c>Agent:MaxHeap</c>.</param>
+/// <param name="Flag">The option key both name, e.g. <c>-Xmx</c> or <c>-Dfile.encoding</c> (never its value).</param>
+internal readonly record struct JvmOptionConflict(string Setting, string Flag);
+
+/// <summary>The JVM options the native <c>Agent</c> settings produce, ahead of the operator's own <c>Agent:JvmArguments</c>.</summary>
+/// <param name="Arguments">Options to place before <c>Agent:JvmArguments</c> and <c>-jar</c>, in order.</param>
+/// <param name="Conflicts">Options skipped because <c>Agent:JvmArguments</c> sets the same key; the operator's value wins.</param>
+/// <param name="OutputEncoding">
+/// The charset the agent's stdout/stderr will be written in, when these options fully decide it (an encoding is
+/// configured and none of its options was overridden); null otherwise, and the reader keeps its default.
+/// </param>
+internal sealed record JvmOptions(
+    IReadOnlyList<string> Arguments, IReadOnlyList<JvmOptionConflict> Conflicts, string? OutputEncoding);
+
+/// <summary>
+/// Builds the JVM options behind the native settings <c>Agent:MaxHeap</c>, <c>Agent:ExitOnOutOfMemory</c>,
+/// <c>Agent:HeapDumpOnOutOfMemory</c> and <c>Agent:Encoding</c>, and states their validation rules once (the
+/// startup validator and <c>update-secret</c> both use them). Pure: no I/O, no logging.
+/// <para>
+/// <c>Agent:JvmArguments</c> stays the escape hatch. When it already sets an option a native setting would
+/// emit (same <c>-X</c>/<c>-XX</c>/<c>-D</c> key), the native one is skipped and reported as a
+/// <see cref="JvmOptionConflict"/>: the operator wrote that value explicitly, so it wins.
+/// </para>
+/// <para>
+/// Encoding options per JDK (<see cref="EncodingProperties"/>):
+/// <list type="bullet">
+/// <item><c>file.encoding</c> — every version. Before JDK 18 it is the default charset (file contents, and
+/// the agent's stdout/stderr when redirected, as here); from JDK 18 the default is already UTF-8 (JEP 400).</item>
+/// <item><c>sun.jnu.encoding</c> (file names) — up to JDK 10 only. JDK 11+ overwrite it with the platform
+/// value whatever the command line says, so it is not emitted there.</item>
+/// <item><c>stdout.encoding</c>/<c>stderr.encoding</c> — JDK 19+, where they were introduced and where
+/// redirected output no longer follows <c>file.encoding</c>. JDK 18 still follows <c>file.encoding</c>.</item>
+/// </list>
+/// An undetected version gets all four: an unknown <c>-D</c> property is ignored by every JVM, so the only
+/// cost of the extra ones is noise in the launch command.
+/// </para>
+/// </summary>
+internal static partial class AgentJvmOptions
+{
+    internal const string MaxHeapOption = "-Xmx";
+    internal const string ExitOnOutOfMemoryOption = "-XX:+ExitOnOutOfMemoryError";
+    internal const string HeapDumpOnOutOfMemoryOption = "-XX:+HeapDumpOnOutOfMemoryError";
+    internal const string HeapDumpPathOption = "-XX:HeapDumpPath=";
+
+    internal const string FileEncodingProperty = "file.encoding";
+    internal const string JnuEncodingProperty = "sun.jnu.encoding";
+    internal const string StdoutEncodingProperty = "stdout.encoding";
+    internal const string StderrEncodingProperty = "stderr.encoding";
+
+    /// <summary>First JDK that ignores <c>-Dsun.jnu.encoding</c> (the platform value overwrites it).</summary>
+    internal const int FirstJdkIgnoringJnuEncoding = 11;
+
+    /// <summary>First JDK with <c>stdout.encoding</c>/<c>stderr.encoding</c>.</summary>
+    internal const int FirstJdkWithStdStreamEncoding = 19;
+
+    /// <summary>The JVM refuses a maximum heap below 2 MB.</summary>
+    private const long MinimumHeapBytes = 2L * 1024 * 1024;
+
+    private const string XxPrefix = "-XX:";
+    private const string MaxHeapSizeXx = "MaxHeapSize";
+
+    /// <summary>The setting value that makes the CLI write an empty (JVM default) value; empty itself means "unset".</summary>
+    internal const string DefaultKeyword = "default";
+
+    internal static JvmOptions Build(AgentSettings agent, int? javaMajor, string? heapDumpDirectory,
+        IEnumerable<string> userJvmArguments)
+    {
+        var userKeys = new HashSet<string>(userJvmArguments.Select(OptionKey).OfType<string>(), StringComparer.Ordinal);
+        var arguments = new List<string>();
+        var conflicts = new List<JvmOptionConflict>();
+
+        void Add(string setting, string option)
+        {
+            var key = OptionKey(option)!;
+            if (userKeys.Contains(key))
+            {
+                conflicts.Add(new JvmOptionConflict(setting, key));
+            }
+            else
+            {
+                arguments.Add(option);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(agent.MaxHeap))
+        {
+            Add(ConfigKeys.Agent.MaxHeapPath, MaxHeapOption + agent.MaxHeap.Trim());
+        }
+
+        if (agent.ExitOnOutOfMemory)
+        {
+            Add(ConfigKeys.Agent.ExitOnOutOfMemoryPath, ExitOnOutOfMemoryOption);
+        }
+
+        if (agent.HeapDumpOnOutOfMemory)
+        {
+            Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpOnOutOfMemoryOption);
+            if (!string.IsNullOrWhiteSpace(heapDumpDirectory))
+            {
+                Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
+            }
+        }
+
+        string? outputEncoding = null;
+        if (!string.IsNullOrWhiteSpace(agent.Encoding))
+        {
+            var encoding = agent.Encoding.Trim();
+            var before = conflicts.Count;
+            foreach (var property in EncodingProperties(javaMajor))
+            {
+                Add(ConfigKeys.Agent.EncodingPath, $"-D{property}={encoding}");
+            }
+
+            // Every option that decides the output charset was ours, so the reader can decode it exactly. If the
+            // operator overrode one of them, which charset wins depends on the JDK - leave the reader alone.
+            outputEncoding = conflicts.Count == before ? encoding : null;
+        }
+
+        return new JvmOptions(arguments, conflicts, outputEncoding);
+    }
+
+    /// <summary>The encoding properties to emit for a JDK major version, or all of them when it is unknown.</summary>
+    internal static IReadOnlyList<string> EncodingProperties(int? javaMajor)
+    {
+        var properties = new List<string> { FileEncodingProperty };
+        if (javaMajor is null || javaMajor < FirstJdkIgnoringJnuEncoding)
+        {
+            properties.Add(JnuEncodingProperty);
+        }
+
+        if (javaMajor is null || javaMajor >= FirstJdkWithStdStreamEncoding)
+        {
+            properties.Add(StdoutEncodingProperty);
+            properties.Add(StderrEncodingProperty);
+        }
+
+        return properties;
+    }
+
+    /// <summary>
+    /// The key an option sets, for conflict detection: <c>-Xmx512m</c> → <c>-Xmx</c> (and so does
+    /// <c>-XX:MaxHeapSize=…</c>, its long form), <c>-XX:+Name</c> / <c>-XX:-Name</c> / <c>-XX:Name=v</c> →
+    /// <c>-XX:Name</c>, <c>-Dname=v</c> → <c>-Dname</c>. Null for anything else (it cannot collide).
+    /// </summary>
+    internal static string? OptionKey(string? option)
+    {
+        if (string.IsNullOrEmpty(option))
+        {
+            return null;
+        }
+
+        if (option.StartsWith(MaxHeapOption, StringComparison.Ordinal))
+        {
+            return MaxHeapOption;
+        }
+
+        if (option.StartsWith(XxPrefix, StringComparison.Ordinal))
+        {
+            var name = option[XxPrefix.Length..].TrimStart('+', '-');
+            var equals = name.IndexOf('=', StringComparison.Ordinal);
+            name = equals >= 0 ? name[..equals] : name;
+            if (name.Length == 0)
+            {
+                return null;
+            }
+
+            return string.Equals(name, MaxHeapSizeXx, StringComparison.Ordinal) ? MaxHeapOption : XxPrefix + name;
+        }
+
+        if (option.StartsWith("-D", StringComparison.Ordinal) && option.Length > 2)
+        {
+            var equals = option.IndexOf('=', StringComparison.Ordinal);
+            return equals > 2 ? option[..equals] : equals < 0 ? option : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a usable <c>Agent:MaxHeap</c>: empty (JVM default), or a whole
+    /// number followed by <c>k</c>/<c>m</c>/<c>g</c>/<c>t</c> (any case) of at least 2 MB. A bare number is
+    /// refused: the JVM reads it as bytes, so <c>1024</c> would mean one kilobyte, not what was meant.
+    /// </summary>
+    internal static bool IsValidMaxHeap(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var match = MaxHeapPattern().Match(value.Trim());
+        if (!match.Success || !long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var amount))
+        {
+            return false;
+        }
+
+        var shift = char.ToLowerInvariant(match.Groups[2].Value[0]) switch
+        {
+            'k' => 10,
+            'm' => 20,
+            'g' => 30,
+            _ => 40
+        };
+
+        // Above this the shift overflows a long; no machine has that much memory anyway.
+        return amount <= long.MaxValue >> shift && amount << shift >= MinimumHeapBytes;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a usable <c>Agent:Encoding</c>: empty (JVM default), or a Java
+    /// charset name - a letter or digit followed by letters, digits and <c>. : _ + -</c>, at most 64
+    /// characters. Whether the JVM actually supports that charset is the JVM's call; this keeps quotes,
+    /// spaces and option-looking text off the command line.
+    /// </summary>
+    internal static bool IsValidEncoding(string? value) =>
+        string.IsNullOrWhiteSpace(value) || EncodingPattern().IsMatch(value.Trim());
+
+    /// <summary>
+    /// The .NET encoding to decode the agent's output with, for a Java charset name, or null when .NET does
+    /// not know it (the reader then keeps its default, as before this setting existed). Code pages such as
+    /// <c>windows-1252</c> come from the in-box code-pages provider, used directly rather than registered
+    /// process-wide.
+    /// </summary>
+    internal static Encoding? ResolveOutputEncoding(string? javaCharset)
+    {
+        if (string.IsNullOrWhiteSpace(javaCharset))
+        {
+            return null;
+        }
+
+        var name = javaCharset.Trim();
+        if (name.Equals("UTF-8", StringComparison.OrdinalIgnoreCase) || name.Equals("UTF8", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        }
+
+        // Java spells some charsets differently from .NET: Cp1252/MS932 (code pages), UTF_8 (underscores).
+        foreach (var candidate in new[] { name, JavaAlias(name) })
+        {
+            try
+            {
+                return System.Text.Encoding.GetEncoding(candidate);
+            }
+            catch (ArgumentException)
+            {
+                if (CodePagesEncodingProvider.Instance.GetEncoding(candidate) is { } found)
+                {
+                    return found;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // Cp1252 -> windows-1252; underscores -> hyphens (UTF_16 -> UTF-16). Anything else is returned unchanged.
+    private static string JavaAlias(string name)
+    {
+        if (name.Length > 2 && name.StartsWith("Cp", StringComparison.OrdinalIgnoreCase) && name[2..].All(char.IsAsciiDigit))
+        {
+            return "windows-" + name[2..];
+        }
+
+        return name.Replace('_', '-');
+    }
+
+    [GeneratedRegex(@"^(\d{1,19})([kKmMgGtT])$", RegexOptions.CultureInvariant)]
+    private static partial Regex MaxHeapPattern();
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9.:_+\-]{0,63}$", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodingPattern();
+}
