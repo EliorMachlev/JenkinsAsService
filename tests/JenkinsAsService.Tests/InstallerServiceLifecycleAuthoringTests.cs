@@ -6,7 +6,7 @@ namespace JenkinsAsService.Tests;
 
 /// <summary>
 /// Static checks on how the MSI carries <c>Jenkins:Service</c> (issue #134): JENKINS_DELAYED_AUTO_START and
-/// JENKINS_SERVICE_DEPENDENCIES are written to the config by WriteAdvanced4 on a fresh install and applied to the
+/// JENKINS_SERVICE_DEPENDENCIES are written to the config by WriteAdvanced5 on a fresh install and applied to the
 /// SCM by ConfigureRecovery, which runs on install, upgrade and repair and reads the config. Each command line is
 /// formatted and split as msiexec and the exe would and parsed by the real parser. Whether the SCM really ends up
 /// configured is asserted by Test-MsiLifecycle.ps1 on a genuine install.
@@ -31,13 +31,13 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced4_carries_both_properties_into_the_config()
+    public void WriteAdvanced5_carries_both_properties_into_the_config()
     {
         var values = new Dictionary<string, string> { [DelayedProperty] = "1", [DependenciesProperty] = "Tcpip; Dnscache" };
 
         var parsed = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(
-                InstallerVerificationAuthoringTests.Command("WriteAdvanced4"), p => values.GetValueOrDefault(p, ""))));
+                InstallerVerificationAuthoringTests.Command("WriteAdvanced5"), p => values.GetValueOrDefault(p, ""))));
 
         parsed.Should().NotBeNull();
         parsed!.Merge.Should().BeTrue("it must not touch the secret WriteConfig wrote");
@@ -46,26 +46,26 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void With_both_unset_WriteAdvanced4_writes_the_defaults()
+    public void With_both_unset_WriteAdvanced5_writes_the_defaults()
     {
         var parsed = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
-            InstallerVerificationAuthoringTests.Format(InstallerVerificationAuthoringTests.Command("WriteAdvanced4"), _ => "")));
+            InstallerVerificationAuthoringTests.Format(InstallerVerificationAuthoringTests.Command("WriteAdvanced5"), _ => "")));
 
         parsed!.DelayedAutoStart.Should().BeFalse("an unticked checkbox is false");
         parsed.Dependencies.Should().BeNull("empty is unset, which leaves the shipped default of none");
     }
 
     [Fact]
-    public void WriteAdvanced4_runs_on_a_fresh_install_before_the_service_is_installed()
+    public void WriteAdvanced5_runs_on_a_fresh_install_before_the_service_is_installed()
     {
         var rows = Sequence();
-        var row = rows.Single(c => (string?)c.Attribute("Action") == "WriteAdvanced4");
+        var row = rows.Single(c => (string?)c.Attribute("Action") == "WriteAdvanced5");
 
         ((string?)row.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED",
-            "like WriteAdvanced1-3: an upgrade keeps the config, and ConfigureRecovery re-applies it");
-        ((string?)row.Attribute("After")).Should().Be("WriteAdvanced3");
+            "like WriteAdvanced1-4: an upgrade keeps the config, and ConfigureRecovery re-applies it");
+        ((string?)row.Attribute("After")).Should().Be("WriteAdvanced4");
         ((string?)rows.Single(c => (string?)c.Attribute("Action") == "SetDataDir").Attribute("After"))
-            .Should().Be("WriteAdvanced4", "the write chain stays a single ordered line");
+            .Should().Be("WriteAdvanced5", "the write chain stays a single ordered line");
     }
 
     [Fact]

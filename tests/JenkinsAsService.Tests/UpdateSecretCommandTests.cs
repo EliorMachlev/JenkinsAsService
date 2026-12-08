@@ -620,6 +620,10 @@ public class UpdateSecretCommandTests : IDisposable
         new[] { "--silent", "--merge", "--mitigations", Sentinel },
         new[] { "--silent", "--merge", "--via-file", Sentinel },
         new[] { "--silent", "--merge", "--max-retries", Sentinel },
+        new[] { "--silent", "--merge", "--max-heap", Sentinel },
+        new[] { "--silent", "--merge", "--exit-on-oom", Sentinel },
+        new[] { "--silent", "--merge", "--heap-dump-on-oom", Sentinel },
+        new[] { "--silent", "--merge", "--encoding", Sentinel + " " + Sentinel }, // the bare sentinel is a valid charset name
         new[] { "--silent", "--merge", "--stop-timeout", Sentinel },
         // A bare sentinel is a valid service name; the slash makes it a rejected one.
         new[] { "--silent", "--merge", "--dependencies", "x/" + Sentinel },

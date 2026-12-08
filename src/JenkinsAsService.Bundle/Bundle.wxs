@@ -74,8 +74,10 @@
          Split by secrecy rather than by purpose, because that is the only attribute that differs.
          FORCE_UPGRADE is in neither: it is the bundle's own policy, not a setting an operator supplies.
          JENKINS_SKIP_VERIFICATION is forwarded so a silent bundle install has the same escape from the
-         URL/Java-path verification as a bare msiexec; empty means unchecked, so it needs no MSI-side restore. -->
-    <?define JasForwardedSettings = JENKINS_URL;JENKINS_SECRET_MODE;JENKINS_AGENT_NAME;JENKINS_METHOD;JENKINS_THUMBPRINT;JENKINS_JAVA_PATH;DATAFOLDER;SERVICE_ACCOUNT;JENKINS_SKIP_VERIFICATION;JENKINS_DELAYED_AUTO_START;JENKINS_SERVICE_DEPENDENCIES ?>
+         URL/Java-path verification as a bare msiexec; empty means unchecked, so it needs no MSI-side restore.
+         The three agent JVM settings (JENKINS_MAX_HEAP, JENKINS_EXIT_ON_OOM, JENKINS_HEAP_DUMP_ON_OOM) need
+         none either: empty is their default (JVM default heap, both boxes off). -->
+    <?define JasForwardedSettings = JENKINS_URL;JENKINS_SECRET_MODE;JENKINS_AGENT_NAME;JENKINS_METHOD;JENKINS_THUMBPRINT;JENKINS_JAVA_PATH;DATAFOLDER;SERVICE_ACCOUNT;JENKINS_SKIP_VERIFICATION;JENKINS_MAX_HEAP;JENKINS_EXIT_ON_OOM;JENKINS_HEAP_DUMP_ON_OOM;JENKINS_DELAYED_AUTO_START;JENKINS_SERVICE_DEPENDENCIES ?>
     <!-- Hidden and Persisted="no": these must not be written into the bundle's registry-backed variable
          store, where they would outlive the install, and must not be echoed into the bundle log. -->
     <?define JasForwardedSecrets = JENKINS_SECRET;SERVICE_PASSWORD ?>

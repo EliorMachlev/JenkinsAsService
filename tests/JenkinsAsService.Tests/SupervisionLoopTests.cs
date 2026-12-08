@@ -356,9 +356,64 @@ public sealed class SupervisionLoopTests : IDisposable
             .Which.Should().NotContain("987654");
     }
 
+    [Fact]
+    public async Task Native_jvm_settings_precede_JvmArguments_which_win_a_shared_key()
+    {
+        // java.exe sits in <temp>\bin with a JDK 17 release file one level up, as in a real JDK.
+        File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
+        var bin = Directory.CreateDirectory(Path.Combine(_javaDir, "bin")).FullName;
+        File.WriteAllText(Path.Combine(bin, "java.exe"), "stub");
+
+        var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx4g -Dhttps.proxyHost=proxy", configure: a =>
+        {
+            a.JavaPath = bin;
+            a.MaxHeap = "1g";
+            a.ExitOnOutOfMemory = true;
+            a.HeapDumpOnOutOfMemory = true;
+            a.Encoding = "UTF-8";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var psi = _launcher.LastStartInfo!;
+        var args = psi.ArgumentList.ToList();
+        var dumpDir = Path.Combine(_dataDir, DataPaths.HeapDumpFolderName);
+        args.TakeWhile(a => a != "-jar").Should().Equal(
+            "-XX:+ExitOnOutOfMemoryError",
+            "-XX:+HeapDumpOnOutOfMemoryError",
+            "-XX:HeapDumpPath=" + dumpDir,
+            "-Dfile.encoding=UTF-8", // JDK 17: no sun.jnu.encoding (ignored since 11), no stdout.encoding (19+)
+            "-Xmx4g",                // the operator's -Xmx replaced Agent:MaxHeap's
+            "-Dhttps.proxyHost=proxy");
+        Directory.Exists(dumpDir).Should().BeTrue("the JVM writes a dump only into a folder that already exists");
+        psi.StandardOutputEncoding!.WebName.Should().Be("utf-8", "the agent's output is decoded in the charset it now writes");
+        psi.StandardErrorEncoding!.WebName.Should().Be("utf-8");
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Default_jvm_settings_change_nothing_on_the_command_line()
+    {
+        var worker = CreateWorker(maxRetries: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var psi = _launcher.LastStartInfo!;
+        psi.ArgumentList[0].Should().Be("-jar", "an upgraded config carries the defaults and must launch exactly as before");
+        psi.StandardOutputEncoding.Should().BeNull();
+        Directory.Exists(Path.Combine(_dataDir, DataPaths.HeapDumpFolderName)).Should().BeFalse();
+
+        await StopQuietly(worker);
+    }
+
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
         string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,
-        int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds)
+        int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<AgentSettings>? configure = null)
     {
         var settings = new ServiceSettings
         {
@@ -369,6 +424,7 @@ public sealed class SupervisionLoopTests : IDisposable
             Recovery = new() { MaxRetries = maxRetries },
             Service = new() { StopTimeoutSeconds = stopTimeoutSeconds }
         };
+        configure?.Invoke(settings.Agent);
 
         return new JenkinsAgentWorker(
             logger ?? Substitute.For<ILogger<JenkinsAgentWorker>>(),

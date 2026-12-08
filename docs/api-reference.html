@@ -139,6 +139,21 @@
             <td>Returns the full path to <code>java.exe</code>, trying <code>configuredPath</code> &rarr; <code>javaHome</code> &rarr; <code>javaHome\bin</code>. Throws when none contains <code>java.exe</code>.</td>
           </tr>
           <tr>
+            <td><code>JavaRuntimeVersion</code></td>
+            <td><code>Detect(javaExe, readFile?)</code>, <code>ParseMajor(version)</code></td>
+            <td>The runtime's major version from its <code>release</code> file (<code>1.8.0_392</code> &rarr; 8, <code>21.0.2</code> &rarr; 21), or <code>null</code> when it cannot be read. Never throws; <code>readFile</code> is the test seam.</td>
+          </tr>
+          <tr>
+            <td><code>AgentJvmOptions</code></td>
+            <td><code>Build(agent, javaMajor, heapDumpDir, userJvmArgs)</code>, <code>IsValidMaxHeap</code>, <code>IsValidEncoding</code></td>
+            <td>The JVM options behind <code>Agent:MaxHeap</code> / <code>ExitOnOutOfMemory</code> / <code>HeapDumpOnOutOfMemory</code> / <code>Encoding</code>, the encoding properties per JDK, and the conflicts with <code>Agent:JvmArguments</code> (same key: the user's value wins). Pure.</td>
+          </tr>
+          <tr>
+            <td><code>HeapDumpDirectory</code></td>
+            <td><code>Prepare(dataDir, warn)</code>, <code>Prune(dir, keep)</code></td>
+            <td>Creates <code>&lt;data dir&gt;\heapdumps</code>, restricts its DACL like the secret file, and keeps the newest dumps. Never throws.</td>
+          </tr>
+          <tr>
             <td><code>AgentArgumentParser</code></td>
             <td><code>Parse(string?)</code> &rarr; <code>List&lt;string&gt;</code></td>
             <td>Splits <code>Agent:CustomArguments</code> on whitespace while honouring double-quoted values (spaces preserved) and escaped quotes (<code>\"</code> &rarr; <code>"</code>). Null/empty yields an empty list.</td>
@@ -186,7 +201,7 @@
           </tr>
           <tr>
             <td><code>MergeConfig(basePath, ConfigMergeFields)</code></td>
-            <td>Applies only the non-<code>null</code> members of <code>ConfigMergeFields</code> (<code>Method</code>, <code>DpapiScope</code>, <code>ViaFile</code>, <code>CustomArguments</code>, <code>SanitizeEnvironment</code>, <code>AllowedEnvironmentVariables</code>, <code>DebugMode</code>, <code>CompactLog</code>, <code>RetainedLogs</code>, <code>MaxRetries</code>), leaving everything else untouched. Backs the installer's <code>WriteAdvanced1/2/3</code> custom actions.</td>
+            <td>Applies only the non-<code>null</code> members of <code>ConfigMergeFields</code> (<code>Method</code>, <code>DpapiScope</code>, <code>ViaFile</code>, <code>CustomArguments</code>, <code>SanitizeEnvironment</code>, <code>AllowedEnvironmentVariables</code>, <code>DebugMode</code>, <code>CompactLog</code>, <code>RetainedLogs</code>, <code>MaxRetries</code>, <code>MaxHeap</code>, <code>ExitOnOutOfMemory</code>, <code>HeapDumpOnOutOfMemory</code>, <code>Encoding</code>, <code>StopTimeoutSeconds</code>, <code>DelayedAutoStart</code>, <code>Dependencies</code>), leaving everything else untouched. Backs the installer's <code>WriteAdvanced1-5</code> custom actions.</td>
           </tr>
           <tr>
             <td><code>SetDataDirectory(basePath, dataDirectory)</code></td>
