@@ -140,6 +140,14 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Logging.Name)[ConfigKeys.Logging.RetainedLogs] = retained;
         if (fields.MaxRetries is { } maxRetries)
             GetOrCreate(jenkins, ConfigKeys.Recovery.Name)[ConfigKeys.Recovery.MaxRetries] = maxRetries;
+        if (fields.MaxHeap is { } maxHeap)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.MaxHeap] = maxHeap;
+        if (fields.ExitOnOutOfMemory is { } exitOnOom)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.ExitOnOutOfMemory] = exitOnOom;
+        if (fields.HeapDumpOnOutOfMemory is { } heapDump)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.HeapDumpOnOutOfMemory] = heapDump;
+        if (fields.Encoding is { } encoding)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.Encoding] = encoding;
     }
 
     /// <summary>
@@ -308,7 +316,11 @@ public static class SecretWriter
                 [ConfigKeys.Agent.JavaPath] = javaPath ?? ExistingString(agent, ConfigKeys.Agent.JavaPath),
                 [ConfigKeys.Agent.CustomArguments] = ExistingString(agent, ConfigKeys.Agent.CustomArguments),
                 [ConfigKeys.Agent.JvmArguments] = ExistingString(agent, ConfigKeys.Agent.JvmArguments),
-                [ConfigKeys.Agent.DataDirectory] = ExistingString(agent, ConfigKeys.Agent.DataDirectory)
+                [ConfigKeys.Agent.DataDirectory] = ExistingString(agent, ConfigKeys.Agent.DataDirectory),
+                [ConfigKeys.Agent.MaxHeap] = ExistingString(agent, ConfigKeys.Agent.MaxHeap),
+                [ConfigKeys.Agent.ExitOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.ExitOnOutOfMemory, false),
+                [ConfigKeys.Agent.HeapDumpOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.HeapDumpOnOutOfMemory, false),
+                [ConfigKeys.Agent.Encoding] = ExistingEncoding(existingJenkins, agent)
             },
             [ConfigKeys.Hardening.Name] = new JsonObject
             {
@@ -347,6 +359,15 @@ public static class SecretWriter
 
         return MitigationMask.All.ToString();
     }
+
+    /// <summary>The <c>Agent:Encoding</c> a new configuration is written with (issue #130).</summary>
+    internal const string NewConfigEncoding = "UTF-8";
+
+    // Agent:Encoding: a brand-new configuration (no existing Jenkins section) gets UTF-8; an existing one keeps
+    // its value, and one written before the setting existed keeps the JVM default (empty) - the same value the
+    // upgrade reconcile adds - so re-running update-secret over an old config does not change its encoding.
+    private static string ExistingEncoding(JsonObject? existingJenkins, JsonObject? agent) =>
+        existingJenkins is null ? NewConfigEncoding : ExistingString(agent, ConfigKeys.Agent.Encoding);
 
     // Preserve an existing Connection:Method, else default to Auto (so the enum binds to a valid value).
     private static string ExistingMethod(JsonObject? connection)
@@ -443,4 +464,11 @@ public sealed record ConfigMergeFields
     public bool? CompactLog { get; init; }
     public int? RetainedLogs { get; init; }
     public int? MaxRetries { get; init; }
+
+    // Agent JVM runtime (issues #130/#131). An empty MaxHeap/Encoding is a real value here (the JVM default);
+    // the CLI maps its "default" keyword to it, since an empty option value means "unset" there.
+    public string? MaxHeap { get; init; }
+    public bool? ExitOnOutOfMemory { get; init; }
+    public bool? HeapDumpOnOutOfMemory { get; init; }
+    public string? Encoding { get; init; }
 }

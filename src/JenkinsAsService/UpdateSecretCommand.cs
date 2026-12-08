@@ -38,6 +38,11 @@ public static class UpdateSecretCommand
         ("--compact-log", (s, o, v) => s.CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--retained-logs", (s, o, v) => s.RetainedLogs = ParseOrFail(s, o, v, ParseInt, WholeNumber)),
         ("--max-retries", (s, o, v) => s.MaxRetries = ParseOrFail(s, o, v, ParseInt, WholeNumber)),
+        // Appended, never inserted: allocation order decides the aliases, and an earlier slot would move them.
+        ("--max-heap", (s, o, v) => s.MaxHeap = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidMaxHeap, MaxHeapExpected)),
+        ("--exit-on-oom", (s, o, v) => s.ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
+        ("--heap-dump-on-oom", (s, o, v) => s.HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
+        ("--encoding", (s, o, v) => s.Encoding = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidEncoding, EncodingExpected)),
     ];
 
     private static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -52,8 +57,9 @@ public static class UpdateSecretCommand
     // The one option whose alias is chosen rather than allocated. The shortest free prefix would be --sk:
     // one keystroke from the reserved --s of the --secret* family, and a flag that turns safety checks off is
     // the last one that should be reachable by a near-miss. --svs reads as its initials instead.
+    // --heap-dump-on-oom is chosen too: allocated, it would take --h from --help, which is allocated last.
     private static readonly Dictionary<string, string> ExplicitAliases =
-        new(StringComparer.Ordinal) { ["--skip-verification-steps"] = "--svs" };
+        new(StringComparer.Ordinal) { ["--skip-verification-steps"] = "--svs", ["--heap-dump-on-oom"] = "--hd" };
 
     // The options whose value may legitimately read like a help flag: free-form text. For every other value
     // option a help token in the value position is not a value (a URL, a mode, a path is never "--help"), so
@@ -130,6 +136,14 @@ public static class UpdateSecretCommand
           --co, --compact-log <bool>              Compact JSON log format (true/false)
           --r, --retained-logs <int>              Number of rolled log files to keep
           --ma, --max-retries <int>               Max auto-recovery attempts (0 = infinite)
+          --max, --max-heap <size>                Agent:MaxHeap - maximum JVM heap (-Xmx), e.g. 512m or 1g;
+                                                  "default" clears it (JVM default).
+          --e, --exit-on-oom <bool>               Agent:ExitOnOutOfMemory - end the JVM on OutOfMemoryError so the
+                                                  watchdog restarts it (true/false)
+          --hd, --heap-dump-on-oom <bool>         Agent:HeapDumpOnOutOfMemory - heap dump into <data dir>\heapdumps
+                                                  on OutOfMemoryError (true/false)
+          --en, --encoding <charset>              Agent:Encoding - JVM character encoding, e.g. UTF-8 (the default
+                                                  for a new config); "default" clears it (JVM default).
           --svs, --skip-verification-steps        Skip the reachability and java.exe checks. By default a value that is
                                                   being written is checked first, and any failure exits 1 without
                                                   writing: the URL must be absolute with an explicit port and no
@@ -148,6 +162,8 @@ public static class UpdateSecretCommand
     // by several options, and this text is what an operator sees on a typo.
     private const string TrueOrFalse = "true or false";
     private const string WholeNumber = "a whole number";
+    private const string MaxHeapExpected = "a size such as 512m or 1g (a whole number and k, m, g or t; at least 2m), or default";
+    private const string EncodingExpected = "a charset name such as UTF-8, or default";
 
     private const string ConfigFileName = ConfigKeys.FileName;
     private const string ConfigSectionName = ConfigKeys.Section;
@@ -185,6 +201,10 @@ public static class UpdateSecretCommand
         public bool? CompactLog;
         public int? RetainedLogs;
         public int? MaxRetries;
+        public string? MaxHeap;
+        public bool? ExitOnOutOfMemory;
+        public bool? HeapDumpOnOutOfMemory;
+        public string? Encoding;
 
         /// <summary>
         /// Set when an option was supplied with a value that could not be used. Parsing continues so the
@@ -339,7 +359,11 @@ public static class UpdateSecretCommand
         DebugMode = s.DebugMode,
         CompactLog = s.CompactLog,
         RetainedLogs = s.RetainedLogs,
-        MaxRetries = s.MaxRetries
+        MaxRetries = s.MaxRetries,
+        MaxHeap = s.MaxHeap,
+        ExitOnOutOfMemory = s.ExitOnOutOfMemory,
+        HeapDumpOnOutOfMemory = s.HeapDumpOnOutOfMemory,
+        Encoding = s.Encoding
     };
 
     // ─── Argument parsing ────────────────────────────────────────────────────
@@ -873,6 +897,37 @@ public static class UpdateSecretCommand
         Console.Error.WriteLine(
             "Error: --mitigations: expected three characters, each 0 or 1. Valid: digits in the order "
             + "no-remote, no-low-label, prefer-System32, e.g. 111, 011 or 101.");
+        return null;
+    }
+
+    /// <summary>
+    /// A string-valued JVM setting (<c>--max-heap</c>, <c>--encoding</c>). Empty is "unset" (null, not applied),
+    /// per <see cref="ParseOrFail"/>; the keyword <c>default</c> (any case) writes an empty value, i.e. the JVM
+    /// default, which is the only way to clear the setting from the command line; anything else must pass
+    /// <paramref name="isValid"/> - the same rule the service applies at start - or it is a hard error that
+    /// names the option and what it accepts, never the value.
+    /// </summary>
+    internal static string? ParseJvmSetting(ParseState state, string option, string? raw,
+        Func<string?, bool> isValid, string expected)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var value = raw.Trim();
+        if (value.Equals(AgentJvmOptions.DefaultKeyword, StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
+        if (isValid(value))
+        {
+            return value;
+        }
+
+        Console.Error.WriteLine($"Error: {option} expects {expected}.");
+        state.Failed = true;
         return null;
     }
 

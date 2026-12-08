@@ -142,7 +142,31 @@
             <td><code>Agent:JvmArguments</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Options for the JVM itself, placed <em>before</em> <code>-jar</code>. Same syntax as <code>Agent:CustomArguments</code>. Example: <code>-Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=8080</code>. Config-file only; no installer or <code>update-secret</code> option.</td>
+            <td>Options for the JVM itself, placed <em>before</em> <code>-jar</code>. Same syntax as <code>Agent:CustomArguments</code>. Example: <code>-Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=8080</code>. Config-file only; no installer or <code>update-secret</code> option. The escape hatch for anything without a dedicated setting: where it sets the same option as one of the settings below, it wins (see <a href="#agent-jvm">Agent JVM runtime</a>).</td>
+          </tr>
+          <tr>
+            <td><code>Agent:MaxHeap</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>Maximum JVM heap, passed as <code>-Xmx</code>: a whole number followed by <code>k</code>, <code>m</code>, <code>g</code> or <code>t</code>, at least <code>2m</code> (e.g. <code>512m</code>, <code>1g</code>). Empty = the JVM's default (a quarter of physical memory). A malformed value stops the service at startup. See <a href="#agent-jvm">Agent JVM runtime</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:ExitOnOutOfMemory</code></td>
+            <td>No</td>
+            <td><code>false</code></td>
+            <td><code>true</code> adds <code>-XX:+ExitOnOutOfMemoryError</code>: an agent that runs out of memory exits instead of hanging half-alive, and the watchdog restarts it (the exit counts as a crash toward <code>Recovery:MaxRetries</code>).</td>
+          </tr>
+          <tr>
+            <td><code>Agent:HeapDumpOnOutOfMemory</code></td>
+            <td>No</td>
+            <td><code>false</code></td>
+            <td><code>true</code> adds <code>-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=&lt;data dir&gt;\heapdumps</code>. The folder is ACL-restricted (a dump contains the agent secret) and pruned to the 2 newest dumps at every agent start; uninstall removes it.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:Encoding</code></td>
+            <td>No</td>
+            <td><code>UTF-8</code> for a new config; <em>(empty)</em> for one from before this setting</td>
+            <td>Character encoding for the agent JVM: <code>-Dfile.encoding</code> plus the stream/file-name properties the detected JDK honours. Empty = the JVM default (the Windows ANSI code page before JDK 18). A Java charset name; a malformed one stops the service at startup. See <a href="#agent-jvm">Agent JVM runtime</a>.</td>
           </tr>
           <tr>
             <td><code>Agent:DataDirectory</code></td>
@@ -217,7 +241,11 @@
       "JavaPath": "",
       "CustomArguments": "",
       "JvmArguments": "",
-      "DataDirectory": ""
+      "DataDirectory": "",
+      "MaxHeap": "",
+      "ExitOnOutOfMemory": false,
+      "HeapDumpOnOutOfMemory": false,
+      "Encoding": "UTF-8"
     },
     "Hardening": {
       "SanitizeEnvironment": true,
@@ -479,6 +507,34 @@
     <p><strong>Upgrading from the level names.</strong> A config written by the build that stored <code>Full</code>, <code>AllowNetworkImages</code> or <code>Off</code> keeps its meaning: the service reads them as <code>111</code>, <code>011</code> and <code>000</code> and logs a warning asking for the digits, and the next <code>update-secret</code> full write rewrites the value as digits. One difference: the old <code>Off</code> also skipped extension-point disable, which is now always applied. The names are <em>not</em> accepted as new input &mdash; <code>--mitigations Off</code> fails, and so does a silent install given <code>JENKINS_MITIGATIONS=Off</code> (in the full wizard a malformed value is not pre-selected, so the page shows Full and Next writes <code>111</code>).</p>
     <p>The setting is also offered on the installer's <strong>Advanced Options</strong> page as <strong>Full</strong> (all three) or <strong>Custom</strong>, where three checkboxes &mdash; ticked to start with &mdash; select the digits. A <code>JENKINS_MITIGATIONS</code> value passed on the <code>msiexec</code> command line pre-selects Custom and the matching boxes, so the wizard keeps it unless you change it; silent installs pass it straight through.</p>
 
+    <h3 id="agent-jvm">Agent JVM runtime (memory and encoding)</h3>
+    <p>Four settings produce JVM options without hand-writing them into <code>Agent:JvmArguments</code>. They are placed before <code>Agent:JvmArguments</code>, which is placed before <code>-jar</code>:</p>
+    <ul>
+      <li><code>Agent:MaxHeap</code> &rarr; <code>-Xmx&lt;value&gt;</code>.</li>
+      <li><code>Agent:ExitOnOutOfMemory</code> &rarr; <code>-XX:+ExitOnOutOfMemoryError</code>. A JVM that has hit <code>OutOfMemoryError</code> often keeps running with dead threads, so the node looks online and fails every build. Exiting lets the <a href="architecture.html">watchdog</a> restart it; the exit counts as a crash toward <code>Recovery:MaxRetries</code>.</li>
+      <li><code>Agent:HeapDumpOnOutOfMemory</code> &rarr; <code>-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=&lt;data dir&gt;\heapdumps</code>. The JVM writes one <code>java_pid&lt;pid&gt;.hprof</code>, as large as the heap, on the first OOM of each process. Before every agent start the service creates the folder, restricts it to SYSTEM, Administrators and the service account (inheritance off, like the secret file, because a dump contains the agent secret and any credentials the builds used), and deletes all but the <strong>2 newest</strong> dumps. Uninstall's purge removes it with the rest of the data folder. Copy a dump elsewhere before the next restarts if you need to keep it.</li>
+      <li><code>Agent:Encoding</code> &rarr; the encoding properties below. When the service sets them, it also decodes the agent's output in that charset, so non-ASCII build output reaches the log intact.</li>
+    </ul>
+    <p><strong>Defaults and upgrades.</strong> <code>MaxHeap</code> is empty and both OOM switches are off, everywhere: they change what the agent does under memory pressure, so they are opt-in. <code>Encoding</code> is <code>UTF-8</code> for a <em>new</em> configuration (the shipped <code>appsettings.json</code>, a fresh MSI install, a first <code>update-secret</code> write), and empty for a configuration from before this setting: an upgrade adds the key as empty and a later <code>update-secret</code> run keeps it, so an existing agent does not change encoding unless you set it.</p>
+    <p><strong>Encoding per JDK.</strong> The JDK version is read from the <code>release</code> file of the Java runtime that <code>Agent:JavaPath</code> / <code>JAVA_HOME</code> resolves to (no <code>java -version</code> run at startup). Only the properties that version honours are emitted:</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>JDK</th><th>Emitted</th><th>Why</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>8 &ndash; 10</td><td><code>-Dfile.encoding</code>, <code>-Dsun.jnu.encoding</code></td><td><code>file.encoding</code> is the default charset (file contents, and stdout/stderr when redirected, as here). <code>sun.jnu.encoding</code> (file names) can still be set on the command line.</td></tr>
+          <tr><td>11 &ndash; 17</td><td><code>-Dfile.encoding</code></td><td>The JVM overwrites <code>sun.jnu.encoding</code> with the Windows code page whatever the command line says, so it is not emitted. Non-ASCII <em>file names</em> then need Windows' <em>Use Unicode UTF-8 for worldwide language support</em> system locale.</td></tr>
+          <tr><td>18</td><td><code>-Dfile.encoding</code></td><td>UTF-8 is already the default charset (JEP 400); redirected output still follows <code>file.encoding</code>.</td></tr>
+          <tr><td>19 and later</td><td><code>-Dfile.encoding</code>, <code>-Dstdout.encoding</code>, <code>-Dstderr.encoding</code></td><td>Redirected stdout/stderr use the Windows code page unless <code>stdout.encoding</code>/<code>stderr.encoding</code> are set.</td></tr>
+          <tr><td>not detected</td><td>all four</td><td>The JVM ignores a <code>-D</code> property it does not use, so the extra ones are harmless.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>From JDK 18, <code>file.encoding</code> values other than <code>UTF-8</code> and <code>COMPAT</code> are not supported by the JDK; the setting is still passed through.</p>
+    <p><strong>Conflicts with <code>Agent:JvmArguments</code>.</strong> If <code>Agent:JvmArguments</code> already sets the same option (<code>-Xmx</code> or <code>-XX:MaxHeapSize</code>, the same <code>-XX:</code> flag, or the same <code>-D</code> property), the setting's option is left out, the value from <code>Agent:JvmArguments</code> is used, and the service logs a warning naming both (never the value). When one of the encoding properties is overridden this way, the service no longer assumes it knows the output charset and decodes output as before.</p>
+    <p>On the command line: <code>update-secret --max-heap 1g --exit-on-oom true --heap-dump-on-oom true --encoding UTF-8</code> (with <code>--merge</code> to change only these). An empty value is &quot;unset&quot;, as for every option; <code>--max-heap default</code> / <code>--encoding default</code> write the empty (JVM default) value. The installer's Advanced Options page has <em>Max heap</em>, <em>Exit JVM on OOM</em> and <em>Heap dump on OOM</em> (<code>JENKINS_MAX_HEAP</code>, <code>JENKINS_EXIT_ON_OOM</code>, <code>JENKINS_HEAP_DUMP_ON_OOM</code>); <code>Agent:Encoding</code> has no installer field.</p>
+
     <h3 id="data-dir-split">Data directory split (binaries vs. runtime data)</h3>
     <p>The service keeps its <strong>read-only binary</strong> and its <strong>writable runtime data</strong> in two separate locations:</p>
     <div class="table-wrap">
@@ -496,7 +552,7 @@
           <tr>
             <td>Data folder (<code>Agent:DataDirectory</code>)</td>
             <td><code>C:\ProgramData\JenkinsAsService</code></td>
-            <td><code>agent.log</code>/<code>.clef</code> + <code>.agent-secret</code> at the root; cached <code>agent.jar</code> (+ <code>.etag</code> or <code>.modified</code>, and <code>.sha256</code>) under <code>agent\</code>; Jenkins <code>-workDir</code> under <code>work\</code></td>
+            <td><code>agent.log</code>/<code>.clef</code> + <code>.agent-secret</code> at the root; cached <code>agent.jar</code> (+ <code>.etag</code> or <code>.modified</code>, and <code>.sha256</code>) under <code>agent\</code>; Jenkins <code>-workDir</code> under <code>work\</code>; heap dumps under <code>heapdumps\</code> when <a href="#agent-jvm"><code>Agent:HeapDumpOnOutOfMemory</code></a> is on (that folder alone is restricted to SYSTEM, Administrators and the service account)</td>
             <td>Service account granted write (set by the MSI)</td>
           </tr>
         </tbody>
@@ -536,6 +592,11 @@
   --compact-log &lt;bool&gt;   Logging:CompactLog — CLEF JSON output
   --retained-logs &lt;n&gt;    Logging:RetainedLogs (default: 3)
   --max-retries &lt;n&gt;      Recovery:MaxRetries (0 = infinite)
+  --max-heap &lt;size&gt;      Agent:MaxHeap, e.g. 512m or 1g ("default" clears it)
+  --exit-on-oom &lt;bool&gt;   Agent:ExitOnOutOfMemory
+  --heap-dump-on-oom &lt;bool&gt;
+                         Agent:HeapDumpOnOutOfMemory
+  --encoding &lt;charset&gt;   Agent:Encoding, e.g. UTF-8 ("default" clears it; not on the installer pages)
 
   Modes
   --silent               Non-interactive (all values from flags)
@@ -549,7 +610,7 @@
                          Skip the reachability and java.exe checks; the URL format is still enforced (see Input verification)
   --help                 Show usage</code></pre>
     <p><strong>Errors name, never echo.</strong> A rejected option is reported by its name and what it accepts (<code>--mitigations: expected three characters, each 0 or 1</code>), and an unrecognised argument by its position. The offending value is never printed &mdash; it may be a secret, a secret-file path or the name of the variable holding one. <strong>One exemption:</strong> a failed <a href="#input-verification">verification</a> prints the URL or Java path it checked, because neither is a secret and the operator needs to see which value failed; the URL is shown <em>without</em> its userinfo (<code>https://user:pass@host:8443</code> is printed as <code>https://host:8443</code>), since credentials embedded in a URL are. A stray <code>@</code> outside a well-formed authority (<code>https://alice/pass@host:8443</code>) is treated the same way: everything up to it is hidden and shown as <code>***@</code>.</p>
-    <p><strong>Short forms.</strong> Every option except the three secret inputs also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help. <code>--skip-verification-steps</code> is the one exception to the prefix rule: its alias is <code>--svs</code>, chosen rather than allocated, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code> (adding it moved no other alias). <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
+    <p><strong>Short forms.</strong> Every option except the three secret inputs also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--max</code>&nbsp;max-heap &middot; <code>--e</code>&nbsp;exit-on-oom &middot; <code>--en</code>&nbsp;encoding &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help. Two options are exceptions to the prefix rule, with aliases chosen rather than allocated: <code>--skip-verification-steps</code> is <code>--svs</code>, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code>; <code>--heap-dump-on-oom</code> is <code>--hd</code>, because the allocated <code>--h</code> would have taken help's alias (neither moved any other alias). <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
     <p><code>--merge</code>, <code>--set-data-dir</code> and <code>--upgrade</code> exist because an MSI custom-action command line is capped at 255 characters &mdash; the installer splits the work across several calls. They are equally usable in a hand-rolled deployment script.</p>
 
     <h3 id="input-verification">Input verification</h3>
@@ -580,7 +641,8 @@
       <div class="callout-title">Breaking change: an unreachable controller fails the command and the install</div>
       <p>Before this, only an empty <code>--url</code> was rejected; a malformed or unreachable URL, or a wrong Java path, was written and the service failed at startup instead. Scripted installs or provisioning that run while the controller is offline, or that can only reach it through a proxy, now fail. <strong>To keep the old behaviour</strong>, add <code>--svs</code> to <code>update-secret</code> calls and <code>JENKINS_SKIP_VERIFICATION=1</code> to <code>msiexec</code>/bundle command lines. Upgrades of an existing install are not affected: they keep the existing config and verify nothing.</p>
     </div>
-    <p><strong>Why the wizard cannot offer Skip after a failure.</strong> Checking on the wizard's Next button and offering <em>Skip</em> or <em>Back</em> on failure would need a custom action that can run the check and hand its answer back to the dialog. The installer deliberately uses only EXE custom actions (no native custom-action DLLs, which broke the x64&nbsp;&rarr;&nbsp;ARM64 migration); an EXE custom action can neither set an installer property nor return anything but success or failure, a failing one in the UI sequence ends the whole install rather than returning to the page, and the exe is not even on disk while the wizard runs. So the choice is made up front, with the checkbox, and a failure surfaces at the end of the install with the reason in the event log.</p>
+    <p><strong>Why the wizard cannot offer Skip after a failure.</strong> Checking on the wizard's Next button and offering <em>Skip</em> or <em>Back</em> on failure would need a custom action that can run the check and hand its answer back to the dialog. The installer deliberately uses only EXE custom actions (no native custom-action DLLs, which broke the x64&nbsp;&rarr;&nbsp;ARM64 migration); an EXE custom action can neither set an installer property nor return anything but success or failure, a failing one in the UI sequence ends the whole install rather than returning to the page, and the exe is not even on disk while the wizard runs. Windows Installer's own file and registry searches cannot stand in for it: they run once per installer session, and repeating them from a button returns the first answer again. So the choice is made up front, with the checkbox, and a failure surfaces at the end of the install with the reason in the event log.</p>
+    <p><strong>What the wizard does check on its first page.</strong> Next on the Jenkins Configuration page stops the two commonest URL mistakes and shows the reason: a URL with no port (<code>https://jenkins.example.com</code>) and a URL with no scheme (<code>jenkins.example.com:8080</code>). There is only <em>OK</em>, never <em>Skip</em>, because the URL's format is never skippable. This is a pre-check, not the rule: it rejects only URLs the install would reject too, and the full format check (credentials in the URL, for example), the reachability check and the <code>java.exe</code> check still run when the install writes the configuration.</p>
 
     <h3 id="cli-purge">CLI: <code>purge</code></h3>
     <pre data-lang="text"><code>JenkinsAsService.exe purge

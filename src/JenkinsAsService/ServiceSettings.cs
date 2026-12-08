@@ -113,6 +113,40 @@ public sealed class AgentSettings
     /// <c>%ProgramData%\JenkinsAsService</c>.
     /// </summary>
     public string DataDirectory { get; set; } = "";
+
+    /// <summary>
+    /// Maximum JVM heap, emitted as <c>-Xmx&lt;value&gt;</c> before <c>-jar</c>: a whole number followed by
+    /// <c>k</c>, <c>m</c>, <c>g</c> or <c>t</c> (e.g. <c>512m</c>, <c>1g</c>), at least <c>2m</c>. Empty
+    /// (default) leaves the JVM's own ergonomic default (a quarter of physical memory).
+    /// </summary>
+    public string MaxHeap { get; set; } = "";
+
+    /// <summary>
+    /// When <c>true</c>, the agent JVM is started with <c>-XX:+ExitOnOutOfMemoryError</c>, so an
+    /// out-of-memory error ends the process instead of leaving a half-alive agent, and the watchdog's
+    /// auto-recovery restarts it. Default <c>false</c> (opt-in: it changes what an OOM does).
+    /// </summary>
+    public bool ExitOnOutOfMemory { get; set; }
+
+    /// <summary>
+    /// When <c>true</c>, the agent JVM writes a heap dump on its first out-of-memory error
+    /// (<c>-XX:+HeapDumpOnOutOfMemoryError</c>) into the <c>heapdumps\</c> folder of the data directory,
+    /// which is ACL-restricted (a dump holds the agent secret) and pruned to the newest dumps at every agent
+    /// start. Default <c>false</c> (opt-in: a dump is as large as the heap).
+    /// </summary>
+    public bool HeapDumpOnOutOfMemory { get; set; }
+
+    /// <summary>
+    /// Character encoding for the agent JVM (e.g. <c>UTF-8</c>), emitted as <c>-Dfile.encoding</c> plus
+    /// whichever of <c>-Dsun.jnu.encoding</c> / <c>-Dstdout.encoding</c> / <c>-Dstderr.encoding</c> the
+    /// detected JDK honours. Empty leaves the JVM default (the Windows ANSI code page before JDK 18).
+    /// <para>
+    /// The POCO default is empty so an existing configuration keeps its behaviour across an upgrade (the
+    /// upgrade reconcile adds a missing key at this value); new configurations are written with
+    /// <c>UTF-8</c> (the shipped <c>appsettings.json</c> and a first <c>update-secret</c> write).
+    /// </para>
+    /// </summary>
+    public string Encoding { get; set; } = "";
 }
 
 /// <summary>Process-hardening toggles for the spawned agent (<c>Jenkins:Hardening</c>).</summary>

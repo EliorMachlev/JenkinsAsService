@@ -53,6 +53,11 @@
         "keywords": ["url", "validation", "port", "uri", "connectivity"]
       },
       {
+        "title": "Agent JVM runtime (memory and encoding)",
+        "url": "configuration.html#agent-jvm",
+        "keywords": ["jvm", "heap", "xmx", "maxheap", "out of memory", "oom", "heap dump", "hprof", "encoding", "utf-8", "file.encoding", "stdout.encoding", "sun.jnu.encoding", "garbled", "jdk version"]
+      },
+      {
         "title": "Input verification (update-secret and install)",
         "url": "configuration.html#input-verification",
         "keywords": ["verification", "verify", "skip-verification-steps", "svs", "JENKINS_SKIP_VERIFICATION", "unreachable", "java.exe", "install fails", "breaking"]
