@@ -516,6 +516,36 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cancelled_second_stop_still_reaps_the_whole_tree_before_stopping_is_published()
+    {
+        // The second stop's token is already cancelled, so it kills at once, while the first stop is paused
+        // before publishing _stopping. That kill is still a deliberate stop: KillAll, not the crash path's Kill.
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
+        _launcher.Enqueue(agent);
+
+        var worker = CreateWorker(maxRetries: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        Task? second = null;
+        worker.OnGracefulStopClaimedForTests = () =>
+        {
+            second = worker.StopAsync(new CancellationToken(canceled: true));
+            worker.IsStoppingForTests.Should().BeFalse("the first stop has not published _stopping yet");
+        };
+
+        var first = worker.StopAsync(CancellationToken.None);
+        await second!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        agent.KillAllCount.Should().Be(1,
+            "a cancelled stop is still a deliberate stop; the crash path's Kill would leave orphaned build processes");
+
+        await first.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
     public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();

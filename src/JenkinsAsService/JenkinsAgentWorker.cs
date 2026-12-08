@@ -227,7 +227,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
         }
 
-        KillAgent();
+        // Deliberate whether or not _stopping is visible yet: a waiting caller cancelled by the host's deadline
+        // gets here before the first caller publishes it, and must still reap what the agent left behind.
+        KillAgent(deliberateStop: true);
         AgentSecretFile.Delete(_secretFilePath);
         AgentSecretFile.Delete(_proxyCredentialsFilePath);
         _logger.LogWarning("Jenkins Agent stopped");
@@ -728,7 +730,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             var exitCode = agent.HasExited ? agent.ExitCode : UnknownExitCode;
-            KillAgent();
+            KillAgent(deliberateStop: false);
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
             crashCount++;
@@ -828,21 +830,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
             agent = Interlocked.Exchange(ref _agent, null);
         }
 
-        KillTakenAgent(agent);
+        KillTakenAgent(agent, deliberateStop: true); // the gate runs only on _stopping or cancellation
     }
 
-    private void KillAgent()
+    private void KillAgent(bool deliberateStop)
     {
         // Take ownership atomically. StopAsync (host thread) and the supervision loop both call this, and the
         // field must be read exactly once: a null-check followed by four more reads let one thread null the
         // field between another's check and its first dereference (NRE out of StopAsync or ExecuteAsync), and
         // let both threads get past the check and Kill/Dispose the same instance twice. This is the same
         // snapshot rule the loop already follows for _agent — it just wasn't applied here.
-        KillTakenAgent(Interlocked.Exchange(ref _agent, null));
+        KillTakenAgent(Interlocked.Exchange(ref _agent, null), deliberateStop);
     }
 
     /// <summary>Kills and disposes an agent the caller has already taken out of <c>_agent</c>.</summary>
-    private void KillTakenAgent(IAgentProcess? agent)
+    private void KillTakenAgent(IAgentProcess? agent, bool deliberateStop)
     {
         if (agent is null)
         {
@@ -852,7 +854,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _logger.LogDebug("Killing agent process tree (PID: {Pid})", agent.Id);
         // Never throws — handled inside the launcher. A deliberate stop also takes the build processes the agent
         // left behind when it exited on the stop signal; a crash does not, as before.
-        if (_stopping)
+        if (deliberateStop || _stopping)
         {
             agent.KillAll();
         }

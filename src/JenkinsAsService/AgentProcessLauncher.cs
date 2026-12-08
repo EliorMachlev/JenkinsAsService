@@ -165,8 +165,31 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
                 return true;
             }
 
-            return ConsoleCtrlSignal.TrySendCtrlC(id, out failure);
+            if (ConsoleCtrlSignal.TrySendCtrlC(id, out failure))
+            {
+                return true;
+            }
+
+            // A process already on its way out (an earlier signal reached it) can lose its console before
+            // HasExited turns true, so attaching fails. That is not a failure to stop it: give it a moment.
+            try
+            {
+                if (_process.WaitForExit(ExitingGrace))
+                {
+                    failure = null;
+                    return true;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                failure = null;
+                return true;
+            }
+
+            return false;
         }
+
+        private static readonly TimeSpan ExitingGrace = TimeSpan.FromMilliseconds(500);
 
         public async Task<bool> WaitForTreeExitAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
