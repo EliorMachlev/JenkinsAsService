@@ -546,6 +546,43 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cancelled_second_stop_kill_is_not_treated_as_a_crash()
+    {
+        // The first stop is held before it publishes _stopping; a second, already-cancelled stop kills the agent
+        // in that interval. The loop sees the exit and must classify it as the stop, not recover from a crash.
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
+        var replacement = new FakeAgentProcess();
+        _launcher.Enqueue(agent, replacement);
+
+        var worker = CreateWorker(maxRetries: 5, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var release = new ManualResetEventSlim();
+        Task? second = null;
+        worker.OnGracefulStopClaimedForTests = () =>
+        {
+            second = Task.Run(() => worker.StopAsync(new CancellationToken(canceled: true)));
+            release.Wait(TimeSpan.FromSeconds(10)); // hold the first stop before ownership publication
+        };
+
+        var first = Task.Run(() => worker.StopAsync(CancellationToken.None));
+        await WaitUntil(() => second is not null);
+        await second!.WaitAsync(TimeSpan.FromSeconds(10));
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10)); // the loop has observed the kill
+
+        logger.Messages.Should().NotContain(m => m.Contains("Crash"), "the kill was the stop");
+        _launcher.StartCount.Should().Be(1, "no recovery start after a deliberate stop");
+        agent.KillAllCount.Should().Be(1);
+
+        release.Set();
+        await first.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
     public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();

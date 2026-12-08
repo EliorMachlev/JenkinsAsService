@@ -229,6 +229,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         // Deliberate whether or not _stopping is visible yet: a waiting caller cancelled by the host's deadline
         // gets here before the first caller publishes it, and must still reap what the agent left behind.
+        // Publishing _stopping here is safe even for a waiting caller whose first caller has not published its
+        // owner: this caller kills the agent next regardless, so there is no graceful wait left to protect, and
+        // the loop must classify the exit as the stop it is, not a crash to recover from.
+        _stopping = true;
         KillAgent(deliberateStop: true);
         AgentSecretFile.Delete(_secretFilePath);
         AgentSecretFile.Delete(_proxyCredentialsFilePath);
