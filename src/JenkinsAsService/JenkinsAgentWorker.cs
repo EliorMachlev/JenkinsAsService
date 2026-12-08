@@ -97,6 +97,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // Test seam: runs inside StopAsync's critical section, the moment _stopping becomes visible.
     internal Action? OnStopSignalledForTests { get; set; }
 
+    // Test seam: runs once a StopAsync has claimed the graceful stop, before it takes _gracefulOwnerLock.
+    internal Action? OnGracefulStopClaimedForTests { get; set; }
+
+    internal bool IsStoppingForTests => _stopping;
+
     private readonly Meter _meter;
     private readonly Counter<long> _restartCounter;
     private readonly Counter<long> _severeEventCounter;
@@ -182,6 +187,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             try
             {
+                OnGracefulStopClaimedForTests?.Invoke();
                 IAgentProcess? owned;
                 lock (_gracefulOwnerLock)
                 {
@@ -209,7 +215,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
         else
         {
-            _stopping = true; // already set by the first caller; kept so this path never depends on it
+            // Do not set _stopping here: the first caller may not have published the agent it owns yet, and the
+            // gate must never see _stopping before that. The first caller sets it; this one only waits for it.
             try
             {
                 await running.WaitAsync(cancellationToken);

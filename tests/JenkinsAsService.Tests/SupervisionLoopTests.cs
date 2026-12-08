@@ -475,6 +475,47 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_second_stop_cannot_expose_stopping_before_the_first_stop_owns_the_agent()
+    {
+        // Two stops: the first claims the graceful stop and pauses before publishing its owner; the second
+        // arrives in that pause. The gate must not be able to see _stopping yet, or it would kill the agent
+        // before the first stop sends CTRL+C.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores, HoldWaitUntil = gate.Task };
+        _launcher.Enqueue(agent);
+
+        var worker = CreateWorker(maxRetries: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        Task? second = null;
+        var stoppingVisibleBeforeOwner = false;
+        worker.OnGracefulStopClaimedForTests = () =>
+        {
+            second = worker.StopAsync(CancellationToken.None);
+            stoppingVisibleBeforeOwner = worker.IsStoppingForTests;
+            if (stoppingVisibleBeforeOwner)
+            {
+                worker.KillAgentNotOwnedByGracefulStop(); // what the loop's gate would do now
+            }
+        };
+
+        var first = worker.StopAsync(CancellationToken.None);
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        stoppingVisibleBeforeOwner.Should().BeFalse("only the stop that owns the agent may publish _stopping");
+        agent.KillCount.Should().Be(0);
+        agent.GracefulExitRequests.Should().Be(1, "the first stop sent CTRL+C");
+
+        gate.SetResult();
+        await first.WaitAsync(TimeSpan.FromSeconds(10));
+        await second!.WaitAsync(TimeSpan.FromSeconds(10));
+        agent.KillAllCount.Should().Be(1);
+    }
+
+    [Fact]
     public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
