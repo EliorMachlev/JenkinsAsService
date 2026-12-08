@@ -190,7 +190,7 @@
             <td><code>Agent:UseWindowsTrustStore</code></td>
             <td>No</td>
             <td><code>false</code> (fresh install: <code>true</code>)</td>
-            <td>The agent JVM trusts the <strong>Windows certificate store</strong> instead of the JDK's <code>cacerts</code>: <code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code>. A corporate CA deployed to Windows (GPO) is then trusted by the agent as it already is by the jar download. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
+            <td>The agent JVM trusts the <strong>Windows certificate store</strong> instead of the JDK's <code>cacerts</code>: <code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code>. <code>Windows-ROOT</code> is the JDK's <em>current-user</em> Trusted Root store, read as the service identity (<code>NT SERVICE\Jenkins</code> by default), not the computer store. Check that the CA is visible there by running <code>keytool -list -storetype Windows-ROOT</code> as that identity; if it is not, import the CA into that identity's store, or add <code>-Djavax.net.ssl.trustStoreType=Windows-ROOT-LOCALMACHINE</code> to <code>Agent:JvmArguments</code> (JDK 19 or later), which replaces this setting's store type. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
           </tr>
           <tr>
             <td><code>Agent:UseConnectionProxy</code></td>
@@ -519,7 +519,7 @@
         <tbody>
           <tr>
             <td><code>Agent:UseWindowsTrustStore</code></td>
-            <td><code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code> &mdash; the JVM trusts the Windows Trusted Root store (<code>NONE</code> stops JSSE looking for a <code>cacerts</code> file to load as that store).</td>
+            <td><code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code> &mdash; the JVM trusts the service identity's current-user Windows Trusted Root store, not the computer store (<code>NONE</code> stops JSSE looking for a <code>cacerts</code> file to load as that store).</td>
           </tr>
           <tr>
             <td><code>Agent:UseConnectionProxy</code>, proxy empty</td>
@@ -535,7 +535,7 @@
           </tr>
           <tr>
             <td><code>Agent:UseConnectionProxy</code>, <code>socks5://host:port</code></td>
-            <td><code>-DsocksProxyHost -DsocksProxyPort</code> (1080 if none) and <code>-DsocksNonProxyHosts</code></td>
+            <td><code>-DsocksProxyHost -DsocksProxyPort</code> (1080 if none), <code>-DsocksProxyVersion</code> (<code>4</code> for <code>socks4://</code>/<code>socks4a://</code>, else <code>5</code>) and <code>-DsocksNonProxyHosts</code></td>
           </tr>
         </tbody>
       </table>
@@ -543,7 +543,7 @@
     <p><strong><code>Agent:JvmArguments</code> always wins.</strong> If it sets any property a group owns (for example your own <code>-Djavax.net.ssl.trustStore=…</code>, or <code>-Dhttps.proxyHost=…</code>), that whole group is left out and a warning says so; mixing half of yours with half of ours would produce a combination neither side asked for. Other limits, each logged as a warning at startup: the JVM has no flag for an <code>https://</code> (TLS) proxy, so none is added; a <code>ProxyBypass</code> entry the JVM cannot express (a <code>*</code> in the middle, a bare <code>*</code>) is left out of <code>nonProxyHosts</code>, so the agent proxies that host while the jar download still bypasses it. The derived flags and their warnings are logged once at startup.</p>
 
     <h3 id="proxy-credentials">Proxy credentials</h3>
-    <p><code>Connection:ProxyUsername</code> / <code>Connection:ProxyPassword</code> authenticate to an explicit proxy with HTTP Basic. Both or neither, and only with an explicit <code>Connection:Proxy</code>: anything else fails at startup and in <code>update-secret</code>, and no message ever contains either value. The password is stored the way the agent secret is (same <code>Secret:Mode</code>; under Environment Variable and Credential Manager modes it has its own names, <code>JENKINS_PROXY_PASSWORD</code> and <code>JenkinsAsService/ProxyPassword</code>, which <code>purge</code> removes), is resolved at startup, and is redacted from every log line in its plain, URL-encoded, XML-escaped and Base64 forms, together with the Base64 <code>user:password</code> pair a <code>Proxy-Authorization</code> header carries.</p>
+    <p><code>Connection:ProxyUsername</code> / <code>Connection:ProxyPassword</code> authenticate to an explicit proxy with HTTP Basic. Both or neither, and only with an explicit <code>Connection:Proxy</code>: anything else fails at startup and in <code>update-secret</code>, and no message ever contains either value. The password is stored the way the agent secret is (same <code>Secret:Mode</code>; under Environment Variable and Credential Manager modes it has its own names, <code>JENKINS_PROXY_PASSWORD</code> and <code>JenkinsAsService/ProxyPassword</code>, which <code>purge</code> removes for the mode <em>currently</em> configured; a store left behind by an earlier mode, as after a move from Environment Variable to DPAPI, is not touched by either the move or <code>purge</code>, so delete it by hand: <code>[Environment]::SetEnvironmentVariable('JENKINS_PROXY_PASSWORD', $null, 'Machine')</code> or <code>cmdkey /delete:JenkinsAsService/ProxyPassword</code> as the identity that wrote it), is resolved at startup, and is redacted from every log line in its plain, URL-encoded, XML-escaped and Base64 forms, together with the Base64 <code>user:password</code> pair a <code>Proxy-Authorization</code> header carries.</p>
     <p><strong>The <code>agent.jar</code> download</strong> always uses them (<code>WebProxy.Credentials</code>).</p>
     <p><strong>The Java agent</strong> gets them only when you opt in with <code>Agent:PassProxyCredentials</code> (default <code>false</code>, fresh installs included), because of how remoting accepts them:</p>
     <ul>
@@ -681,7 +681,7 @@
   Agent network (also collected by the installer's Agent Network page)
   --proxy &lt;value&gt;        Connection:Proxy: host:port or a URL (no credentials in it),
                          'system' (writes empty: the system proxy) or 'direct'
-  --proxy-bypass &lt;hosts&gt; Connection:ProxyBypass
+  --proxy-bypass &lt;hosts&gt; Connection:ProxyBypass ("none" empties it; empty = unchanged)
   --proxy-username &lt;u&gt;   Connection:ProxyUsername (needs an explicit proxy and a password)
   --proxy-password &lt;p&gt;   Connection:ProxyPassword, stored protected with the secret's mode
   --proxy-password-env &lt;var&gt;
@@ -721,7 +721,7 @@
     </div>
     <p><strong>What is verified is only what is written:</strong> the URL and Java path of a full write (silent or interactive); a <code>--url</code> or <code>--java-path</code> given to <code>--merge</code>; the repair-write of <code>--upgrade</code> when no secret is present. Nothing is verified by <code>--upgrade</code> when it keeps the existing config, nor by <code>--set-data-dir</code>.</p>
     <p><strong>A failure exits 1 and writes nothing</strong>, in silent runs too. The message names the option, the reason and the value (the URL without its userinfo); in a silent run the same message also goes to the Application event log, source <code>JenkinsAsService</code>, because the installer runs <code>update-secret</code> as an EXE custom action whose console output never reaches the MSI log &mdash; that only records that <code>WriteConfig</code> returned 1. A <code>--secret-file</code> is not consumed by a run that fails verification.</p>
-    <p><strong>Reachability is a check from <em>here</em>, now, as whoever runs it.</strong> At install time that is SYSTEM, the check ignores <code>Connection:Proxy</code> (a direct TCP connect, like the service's own pre-flight), and the controller may simply be down for maintenance. If the URL is right but not reachable at this moment, skip the checks:</p>
+    <p><strong>Reachability is a check from <em>here</em>, now, as whoever runs it.</strong> At install time that is SYSTEM. The TCP connect goes where the service's own pre-flight goes: to the proxy that <code>Connection:Proxy</code> (and <code>ProxyBypass</code>) route the controller through, being written or already stored, else directly to the controller. On a <em>fresh</em> install the proxy typed into the installer (<code>JENKINS_PROXY</code>) is written by a later custom action, so this check uses the system proxy; behind a proxy-only network, skip it for the first install. And the controller may simply be down for maintenance. If the URL is right but not reachable at this moment, skip the checks:</p>
     <ul>
       <li><code>update-secret ... --skip-verification-steps</code> (alias <code>--svs</code>): skips the reachability and <code>java.exe</code> checks and prints <code>Verification skipped (--skip-verification-steps): the reachability and java.exe checks were not run for --url and --java-path; the URL's format is still enforced.</code> A URL the service would refuse at start (not absolute, no explicit port, credentials in it, no host) still fails, because it needs no network and skipping it would only move the failure to the service start.</li>
       <li>MSI: <code>JENKINS_SKIP_VERIFICATION=1</code> on <code>msiexec</code> or the bundle, or the <em>Skip verifying the URL and Java path</em> checkbox on the wizard's Advanced Options page (unticked by default). Only the exact value <code>1</code> skips.</li>

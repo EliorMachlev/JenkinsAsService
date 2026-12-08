@@ -40,7 +40,7 @@ public static class UpdateSecretCommand
         ("--max-retries", (s, o, v) => s.MaxRetries = ParseOrFail(s, o, v, ParseInt, WholeNumber)),
         // Appended, never inserted: allocation order decides aliases, so nothing above moves.
         ("--proxy", (s, o, v) => s.Proxy = ParseProxyOption(s, o, v)),
-        ("--proxy-bypass", (s, _, v) => s.ProxyBypass = NullIfBlank(v)),
+        ("--proxy-bypass", (s, _, v) => s.ProxyBypass = ParseProxyBypassOption(v)),
         ("--proxy-username", (s, o, v) => s.ProxyUsername = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckUsername)),
         ("--proxy-password", (s, o, v) => s.ProxyPasswordArg = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckPassword)),
         ("--proxy-password-env", (s, _, v) => s.ProxyPasswordEnv = NullIfBlank(v)),
@@ -175,13 +175,14 @@ public static class UpdateSecretCommand
                                                   writing: the URL must be absolute with an explicit port and no
                                                   credentials, and answer a TCP connect within 5 s; an explicit
                                                   --java-path must contain java.exe. Needed when the controller is
-                                                  unreachable from here - the check runs as SYSTEM at install time,
-                                                  ignores Connection:Proxy, and the controller may be down for
-                                                  maintenance. The URL's format is still enforced.
+                                                  unreachable from here - the check runs as SYSTEM at install time
+                                                  (through Connection:Proxy when one applies), and the controller
+                                                  may be down for maintenance. The URL's format is still enforced.
           --px, --proxy <value>                   Connection:Proxy: host:port or http://host:port (no credentials in it),
                                                   'system' (write empty: the system proxy) or 'direct'. Format-checked
                                                   before it is written; --svs does not skip that.
-          --pb, --proxy-bypass <value>            Hosts that skip an explicit proxy (semicolon/comma separated, * wildcards)
+          --pb, --proxy-bypass <value>            Hosts that skip an explicit proxy (semicolon/comma separated, * wildcards);
+                                                  'none' empties the list. An empty value leaves it unchanged.
           --pu, --proxy-username <value>          User name for an authenticated explicit proxy (printable ASCII, no ':')
           --proxy-password <value>                Proxy password (plaintext), stored protected with the --mode in force.
           --proxy-password-env <var>              Read the proxy password from the named environment variable (keeps it
@@ -323,7 +324,7 @@ public static class UpdateSecretCommand
                 EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
             }
 
-            if (!VerifyBeforeWrite(parsed, verifier, parsed.Url, parsed.JavaPath)
+            if (!VerifyBeforeWrite(basePath, parsed, verifier, parsed.Url, parsed.JavaPath)
                 || !CheckProxyBeforeWrite(basePath, parsed, verifier))
             {
                 return 1;
@@ -366,6 +367,19 @@ public static class UpdateSecretCommand
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
+    /// <summary>The <c>--proxy-bypass</c> value that empties <c>Connection:ProxyBypass</c>.</summary>
+    internal const string ClearProxyBypass = "none";
+
+    /// <summary>
+    /// <c>--proxy-bypass</c>: blank leaves the stored list as it is (the installer passes its property even when
+    /// empty), <see cref="ClearProxyBypass"/> (any case) empties it, anything else replaces it. A host literally
+    /// named <c>none</c> cannot be bypassed alone; it never resolves as a bare name behind a proxy anyway.
+    /// </summary>
+    internal static string? ParseProxyBypassOption(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null
+        : value.Trim().Equals(ClearProxyBypass, StringComparison.OrdinalIgnoreCase) ? ""
+        : value;
+
     // ─── Verification ────────────────────────────────────────────────────────
 
     /// <summary>
@@ -374,7 +388,7 @@ public static class UpdateSecretCommand
     /// instead. Every failure is printed (option, reason and value; see <see cref="UpdateSecretVerifier"/>)
     /// and also recorded through the verifier, because an EXE custom action's stderr never reaches the MSI log.
     /// </summary>
-    private static bool VerifyBeforeWrite(ParseState args, UpdateSecretVerifier verifier, string? url, string? javaPath)
+    private static bool VerifyBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier, string? url, string? javaPath)
     {
         var options = VerifiedOptionNames(url, javaPath);
         if (options.Length == 0)
@@ -385,7 +399,8 @@ public static class UpdateSecretCommand
         // --skip-verification-steps drops the reachability and java.exe checks, which depend on this machine
         // and this moment. The URL's format does not, so it is still enforced: skipping it would write a URL
         // the service refuses at start, or credentials in clear text.
-        var failures = verifier.Verify(url, javaPath, args.SkipVerification, args.SkipVerification);
+        var failures = verifier.Verify(url, javaPath, args.SkipVerification, args.SkipVerification,
+            args.SkipVerification || string.IsNullOrWhiteSpace(url) ? null : ReachabilityRoute(basePath, args));
         foreach (var failure in failures)
         {
             Console.Error.WriteLine($"Error: {failure.Message}");
@@ -400,6 +415,27 @@ public static class UpdateSecretCommand
 
         Console.WriteLine(args.SkipVerification ? SkippedMessage(options) : $"Verified {options}.");
         return true;
+    }
+
+    /// <summary>
+    /// The proxy the service's download will use once this write is in place - the proxy and bypass list being
+    /// written, else the ones already stored - so the reachability check probes what the service will probe
+    /// (#112). A proxy value that does not parse is not this check's to report (the proxy check and the
+    /// service's startup validation do): the probe then goes direct.
+    /// </summary>
+    private static System.Net.IWebProxy? ReachabilityRoute(string basePath, ParseState args)
+    {
+        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
+        var proxy = args.Proxy ?? existing?[ConfigKeys.Connection.ProxyPath];
+        var bypass = args.ProxyBypass ?? existing?[ConfigKeys.Connection.ProxyBypassPath];
+        try
+        {
+            return ProxyResolver.ForReachability(proxy, bypass);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UriFormatException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static string SkippedMessage(string options) =>
@@ -516,7 +552,7 @@ public static class UpdateSecretCommand
         // Before the secret is resolved: --secret-file deletes its file once read, and a run that is about to
         // fail on a mistyped URL must not consume it. A blank URL is not checked here; it is reported as
         // missing below, after the secret, exactly as before.
-        if ((!alreadyVerified && !VerifyBeforeWrite(args, verifier, args.Url, args.JavaPath))
+        if ((!alreadyVerified && !VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
             || !CheckProxyBeforeWrite(basePath, args, verifier))
         {
             return 1;
@@ -631,7 +667,7 @@ public static class UpdateSecretCommand
         {
             // Pre-create the event source (SYSTEM, elevated): a verification failure is recorded there.
             EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
-            if (!VerifyBeforeWrite(args, verifier, args.Url, args.JavaPath))
+            if (!VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
             {
                 return 1;
             }
@@ -716,7 +752,8 @@ public static class UpdateSecretCommand
         }
 
         var verified = InteractiveConfigPrompts.VerifyWithRetry(
-            verifier, server, javaPath, input, Console.Out, Console.Error, args.SkipVerification);
+            verifier, server, javaPath, input, Console.Out, Console.Error, args.SkipVerification,
+            args.SkipVerification ? null : ReachabilityRoute(basePath, args));
         if (!verified.Proceed)
         {
             return 1;

@@ -189,12 +189,40 @@ public class InstallerNetworkAuthoringTests
         var props = new Dictionary<string, string?>
         {
             ["JENKINS_PROXY"] = proxy, ["JENKINS_PROXY_USERNAME"] = "svc", ["JENKINS_PROXY_PASSWORD"] = Sentinel,
+            ["JENKINS_PASS_PROXY_CREDENTIALS"] = "1",
         };
 
         RunNext(props);
 
         props["JENKINS_PROXY_USERNAME"].Should().BeEmpty("update-secret would refuse them and fail the install");
         props["JENKINS_PROXY_PASSWORD"].Should().BeEmpty();
+        UpdateSecretCommand.ParseBool(props["JENKINS_PASS_PROXY_CREDENTIALS"]).Should().BeFalse(
+            "the opt-in ends with the credentials, or it re-arms for a later explicit proxy");
+    }
+
+    [Fact]
+    public void Next_keeps_the_opt_in_with_an_explicit_proxy()
+    {
+        var props = new Dictionary<string, string?>
+        {
+            ["JENKINS_PROXY"] = "proxy:3128", ["JENKINS_PROXY_USERNAME"] = "svc", ["JENKINS_PASS_PROXY_CREDENTIALS"] = "1",
+        };
+
+        RunNext(props);
+
+        props["JENKINS_PASS_PROXY_CREDENTIALS"].Should().Be("1");
+    }
+
+    [Theory]
+    [InlineData("JENKINS_PROXY_USERNAME")]
+    [InlineData("JENKINS_PROXY_PASSWORD")]
+    public void Credentials_the_command_line_would_mangle_are_refused_up_front(string property)
+    {
+        // A '"' ends the quoted argument and a trailing '\' escapes the closing quote, so either would store
+        // a different value than the one typed.
+        Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
+            .Should().Contain(c => c.Contains($"{property} >< JAS_DOUBLE_QUOTE", StringComparison.Ordinal)
+                                   && c.Contains($"{property} >> \"\\\"", StringComparison.Ordinal));
     }
 
     [Fact]

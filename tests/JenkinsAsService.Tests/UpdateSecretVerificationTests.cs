@@ -293,6 +293,64 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         Jenkins().GetProperty("Connection").GetProperty("Url").GetString().Should().Be(_reachableUrl);
     }
 
+    // ─── Reachability follows Connection:Proxy (#112) ─────────────────────────
+
+    [Fact]
+    public void Behind_an_explicit_proxy_the_proxy_is_what_must_answer()
+    {
+        // The controller name is never resolved: through a proxy, the probe connects to the proxy only.
+        var proxyPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        var (code, stdout, _) = Run(
+            ["--silent", "--secret", "s", "--url", "https://jenkins.invalid:8443", "--mode", "Unprotected",
+             "--proxy", $"127.0.0.1:{proxyPort}"], TestVerifiers.RealTcp());
+
+        code.Should().Be(0);
+        stdout.Should().Contain("Verified --url");
+    }
+
+    [Fact]
+    public void An_unreachable_proxy_fails_naming_the_proxy()
+    {
+        var closed = TestVerifiers.ClosedLoopbackPort();
+
+        // A loopback controller bypasses any proxy, so the controller here is a name (never resolved).
+        var (code, _, stderr) = Run(
+            ["--silent", "--secret", "s", "--url", "https://jenkins.invalid:8443", "--mode", "Unprotected",
+             "--proxy", $"127.0.0.1:{closed}"], TestVerifiers.RealTcp());
+
+        code.Should().Be(1);
+        stderr.Should().Contain($"the proxy 127.0.0.1:{closed}").And.Contain("https://jenkins.invalid:8443");
+        File.Exists(ConfigPath).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_stored_proxy_is_used_when_none_is_being_written()
+    {
+        var checker = Substitute.For<IConnectivityChecker>();
+        File.WriteAllText(ConfigPath,
+            "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\",\"Proxy\":\"proxy.corp:3128\"},"
+            + "\"Secret\":{\"Value\":\"x\",\"Mode\":\"Unprotected\"}}}");
+
+        Run(["--silent", "--secret", "s", "--url", "https://jenkins.corp:8443", "--mode", "Unprotected"],
+            new UpdateSecretVerifier(checker, 100));
+
+        checker.Received().Check("proxy.corp", 3128, 100, Arg.Any<CancellationToken>());
+        checker.DidNotReceive().Check("jenkins.corp", Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void A_bypassed_controller_is_probed_directly()
+    {
+        var checker = Substitute.For<IConnectivityChecker>();
+
+        Run(["--silent", "--secret", "s", "--url", "https://jenkins.corp:8443", "--mode", "Unprotected",
+             "--proxy", "proxy.corp:3128", "--proxy-bypass", "*.corp"], new UpdateSecretVerifier(checker, 100));
+
+        checker.Received().Check("jenkins.corp", 8443, 100, Arg.Any<CancellationToken>());
+        checker.DidNotReceive().Check("proxy.corp", Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public void A_bad_java_path_fails_a_silent_write()
     {

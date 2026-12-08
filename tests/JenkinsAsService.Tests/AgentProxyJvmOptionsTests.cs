@@ -113,13 +113,45 @@ public class AgentProxyJvmOptionsTests
 
     [Theory]
     [InlineData("a*b.corp")]
-    [InlineData("*")]
     [InlineData("**")]
+    [InlineData("https://ci.corp")]
+    [InlineData("user@ci.corp")]
     public void Bypass_entries_the_JVM_cannot_express_are_skipped_with_a_warning(string entry)
     {
         var warnings = new List<string>();
         AgentProxyJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings).Should().Be("ok.corp|localhost|127.*|[::1]");
         warnings.Should().ContainSingle().Which.Should().Contain("ProxyBypass");
+    }
+
+    [Fact]
+    public void A_lone_wildcard_bypasses_every_host_as_the_JDK_does()
+    {
+        // OpenJDK's DefaultProxySelector maps a lone '*' to ".*".
+        var warnings = new List<string>();
+        AgentProxyJvmOptions.NonProxyHosts(["*"], warnings).Should().Be("*|localhost|127.*|[::1]");
+        warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_bypass_warning_never_shows_user_info()
+    {
+        const string sentinel = "S3ntinel-pw";
+        var warnings = new List<string>();
+        AgentProxyJvmOptions.NonProxyHosts([$"https://name:{sentinel}@ci*.example"], warnings);
+
+        warnings.Should().ContainSingle().Which.Should().NotContain(sentinel).And.NotContain("name:")
+            .And.Contain("ci*.example");
+    }
+
+    [Fact]
+    public void A_bypass_entry_with_user_info_never_reaches_the_command_line()
+    {
+        const string sentinel = "S3ntinel-pw";
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", bypass: $"https://name:{sentinel}@ci.example"), false);
+
+        plan.Arguments.Should().NotContain(a => a.Contains(sentinel, StringComparison.Ordinal));
+        plan.Warnings.Should().NotContain(w => w.Contains(sentinel, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -129,8 +161,20 @@ public class AgentProxyJvmOptionsTests
             Settings(connectionProxy: true, proxy: "socks5://gw.corp", bypass: "*.local"), false);
 
         plan.Arguments.Should().Equal(
-            "-DsocksProxyHost=gw.corp", "-DsocksProxyPort=1080",
+            "-DsocksProxyHost=gw.corp", "-DsocksProxyPort=1080", "-DsocksProxyVersion=5",
             "-DsocksNonProxyHosts=*.local|localhost|127.*|[::1]");
+    }
+
+    [Theory]
+    [InlineData("socks4://gw.corp:1080", "4")]
+    [InlineData("socks4a://gw.corp:1080", "4")]
+    [InlineData("socks5://gw.corp:1080", "5")]
+    [InlineData("socks://gw.corp:1080", "5")]
+    public void Socks_proxy_version_follows_the_scheme(string proxy, string version)
+    {
+        // The JDK speaks SOCKS5 unless told otherwise, and a SOCKS4-only proxy refuses that handshake.
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: proxy), false).Arguments
+            .Should().Contain($"-DsocksProxyVersion={version}");
     }
 
     [Fact]
@@ -247,6 +291,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("https://localhost:8443", "", true)]
     [InlineData("https://127.10.0.1:8443", "", true)]
     [InlineData("https://build.corp.example:8443", "*.example;x", true)]
+    [InlineData("https://build.corp.example:8443", "*", true)]
     [InlineData("not a url", "", true)]
     public void ControllerBypassesProxy_follows_the_JVM_rules(string url, string bypass, bool expected)
     {

@@ -26,27 +26,36 @@ internal static class AgentSecretFile
 
     /// <summary>
     /// Writes <paramref name="secret"/> (no BOM, no trailing newline) to <see cref="FileName"/> in
-    /// <paramref name="directory"/>, overwriting any existing file, then best-effort restricts its ACL
-    /// to SYSTEM / Administrators / the writing identity. Returns the full path written.
+    /// <paramref name="directory"/>, replacing any existing file, restricted to SYSTEM / Administrators / the
+    /// writing identity. Returns the full path written.
     /// </summary>
-    internal static string Write(string directory, string secret, Action<string>? warn = null) =>
-        Write(directory, FileName, secret, warn);
+    /// <exception cref="InvalidOperationException">The restricted file could not be created; nothing is left behind.</exception>
+    internal static string Write(string directory, string secret) => Write(directory, FileName, secret);
 
     /// <summary>
     /// The same ACL-restricted write under another name - used for the java argument file that carries the proxy
     /// credentials (<see cref="ProxyCredentialsFileName"/>), which needs exactly the secret file's protection.
+    /// <para>
+    /// On Windows the file is <em>created</em> with its protected DACL, before a byte is written: a file created
+    /// first and restricted afterwards inherits the data folder's ACEs in between (that folder keeps inheritance
+    /// on), and a restriction that then failed would leave them in place for the file's whole life. A file that
+    /// cannot be created that way is not written at all, so the agent is never launched with an unrestricted one.
+    /// </para>
     /// </summary>
-    internal static string Write(string directory, string fileName, string secret, Action<string>? warn)
+    /// <exception cref="InvalidOperationException">The restricted file could not be created; nothing is left behind.</exception>
+    internal static string Write(string directory, string fileName, string secret)
     {
-        var path = Path.Combine(directory, fileName);
+        var path = Path.Join(directory, fileName);
         // UTF-8 without BOM: a BOM would be read by the agent as part of the secret and break the handshake.
-        File.WriteAllText(path, secret, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(secret);
 
-        if (OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows())
         {
-            TryRestrict(path, warn);
+            File.WriteAllBytes(path, bytes);
+            return path;
         }
 
+        WriteRestricted(path, bytes);
         return path;
     }
 
@@ -76,51 +85,61 @@ internal static class AgentSecretFile
     }
 
     [SupportedOSPlatform("windows")]
-    private static void TryRestrict(string path, Action<string>? warn)
+    private static void WriteRestricted(string path, byte[] bytes)
     {
         try
         {
-            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-            var security = new FileSecurity();
-            // Break inheritance and drop inherited rights so only the explicit grants below apply.
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
-            // NB: do NOT reassign the owner here. This file is created at runtime by the low-privilege
-            // service account (NT SERVICE\Jenkins), which owns it. Setting the owner to Administrators
-            // requires SeRestorePrivilege (or Administrators membership) that the service account lacks —
-            // SetAccessControl would throw and the entire DACL below (Users-denial + the writer's Modify
-            // grant) would be silently lost via the catch. Breaking inheritance + the explicit ACEs below
-            // already isolate the secret; owner staying as the trusted service account is acceptable.
-
-            security.AddAccessRule(new FileSystemAccessRule(
-                system, FileSystemRights.FullControl, AccessControlType.Allow));
-            security.AddAccessRule(new FileSystemAccessRule(
-                admins, FileSystemRights.FullControl, AccessControlType.Allow));
-
-            // The writing identity (the service account) rewrites this file on every agent (re)start and
-            // deletes it at shutdown, so it needs Modify — not just Read. A low-privilege virtual account
-            // (e.g. NT SERVICE\Jenkins) is not in Administrators, so without an explicit write/delete grant
-            // the truncate-overwrite on the first watchdog restart fails with UnauthorizedAccessException.
-            using var current = WindowsIdentity.GetCurrent();
-            if (current.User is not null && current.User != system && current.User != admins)
-            {
-                security.AddAccessRule(new FileSystemAccessRule(
-                    current.User, FileSystemRights.Modify, AccessControlType.Allow));
-            }
-
-            new FileInfo(path).SetAccessControl(security);
+            // A DACL given at creation applies only to a NEW file: truncating an existing one keeps its old DACL.
+            // The previous file is ours (we hold Modify on it), so it is removed and the file created afresh.
+            File.Delete(path);
+            using var stream = new FileInfo(path).Create(
+                FileMode.CreateNew, FileSystemRights.Write, FileShare.None, bufferSize: 4096, FileOptions.None,
+                RestrictedSecurity());
+            stream.Write(bytes);
         }
         catch (Exception ex) when (
-            ex is UnauthorizedAccessException
+            ex is IOException
+                or UnauthorizedAccessException
                 or IdentityNotMappedException
                 or System.Security.SecurityException
                 or InvalidOperationException)
         {
-            // Hardening the ACL is defense-in-depth on top of the already-restricted install folder.
-            // If it fails, the secret file is still usable; surface a warning and carry on.
-            warn?.Invoke($"Could not restrict ACL on agent secret file '{path}': {ex.Message}");
+            Delete(path);
+            // The path is not a secret, and the operator needs it to find what is in the way.
+            throw new InvalidOperationException(
+                $"Could not create the ACL-restricted agent secret file '{path}': {ex.Message}", ex);
         }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static FileSecurity RestrictedSecurity()
+    {
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+
+        var security = new FileSecurity();
+        // No inheritance: only the explicit grants below apply, from the moment the file exists.
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+
+        // NB: do NOT reassign the owner here. This file is created at runtime by the low-privilege
+        // service account (NT SERVICE\Jenkins), which owns it. Setting the owner to Administrators
+        // requires SeRestorePrivilege (or Administrators membership) that the service account lacks.
+        // The protected DACL below already isolates the secret; owner staying as the trusted service
+        // account is acceptable.
+
+        security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
+
+        // The writing identity (the service account) rewrites this file on every agent (re)start and
+        // deletes it at shutdown, so it needs Modify - not just Read. A low-privilege virtual account
+        // (e.g. NT SERVICE\Jenkins) is not in Administrators, so without an explicit write/delete grant
+        // the replace on the first watchdog restart fails with UnauthorizedAccessException.
+        using var current = WindowsIdentity.GetCurrent();
+        if (current.User is not null && current.User != system && current.User != admins)
+        {
+            security.AddAccessRule(new FileSystemAccessRule(current.User, FileSystemRights.Modify, AccessControlType.Allow));
+        }
+
+        return security;
     }
 }

@@ -55,7 +55,10 @@ public static class SecretWriter
 
         string ProtectProxyPassword(string plain) => ProcessProxyPassword(plain, mode, dpapiScope, serviceAccount);
 
-        if (optionalFields?.ProxyPassword is null)
+        // A new password replaces the stored one, and a move to the system proxy or 'direct' discards it: either
+        // way the stored value is not kept, so it need not (and, when unreadable, must not have to) be reprotected.
+        var discardsCredentials = optionalFields?.Proxy is { } newProxy && ProxyCredentialRules.ProxyDiscardsCredentials(newProxy);
+        if (optionalFields?.ProxyPassword is null && !discardsCredentials)
         {
             ReprotectProxyPassword(jenkins, existingJenkins, mode, dpapiScope, ProtectProxyPassword);
         }
@@ -153,6 +156,13 @@ public static class SecretWriter
     /// the old value is unprotected and protected again the new way; when that is impossible (decryptable only
     /// by another identity, say) the write is refused with what to do, instead of storing a dead credential.
     /// As with the agent secret, a value left in an old pointer store (env var, Credential Manager) stays there.
+    /// <para>
+    /// An absent <c>Secret:Mode</c> is read as the service reads it, <c>Unprotected</c> (so the plaintext is
+    /// protected rather than relabelled); one that is present but invalid is refused. An identity-bound store
+    /// (Credential Manager, user-scope DPAPI) is never kept as is, even under the same mode: this write may run
+    /// as another identity (<c>--impersonate</c>), whose vault or profile does not hold the password. It is read
+    /// and stored again as the writing identity, and refused when that identity cannot read it.
+    /// </para>
     /// </summary>
     private static void ReprotectProxyPassword(JsonObject jenkins, JsonObject? existingJenkins,
         SecretMode mode, DpapiScope scope, Func<string, string> protect)
@@ -160,14 +170,23 @@ public static class SecretWriter
         var existingConnection = ExistingObject(existingJenkins, ConfigKeys.Connection.Name);
         var existingSecret = ExistingObject(existingJenkins, ConfigKeys.Secret.Name);
         var stored = ExistingString(existingConnection, ConfigKeys.Connection.ProxyPassword);
-        if (string.IsNullOrWhiteSpace(stored)
-            || !Enum.TryParse<SecretMode>(ExistingString(existingSecret, ConfigKeys.Secret.Mode), ignoreCase: true, out var oldMode))
+        if (string.IsNullOrWhiteSpace(stored))
         {
             return;
         }
 
+        var oldModeText = ExistingString(existingSecret, ConfigKeys.Secret.Mode);
+        var oldMode = SecretMode.Unprotected;
+        if (!string.IsNullOrWhiteSpace(oldModeText)
+            && (!Enum.TryParse(oldModeText, ignoreCase: true, out oldMode) || !Enum.IsDefined(oldMode)))
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.Connection.ProxyPasswordPath} is stored under an invalid {ConfigKeys.Secret.ModePath}, so it "
+                + "cannot be read to protect it with the new one. Supply the proxy password again (--proxy-password-env).");
+        }
+
         _ = Enum.TryParse<DpapiScope>(ExistingString(existingSecret, ConfigKeys.Secret.DpapiScope), ignoreCase: true, out var oldScope);
-        if (oldMode == mode && (mode != SecretMode.Dpapi || oldScope == scope))
+        if (oldMode == mode && (mode != SecretMode.Dpapi || oldScope == scope) && !IsIdentityBound(mode, scope))
         {
             return;
         }
@@ -186,6 +205,14 @@ public static class SecretWriter
 
         GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] = protect(plain);
     }
+
+    /// <summary>
+    /// True for the stores only the identity that wrote them can read: the writer's Credential Manager vault, and
+    /// DPAPI bound to the writer's user profile. The others (machine DPAPI, TPM, a machine environment variable,
+    /// plaintext) read the same for every identity on the machine.
+    /// </summary>
+    internal static bool IsIdentityBound(SecretMode mode, DpapiScope scope) =>
+        mode == SecretMode.CredentialManager || (mode == SecretMode.Dpapi && scope == DpapiScope.User);
 
     // The one statement of where each optional field lives, shared by MergeConfig and WriteConfig.
     // protectProxyPassword turns a plaintext proxy password into what is stored for the secret mode in force.
@@ -243,7 +270,12 @@ public static class SecretWriter
         if (fields.UseConnectionProxy is { } connectionProxy)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseConnectionProxy] = connectionProxy;
         if (fields.PassProxyCredentials is { } passCredentials)
-            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.PassProxyCredentials] = passCredentials;
+        {
+            // A move to the system proxy or 'direct' ends the opt-in with the credentials, even when this same
+            // write asks for it: kept, it would silently re-arm for the next explicit proxy given credentials.
+            var discarded = fields.Proxy is { } written && ProxyCredentialRules.ProxyDiscardsCredentials(written);
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.PassProxyCredentials] = passCredentials && !discarded;
+        }
         if (fields.MaxHeap is { } maxHeap)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.MaxHeap] = maxHeap;
         if (fields.ExitOnOutOfMemory is { } exitOnOom)

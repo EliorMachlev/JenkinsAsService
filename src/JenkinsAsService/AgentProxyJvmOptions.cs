@@ -59,6 +59,7 @@ internal static class AgentProxyJvmOptions
     internal const string SocksProxyHostName = "socksProxyHost";
     internal const string SocksProxyPortName = "socksProxyPort";
     internal const string SocksNonProxyHostsName = "socksNonProxyHosts";
+    internal const string SocksProxyVersionName = "socksProxyVersion";
 
     /// <summary>
     /// The system property remoting's <c>Launcher</c> reads as the default of <c>-proxyCredentials</c>
@@ -89,12 +90,22 @@ internal static class AgentProxyJvmOptions
     private static readonly HashSet<string> ProxyOwned = new(StringComparer.Ordinal)
     {
         UseSystemProxiesName, HttpProxyHostName, HttpProxyPortName, HttpsProxyHostName, HttpsProxyPortName,
-        NonProxyHostsName, SocksProxyHostName, SocksProxyPortName, SocksNonProxyHostsName, "socksProxyVersion",
+        NonProxyHostsName, SocksProxyHostName, SocksProxyPortName, SocksNonProxyHostsName, SocksProxyVersionName,
     };
 
     private static readonly HashSet<string> SocksSchemes = new(StringComparer.OrdinalIgnoreCase)
     {
         "socks", "socks4", "socks4a", "socks5",
+    };
+
+    /// <summary>
+    /// The schemes that name a SOCKS4 proxy. The JDK speaks SOCKS5 unless <c>socksProxyVersion</c> says 4, and a
+    /// SOCKS4-only proxy refuses a SOCKS5 handshake. (The JDK has no 4a; it resolves the host itself, which a 4a
+    /// proxy also accepts.)
+    /// </summary>
+    private static readonly HashSet<string> Socks4Schemes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "socks4", "socks4a",
     };
 
     /// <summary>What kind of explicit proxy <c>Connection:Proxy</c> names, as far as the JVM is concerned.</summary>
@@ -233,7 +244,7 @@ internal static class AgentProxyJvmOptions
     /// <summary>
     /// True when the agent JVM would reach <paramref name="controllerUrl"/>'s host without the proxy: a loopback
     /// host (the JDK's default <c>localhost|127.*|[::1]</c>) or one matched by a <c>ProxyBypass</c> entry the JVM
-    /// honours, with the JVM's matching rules (case-insensitive; <c>*</c> only at the start and/or end). An entry
+    /// honours, with the JVM's matching rules (case-insensitive; <c>*</c> only at the start and/or end, or alone). An entry
     /// the JVM cannot express is not in its <c>nonProxyHosts</c>, so the agent proxies that host. A URL that does
     /// not parse counts as bypassed: withholding is the safe answer, and validation has already refused it.
     /// </summary>
@@ -323,6 +334,7 @@ internal static class AgentProxyJvmOptions
                 var properties = new List<JvmSystemProperty>
                 {
                     new(SocksProxyHostName, host), new(SocksProxyPortName, Port(uri, DefaultSocksProxyPort)),
+                    new(SocksProxyVersionName, Socks4Schemes.Contains(uri.Scheme) ? "4" : "5"),
                 };
                 if (NonProxyHosts(entries, warnings) is { } nonProxy)
                 {
@@ -353,9 +365,10 @@ internal static class AgentProxyJvmOptions
     /// <c>nonProxyHosts</c> syntax, with <see cref="LocalNonProxyHosts"/> appended. Null when there are no entries,
     /// which leaves the JDK default (loopback only) in place.
     /// <para>
-    /// The JDK accepts a <c>*</c> only at the start and/or end of an entry. An entry it cannot express (a
-    /// wildcard in the middle, a bare <c>*</c>, a <c>|</c> or whitespace) is left out with a warning rather
-    /// than silently matching something else; the jar download still honours it.
+    /// The JDK accepts a <c>*</c> only at the start and/or end of an entry, or alone (every host). An entry it
+    /// cannot express (a wildcard in the middle, a <c>|</c>, whitespace, or anything but a host pattern: a
+    /// <c>/</c> or an <c>@</c>) is left out with a warning rather than silently matching something else.
+    /// The warning shows the entry without any <c>user:password@</c> part.
     /// </para>
     /// </summary>
     internal static string? NonProxyHosts(IReadOnlyList<string> entries, List<string> warnings)
@@ -374,10 +387,12 @@ internal static class AgentProxyJvmOptions
             }
             else
             {
-                // A host pattern is not a secret; without it the operator cannot tell which entry to fix.
-                warnings.Add($"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}: entry '{entry}' cannot be "
-                             + "expressed in the JVM's nonProxyHosts (a '*' is allowed only at the start or end), so the "
-                             + "agent proxies that host; the jar download still bypasses it.");
+                // A host pattern is not a secret, and without it the operator cannot tell which entry to fix. A
+                // user:password@ part is, so it is cut the way Connection:Proxy's own messages cut it.
+                warnings.Add($"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}: entry "
+                             + $"'{ControllerUrl.WithoutUserInfo(entry)}' cannot be expressed in the JVM's nonProxyHosts "
+                             + "(a host pattern; a '*' is allowed only at the start or end, or alone), so the agent "
+                             + "proxies that host.");
             }
         }
 
@@ -387,9 +402,17 @@ internal static class AgentProxyJvmOptions
 
     private static bool IsExpressibleInJvm(string entry)
     {
-        if (entry.Any(c => c == NonProxySeparator || char.IsWhiteSpace(c) || char.IsControl(c)))
+        // '/' and '@' mean a URL rather than a host: it never matches in the JVM, and user info in it would
+        // otherwise be copied onto the agent's command line.
+        if (entry.Any(c => c is NonProxySeparator or '/' or '@' || char.IsWhiteSpace(c) || char.IsControl(c)))
         {
             return false;
+        }
+
+        // The JDK maps a lone '*' to ".*": every host bypasses the proxy.
+        if (entry.Length == 1 && entry[0] == Wildcard)
+        {
+            return true;
         }
 
         // At most one leading and one trailing wildcard around a non-empty, wildcard-free middle.

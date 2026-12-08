@@ -133,6 +133,29 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
 
     // ─── Merge (the installer's path) ───────────────────────────────────
 
+    [Theory]
+    [InlineData("none")]
+    [InlineData("NONE")]
+    public void The_bypass_list_is_emptied_by_none(string clear)
+    {
+        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\",\"ProxyBypass\":\"*.corp\"");
+
+        Run("--silent", "--merge", "--proxy-bypass", clear).Should().Be(0);
+
+        Jenkins().GetProperty("Connection").GetProperty("ProxyBypass").GetString().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void An_empty_bypass_value_leaves_the_list_unchanged()
+    {
+        // The installer passes [JENKINS_PROXY_BYPASS] even when the property is unset.
+        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\",\"ProxyBypass\":\"*.corp\"");
+
+        Run("--silent", "--merge", "--proxy-bypass", "").Should().Be(0);
+
+        Jenkins().GetProperty("Connection").GetProperty("ProxyBypass").GetString().Should().Be("*.corp");
+    }
+
     [Fact]
     public void Merge_writes_the_agent_settings_and_proxy()
     {
@@ -212,8 +235,25 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [Fact]
     public void Password_and_password_env_together_are_refused()
     {
-        var (code, _) = Capture(() => Run("--silent", "--merge", "--proxy-password", "a", "--proxy-password-env", "B"));
-        code.Should().Be(1);
+        // Everything else valid (proxy, user name, a set variable), so only the conflict can fail the run.
+        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\"");
+        var before = File.ReadAllText(ConfigPath);
+        var name = "JAS_TEST_PW_" + Guid.NewGuid().ToString("N")[..8];
+        Environment.SetEnvironmentVariable(name, "Valid-Pa55");
+        try
+        {
+            var (code, output) = Capture(() => Run("--silent", "--merge", "--proxy-username", "svc",
+                "--proxy-password", Sentinel, "--proxy-password-env", name));
+
+            code.Should().Be(1);
+            output.Should().Contain("--proxy-password and --proxy-password-env are mutually exclusive")
+                .And.NotContain(Sentinel).And.NotContain(name);
+            File.ReadAllText(ConfigPath).Should().Be(before);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null);
+        }
     }
 
     [Fact]

@@ -457,7 +457,11 @@
                    Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
           <Publish Property="JENKINS_PROXY_PASSWORD" Value="{}" Order="6"
                    Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="7" />
+          <!-- The opt-in ends with the credentials: kept, it would re-arm for whatever explicit proxy and
+               credentials a later update-secret adds, without the operator opting in again. -->
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="{}" Order="7"
+                   Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />

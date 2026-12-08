@@ -119,6 +119,10 @@
     <Property Id="JAS_DOUBLE_QUOTE" Value="&quot;" />
     <Launch Condition="Installed OR NOT (JENKINS_PROXY_PASSWORD &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_PROXY_PASSWORD &gt;&gt; &quot;\&quot;)"
             Message="The proxy password cannot contain a double quote or end with a backslash when set through the installer. Set it afterwards with: JenkinsAsService.exe update-secret --proxy-password-env NAME." />
+    <!-- The user name travels the same way: 'svc"x"' would arrive as svcx, which the rules accept, so the wrong name
+         would be stored without an error. -->
+    <Launch Condition="Installed OR NOT (JENKINS_PROXY_USERNAME &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_PROXY_USERNAME &gt;&gt; &quot;\&quot;)"
+            Message="The proxy user name cannot contain a double quote or end with a backslash when set through the installer. Set it afterwards with: JenkinsAsService.exe update-secret --merge --proxy-username NAME --proxy-password-env VAR." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
     <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property

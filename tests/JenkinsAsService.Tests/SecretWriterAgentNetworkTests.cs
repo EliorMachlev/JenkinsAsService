@@ -165,6 +165,87 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
             optionalFields: new ConfigMergeFields { Proxy = "proxy:3128", ProxyUsername = "svc", ProxyPassword = Sentinel });
 
         File.ReadAllText(ConfigPath).Should().NotContain(Sentinel);
+        var stored = Jenkins().GetProperty("Connection").GetProperty("ProxyPassword").GetString()!;
+        SecretResolver.ResolveValue(stored, SecretMode.Dpapi, DpapiScope.Machine, "test").Should().Be(Sentinel);
+    }
+
+    [Fact]
+    public void A_move_to_direct_does_not_need_the_stored_password_to_be_readable()
+    {
+        // Unreadable under the old mode, but this write discards it: nothing is left to reprotect.
+        Seed("{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\",\"Proxy\":\"proxy:3128\",\"ProxyUsername\":\"svc\","
+             + "\"ProxyPassword\":\"not-base64!!\"},\"Secret\":{\"Value\":\"x\",\"Mode\":\"Dpapi\"}}}");
+
+        SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, Url, null, null,
+            optionalFields: new ConfigMergeFields { Proxy = "direct" });
+
+        var connection = Jenkins().GetProperty("Connection");
+        connection.GetProperty("ProxyUsername").GetString().Should().BeEmpty();
+        connection.GetProperty("ProxyPassword").GetString().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_password_stored_without_a_secret_mode_is_protected_on_a_mode_change()
+    {
+        // No Secret:Mode reads as Unprotected (the service's default), so the stored value is plaintext and must
+        // be protected - not relabelled as ciphertext the service cannot decrypt.
+        Seed("{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\",\"Proxy\":\"proxy:3128\",\"ProxyUsername\":\"svc\","
+             + "\"ProxyPassword\":\"" + Sentinel + "\"},\"Secret\":{\"Value\":\"x\"}}}");
+
+        SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Dpapi, Url, null, null);
+
+        File.ReadAllText(ConfigPath).Should().NotContain(Sentinel);
+        var stored = Jenkins().GetProperty("Connection").GetProperty("ProxyPassword").GetString()!;
+        SecretResolver.ResolveValue(stored, SecretMode.Dpapi, DpapiScope.Machine, "test").Should().Be(Sentinel);
+    }
+
+    [Fact]
+    public void A_password_stored_under_an_invalid_secret_mode_is_refused()
+    {
+        Seed("{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\",\"Proxy\":\"proxy:3128\",\"ProxyUsername\":\"svc\","
+             + "\"ProxyPassword\":\"" + Sentinel + "\"},\"Secret\":{\"Value\":\"x\",\"Mode\":\"Bogus\"}}}");
+
+        var act = () => SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, Url, null, null);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Secret:Mode*--proxy-password-env*")
+            .Which.Message.Should().NotContain(Sentinel);
+    }
+
+    [Theory]
+    [InlineData(SecretMode.CredentialManager, DpapiScope.Machine, true)]
+    [InlineData(SecretMode.Dpapi, DpapiScope.User, true)]
+    [InlineData(SecretMode.Dpapi, DpapiScope.Machine, false)]
+    [InlineData(SecretMode.Tpm, DpapiScope.Machine, false)]
+    [InlineData(SecretMode.EnvironmentVariable, DpapiScope.Machine, false)]
+    [InlineData(SecretMode.Unprotected, DpapiScope.Machine, false)]
+    public void Only_per_identity_stores_are_identity_bound(SecretMode mode, DpapiScope scope, bool bound)
+    {
+        SecretWriter.IsIdentityBound(mode, scope).Should().Be(bound);
+    }
+
+    [Fact]
+    public void An_identity_bound_password_the_writer_cannot_read_is_refused_even_under_the_same_mode()
+    {
+        // Same mode and scope, but user DPAPI is bound to whoever wrote it; this write may run as another account.
+        Seed("{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\",\"Proxy\":\"proxy:3128\",\"ProxyUsername\":\"svc\","
+             + "\"ProxyPassword\":\"not-base64!!\"},\"Secret\":{\"Value\":\"x\",\"Mode\":\"Dpapi\",\"DpapiScope\":\"User\"}}}");
+
+        var act = () => SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Dpapi, Url, null, null, DpapiScope.User);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:ProxyPassword*--proxy-password-env*");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("direct")]
+    public void A_move_to_system_or_direct_clears_the_opt_in_even_when_the_same_write_sets_it(string proxy)
+    {
+        Seed("{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\",\"Proxy\":\"proxy:3128\"},"
+             + "\"Secret\":{\"Value\":\"x\",\"Mode\":\"Unprotected\"}}}");
+
+        SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { Proxy = proxy, PassProxyCredentials = true });
+
+        Jenkins().GetProperty("Agent").GetProperty("PassProxyCredentials").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

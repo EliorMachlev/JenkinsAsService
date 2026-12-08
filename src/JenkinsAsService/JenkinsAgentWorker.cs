@@ -142,6 +142,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.LogError(ex, "Service failed — shutting down");
             _lifetime.StopApplication();
         }
+        finally
+        {
+            // StopAsync deletes these too, but a bring-up already past the shutdown gate can still write one after
+            // that (the late agent is killed by the gate; its file is not). The supervision loop has exited here, so
+            // nothing can write either file any more.
+            AgentSecretFile.Delete(_secretFilePath);
+            AgentSecretFile.Delete(_proxyCredentialsFilePath);
+        }
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -272,10 +280,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
+    // Route-aware: when the download reaches the controller through a proxy, the proxy is what must answer. A
+    // proxy-only network (no direct route to the controller) would otherwise fail a direct probe forever, and
+    // the proxy-aware download and agent would never get to run. Whether the controller answers through the
+    // proxy is then the download's to find out, and a failed download is retried just the same.
     private async Task TestConnectivity(CancellationToken ct)
     {
-        var uri = new Uri(_settings.Connection.Url);
-        await _connectivityChecker.Check(uri.Host, uri.Port, ConnectivityTimeoutMs, ct);
+        var controller = new Uri(_settings.Connection.Url);
+        var proxy = ProxyResolver.ForReachability(_settings.Connection.Proxy, _settings.Connection.ProxyBypass);
+        var (host, port, viaProxy) = ProxyResolver.ReachabilityTarget(controller, proxy);
+        if (viaProxy)
+        {
+            _logger.LogDebug("Connectivity check: probing the proxy {Host}:{Port} the controller is reached through", host, port);
+        }
+
+        await _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct);
     }
 
     // ─── Agent Process ──────────────────────────────────────────────────────
@@ -439,8 +458,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return _resolvedSecret;
         }
 
-        _secretFilePath = AgentSecretFile.Write(
-            _dataDir, _resolvedSecret, msg => _logger.LogWarning("{Warning}", msg));
+        _secretFilePath = AgentSecretFile.Write(_dataDir, _resolvedSecret);
         return SecretFileArgPrefix + _secretFilePath;
     }
 
@@ -454,8 +472,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         _proxyCredentialsFilePath = AgentSecretFile.Write(
             _dataDir, AgentSecretFile.ProxyCredentialsFileName,
-            AgentProxyJvmOptions.ProxyCredentialsArgumentFile(_settings.Connection.ProxyUsername, _proxyPassword),
-            msg => _logger.LogWarning("{Warning}", msg));
+            AgentProxyJvmOptions.ProxyCredentialsArgumentFile(_settings.Connection.ProxyUsername, _proxyPassword));
         return SecretFileArgPrefix + _proxyCredentialsFilePath;
     }
 

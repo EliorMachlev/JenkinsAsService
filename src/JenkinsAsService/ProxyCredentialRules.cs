@@ -60,9 +60,14 @@ internal static class ProxyCredentialRules
     /// Printable ASCII only. Control characters would end the java argument file's quoted argument (and are
     /// never part of a real password); non-ASCII would be re-encoded by the java launcher with the platform code
     /// page before remoting Base64-encodes it as UTF-8, so the proxy would see a different password.
+    /// Blank or whitespace-only is refused as well: the service's resolver rejects such a value at start, so
+    /// storing it would install a configuration that cannot run. Spaces inside a password are fine, and the
+    /// value is never trimmed.
     /// </summary>
     internal static string? CheckPassword(string password) =>
-        IsPrintableAscii(password) ? null : $"{PasswordSetting} must be printable ASCII.";
+        string.IsNullOrWhiteSpace(password) ? $"{PasswordSetting} must not be empty or only whitespace."
+        : IsPrintableAscii(password) ? null
+        : $"{PasswordSetting} must be printable ASCII.";
 
     private static bool IsPrintableAscii(string value) => value.All(c => c is >= ' ' and <= '~');
 }

@@ -52,6 +52,8 @@ internal static class ProxyResolver
 
     private static readonly char[] BypassSeparators = [';', ','];
 
+    private const int DefaultSocksPort = 1080;
+
     /// <summary>
     /// Classifies the configured value: empty/whitespace &rarr; <see cref="ProxyMode.System"/>,
     /// <c>direct</c>/<c>none</c> (case-insensitive) &rarr; <see cref="ProxyMode.Direct"/>, anything else
@@ -135,6 +137,37 @@ internal static class ProxyResolver
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The proxy the <c>agent.jar</c> download uses for <paramref name="proxy"/>, for deciding where a reachability
+    /// probe should go: explicit &rarr; that proxy with its bypass list (no credentials: a probe is a TCP connect);
+    /// system (empty) &rarr; <see cref="HttpClient.DefaultProxy"/>, which is what the download's default handler
+    /// inherits; <c>direct</c> &rarr; null.
+    /// </summary>
+    internal static IWebProxy? ForReachability(string? proxy, string? bypass) => ClassifyMode(proxy) switch
+    {
+        ProxyMode.Explicit => Create(proxy, bypass),
+        ProxyMode.System => HttpClient.DefaultProxy,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Where a TCP reachability probe for <paramref name="controller"/> should connect: the proxy
+    /// <paramref name="proxy"/> routes it through, else the controller itself. A controller reached only through
+    /// a proxy may refuse (or never see) a direct connection, so probing it directly would report a working
+    /// configuration as unreachable forever.
+    /// </summary>
+    internal static (string Host, int Port, bool ViaProxy) ReachabilityTarget(Uri controller, IWebProxy? proxy)
+    {
+        if (proxy is null || proxy.IsBypassed(controller) || proxy.GetProxy(controller) is not { } via
+            || via == controller || string.IsNullOrEmpty(via.Host))
+        {
+            return (controller.Host, controller.Port, false);
+        }
+
+        // A socks:// address has no default port the Uri knows; 1080 is SOCKS's own.
+        return (via.Host, via.Port > 0 ? via.Port : DefaultSocksPort, true);
     }
 
     /// <summary>

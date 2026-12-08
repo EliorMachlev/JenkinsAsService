@@ -109,7 +109,7 @@ internal static class InteractiveConfigPrompts
     /// output are parameters so the whole exchange is testable without a console.
     /// </summary>
     internal static VerifiedValues VerifyWithRetry(UpdateSecretVerifier verifier, string url, string? javaPath,
-        TextReader input, TextWriter output, TextWriter error, bool skipChecks = false)
+        TextReader input, TextWriter output, TextWriter error, bool skipChecks = false, System.Net.IWebProxy? route = null)
     {
         // "Skipped" covers the reachability and java.exe checks only; a URL the service would refuse at start
         // is still checked, and offers Retry / Cancel but no Skip. skipChecks (--skip-verification-steps)
@@ -121,7 +121,7 @@ internal static class InteractiveConfigPrompts
         {
             var failure = verifier.Verify(url, javaPath,
                 skipReachability: skipped.Contains(VerifiedValue.Url),
-                skipJavaCheck: skipped.Contains(VerifiedValue.JavaPath)).FirstOrDefault();
+                skipJavaCheck: skipped.Contains(VerifiedValue.JavaPath), route).FirstOrDefault();
             if (failure is null)
             {
                 return new VerifiedValues(true, url, javaPath);

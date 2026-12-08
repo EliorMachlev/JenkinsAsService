@@ -72,6 +72,21 @@ public class ProxyCredentialTests
         ProxyCredentialRules.CheckPassword("a:b\"c\\d e!").Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void A_blank_or_whitespace_only_password_is_refused(string password)
+    {
+        // The service's resolver refuses it at start, so storing it would install a configuration that cannot run.
+        ProxyCredentialRules.CheckPassword(password).Should().Contain("whitespace");
+    }
+
+    [Fact]
+    public void Spaces_around_a_password_are_kept_valid()
+    {
+        ProxyCredentialRules.CheckPassword("  pass word  ").Should().BeNull();
+    }
+
     // ─── Startup validator ──────────────────────────────────────────────
 
     private static ServiceSettings Settings(string proxy, string username = "", string password = "") => new()

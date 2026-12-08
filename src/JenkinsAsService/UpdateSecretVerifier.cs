@@ -1,6 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Diagnostics;
+using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace JenkinsAsService;
@@ -29,8 +30,9 @@ internal sealed record VerificationFailure(VerifiedValue Value, string Message, 
 /// <list type="number">
 /// <item>the URL obeys <see cref="ControllerUrl"/> - the very rule <see cref="ServiceSettingsValidator"/>
 /// applies at startup;</item>
-/// <item>the controller answers a TCP connect at the URL's host and port, through the same
-/// <see cref="IConnectivityChecker"/> the service's bring-up uses;</item>
+/// <item>the controller answers a TCP connect at the URL's host and port - or, when <c>Connection:Proxy</c>
+/// routes the download through a proxy, that proxy does (<see cref="ProxyResolver.ReachabilityTarget"/>, the
+/// service's own choice) - through the same <see cref="IConnectivityChecker"/> the service's bring-up uses;</item>
 /// <item>an explicitly given Java path contains <c>java.exe</c>, through <see cref="JavaPathResolver"/> with
 /// no <c>JAVA_HOME</c> fallback - a path that only "works" because JAVA_HOME happens to be set is not the path
 /// the operator meant. An unset Java path is not checked: it is resolved from JAVA_HOME at runtime.</item>
@@ -89,11 +91,12 @@ internal sealed class UpdateSecretVerifier
     /// <paramref name="url"/> is non-blank, the Java path when <paramref name="javaPath"/> is. Blank means
     /// "not being written", which is not this class's concern - the required-field checks own that.
     /// </summary>
+    /// <param name="route">The proxy the download will use (<see cref="ProxyResolver.ForReachability"/>); null is direct.</param>
     internal IReadOnlyList<VerificationFailure> Verify(string? url, string? javaPath,
-        bool skipReachability = false, bool skipJavaCheck = false)
+        bool skipReachability = false, bool skipJavaCheck = false, IWebProxy? route = null)
     {
         var failures = new List<VerificationFailure>(2);
-        if (!string.IsNullOrWhiteSpace(url) && VerifyUrl(url, skipReachability) is { } urlFailure)
+        if (!string.IsNullOrWhiteSpace(url) && VerifyUrl(url, skipReachability, route) is { } urlFailure)
         {
             failures.Add(urlFailure);
         }
@@ -109,9 +112,10 @@ internal sealed class UpdateSecretVerifier
     /// <summary>
     /// Checks 1 and 2: the URL obeys the startup rule, then answers a TCP connect. Null when both pass.
     /// <paramref name="skipReachability"/> drops only the TCP connect: the format rule needs no network and is
-    /// never skipped.
+    /// never skipped. With a <paramref name="route"/> that sends the controller through a proxy, the proxy is what
+    /// must answer: a controller reached only through it may not accept a direct connection at all.
     /// </summary>
-    internal VerificationFailure? VerifyUrl(string url, bool skipReachability = false)
+    internal VerificationFailure? VerifyUrl(string url, bool skipReachability = false, IWebProxy? route = null)
     {
         var shown = ControllerUrl.WithoutUserInfo(url);
         var problem = ControllerUrl.Check(url);
@@ -135,21 +139,26 @@ internal sealed class UpdateSecretVerifier
             return null;
         }
 
+        var (host, port, viaProxy) = ProxyResolver.ReachabilityTarget(uri, route);
         try
         {
             // Synchronous on purpose: this is a one-shot CLI with no synchronization context to deadlock.
-            _checker.Check(uri.Host, uri.Port, _timeoutMs, CancellationToken.None).GetAwaiter().GetResult();
+            _checker.Check(host, port, _timeoutMs, CancellationToken.None).GetAwaiter().GetResult();
             return null;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Net.Sockets.SocketException
                                        or ArgumentException or OperationCanceledException)
         {
             // TcpConnectivityChecker's own message names the host and port (never the userinfo) and the reason.
+            var what = viaProxy
+                ? $"the proxy {host}:{port} that Connection:Proxy reaches the controller at '{shown}' through"
+                : $"the controller at '{shown}'";
+            var how = viaProxy ? "" : ", made directly because Connection:Proxy routes this host through no proxy";
             return new VerificationFailure(VerifiedValue.Url,
-                $"--url: the controller at '{shown}' is not reachable ({ex.Message}). This is a TCP connect with a "
-                + $"{_timeoutMs} ms timeout; at install time it runs as SYSTEM and ignores "
-                + "Connection:Proxy, and the controller may simply be down for maintenance. If the URL is right, "
-                + $"use {SkipOptionHint} to write it without this check.");
+                $"--url: {what} is not reachable ({ex.Message}). This is a TCP connect with a "
+                + $"{_timeoutMs} ms timeout{how}; at install time it runs as SYSTEM, and the controller or proxy may "
+                + $"simply be down for maintenance. If the URL is right, use {SkipOptionHint} to write it without "
+                + "this check.");
         }
     }
 
