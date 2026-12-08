@@ -99,6 +99,14 @@ internal static class ConfigureRecoveryCommand
         return ok ? 0 : 1;
     }
 
+    /// <summary>Each <c>Jenkins:Service</c> key with the scalar it must hold, for the structured-value check.</summary>
+    private static readonly (string Key, string Expected)[] StructuredValueChecks =
+    [
+        (ConfigKeys.Service.StopTimeoutSeconds, "a whole number"),
+        (ConfigKeys.Service.DelayedAutoStart, "true or false"),
+        (ConfigKeys.Service.Dependencies, "a string of service names"),
+    ];
+
     /// <summary>
     /// The SCM settings from <c>Jenkins:Service</c> in the installed config. Null (failure actions only) when the
     /// config cannot be read: a half-written file must not clear dependencies an operator set. A value that is
@@ -117,11 +125,16 @@ internal static class ConfigureRecoveryCommand
         }
 
         var serviceSection = jenkins.GetSection(ConfigKeys.Service.Name);
-        if (serviceSection.GetSection(ConfigKeys.Service.Dependencies).GetChildren().Any())
+        // The binder leaves a scalar property at its default when the config holds an object or list there
+        // (it does not throw), so a structured value would be silently ignored: refuse it by name instead.
+        foreach (var (key, expected) in StructuredValueChecks)
         {
-            error = $"Error: {ConfigKeys.Section}:{ConfigKeys.Service.Name}:{ConfigKeys.Service.Dependencies} "
-                    + "must be a string of service names, not a list or object. Nothing was changed.";
-            return null;
+            if (serviceSection.GetSection(key).GetChildren().Any())
+            {
+                error = $"Error: {ConfigKeys.Section}:{ConfigKeys.Service.Name}:{key} "
+                        + $"must be {expected}, not a list or object. Nothing was changed.";
+                return null;
+            }
         }
 
         WindowsServiceSettings settings;

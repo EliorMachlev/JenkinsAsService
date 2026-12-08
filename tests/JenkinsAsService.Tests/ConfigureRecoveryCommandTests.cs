@@ -108,6 +108,22 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
         error.Should().StartWith("Error:").And.Contain("Service:Dependencies").And.NotContain("not/a/service");
     }
 
+    [Theory]
+    [InlineData("StopTimeoutSeconds", """{ "value": 60 }""")]
+    [InlineData("StopTimeoutSeconds", "[60]")]
+    [InlineData("DelayedAutoStart", """{ "value": true }""")]
+    [InlineData("DelayedAutoStart", "[true]")]
+    [InlineData("Dependencies", """["Tcpip"]""")]
+    public void A_structured_value_is_an_error_naming_the_key_rather_than_being_ignored(string key, string json)
+    {
+        WriteConfig($$"""{ "{{key}}": {{json}} }""");
+
+        ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
+
+        error.Should().StartWith("Error:").And.Contain($"Jenkins:Service:{key}")
+            .And.Contain("not a list or object").And.EndWith("Nothing was changed.");
+    }
+
     [Fact]
     public void An_out_of_range_timeout_is_clamped_with_a_warning()
     {
