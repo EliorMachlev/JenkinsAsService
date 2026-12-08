@@ -201,7 +201,7 @@
           </tr>
           <tr>
             <td><code>MergeConfig(basePath, ConfigMergeFields)</code></td>
-            <td>Applies only the non-<code>null</code> members of <code>ConfigMergeFields</code> (<code>Method</code>, <code>DpapiScope</code>, <code>ViaFile</code>, <code>CustomArguments</code>, <code>SanitizeEnvironment</code>, <code>AllowedEnvironmentVariables</code>, <code>DebugMode</code>, <code>CompactLog</code>, <code>RetainedLogs</code>, <code>MaxRetries</code>, <code>MaxHeap</code>, <code>ExitOnOutOfMemory</code>, <code>HeapDumpOnOutOfMemory</code>, <code>Encoding</code>), leaving everything else untouched. Backs the installer's <code>WriteAdvanced1-4</code> custom actions.</td>
+            <td>Applies only the non-<code>null</code> members of <code>ConfigMergeFields</code> (<code>Method</code>, <code>DpapiScope</code>, <code>ViaFile</code>, <code>CustomArguments</code>, <code>SanitizeEnvironment</code>, <code>AllowedEnvironmentVariables</code>, <code>DebugMode</code>, <code>CompactLog</code>, <code>RetainedLogs</code>, <code>MaxRetries</code>, <code>MaxHeap</code>, <code>ExitOnOutOfMemory</code>, <code>HeapDumpOnOutOfMemory</code>, <code>Encoding</code>, <code>StopTimeoutSeconds</code>, <code>DelayedAutoStart</code>, <code>Dependencies</code>), leaving everything else untouched. Backs the installer's <code>WriteAdvanced1-5</code> custom actions.</td>
           </tr>
           <tr>
             <td><code>SetDataDirectory(basePath, dataDirectory)</code></td>
@@ -331,8 +331,13 @@ int Id { get; }
 bool HasExited { get; }
 int ExitCode { get; }
 Task Exited { get; }
-void Kill();                          // whole process tree; never throws</code></pre>
+void Kill();                          // whole process tree; never throws
+bool RequestGracefulExit(out string? failure);   // CTRL+C to java.exe; never throws
+Task&lt;bool&gt; WaitForTreeExitAsync(TimeSpan timeout, CancellationToken ct);
+IReadOnlyList&lt;string&gt; RunningProcesses();       // "name (pid)" of what is still running
+void KillAll();                       // Kill, plus processes the agent left behind (deliberate stop only)</code></pre>
     <p>The seam that lets <code>SupervisionLoopTests</code> drive crash/stabilise/restart cycles with a fake process instead of a real <code>java.exe</code>. The production <code>AgentProcessLauncher</code> wraps <code>System.Diagnostics.Process</code>; the agent always runs in the service's Session 0.</p>
+    <p>The graceful-stop members back <a href="configuration.html#graceful-stop"><code>Service:StopTimeoutSeconds</code></a>. In production <code>RequestGracefulExit</code> goes through <code>ConsoleCtrlSignal</code> (attach to the agent's hidden console, generate CTRL+C, with this process set to ignore it), and the tree is tracked by <code>AgentJobObject</code>, a job object the agent is assigned to right after it starts, so build processes stay visible and killable after <code>java.exe</code> has exited. The job has no kill-on-close: outside a deliberate stop nothing changes, and a crash still runs only <code>Kill</code>. <code>PreshutdownServiceLifetime</code> (a <code>WindowsServiceLifetime</code> subclass registered only under SCM) adds <code>SERVICE_ACCEPT_PRESHUTDOWN</code> and turns the pre-shutdown control into an ordinary stop; <code>ServiceLifecycle</code> holds the timeout arithmetic and the <code>Service:Dependencies</code> parser.</p>
     <div class="callout callout-note">
       <div class="callout-title">Exit signal ownership</div>
       <p>The exit <code>TaskCompletionSource</code> is captured in a <em>local</em> inside the launcher, not a shared field, so a late exit from a killed process cannot complete a newer process's signal &mdash; that bug caused spurious restarts.</p>
@@ -369,8 +374,8 @@ void Kill();                          // whole process tree; never throws</code>
           </tr>
           <tr>
             <td><code>ServiceRecoveryConfigurator</code></td>
-            <td><code>Configure(serviceName, log)</code></td>
-            <td>Sets the SCM failure actions through <code>ChangeServiceConfig2</code>: restart on each of the first three consecutive failures, 10&nbsp;s apart, count reset after a day. The handle needs <code>SERVICE_START</code> as well as <code>SERVICE_CHANGE_CONFIG</code>, because the actions are <code>SC_ACTION_RESTART</code>. Backs the <code>configure-recovery</code> command. Neither WiX route was usable: <code>util:ServiceConfig</code> compiles to an architecture-suffixed native custom-action DLL that cannot be mixed across architectures in one transaction, and the core <code>ServiceConfigFailureActions</code> element is rejected with WIX1149 because the Windows Installer SDK documents its table as not working as expected.</td>
+            <td><code>Configure(serviceName, log)</code><br><code>Configure(serviceName, lifecycle, log)</code></td>
+            <td>With <code>lifecycle</code> (from <code>Jenkins:Service</code>), first checks that every dependency exists, then also sets the pre-shutdown timeout and delayed auto-start (<code>ChangeServiceConfig2</code>) and the dependency list (<code>ChangeServiceConfig</code>, an empty list clearing it). Sets the SCM failure actions through <code>ChangeServiceConfig2</code>: restart on each of the first three consecutive failures, 10&nbsp;s apart, count reset after a day. The handle needs <code>SERVICE_START</code> as well as <code>SERVICE_CHANGE_CONFIG</code>, because the actions are <code>SC_ACTION_RESTART</code>. Backs the <code>configure-recovery</code> command. Neither WiX route was usable: <code>util:ServiceConfig</code> compiles to an architecture-suffixed native custom-action DLL that cannot be mixed across architectures in one transaction, and the core <code>ServiceConfigFailureActions</code> element is rejected with WIX1149 because the Windows Installer SDK documents its table as not working as expected.</td>
           </tr>
           <tr>
             <td><code>UninstallCleanup</code></td>

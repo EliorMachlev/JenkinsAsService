@@ -22,7 +22,7 @@ internal static class CliCommands
             // group cannot convert to Func<string[], int> while omitting an optional parameter.
             [PurgeCommand.Name] = args => PurgeCommand.Run(args),
             [GrantDataAccessCommand.Name] = args => GrantDataAccessCommand.Run(args),
-            [ConfigureRecoveryCommand.Name] = ConfigureRecoveryCommand.Run,
+            [ConfigureRecoveryCommand.Name] = args => ConfigureRecoveryCommand.Run(args),
         };
 
     /// <summary>

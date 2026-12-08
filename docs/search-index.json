@@ -95,7 +95,12 @@
       {
         "title": "CLI: configure-recovery",
         "url": "configuration.html#cli-configure-recovery",
-        "keywords": ["configure-recovery", "failure actions", "sc failure", "restart", "scm", "recovery", "cli"]
+        "keywords": ["configure-recovery", "failure actions", "sc failure", "restart", "scm", "recovery", "cli", "delayed auto-start", "dependencies", "pre-shutdown"]
+      },
+      {
+        "title": "Graceful stop and system shutdown",
+        "url": "configuration.html#graceful-stop",
+        "keywords": ["stop timeout", "StopTimeoutSeconds", "graceful", "ctrl+c", "pre-shutdown", "preshutdown", "shutdown", "reboot", "job object"]
       },
       {
         "title": "Config migration on MSI upgrade",

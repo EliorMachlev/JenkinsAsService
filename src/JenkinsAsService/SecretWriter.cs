@@ -246,6 +246,12 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Logging.Name)[ConfigKeys.Logging.RetainedLogs] = retained;
         if (fields.MaxRetries is { } maxRetries)
             GetOrCreate(jenkins, ConfigKeys.Recovery.Name)[ConfigKeys.Recovery.MaxRetries] = maxRetries;
+        if (fields.StopTimeoutSeconds is { } stopTimeout)
+            GetOrCreate(jenkins, ConfigKeys.Service.Name)[ConfigKeys.Service.StopTimeoutSeconds] = stopTimeout;
+        if (fields.DelayedAutoStart is { } delayedStart)
+            GetOrCreate(jenkins, ConfigKeys.Service.Name)[ConfigKeys.Service.DelayedAutoStart] = delayedStart;
+        if (fields.Dependencies is { } dependencies)
+            GetOrCreate(jenkins, ConfigKeys.Service.Name)[ConfigKeys.Service.Dependencies] = dependencies;
         if (fields.Proxy is { } proxy)
         {
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Proxy] = proxy;
@@ -432,7 +438,7 @@ public static class SecretWriter
         }
     }
 
-    // Builds the nested Jenkins section (Connection / Secret / Agent / Hardening / Logging / Recovery),
+    // Builds the nested Jenkins section (Connection / Secret / Agent / Hardening / Logging / Recovery / Service),
     // preserving any existing values in sub-sections this writer does not explicitly set.
     private static JsonObject BuildJenkinsSection(string configSecret, SecretMode mode,
         string server, string? agentName, string? javaPath, DpapiScope dpapiScope,
@@ -444,6 +450,7 @@ public static class SecretWriter
         var hardening = ExistingObject(existingJenkins, ConfigKeys.Hardening.Name);
         var logging = ExistingObject(existingJenkins, ConfigKeys.Logging.Name);
         var recovery = ExistingObject(existingJenkins, ConfigKeys.Recovery.Name);
+        var service = ExistingObject(existingJenkins, ConfigKeys.Service.Name);
 
         return new JsonObject
         {
@@ -505,6 +512,15 @@ public static class SecretWriter
             [ConfigKeys.Recovery.Name] = new JsonObject
             {
                 [ConfigKeys.Recovery.MaxRetries] = ExistingValue(recovery, ConfigKeys.Recovery.MaxRetries, 0)
+            },
+            // Preserved like the rest: a full write (rotating the secret) must not reset the dependencies or the
+            // stop timeout an operator chose, which the next configure-recovery would then push to the SCM.
+            [ConfigKeys.Service.Name] = new JsonObject
+            {
+                [ConfigKeys.Service.StopTimeoutSeconds] = ExistingValue(
+                    service, ConfigKeys.Service.StopTimeoutSeconds, ServiceLifecycle.DefaultStopTimeoutSeconds),
+                [ConfigKeys.Service.DelayedAutoStart] = ExistingValue(service, ConfigKeys.Service.DelayedAutoStart, false),
+                [ConfigKeys.Service.Dependencies] = ExistingString(service, ConfigKeys.Service.Dependencies)
             }
         };
     }
@@ -561,7 +577,21 @@ public static class SecretWriter
     {
         try
         {
-            return existing?[key]?.GetValue<T>() ?? fallback;
+            var node = existing?[key];
+            if (node is JsonValue value && value.TryGetValue<string>(out var text))
+            {
+                // The configuration binder accepts "60" and "true" for a number/bool; GetValue<T> does not.
+                try
+                {
+                    return (T)Convert.ChangeType(text.Trim(), typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+                }
+                catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+                {
+                    return fallback;
+                }
+            }
+
+            return node?.GetValue<T>() ?? fallback;
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException)
         {
@@ -632,6 +662,9 @@ public sealed record ConfigMergeFields
     public bool? CompactLog { get; init; }
     public int? RetainedLogs { get; init; }
     public int? MaxRetries { get; init; }
+    public int? StopTimeoutSeconds { get; init; }
+    public bool? DelayedAutoStart { get; init; }
+    public string? Dependencies { get; init; }
 
     public string? Proxy { get; init; }
     public string? ProxyBypass { get; init; }

@@ -109,7 +109,7 @@ public class InstallerVerificationAuthoringTests
 
     public static TheoryData<string> UpdateSecretActions => new()
     {
-        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "WriteAdvanced4", "UpgradeConfig", "SetDataDir", "WriteNetwork1", "WriteNetwork2"
+        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "WriteAdvanced4", "WriteAdvanced5", "UpgradeConfig", "SetDataDir", "WriteNetwork1", "WriteNetwork2"
     };
 
     [Theory]
@@ -217,9 +217,9 @@ public class InstallerVerificationAuthoringTests
         forwarded.Split('=', 2)[1].Split(';').Select(s => s.Trim()).Should().Contain(SkipProperty);
     }
 
-    // ─── Helpers ───
+    // ─── Helpers (shared with InstallerServiceLifecycleAuthoringTests) ───
 
-    private static string Command(string action) =>
+    internal static string Command(string action) =>
         (string)Load("Package.wxs").Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
 
     private static string? Id(XElement e) => (string?)e.Attribute("Id");

@@ -52,6 +52,9 @@ public static class UpdateSecretCommand
         ("--exit-on-oom", (s, o, v) => s.ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--heap-dump-on-oom", (s, o, v) => s.HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--encoding", (s, o, v) => s.Encoding = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidEncoding, EncodingExpected)),
+        ("--stop-timeout", (s, o, v) => s.StopTimeout = ParseOrFail(s, o, v, ParseStopTimeout, StopTimeoutRange)),
+        ("--delayed-auto-start", (s, o, v) => s.DelayedAutoStart = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
+        ("--dependencies", (s, o, v) => s.Dependencies = ParseDependenciesOrFail(s, o, v)),
     ];
 
     private static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -175,6 +178,13 @@ public static class UpdateSecretCommand
                                                   on OutOfMemoryError (true/false)
           --en, --encoding <charset>              Agent:Encoding - JVM character encoding, e.g. UTF-8 (the default
                                                   for a new config); "default" clears it (JVM default).
+          --st, --stop-timeout <seconds>          How long a stop waits for the agent's processes to exit after the
+                                                  stop signal before killing them, 0-600 (default 10; 0 = kill at once)
+          --del, --delayed-auto-start <bool>      Delayed automatic start (true/false)
+          --dep, --dependencies <names>           Services that must start first (semicolon/comma separated);
+                                                  "none" clears the list
+                                                  These three are applied to the service by configure-recovery,
+                                                  which the MSI runs; run it yourself after changing them here.
           --svs, --skip-verification-steps        Skip the reachability and java.exe checks. By default a value that is
                                                   being written is checked first, and any failure exits 1 without
                                                   writing: the URL must be absolute with an explicit port and no
@@ -214,6 +224,7 @@ public static class UpdateSecretCommand
     private const string WholeNumber = "a whole number";
     private const string MaxHeapExpected = "a size such as 512m or 1g (a whole number and k, m, g or t; at least 2m), or default";
     private const string EncodingExpected = "a charset name such as UTF-8, or default";
+    private static readonly string StopTimeoutRange = $"a whole number from 0 to {ServiceLifecycle.MaxStopTimeoutSeconds}";
 
     private const string ConfigFileName = ConfigKeys.FileName;
     private const string ConfigSectionName = ConfigKeys.Section;
@@ -277,6 +288,9 @@ public static class UpdateSecretCommand
         public bool? ExitOnOutOfMemory;
         public bool? HeapDumpOnOutOfMemory;
         public string? Encoding;
+        public int? StopTimeout;
+        public bool? DelayedAutoStart;
+        public string? Dependencies;
 
         /// <summary>
         /// Set when an option was supplied with a value that could not be used. Parsing continues so the
@@ -536,7 +550,10 @@ public static class UpdateSecretCommand
         MaxHeap = s.MaxHeap,
         ExitOnOutOfMemory = s.ExitOnOutOfMemory,
         HeapDumpOnOutOfMemory = s.HeapDumpOnOutOfMemory,
-        Encoding = s.Encoding
+        Encoding = s.Encoding,
+        StopTimeoutSeconds = s.StopTimeout,
+        DelayedAutoStart = s.DelayedAutoStart,
+        Dependencies = s.Dependencies
     };
 
     // ─── Argument parsing ────────────────────────────────────────────────────
@@ -1128,6 +1145,47 @@ public static class UpdateSecretCommand
 
     internal static int? ParseInt(string? value) =>
         int.TryParse(value, out var n) ? n : null;
+
+    // Unlike Service:StopTimeoutSeconds read at service start (clamped with a warning, so a bad value cannot
+    // stop the service starting), an out-of-range value here is refused: it is being written, not read.
+    internal static int? ParseStopTimeout(string? value) =>
+        ParseInt(value) is { } n and >= 0 and <= ServiceLifecycle.MaxStopTimeoutSeconds ? n : null;
+
+    /// <summary>
+    /// <c>--dependencies</c>: empty is "unset" (an untouched installer field), <c>none</c> clears the list, and
+    /// anything else is normalised to the stored <c>;</c>-joined form. A malformed entry fails the run without
+    /// echoing it. Whether the named services exist is checked by <c>configure-recovery</c>, which applies them.
+    /// </summary>
+    internal static string? ParseDependenciesOrFail(ParseState state, string option, string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        if (string.Equals(raw.Trim(), "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
+        var names = ServiceLifecycle.TryParseDependencies(raw, out var error);
+        if (names is null)
+        {
+            Console.Error.WriteLine($"Error: {option}: {error}.");
+            state.Failed = true;
+            return null;
+        }
+
+        if (names.Count == 0)
+        {
+            // Only separators (",,;"): not blank and not "none", so not a request to clear the list.
+            Console.Error.WriteLine($"Error: {option}: no service name was given (use 'none' to clear the list).");
+            state.Failed = true;
+            return null;
+        }
+
+        return ServiceLifecycle.FormatDependencies(names);
+    }
 
     /// <summary>
     /// A bool whose empty value means "unset" rather than false: for settings that default to true on a fresh

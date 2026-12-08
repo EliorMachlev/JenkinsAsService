@@ -106,4 +106,14 @@ internal static class ConfigKeys
         internal const string Name = "Recovery";
         internal const string MaxRetries = "MaxRetries";
     }
+
+    internal static class Service
+    {
+        internal const string Name = "Service";
+        internal const string StopTimeoutSeconds = "StopTimeoutSeconds";
+        internal const string DelayedAutoStart = "DelayedAutoStart";
+        internal const string Dependencies = "Dependencies";
+
+        internal const string StopTimeoutSecondsPath = Name + ":" + StopTimeoutSeconds;
+    }
 }

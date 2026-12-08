@@ -256,6 +256,56 @@ public class UpdateSecretCommandTests : IDisposable
         logging.GetProperty("DebugMode").GetBoolean().Should().BeFalse();
     }
 
+    [Fact]
+    public void Merge_writes_the_service_lifecycle_settings_in_their_stored_form()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{\"Jenkins\":{}}");
+
+        var code = RunCommand(
+            ["update-secret", "--silent", "--merge",
+             "--stop-timeout", "45", "--delayed-auto-start", "1", "--dependencies", " Tcpip , Dnscache;tcpip "],
+            _tempDir);
+
+        code.Should().Be(0);
+        var service = ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Service");
+        service.GetProperty("StopTimeoutSeconds").GetInt32().Should().Be(45);
+        service.GetProperty("DelayedAutoStart").GetBoolean().Should().BeTrue();
+        service.GetProperty("Dependencies").GetString().Should().Be("Tcpip;Dnscache", "trimmed, ;-joined, deduplicated");
+    }
+
+    [Fact]
+    public void Dependencies_none_clears_the_list_and_an_empty_value_leaves_it()
+    {
+        // Empty is "unset" (an untouched installer field), so clearing needs a word of its own.
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            "{\"Jenkins\":{\"Service\":{\"Dependencies\":\"Tcpip\"}}}");
+
+        RunCommand(["update-secret", "--silent", "--merge", "--dependencies", ""], _tempDir).Should().Be(0);
+        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Service").GetProperty("Dependencies")
+            .GetString().Should().Be("Tcpip");
+
+        RunCommand(["update-secret", "--silent", "--merge", "--dependencies", "NONE"], _tempDir).Should().Be(0);
+        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Service").GetProperty("Dependencies")
+            .GetString().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("600", 600)]
+    public void Stop_timeout_accepts_its_bounds(string value, int expected)
+    {
+        UpdateSecretCommand.ParseStopTimeout(value).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("601")]
+    [InlineData("10s")]
+    public void Stop_timeout_refuses_values_outside_its_range(string value)
+    {
+        UpdateSecretCommand.ParseStopTimeout(value).Should().BeNull();
+    }
+
     [Theory]
     [InlineData("Auto", ConnectionMethod.Auto)]
     [InlineData("websocket", ConnectionMethod.WebSocket)]
@@ -497,7 +547,10 @@ public class UpdateSecretCommandTests : IDisposable
         { "--debug", "loud" },
         { "--compact-log", "ish" },
         { "--retained-logs", "several" },
-        { "--max-retries", "fifty" }
+        { "--max-retries", "fifty" },
+        { "--stop-timeout", "601" },
+        { "--delayed-auto-start", "later" },
+        { "--dependencies", "not/a/service" }
     };
 
     [Theory]
@@ -571,6 +624,9 @@ public class UpdateSecretCommandTests : IDisposable
         new[] { "--silent", "--merge", "--exit-on-oom", Sentinel },
         new[] { "--silent", "--merge", "--heap-dump-on-oom", Sentinel },
         new[] { "--silent", "--merge", "--encoding", Sentinel + " " + Sentinel }, // the bare sentinel is a valid charset name
+        new[] { "--silent", "--merge", "--stop-timeout", Sentinel },
+        // A bare sentinel is a valid service name; the slash makes it a rejected one.
+        new[] { "--silent", "--merge", "--dependencies", "x/" + Sentinel },
         // An unrecognised argument may be a misplaced value - a secret given without its option.
         new[] { "--silent", Sentinel },
         // Secret-source pointers: neither the variable name nor the file path is echoed.

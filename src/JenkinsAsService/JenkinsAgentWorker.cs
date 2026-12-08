@@ -81,6 +81,30 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private int _backoffBaseSec = BackoffBaseSec;
     private int _backoffMaxSec = BackoffMaxSec;
 
+    // Service:StopTimeoutSeconds, resolved once. Instance state for the same reason as the timing above.
+    private TimeSpan _stopTimeout;
+
+    // The graceful stop runs once however many times StopAsync is called; later callers await the first.
+    private Task? _gracefulStop;
+
+    // The agent StopAsync's graceful wait owns: the loop's shutdown gate must leave it to that wait (and the
+    // kill after it), or a gate reached just after a bring-up or a stability check would kill it before
+    // Service:StopTimeoutSeconds. Written and compared under _gracefulOwnerLock so the gate never sees the
+    // snapshot taken but the owner not yet published.
+    private IAgentProcess? _gracefulStopAgent;
+    private readonly Lock _gracefulOwnerLock = new();
+
+    // Test seam: runs inside StopAsync's critical section, the moment _stopping becomes visible.
+    internal Action? OnStopSignalledForTests { get; set; }
+
+    // Test seam: runs once a StopAsync has claimed the graceful stop, before it takes _gracefulOwnerLock.
+    internal Action? OnGracefulStopClaimedForTests { get; set; }
+
+    internal bool IsStoppingForTests => _stopping;
+
+    // Test seam: runs after StopAsync's kill and before base.StopAsync cancels the supervision loop.
+    internal Action? OnStopKilledForTests { get; set; }
+
     private readonly Meter _meter;
     private readonly Counter<long> _restartCounter;
     private readonly Counter<long> _severeEventCounter;
@@ -102,6 +126,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _launcher = launcher;
         _lifetime = lifetime;
         _basePath = AppContext.BaseDirectory;
+        _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.ResolveStopTimeoutSeconds(
+            _settings.Service.StopTimeoutSeconds, message => logger.LogWarning("{Warning}", message)));
 
         _meter = new Meter(MeterName, MeterVersion);
         _restartCounter = _meter.CreateCounter<long>(
@@ -155,14 +181,125 @@ public sealed class JenkinsAgentWorker : BackgroundService
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.LogWarning("Service stop requested");
-        // Signal shutdown intent BEFORE killing the agent so the supervision loop treats the kill-induced
-        // exit as an intentional stop, not a crash to be recovered/counted.
+        // Ask the agent to exit and wait for its processes, bounded by Service:StopTimeoutSeconds; whatever is
+        // left is killed next. The supervision loop is not cancelled until base.StopAsync, and on seeing
+        // _stopping it returns without killing, so this wait is the only thing deciding when the kill comes.
+        var mine = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = Interlocked.CompareExchange(ref _gracefulStop, mine.Task, null);
+        if (running is null)
+        {
+            try
+            {
+                OnGracefulStopClaimedForTests?.Invoke();
+                IAgentProcess? owned;
+                lock (_gracefulOwnerLock)
+                {
+                    // Signal shutdown intent BEFORE stopping the agent so the supervision loop treats the
+                    // resulting exit as an intentional stop, not a crash to be recovered/counted. Set it in the
+                    // same critical section that publishes the owned agent: the gate only acts on _stopping and
+                    // then takes this lock, so it can never see _stopping without also seeing the owner.
+                    _stopping = true;
+                    owned = Volatile.Read(ref _agent);
+                    _gracefulStopAgent = owned;
+                    OnStopSignalledForTests?.Invoke();
+                }
+
+                await StopAgentGracefully(owned, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Whatever went wrong while waiting, the kill and the secret-file delete below still run.
+                _logger.LogWarning(ex, "Graceful stop failed; killing the agent");
+            }
+            finally
+            {
+                mine.SetResult();
+            }
+        }
+        else
+        {
+            // Do not set _stopping here: the first caller may not have published the agent it owns yet, and the
+            // gate must never see _stopping before that. The first caller sets it; this one only waits for it.
+            try
+            {
+                await running.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // The host's deadline: kill now rather than wait out the other caller.
+            }
+        }
+
+        // Deliberate whether or not _stopping is visible yet: a waiting caller cancelled by the host's deadline
+        // gets here before the first caller publishes it, and must still reap what the agent left behind.
+        // Publishing _stopping here is safe even for a waiting caller whose first caller has not published its
+        // owner: this caller kills the agent next regardless, so there is no graceful wait left to protect, and
+        // the loop must classify the exit as the stop it is, not a crash to recover from.
         _stopping = true;
-        KillAgent();
+        KillAgent(deliberateStop: true);
         AgentSecretFile.Delete(_secretFilePath);
         AgentSecretFile.Delete(_proxyCredentialsFilePath);
         _logger.LogWarning("Jenkins Agent stopped");
+        OnStopKilledForTests?.Invoke();
         await base.StopAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The graceful half of a stop: CTRL+C to <c>java.exe</c>, then a wait of up to the stop timeout for it and
+    /// every process it started to exit. Never kills - the caller does, whatever this returns - and never
+    /// throws. Logs what it is about to cut off, which is the point of having waited.
+    /// </summary>
+    private async Task StopAgentGracefully(IAgentProcess? agent, CancellationToken cancellationToken)
+    {
+        if (agent is null)
+        {
+            return;
+        }
+
+        var seconds = (int)_stopTimeout.TotalSeconds;
+        if (_stopTimeout <= TimeSpan.Zero)
+        {
+            _logger.LogInformation("{Setting} is 0: killing the agent without a stop signal.",
+                ConfigKeys.Service.StopTimeoutSecondsPath);
+            return;
+        }
+
+        if (!agent.RequestGracefulExit(out var failure))
+        {
+            // No signal means nothing will exit on its own: waiting would only delay the same kill.
+            _logger.LogWarning("Could not send the stop signal to the agent ({Reason}); killing it now.", failure);
+            return;
+        }
+
+        _logger.LogInformation(
+            "Sent CTRL+C to the agent (PID: {Pid}); waiting up to {Seconds}s for it and its build processes to exit.",
+            agent.Id, seconds);
+
+        bool exited;
+        try
+        {
+            exited = await agent.WaitForTreeExitAsync(_stopTimeout, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogWarning("The host's shutdown deadline arrived during the stop wait; killing what is left.");
+            exited = false;
+        }
+
+        if (exited)
+        {
+            _logger.LogInformation("The agent and its build processes exited within the stop timeout.");
+            return;
+        }
+
+        var survivors = agent.RunningProcesses();
+        if (survivors.Count > 0)
+        {
+            _logger.LogWarning(
+                "Stop timeout ({Seconds}s) reached; killing {Count} process(es) still running: {Processes}. " +
+                "A build they belong to is cut off; raise {Setting} to give builds longer.",
+                seconds, survivors.Count, string.Join(", ", survivors), ConfigKeys.Service.StopTimeoutSecondsPath);
+        }
     }
 
     // Test seam: shrink the stability window and backoff so the supervision loop runs in milliseconds.
@@ -172,6 +309,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _backoffBaseSec = backoffBaseSec;
         _backoffMaxSec = backoffMaxSec;
     }
+
+    // Test seam: a stop timeout below the one-second granularity of Service:StopTimeoutSeconds.
+    internal void UseStopTimeoutForTests(TimeSpan stopTimeout) => _stopTimeout = stopTimeout;
 
     private void LogStartupBanner()
     {
@@ -537,7 +677,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // would exit on the cancelled token and orphan the just-started java.exe past service shutdown.
             if (_stopping || ct.IsCancellationRequested)
             {
-                KillAgent();
+                KillAgentNotOwnedByGracefulStop();
                 ct.ThrowIfCancellationRequested();
                 return;
             }
@@ -598,7 +738,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             var exitCode = agent.HasExited ? agent.ExitCode : UnknownExitCode;
-            KillAgent();
+            KillAgent(deliberateStop: false);
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
             crashCount++;
@@ -679,21 +819,58 @@ public sealed class JenkinsAgentWorker : BackgroundService
     internal static int ComputeBackoffDelaySeconds(int attempt, int baseSec, int maxSec, double multiplier) =>
         (int)Math.Min(baseSec * Math.Pow(multiplier, attempt - 1), maxSec);
 
-    private void KillAgent()
+    /// <summary>
+    /// The shutdown gate's kill: an agent StopAsync's graceful wait owns is left to it (StopAsync kills it once
+    /// the wait ends); any other, such as one a bring-up published after StopAsync took its snapshot, is killed
+    /// here. Internal so a test can run the gate while a graceful wait is held open.
+    /// </summary>
+    internal void KillAgentNotOwnedByGracefulStop()
+    {
+        IAgentProcess? agent;
+        lock (_gracefulOwnerLock)
+        {
+            // Take it inside the lock, so a stop beginning now cannot snapshot an agent this gate then kills.
+            if (ReferenceEquals(Volatile.Read(ref _agent), _gracefulStopAgent))
+            {
+                return;
+            }
+
+            agent = Interlocked.Exchange(ref _agent, null);
+        }
+
+        KillTakenAgent(agent, deliberateStop: true); // the gate runs only on _stopping or cancellation
+    }
+
+    private void KillAgent(bool deliberateStop)
     {
         // Take ownership atomically. StopAsync (host thread) and the supervision loop both call this, and the
         // field must be read exactly once: a null-check followed by four more reads let one thread null the
         // field between another's check and its first dereference (NRE out of StopAsync or ExecuteAsync), and
         // let both threads get past the check and Kill/Dispose the same instance twice. This is the same
         // snapshot rule the loop already follows for _agent — it just wasn't applied here.
-        var agent = Interlocked.Exchange(ref _agent, null);
+        KillTakenAgent(Interlocked.Exchange(ref _agent, null), deliberateStop);
+    }
+
+    /// <summary>Kills and disposes an agent the caller has already taken out of <c>_agent</c>.</summary>
+    private void KillTakenAgent(IAgentProcess? agent, bool deliberateStop)
+    {
         if (agent is null)
         {
             return;
         }
 
         _logger.LogDebug("Killing agent process tree (PID: {Pid})", agent.Id);
-        agent.Kill(); // never throws — handled inside the launcher
+        // Never throws — handled inside the launcher. A deliberate stop also takes the build processes the agent
+        // left behind when it exited on the stop signal; a crash does not, as before.
+        if (deliberateStop || _stopping)
+        {
+            agent.KillAll();
+        }
+        else
+        {
+            agent.Kill();
+        }
+
         agent.Dispose();
 
         // The SEVERE tally belongs to the run that produced it. The crash path reads and clears it just

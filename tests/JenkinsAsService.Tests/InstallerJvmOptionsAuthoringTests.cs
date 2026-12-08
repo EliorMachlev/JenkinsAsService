@@ -33,7 +33,7 @@ public class InstallerJvmOptionsAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced4_runs_on_a_fresh_install_between_the_merges_and_SetDataDir()
+    public void WriteAdvanced4_runs_on_a_fresh_install_in_the_merge_chain()
     {
         var rows = Load("Package.wxs").Descendants(Wix + "Custom").ToList();
         var row = rows.Single(c => (string?)c.Attribute("Action") == Action);
@@ -41,7 +41,8 @@ public class InstallerJvmOptionsAuthoringTests
         ((string?)row.Attribute("After")).Should().Be("WriteAdvanced3");
         ((string?)row.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED",
             "an upgrade keeps the existing config, and a repair must not rewrite it");
-        ((string?)rows.Single(c => (string?)c.Attribute("Action") == "SetDataDir").Attribute("After")).Should().Be(Action);
+        ((string?)rows.Single(c => (string?)c.Attribute("Action") == "WriteAdvanced5").Attribute("After")).Should().Be(Action,
+            "the write chain stays a single ordered line: WriteAdvanced5 (Jenkins:Service) follows, then SetDataDir");
     }
 
     [Fact]

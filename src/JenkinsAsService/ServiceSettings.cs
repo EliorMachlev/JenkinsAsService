@@ -4,7 +4,7 @@ namespace JenkinsAsService;
 
 /// <summary>
 /// Root of the <c>Jenkins</c> configuration section. Settings are grouped into topic sub-sections
-/// (<c>Connection</c>, <c>Secret</c>, <c>Agent</c>, <c>Hardening</c>, <c>Logging</c>, <c>Recovery</c>)
+/// (<c>Connection</c>, <c>Secret</c>, <c>Agent</c>, <c>Hardening</c>, <c>Logging</c>, <c>Recovery</c>, <c>Service</c>)
 /// that bind from the matching nested objects in appsettings.json.
 /// </summary>
 public sealed class ServiceSettings
@@ -15,6 +15,7 @@ public sealed class ServiceSettings
     public HardeningSettings Hardening { get; set; } = new();
     public LoggingSettings Logging { get; set; } = new();
     public RecoverySettings Recovery { get; set; } = new();
+    public WindowsServiceSettings Service { get; set; } = new();
 }
 
 /// <summary>Controller connection and identity (<c>Jenkins:Connection</c>).</summary>
@@ -254,4 +255,32 @@ public sealed class RecoverySettings
 {
     /// <summary>Max auto-recovery attempts. 0 = infinite (default).</summary>
     public int MaxRetries { get; set; }
+}
+
+/// <summary>
+/// How the Windows service itself stops and starts (<c>Jenkins:Service</c>). Separate from
+/// <see cref="RecoverySettings"/>, which is the watchdog's crash budget for the <em>agent</em>: these are
+/// properties of the service's lifecycle, and all but the stop timeout live in the Service Control Manager
+/// rather than in this process. The service cannot change its own SCM configuration (its account lacks
+/// SERVICE_CHANGE_CONFIG), so <c>configure-recovery</c> applies them - the MSI runs it on install, upgrade and
+/// repair, and an operator re-runs it after editing them. See <see cref="ServiceLifecycle"/>.
+/// </summary>
+public sealed class WindowsServiceSettings
+{
+    /// <summary>
+    /// Seconds a stop (service stop, or system shutdown via SERVICE_CONTROL_PRESHUTDOWN) waits for the agent
+    /// and the processes its builds started to exit after the agent is sent CTRL+C, before the rest of the
+    /// tree is killed. <c>0</c> kills at once, without a signal. Default 10, at most
+    /// <see cref="ServiceLifecycle.MaxStopTimeoutSeconds"/>. Also sizes the SCM pre-shutdown timeout.
+    /// </summary>
+    public int StopTimeoutSeconds { get; set; } = ServiceLifecycle.DefaultStopTimeoutSeconds;
+
+    /// <summary>Start the automatic-start service after the other auto-start services (delayed auto-start).</summary>
+    public bool DelayedAutoStart { get; set; }
+
+    /// <summary>
+    /// Services this one depends on (semicolon- or comma-separated service names, e.g. <c>Tcpip;OpenVPNService</c>):
+    /// SCM starts them first and will not start this one if one of them fails. Empty = no dependencies.
+    /// </summary>
+    public string Dependencies { get; set; } = "";
 }
