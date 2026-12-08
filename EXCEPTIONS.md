@@ -18,7 +18,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 
 | # | Tool and rule / advisory | Excluded for | Marked in | Review by | Tracking |
 |---|---|---|---|---|---|
-| [1](#1-semgreps-pinned-mcp-and-opentelemetry-advisories) | dependency-review: GHSA-84m7-p3x7-pcfv, GHSA-w4fh-qvv9-3v23, GHSA-5h93-6whr-6q8j, GHSA-rwrf-2pqf-9j8j, GHSA-xcq7-p3pf-p88h. Trivy: CVE-2026-59951, CVE-2026-116684, CVE-2026-116685, CVE-2026-116686, CVE-2026-114603 | `mcp` 1.29.0 and `opentelemetry-api` 1.37.0, pinned by Semgrep 1.185.0, in `.github/semgrep/requirements.txt` only | [`.github/workflows/dependency-review.yml`](.github/workflows/dependency-review.yml) (`allow-ghsas`), [`.trivyignore.yaml`](.trivyignore.yaml) (passed in by [`trivy-reusable.yml`](.github/workflows/trivy-reusable.yml)) | 2027-02-09 | [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111) |
+| [1](#1-semgreps-pinned-mcp-and-wcmatch-advisories) | dependency-review: GHSA-84m7-p3x7-pcfv, GHSA-w4fh-qvv9-3v23, GHSA-5h93-6whr-6q8j, GHSA-rwrf-2pqf-9j8j, GHSA-qx49-fqc8-xw99, GHSA-53pm-wgxf-c6qf. Trivy: CVE-2026-59951, CVE-2026-116684, CVE-2026-116685, CVE-2026-116686, CVE-2026-115563, CVE-2026-132276 | `mcp` 1.29.0 and `wcmatch` 8.5.2, pinned by Semgrep 1.188.0, in `.github/semgrep/requirements.txt` only | [`.github/workflows/dependency-review.yml`](.github/workflows/dependency-review.yml) (`allow-ghsas`), [`.trivyignore.yaml`](.trivyignore.yaml) (passed in by [`trivy-reusable.yml`](.github/workflows/trivy-reusable.yml)) | 2027-02-09 | [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111) |
 | [2](#2-semgrep-weak-hash-on-the-service-sid-derivation) | Semgrep `csharp.lang.security.weak-hash.weak-hash` | `SHA1.HashData` in `TpmSecretProtector.ComputeServiceSid` | `nosemgrep` comment, [`src/JenkinsAsService/TpmSecretProtector.cs`](src/JenkinsAsService/TpmSecretProtector.cs) | permanent (OS-defined algorithm) | none |
 | [3](#3-semgrep-unsafe-path-combine-on-secretwriterwriteroot) | Semgrep `csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine` | `File.WriteAllText` in `SecretWriter.WriteRoot` | `nosemgrep` comment, [`src/JenkinsAsService/SecretWriter.cs`](src/JenkinsAsService/SecretWriter.cs) | next change to `SecretWriter` | none |
 | [4](#4-wix-ice80-on-the-x86-package) | WiX / Windows Installer validation `ICE80` | the x86 MSI build only | `<SuppressIces>` in [`src/JenkinsAsService.Installer/JenkinsAsService.Installer.wixproj`](src/JenkinsAsService.Installer/JenkinsAsService.Installer.wixproj) | permanent (by design) | none |
@@ -28,9 +28,9 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 | [8](#8-dependabot-net-sdk-major-versions) | Dependabot `ignore` | .NET SDK major versions in `global.json` | `.github/dependabot.yml` (dotnet-sdk) | next target-framework change | none |
 | [9](#9-historical-dismissals-on-github) | GitHub code scanning: 118 dismissed alerts (Codacy PSScriptAnalyzer / Remark-lint, DevSkim) | the removed `JenkinsAsService.ps1` script, `README.md`, `.github/ISSUE_TEMPLATE/bug_report.md` | Dismissed on GitHub's Security tab | none (tools no longer run) | none |
 
-### 1. Semgrep's pinned `mcp` and `opentelemetry` advisories
+### 1. Semgrep's pinned `mcp` and `wcmatch` advisories
 
-- **What the tools say:** `.github/semgrep/requirements.txt` (Semgrep and its whole tree, hash-pinned for `semgrep.yml`) contains five advisories: four in `mcp` 1.29.0, the Python MCP SDK (fixed in 1.30.0 / 2.2.0), and one in `opentelemetry-api` 1.37.0 (fixed in 1.45.1). dependency-review fails a PR on all five; Trivy reports all five to code scanning.
+- **What the tools say:** `.github/semgrep/requirements.txt` (Semgrep and its whole tree, hash-pinned for `semgrep.yml`) contains six advisories: five in `mcp` 1.29.0, the Python MCP SDK (fixed in 1.30.0 / 2.2.0), and one in `wcmatch` 8.5.2 (fixed in 11.2). dependency-review fails a PR on all six; Trivy reports all six to code scanning.
 
   | Advisory | CVE | What it is |
   |---|---|---|
@@ -38,15 +38,17 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
   | GHSA-w4fh-qvv9-3v23 | CVE-2026-116684 | MCP **server**: bearer-token authentication accepts tokens for another resource server |
   | GHSA-5h93-6whr-6q8j | CVE-2026-116685 | MCP **client**: HTTP transports follow cross-origin redirects carrying custom headers and bodies |
   | GHSA-rwrf-2pqf-9j8j | CVE-2026-116686 | MCP **client**: fetches server-chosen `$ref` URLs while validating tool results |
-  | GHSA-xcq7-p3pf-p88h | CVE-2026-114603 | OpenTelemetry: unbounded `tracestate` header parsing |
+  | GHSA-qx49-fqc8-xw99 | CVE-2026-115563 | MCP **client**: OAuth flow can send credentials to an authorization server chosen by the MCP server |
+  | GHSA-53pm-wgxf-c6qf | CVE-2026-132276 | wcmatch: polynomial-time ReDoS when matching untrusted names against multi-star patterns |
 
-- **Why it can't be fixed:** both packages come in only as requirements of Semgrep, and Semgrep 1.185.0 (its newest release) declares `mcp==1.29.0` and `opentelemetry-api~=1.37.0`. `pip-compile` cannot resolve a newer one, Dependabot cannot propose one, and forcing one past the pin would run Semgrep on versions it does not declare support for. The previous `semgrep/semgrep` container shipped the same packages; the hash-pinned install only made them visible.
-- **Why it's acceptable here:** Semgrep runs only in the ephemeral `semgrep.yml` CI job, on this repository's code; nothing the project ships contains it. The job runs `semgrep scan` and nothing else: it never starts an MCP server, never opens an MCP client session, and never parses an inbound `tracestate` header. The Semgrep vendor's own assessment, given in reply to a report about these pins, agrees for every user: the two client advisories do not apply because Semgrep runs only an MCP server, never a client; the two server advisories affect only its optional streamable-HTTP MCP server, which listens on localhost only; the OpenTelemetry one needs inbound `tracestate` headers, which Semgrep never parses. The vendor has said it will update `mcp` and the OpenTelemetry packages within 90 days of 2026-11-11.
+- **Why it can't be fixed:** both packages come in only as requirements of Semgrep, and Semgrep 1.188.0 (its newest release) declares `mcp==1.29.0` and `wcmatch~=8.3`. `pip-compile` cannot resolve a newer one, Dependabot cannot propose one, and forcing one past the pin would run Semgrep on versions it does not declare support for. The previous `semgrep/semgrep` container shipped the same packages; the hash-pinned install only made them visible.
+- **Why it's acceptable here:** Semgrep runs only in the ephemeral `semgrep.yml` CI job, on this repository's code; nothing the project ships contains it. The job runs `semgrep scan` and nothing else: it never starts an MCP server and never opens an MCP client session. The Semgrep vendor's own assessment, given in reply to a report about these pins, agrees for every user: the client advisories do not apply because Semgrep runs only an MCP server, never a client; the two server advisories affect only its optional streamable-HTTP MCP server, which listens on localhost only. The vendor has said it will update `mcp` within 90 days of 2026-11-11. `wcmatch` matches only this repository's own paths against its own ignore patterns; the worst a crafted file name in a pull request could do is slow that pull request's own Semgrep job until its timeout.
 - **What exactly is excluded:**
-  - dependency-review: `allow-ghsas:` for exactly the five GHSAs above (the OpenTelemetry one was added after dependency-review started flagging it on the second run). Every other advisory, in every manifest, still fails the check.
-  - Trivy: five entries in `.trivyignore.yaml`, one per CVE, each restricted to `paths: [.github/semgrep/requirements.txt]`, each with a `statement` pointing here and at the issue, and each with `expired_at: 2027-02-09`: after that date Trivy stops honouring it and the alert is reported again. The same CVE in any other file, and every other CVE in this one, is still reported.
+  - dependency-review: `allow-ghsas:` for exactly the six GHSAs above. Every other advisory, in every manifest, still fails the check.
+  - Trivy: six entries in `.trivyignore.yaml`, one per CVE, each restricted to `paths: [.github/semgrep/requirements.txt]`, each with a `statement` pointing here and at the issue, and each with `expired_at: 2027-02-09`: after that date Trivy stops honouring it and the alert is reported again. The same CVE in any other file, and every other CVE in this one, is still reported.
   - Dependabot's `pip` ecosystem for `/.github/semgrep` stays on, so the Semgrep release that raises the pins is proposed automatically.
-- **When it goes:** when a Semgrep release raises the pins and Dependabot's grouped `semgrep` bump is merged; then remove the `allow-ghsas` entries, the five `.trivyignore.yaml` entries, and this row and section. Checklist: issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111). Review by 2027-02-09 at the latest, when the Trivy entries expire on their own.
+- **History:** the OpenTelemetry advisory GHSA-xcq7-p3pf-p88h (CVE-2026-114603), excluded here from 2026-11-11, was cleared on 2026-12-08 by Semgrep 1.188.0, which requires `opentelemetry-api~=1.45.2`; its entries were removed. GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf were added the same day.
+- **When it goes:** when a Semgrep release raises the pins and Dependabot's grouped `semgrep` bump is merged; then remove the `allow-ghsas` entries, the six `.trivyignore.yaml` entries, and this row and section. Checklist: issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111). Review by 2027-02-09 at the latest, when the Trivy entries expire on their own.
 
 ### 2. Semgrep: weak-hash on the service SID derivation
 
@@ -105,7 +107,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 
 ### Decided
 
-1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)). 2 to 9 predate this file and were recorded here on 2026-11-11 without change.
+1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change.
 
 ## Not exceptions
 
