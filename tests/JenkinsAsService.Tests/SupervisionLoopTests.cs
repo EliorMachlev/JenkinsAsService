@@ -444,6 +444,37 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task The_shutdown_gate_cannot_see_stopping_before_the_graceful_stop_owns_the_agent()
+    {
+        // The interval CodeRabbit flagged: _stopping visible, owner not yet published. Run the gate on another
+        // thread the instant _stopping is set; it must not take the agent the stop is about to wait on.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores, HoldWaitUntil = gate.Task };
+        _launcher.Enqueue(agent);
+
+        var worker = CreateWorker(maxRetries: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        Task? racingGate = null;
+        worker.OnStopSignalledForTests = () => racingGate = Task.Run(worker.KillAgentNotOwnedByGracefulStop);
+
+        var stop = worker.StopAsync(CancellationToken.None);
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await racingGate!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        agent.KillCount.Should().Be(0, "the gate ran as soon as it could see _stopping, and the stop already owned the agent");
+        agent.KillAllCount.Should().Be(0);
+        agent.GracefulExitRequests.Should().Be(1, "the agent got its CTRL+C");
+
+        gate.SetResult();
+        await stop.WaitAsync(TimeSpan.FromSeconds(10));
+        agent.KillAllCount.Should().Be(1);
+    }
+
+    [Fact]
     public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();

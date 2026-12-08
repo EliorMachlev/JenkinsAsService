@@ -135,20 +135,26 @@ public sealed class GracefulStopProcessTests
 
     // The agent plus a task that completes once it has written a line to stdout - an observed signal that it
     // is running its loop, in place of a fixed delay. Faults (rather than hangs) after Generous.
-    private static (IAgentProcess Agent, Task Ready) StartWithReadiness(string fileName, params string[] arguments)
+    private static (IAgentProcess Agent, Task Ready) StartWithReadiness(string fileName, params string[] arguments) =>
+        StartWithReadinessIn(null, fileName, arguments);
+
+    private static (IAgentProcess Agent, Task Ready) StartWithReadinessIn(
+        string? workingDirectory, string fileName, params string[] arguments)
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var agent = Start(fileName, arguments, _ => ready.TrySetResult());
+        var agent = Start(fileName, arguments, _ => ready.TrySetResult(), workingDirectory);
         return (agent, ready.Task.WaitAsync(Generous));
     }
 
     private static IAgentProcess Start(string fileName, params string[] arguments) =>
         Start(fileName, arguments, _ => { });
 
-    private static IAgentProcess Start(string fileName, string[] arguments, Action<string> onOutput)
+    private static IAgentProcess Start(
+        string fileName, string[] arguments, Action<string> onOutput, string? workingDirectory = null)
     {
         var psi = new ProcessStartInfo(fileName)
         {
+            WorkingDirectory = workingDirectory ?? "",
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -168,14 +174,18 @@ public sealed class GracefulStopProcessTests
     // test writes after Start has returned, which is after the assignment.
     private static async Task<IAgentProcess> StartParentWithLongChild()
     {
-        var marker = Path.Join(Path.GetTempPath(), $"jas-job-ready-{Guid.NewGuid():N}");
-        marker.Should().NotContain(" ", "the marker path is unquoted on cmd's command line");
+        // cmd runs in the temp directory and checks a bare file name, so a temp path with spaces (a profile
+        // such as C:\Users\Jane Doe) never reaches its command line: quoting it there would not survive
+        // ArgumentList's escaping, which cmd does not parse.
+        var directory = Path.GetTempPath();
+        var markerName = $"jas-job-ready-{Guid.NewGuid():N}";
+        var marker = Path.Join(directory, markerName);
 
         // Up to ~60 one-second polls; once the marker exists the remaining iterations are no-ops. The polls' output
         // goes to nul, so the first line on stdout is the long ping's: it is running, inside the job. The loop is
         // parenthesised because cmd otherwise reads the trailing "& ping" as part of the if/for body.
-        var (agent, ready) = StartWithReadiness("cmd.exe", "/c",
-            $"(for /l %i in (1,1,60) do @if not exist {marker} ping -n 2 127.0.0.1 >nul)"
+        var (agent, ready) = StartWithReadinessIn(directory, "cmd.exe", "/c",
+            $"(for /l %i in (1,1,60) do @if not exist {markerName} ping -n 2 127.0.0.1 >nul)"
             + " & ping -n 60 127.0.0.1");
         try
         {

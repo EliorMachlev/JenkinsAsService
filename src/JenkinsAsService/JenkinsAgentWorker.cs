@@ -94,6 +94,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IAgentProcess? _gracefulStopAgent;
     private readonly Lock _gracefulOwnerLock = new();
 
+    // Test seam: runs inside StopAsync's critical section, the moment _stopping becomes visible.
+    internal Action? OnStopSignalledForTests { get; set; }
+
     private readonly Meter _meter;
     private readonly Counter<long> _restartCounter;
     private readonly Counter<long> _severeEventCounter;
@@ -170,10 +173,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         _logger.LogWarning("Service stop requested");
-        // Signal shutdown intent BEFORE stopping the agent so the supervision loop treats the resulting exit
-        // as an intentional stop, not a crash to be recovered/counted.
-        _stopping = true;
-
         // Ask the agent to exit and wait for its processes, bounded by Service:StopTimeoutSeconds; whatever is
         // left is killed next. The supervision loop is not cancelled until base.StopAsync, and on seeing
         // _stopping it returns without killing, so this wait is the only thing deciding when the kill comes.
@@ -186,8 +185,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 IAgentProcess? owned;
                 lock (_gracefulOwnerLock)
                 {
+                    // Signal shutdown intent BEFORE stopping the agent so the supervision loop treats the
+                    // resulting exit as an intentional stop, not a crash to be recovered/counted. Set it in the
+                    // same critical section that publishes the owned agent: the gate only acts on _stopping and
+                    // then takes this lock, so it can never see _stopping without also seeing the owner.
+                    _stopping = true;
                     owned = Volatile.Read(ref _agent);
                     _gracefulStopAgent = owned;
+                    OnStopSignalledForTests?.Invoke();
                 }
 
                 await StopAgentGracefully(owned, cancellationToken);
@@ -204,6 +209,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
         else
         {
+            _stopping = true; // already set by the first caller; kept so this path never depends on it
             try
             {
                 await running.WaitAsync(cancellationToken);
