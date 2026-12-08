@@ -172,9 +172,10 @@ public sealed class GracefulStopProcessTests
         marker.Should().NotContain(" ", "the marker path is unquoted on cmd's command line");
 
         // Up to ~60 one-second polls; once the marker exists the remaining iterations are no-ops. The polls' output
-        // goes to nul, so the first line on stdout is the long ping's: it is running, inside the job.
+        // goes to nul, so the first line on stdout is the long ping's: it is running, inside the job. The loop is
+        // parenthesised because cmd otherwise reads the trailing "& ping" as part of the if/for body.
         var (agent, ready) = StartWithReadiness("cmd.exe", "/c",
-            $"for /l %i in (1,1,60) do @if not exist {marker} ping -n 2 127.0.0.1 >nul"
+            $"(for /l %i in (1,1,60) do @if not exist {marker} ping -n 2 127.0.0.1 >nul)"
             + " & ping -n 60 127.0.0.1");
         try
         {
