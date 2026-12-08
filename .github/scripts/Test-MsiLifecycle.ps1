@@ -128,7 +128,7 @@ Assert-VersionLadder -Rungs ([ordered]@{
 # Asserting the routes exist at all is load-bearing too: this fragment is pulled in by a UIRef, and when that
 # reference was missing the linker dropped the whole thing and shipped an MSI with no custom pages.
 Write-Host "`n=== 0b. Upgrade skips the configuration pages ==="
-$configDialogs = @('JenkinsConfigDlg', 'SecurityOptionsDlg', 'AdvancedOptionsDlg')
+$configDialogs = @('JenkinsConfigDlg', 'SecurityOptionsDlg', 'AdvancedOptionsDlg', 'NetworkOptionsDlg')
 # @() so an empty result is an empty array rather than $null: Set-StrictMode turns .Count on $null into a
 # terminating error, which would abort the run instead of failing the assertion it is meant to fail.
 $intoConfigFlow = @(Get-MsiControlEvent -Path $V2Msi |

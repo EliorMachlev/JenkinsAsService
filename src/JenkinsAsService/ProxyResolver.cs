@@ -27,8 +27,8 @@ internal enum ProxyMode
 /// controller.
 /// </para>
 /// <para>
-/// Only the .NET-side <c>agent.jar</c> download is affected. The Java agent's own control-channel connection
-/// is the JVM's business and needs <c>-Dhttps.proxyHost=...</c> style flags via <c>Agent:JvmArguments</c>.
+/// This builds the .NET-side <c>agent.jar</c> download's proxy. The Java agent's own connection is given the
+/// same proxy as JVM flags by <see cref="AgentProxyJvmOptions"/> when <c>Agent:UseConnectionProxy</c> is on.
 /// </para>
 /// </summary>
 internal static class ProxyResolver
@@ -51,6 +51,8 @@ internal static class ProxyResolver
     private const string BypassUriPattern = "^[^:]+://{0}(:[0-9]+)?(/.*)?$";
 
     private static readonly char[] BypassSeparators = [';', ','];
+
+    private const int DefaultSocksPort = 1080;
 
     /// <summary>
     /// Classifies the configured value: empty/whitespace &rarr; <see cref="ProxyMode.System"/>,
@@ -87,10 +89,20 @@ internal static class ProxyResolver
 
         if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
         {
+            // Echoed without any user:pass@ part: the value may carry credentials, and those are a secret.
             throw new InvalidOperationException(
-                $"Connection:Proxy is not a valid proxy address: '{address}'. " +
+                $"Connection:Proxy is not a valid proxy address: '{ControllerUrl.WithoutUserInfo(address)}'. " +
                 "Use host:port, or a full URL such as http://proxy.example.com:8080. " +
                 "Leave it empty to use the system proxy, or set it to 'direct' to bypass proxies entirely.");
+        }
+
+        // Credentials in the address would sit in appsettings.json in clear text and, once derived into JVM
+        // flags, on the agent's command line. They have a protected home instead. Not echoed.
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new InvalidOperationException(
+                "Connection:Proxy must not contain credentials. Set Connection:ProxyUsername and " +
+                "Connection:ProxyPassword (protected like the agent secret) instead.");
         }
 
         return uri;
@@ -106,15 +118,17 @@ internal static class ProxyResolver
     /// The proxy to attach to the download handler, or <c>null</c> to leave the handler's default (system)
     /// behaviour alone. <see cref="ProxyMode.Direct"/> returns an empty <see cref="WebProxy"/>, which is how
     /// .NET expresses "no proxy" &mdash; the caller must still disable proxy use for a true bypass.
+    /// <paramref name="credentials"/> (from <c>Connection:ProxyUsername</c>/<c>ProxyPassword</c>) authenticate to
+    /// an explicit proxy; validation guarantees they are only ever configured with one.
     /// </summary>
-    internal static IWebProxy? Create(string? proxy, string? bypass)
+    internal static IWebProxy? Create(string? proxy, string? bypass, ICredentials? credentials = null)
     {
         if (ClassifyMode(proxy) != ProxyMode.Explicit)
         {
             return null; // System: inherit the handler default. Direct: the caller clears UseProxy instead.
         }
 
-        var result = new WebProxy(ParseAddress(proxy!)) { BypassProxyOnLocal = true };
+        var result = new WebProxy(ParseAddress(proxy!)) { BypassProxyOnLocal = true, Credentials = credentials };
 
         var entries = ParseBypassList(bypass);
         if (entries.Length > 0)
@@ -123,6 +137,37 @@ internal static class ProxyResolver
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The proxy the <c>agent.jar</c> download uses for <paramref name="proxy"/>, for deciding where a reachability
+    /// probe should go: explicit &rarr; that proxy with its bypass list (no credentials: a probe is a TCP connect);
+    /// system (empty) &rarr; <see cref="HttpClient.DefaultProxy"/>, which is what the download's default handler
+    /// inherits; <c>direct</c> &rarr; null.
+    /// </summary>
+    internal static IWebProxy? ForReachability(string? proxy, string? bypass) => ClassifyMode(proxy) switch
+    {
+        ProxyMode.Explicit => Create(proxy, bypass),
+        ProxyMode.System => HttpClient.DefaultProxy,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Where a TCP reachability probe for <paramref name="controller"/> should connect: the proxy
+    /// <paramref name="proxy"/> routes it through, else the controller itself. A controller reached only through
+    /// a proxy may refuse (or never see) a direct connection, so probing it directly would report a working
+    /// configuration as unreachable forever.
+    /// </summary>
+    internal static (string Host, int Port, bool ViaProxy) ReachabilityTarget(Uri controller, IWebProxy? proxy)
+    {
+        if (proxy is null || proxy.IsBypassed(controller) || proxy.GetProxy(controller) is not { } via
+            || via == controller || string.IsNullOrEmpty(via.Host))
+        {
+            return (controller.Host, controller.Port, false);
+        }
+
+        // A socks:// address has no default port the Uri knows; 1080 is SOCKS's own.
+        return (via.Host, via.Port > 0 ? via.Port : DefaultSocksPort, true);
     }
 
     /// <summary>

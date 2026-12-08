@@ -113,4 +113,34 @@ public class ProxyResolverTests
         proxy.IsBypassed(new Uri("https://jenkins.corp.local:8443")).Should().BeTrue();
         proxy.IsBypassed(new Uri("https://ci.example.com:8443")).Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData("http://proxy.corp:3128", "", "proxy.corp", 3128, true)]
+    [InlineData("socks5://gw.corp", "", "gw.corp", 1080, true)]
+    [InlineData("http://proxy.corp:3128", "*.example", "jenkins.example", 8443, false)]
+    public void ReachabilityTarget_is_the_proxy_the_controller_is_reached_through(
+        string proxy, string bypass, string host, int port, bool viaProxy)
+    {
+        var controller = new Uri("https://jenkins.example:8443/");
+        ProxyResolver.ReachabilityTarget(controller, ProxyResolver.ForReachability(proxy, bypass))
+            .Should().Be((host, port, viaProxy));
+    }
+
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("none")]
+    public void ReachabilityTarget_is_the_controller_for_a_direct_connection(string proxy)
+    {
+        ProxyResolver.ForReachability(proxy, null).Should().BeNull();
+        ProxyResolver.ReachabilityTarget(new Uri("https://jenkins.example:8443/"), null)
+            .Should().Be(("jenkins.example", 8443, false));
+    }
+
+    [Fact]
+    public void ReachabilityTarget_is_the_controller_when_it_is_loopback()
+    {
+        // The download's WebProxy has BypassProxyOnLocal set.
+        ProxyResolver.ReachabilityTarget(new Uri("https://localhost:8443/"), ProxyResolver.ForReachability("proxy:3128", null))
+            .Should().Be(("localhost", 8443, false));
+    }
 }

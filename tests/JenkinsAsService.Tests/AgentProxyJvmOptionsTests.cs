@@ -1,0 +1,318 @@
+// Copyright (c) 2024 All rights reserved
+using FluentAssertions;
+
+namespace JenkinsAsService.Tests;
+
+public class AgentProxyJvmOptionsTests
+{
+    private static ServiceSettings Settings(bool trustStore = false, bool connectionProxy = false,
+        string proxy = "", string bypass = "", string jvmArgs = "", string customArgs = "",
+        bool passCredentials = true, string url = "https://jenkins.corp.example:8443") => new()
+    {
+        Connection = new() { Url = url, Proxy = proxy, ProxyBypass = bypass },
+        Agent = new()
+        {
+            UseWindowsTrustStore = trustStore,
+            UseConnectionProxy = connectionProxy,
+            PassProxyCredentials = passCredentials,
+            JvmArguments = jvmArgs,
+            CustomArguments = customArgs
+        }
+    };
+
+    // ─── Defaults ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void Both_settings_off_by_default_so_an_upgraded_config_launches_the_agent_unchanged()
+    {
+        var defaults = new AgentSettings();
+        defaults.UseWindowsTrustStore.Should().BeFalse();
+        defaults.UseConnectionProxy.Should().BeFalse();
+
+        var plan = AgentProxyJvmOptions.Build(new ServiceSettings(), hasProxyCredentials: false);
+        plan.Arguments.Should().BeEmpty();
+        plan.PassProxyCredentials.Should().BeFalse();
+        plan.Warnings.Should().BeEmpty();
+    }
+
+    // ─── Trust store (#129) ─────────────────────────────────────────────
+
+    [Fact]
+    public void Windows_trust_store_emits_type_and_NONE_file()
+    {
+        var plan = AgentProxyJvmOptions.Build(Settings(trustStore: true), hasProxyCredentials: false);
+
+        plan.Arguments.Should().Equal(
+            "-Djavax.net.ssl.trustStoreType=Windows-ROOT",
+            "-Djavax.net.ssl.trustStore=NONE");
+        plan.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("-Djavax.net.ssl.trustStore=C:\\certs\\store.jks")]
+    [InlineData("-Djavax.net.ssl.trustStoreType=PKCS12")]
+    [InlineData("-Djavax.net.ssl.trustStorePassword=x")]
+    public void A_hand_set_trust_store_property_drops_the_whole_group_with_a_warning(string userFlag)
+    {
+        var plan = AgentProxyJvmOptions.Build(Settings(trustStore: true, jvmArgs: userFlag + " -Xmx256m"), false);
+
+        plan.Arguments.Should().BeEmpty("mixing the operator's trust store with ours would be a combination neither asked for");
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("Agent:UseWindowsTrustStore").And.Contain("wins");
+    }
+
+    // ─── Proxy (#128) ───────────────────────────────────────────────────
+
+    [Fact]
+    public void Proxy_flag_off_derives_nothing_even_with_a_proxy_configured()
+    {
+        AgentProxyJvmOptions.Build(Settings(proxy: "proxy:3128"), false).Arguments.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void System_proxy_uses_java_system_proxies()
+    {
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true), false).Arguments
+            .Should().Equal("-Djava.net.useSystemProxies=true");
+    }
+
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("NONE")]
+    public void Direct_derives_nothing(string proxy)
+    {
+        var plan = AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: proxy), false);
+        plan.Arguments.Should().BeEmpty();
+        plan.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Http_proxy_sets_http_and_https_host_and_port()
+    {
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy.corp:3128"), false).Arguments
+            .Should().Equal(
+                "-Dhttp.proxyHost=proxy.corp", "-Dhttp.proxyPort=3128",
+                "-Dhttps.proxyHost=proxy.corp", "-Dhttps.proxyPort=3128");
+    }
+
+    [Fact]
+    public void Http_proxy_without_a_port_defaults_to_80()
+    {
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "http://proxy.corp"), false).Arguments
+            .Should().Contain("-Dhttp.proxyPort=80");
+    }
+
+    [Fact]
+    public void Bypass_list_becomes_nonProxyHosts_with_loopback_kept()
+    {
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", bypass: "*.corp.local; build-01 ,10.*"), false);
+
+        plan.Arguments.Should().Contain("-Dhttp.nonProxyHosts=*.corp.local|build-01|10.*|localhost|127.*|[::1]");
+        plan.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("a*b.corp")]
+    [InlineData("**")]
+    [InlineData("https://ci.corp")]
+    [InlineData("user@ci.corp")]
+    public void Bypass_entries_the_JVM_cannot_express_are_skipped_with_a_warning(string entry)
+    {
+        var warnings = new List<string>();
+        AgentProxyJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings).Should().Be("ok.corp|localhost|127.*|[::1]");
+        warnings.Should().ContainSingle().Which.Should().Contain("ProxyBypass");
+    }
+
+    [Fact]
+    public void A_lone_wildcard_bypasses_every_host_as_the_JDK_does()
+    {
+        // OpenJDK's DefaultProxySelector maps a lone '*' to ".*".
+        var warnings = new List<string>();
+        AgentProxyJvmOptions.NonProxyHosts(["*"], warnings).Should().Be("*|localhost|127.*|[::1]");
+        warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_bypass_warning_never_shows_user_info()
+    {
+        const string sentinel = "S3ntinel-pw";
+        var warnings = new List<string>();
+        AgentProxyJvmOptions.NonProxyHosts([$"https://name:{sentinel}@ci*.example"], warnings);
+
+        warnings.Should().ContainSingle().Which.Should().NotContain(sentinel).And.NotContain("name:")
+            .And.Contain("ci*.example");
+    }
+
+    [Fact]
+    public void A_bypass_entry_with_user_info_never_reaches_the_command_line()
+    {
+        const string sentinel = "S3ntinel-pw";
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", bypass: $"https://name:{sentinel}@ci.example"), false);
+
+        plan.Arguments.Should().NotContain(a => a.Contains(sentinel, StringComparison.Ordinal));
+        plan.Warnings.Should().NotContain(w => w.Contains(sentinel, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Socks_proxy_sets_socks_host_and_default_port()
+    {
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "socks5://gw.corp", bypass: "*.local"), false);
+
+        plan.Arguments.Should().Equal(
+            "-DsocksProxyHost=gw.corp", "-DsocksProxyPort=1080", "-DsocksProxyVersion=5",
+            "-DsocksNonProxyHosts=*.local|localhost|127.*|[::1]");
+    }
+
+    [Theory]
+    [InlineData("socks4://gw.corp:1080", "4")]
+    [InlineData("socks4a://gw.corp:1080", "4")]
+    [InlineData("socks5://gw.corp:1080", "5")]
+    [InlineData("socks://gw.corp:1080", "5")]
+    public void Socks_proxy_version_follows_the_scheme(string proxy, string version)
+    {
+        // The JDK speaks SOCKS5 unless told otherwise, and a SOCKS4-only proxy refuses that handshake.
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: proxy), false).Arguments
+            .Should().Contain($"-DsocksProxyVersion={version}");
+    }
+
+    [Fact]
+    public void An_https_proxy_scheme_derives_nothing_and_says_why()
+    {
+        var plan = AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "https://proxy:443"), false);
+
+        plan.Arguments.Should().BeEmpty();
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("'https'");
+    }
+
+    [Fact]
+    public void A_hand_set_proxy_property_drops_the_proxy_group_but_keeps_the_trust_store()
+    {
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(trustStore: true, connectionProxy: true, proxy: "proxy:3128", jvmArgs: "-Dhttps.proxyHost=other"), false);
+
+        plan.Arguments.Should().Equal(
+            "-Djavax.net.ssl.trustStoreType=Windows-ROOT", "-Djavax.net.ssl.trustStore=NONE");
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("-Dhttps.proxyHost");
+    }
+
+    // ─── Proxy credentials (#122) ───────────────────────────────────────
+
+    [Fact]
+    public void Credentials_are_passed_for_an_http_proxy()
+    {
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy:3128"), hasProxyCredentials: true)
+            .PassProxyCredentials.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Credentials_are_not_passed_when_the_agent_proxy_flag_is_off()
+    {
+        var plan = AgentProxyJvmOptions.Build(Settings(proxy: "proxy:3128"), hasProxyCredentials: true);
+        plan.PassProxyCredentials.Should().BeFalse();
+        plan.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Credentials_are_withheld_from_a_socks_proxy()
+    {
+        var plan = AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "socks5://gw:1080"), true);
+        plan.PassProxyCredentials.Should().BeFalse();
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("http:// proxy");
+    }
+
+    [Fact]
+    public void Credentials_are_withheld_when_the_operator_routes_the_agent_through_their_own_proxy()
+    {
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", jvmArgs: "-Dhttp.proxyHost=elsewhere"), true);
+
+        plan.PassProxyCredentials.Should().BeFalse("credentials for Connection:Proxy must not go to another proxy");
+        plan.Warnings.Should().HaveCount(2);
+    }
+
+    [Theory]
+    [InlineData("-DproxyCredentials=me:mine", "")]
+    [InlineData("", "-proxyCredentials me:mine")]
+    public void The_operators_own_credentials_win(string jvmArgs, string customArgs)
+    {
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", jvmArgs: jvmArgs, customArgs: customArgs), true);
+
+        plan.PassProxyCredentials.Should().BeFalse();
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("yours win").And.NotContain("me:mine");
+    }
+
+    // ─── Security review: opt-in, and never to a controller reached without the proxy ───
+
+    [Fact]
+    public void Passing_credentials_to_the_agent_is_opt_in_and_off_by_default()
+    {
+        new AgentSettings().PassProxyCredentials.Should().BeFalse();
+
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", passCredentials: false), hasProxyCredentials: true);
+
+        plan.PassProxyCredentials.Should().BeFalse();
+        plan.Arguments.Should().NotContain(a => a.Contains("proxyCredentials", StringComparison.Ordinal));
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("Agent:PassProxyCredentials is off");
+    }
+
+    [Theory]
+    [InlineData("https://localhost:8443", "")]
+    [InlineData("https://127.0.0.1:8443", "")]
+    [InlineData("https://[::1]:8443", "")]
+    [InlineData("https://jenkins.corp.example:8443", "*.corp.example")]
+    [InlineData("https://jenkins.corp.example:8443", "JENKINS.CORP.EXAMPLE")]
+    [InlineData("https://jenkins.corp.example:8443", "jenkins.*")]
+    [InlineData("https://jenkins.corp.example:8443", "*corp*")]
+    public void Credentials_are_withheld_when_the_controller_is_loopback_or_bypassed(string url, string bypass)
+    {
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass, url: url), hasProxyCredentials: true);
+
+        plan.PassProxyCredentials.Should().BeFalse("remoting's authenticator would offer them to the controller");
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("loopback or matched by Connection:ProxyBypass");
+    }
+
+    [Theory]
+    [InlineData("other.corp.example")]
+    [InlineData("*.internal")]
+    [InlineData("je*ns.corp.example")] // not expressible in nonProxyHosts: the JVM proxies the controller
+    public void Credentials_are_passed_when_no_honoured_bypass_entry_matches_the_controller(string bypass)
+    {
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass), hasProxyCredentials: true)
+            .PassProxyCredentials.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("https://jenkins.corp.example:8443", "", false)]
+    [InlineData("https://localhost:8443", "", true)]
+    [InlineData("https://127.10.0.1:8443", "", true)]
+    [InlineData("https://build.corp.example:8443", "*.example;x", true)]
+    [InlineData("https://build.corp.example:8443", "*", true)]
+    [InlineData("not a url", "", true)]
+    public void ControllerBypassesProxy_follows_the_JVM_rules(string url, string bypass, bool expected)
+    {
+        AgentProxyJvmOptions.ControllerBypassesProxy(url, bypass).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Argument_file_is_one_quoted_argument_with_backslash_and_quote_escaped()
+    {
+        AgentProxyJvmOptions.ProxyCredentialsArgumentFile(@"DOMAIN\svc", "p\"a ss")
+            .Should().Be("\"-DproxyCredentials=DOMAIN\\\\svc:p\\\"a ss\"");
+    }
+
+    [Theory]
+    [InlineData("-Dfoo=bar", "foo")]
+    [InlineData("-Dfoo", "foo")]
+    [InlineData("-D=bar", null)]
+    [InlineData("-Xmx1g", null)]
+    [InlineData("-D", null)]
+    public void PropertyName_reads_the_name_of_a_D_flag(string argument, string? expected)
+    {
+        AgentProxyJvmOptions.PropertyName(argument).Should().Be(expected);
+    }
+}

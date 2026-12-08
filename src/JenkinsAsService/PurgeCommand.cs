@@ -55,6 +55,14 @@ internal static class PurgeCommand
         var settings = ReadSettings(basePath);
 
         var outcome = SecretPurger.Purge(settings.Mode, settings.SecretValue, Console.WriteLine);
+
+        // The proxy password follows the secret's mode; only the pointer modes keep it outside the config.
+        if (settings.Mode is SecretMode.EnvironmentVariable or SecretMode.CredentialManager
+            && SecretPurger.PurgeProxyPassword(settings.Mode, settings.ProxyPassword, Console.WriteLine) == SecretStoreOutcome.Failed)
+        {
+            outcome = SecretStoreOutcome.Failed;
+        }
+
         UninstallCleanup.Purge(basePath, DataPaths.ComputeDataDirectory(settings.DataDirectory), Console.WriteLine);
 
         if (outcome == SecretStoreOutcome.Failed)
@@ -77,7 +85,7 @@ internal static class PurgeCommand
     internal const int SecretPurgeIncompleteExitCode = 2;
 
     /// <summary>What the purge needs out of the config before it deletes it.</summary>
-    private readonly record struct PurgeSettings(SecretMode Mode, string? SecretValue, string? DataDirectory);
+    private readonly record struct PurgeSettings(SecretMode Mode, string? SecretValue, string? DataDirectory, string? ProxyPassword);
 
     /// <summary>
     /// Reads the data directory and the secret's storage details. An operator who moved
@@ -102,6 +110,7 @@ internal static class PurgeCommand
         return new PurgeSettings(
             mode,
             jenkins[ConfigKeys.Secret.ValuePath],
-            jenkins[ConfigKeys.Agent.DataDirectoryPath]);
+            jenkins[ConfigKeys.Agent.DataDirectoryPath],
+            jenkins[ConfigKeys.Connection.ProxyPasswordPath]);
     }
 }

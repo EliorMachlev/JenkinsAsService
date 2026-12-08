@@ -38,7 +38,16 @@ public static class UpdateSecretCommand
         ("--compact-log", (s, o, v) => s.CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--retained-logs", (s, o, v) => s.RetainedLogs = ParseOrFail(s, o, v, ParseInt, WholeNumber)),
         ("--max-retries", (s, o, v) => s.MaxRetries = ParseOrFail(s, o, v, ParseInt, WholeNumber)),
-        // Appended, never inserted: allocation order decides the aliases, and an earlier slot would move them.
+        // Appended, never inserted: allocation order decides aliases, so nothing above moves.
+        ("--proxy", (s, o, v) => s.Proxy = ParseProxyOption(s, o, v)),
+        ("--proxy-bypass", (s, _, v) => s.ProxyBypass = ParseProxyBypassOption(v)),
+        ("--proxy-username", (s, o, v) => s.ProxyUsername = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckUsername)),
+        ("--proxy-password", (s, o, v) => s.ProxyPasswordArg = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckPassword)),
+        ("--proxy-password-env", (s, _, v) => s.ProxyPasswordEnv = NullIfBlank(v)),
+        ("--windows-trust-store", (s, o, v) => s.UseWindowsTrustStore = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse)),
+        ("--use-connection-proxy", (s, o, v) => s.UseConnectionProxy = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse)),
+        // A plain bool: off is its default everywhere, so an empty (unticked) value may mean false.
+        ("--pass-proxy-credentials", (s, o, v) => s.PassProxyCredentials = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--max-heap", (s, o, v) => s.MaxHeap = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidMaxHeap, MaxHeapExpected)),
         ("--exit-on-oom", (s, o, v) => s.ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--heap-dump-on-oom", (s, o, v) => s.HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
@@ -55,19 +64,39 @@ public static class UpdateSecretCommand
         ("--merge", s => s.Merge = true),
         ("--upgrade", s => s.Upgrade = true),
         ("--skip-verification-steps", s => s.SkipVerification = true),
+        ("--defer-reachability", s => s.DeferReachability = true),
     ];
 
     // The one option whose alias is chosen rather than allocated. The shortest free prefix would be --sk:
     // one keystroke from the reserved --s of the --secret* family, and a flag that turns safety checks off is
     // the last one that should be reachable by a near-miss. --svs reads as its initials instead.
+    // The proxy options are chosen too, for a different reason: the --proxy-password* pair is a secret and keeps
+    // its full name (reserving --p/--pr/--pro, as the --secret* family reserves --s/--se/--sec), which leaves no
+    // allocatable prefix for its non-secret siblings. Their initials it is; --pass-proxy-credentials gets its
+    // initials too, rather than an allocated --pa that reads like the start of "password". --use-connection-proxy
+    // would be allocated --use, one letter from --us (username), so it is --ucp.
     // --heap-dump-on-oom is chosen too: allocated, it would take --h from --help, which is allocated last.
     private static readonly Dictionary<string, string> ExplicitAliases =
-        new(StringComparer.Ordinal) { ["--skip-verification-steps"] = "--svs", ["--heap-dump-on-oom"] = "--hd" };
+        new(StringComparer.Ordinal)
+        {
+            ["--skip-verification-steps"] = "--svs",
+            ["--heap-dump-on-oom"] = "--hd",
+            ["--proxy"] = "--px",
+            ["--proxy-bypass"] = "--pb",
+            ["--proxy-username"] = "--pu",
+            ["--pass-proxy-credentials"] = "--ppc",
+            ["--use-connection-proxy"] = "--ucp",
+        };
+
+    // The installer's hand-off from WriteConfig to WriteNetwork1 (#112). Full name only: it is not an operator
+    // option, and an allocated alias would take a prefix from the options an operator does type.
+    internal const string DeferReachabilityOption = "--defer-reachability";
 
     // The options whose value may legitimately read like a help flag: free-form text. For every other value
     // option a help token in the value position is not a value (a URL, a mode, a path is never "--help"), so
     // `--url --help` still prints usage instead of writing "--help" as the URL and reporting success.
-    private static readonly HashSet<string> FreeFormValueOptions = new(["--custom-args", "--secret"], StringComparer.Ordinal);
+    private static readonly HashSet<string> FreeFormValueOptions =
+        new(["--custom-args", "--secret", "--proxy-password"], StringComparer.Ordinal);
 
     private static readonly Dictionary<string, ValueHandler> ValueHandlers =
         ValueOptions.ToDictionary(o => o.Name, o => o.Apply, StringComparer.Ordinal);
@@ -77,13 +106,15 @@ public static class UpdateSecretCommand
 
     // The secret inputs keep their full names only. Three options sharing one prefix made the short forms
     // (--s / --se / --sec) easy to swap, and the one carrying a plaintext secret is the last place to guess.
-    private static bool IsSecretOption(string name) => name.StartsWith("--secret", StringComparison.Ordinal);
+    // The proxy password is a secret by the same reasoning.
+    private static bool IsSecretOption(string name) =>
+        name.StartsWith("--secret", StringComparison.Ordinal) || name.StartsWith("--proxy-password", StringComparison.Ordinal);
 
     // Long option -> short alias (--m for --mitigations), allocated in table order. The --secret* options
     // are reserved but get no alias - see CliAliases.
     internal static readonly CliAliases Aliases = new(
         ValueOptions.Select(o => o.Name).Concat(FlagOptions.Select(o => o.Name)).Append("--help")
-            .Where(name => !IsSecretOption(name)),
+            .Where(name => !IsSecretOption(name) && name != DeferReachabilityOption),
         ValueOptions.Select(o => o.Name).Where(IsSecretOption),
         ExplicitAliases);
 
@@ -159,10 +190,29 @@ public static class UpdateSecretCommand
                                                   writing: the URL must be absolute with an explicit port and no
                                                   credentials, and answer a TCP connect within 5 s; an explicit
                                                   --java-path must contain java.exe. Needed when the controller is
-                                                  unreachable from here - the check runs as SYSTEM at install time,
-                                                  ignores Connection:Proxy, and the controller may be down for
-                                                  maintenance. The URL's format is still enforced.
-          --h, --help                             Show this help
+                                                  unreachable from here - the check runs as SYSTEM at install time
+                                                  (through Connection:Proxy when one applies), and the controller
+                                                  may be down for maintenance. The URL's format is still enforced.
+          --defer-reachability                    Installer use: skip only the URL's TCP check, because a later --merge
+                                                  that writes --proxy checks the stored URL through that proxy. Any
+                                                  --merge writing --proxy or --proxy-bypass does that check.
+          --px, --proxy <value>                   Connection:Proxy: host:port or http://host:port (no credentials in it),
+                                                  'system' (write empty: the system proxy) or 'direct'. Format-checked
+                                                  before it is written; --svs does not skip that.
+          --pb, --proxy-bypass <value>            Hosts that skip an explicit proxy (semicolon/comma separated, * wildcards);
+                                                  'none' empties the list. An empty value leaves it unchanged.
+          --pu, --proxy-username <value>          User name for an authenticated explicit proxy (printable ASCII, no ':')
+          --proxy-password <value>                Proxy password (plaintext), stored protected with the --mode in force.
+          --proxy-password-env <var>              Read the proxy password from the named environment variable (keeps it
+                                                  off this command line). The proxy-password options have no short alias.
+          --w, --windows-trust-store <bool>       Agent JVM trusts the Windows certificate store (true/false)
+          --ucp, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Connection:Proxy (true/false)
+          --ppc, --pass-proxy-credentials <bool>  Also hand the proxy credentials to the agent JVM (default false). They
+                                                  stay off the process table (java argument file) but become a JVM
+                                                  system property: readable by code in the agent, shown on the
+                                                  controller's node System Information page, and offered to any HTTP
+                                                  auth challenge the agent receives. Never for a bypassed controller.
+          --h, --help                            Show this help
         """;
 
     // Env var used to pass impersonation password in silent mode (avoids command-line exposure)
@@ -202,6 +252,13 @@ public static class UpdateSecretCommand
         public bool Merge;
         public bool Upgrade;
         public bool SkipVerification;
+
+        /// <summary>
+        /// --defer-reachability: skip only the URL's TCP check, because a later merge writes the proxy the
+        /// controller is reached through and checks the URL through it then (the installer, #112).
+        /// </summary>
+        public bool DeferReachability;
+
         public ConnectionMethod? Method;
         public bool? ViaFile;
         public string? CustomArgs;
@@ -212,6 +269,21 @@ public static class UpdateSecretCommand
         public bool? CompactLog;
         public int? RetainedLogs;
         public int? MaxRetries;
+        public string? Proxy;
+        public string? ProxyBypass;
+        public string? ProxyUsername;
+        public string? ProxyPasswordArg;
+        public string? ProxyPasswordEnv;
+        public bool? UseWindowsTrustStore;
+        public bool? UseConnectionProxy;
+        public bool? PassProxyCredentials;
+
+        /// <summary>
+        /// The plaintext proxy password from --proxy-password or --proxy-password-env, resolved once by
+        /// <see cref="TryResolveProxyPassword"/> before any write path runs; null when neither was given.
+        /// </summary>
+        public string? ProxyPassword;
+
         public string? MaxHeap;
         public bool? ExitOnOutOfMemory;
         public bool? HeapDumpOnOutOfMemory;
@@ -255,7 +327,7 @@ public static class UpdateSecretCommand
         }
 
         var parsed = ParseArgs(args);
-        if (parsed is null)
+        if (parsed is null || !TryResolveProxyPassword(parsed))
         {
             return 1;
         }
@@ -276,22 +348,36 @@ public static class UpdateSecretCommand
             // A merge that verifies may fail, and a failure is recorded in the event log - so make sure the
             // source exists first, as RunSilent does (best effort: only possible when elevated). A merge with
             // nothing to verify, i.e. every one the installer runs, skips it.
-            if (VerifiedOptionNames(parsed.Url, parsed.JavaPath).Length > 0)
+            if (VerifiedOptionNames(parsed.Url, parsed.JavaPath).Length > 0 || ChangesRoute(parsed))
             {
                 EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
             }
 
-            if (!VerifyBeforeWrite(parsed, verifier, parsed.Url, parsed.JavaPath))
+            if (!VerifyBeforeWrite(basePath, parsed, verifier, parsed.Url, parsed.JavaPath)
+                || !VerifyRouteBeforeWrite(basePath, parsed, verifier)
+                || !CheckProxyBeforeWrite(basePath, parsed, verifier))
             {
                 return 1;
             }
 
-            SecretWriter.MergeConfig(basePath, OptionalFields(parsed) with
+            try
             {
-                Url = NullIfBlank(parsed.Url),
-                AgentName = NullIfBlank(parsed.AgentName),
-                JavaPath = parsed.JavaPath
-            });
+                SecretWriter.MergeConfig(basePath, OptionalFields(parsed) with
+                {
+                    Url = NullIfBlank(parsed.Url),
+                    AgentName = NullIfBlank(parsed.AgentName),
+                    JavaPath = parsed.JavaPath
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Protecting a merged proxy password can fail (no secret mode in the file, a TPM or vault error).
+                // The message names the setting and the reason, never the value.
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                verifier.Record(ex.Message);
+                return 1;
+            }
+
             Console.WriteLine("Optional configuration merged into appsettings.json.");
             return 0;
         }
@@ -311,6 +397,19 @@ public static class UpdateSecretCommand
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
+    /// <summary>The <c>--proxy-bypass</c> value that empties <c>Connection:ProxyBypass</c>.</summary>
+    internal const string ClearProxyBypass = "none";
+
+    /// <summary>
+    /// <c>--proxy-bypass</c>: blank leaves the stored list as it is (the installer passes its property even when
+    /// empty), <see cref="ClearProxyBypass"/> (any case) empties it, anything else replaces it. A host literally
+    /// named <c>none</c> cannot be bypassed alone; it never resolves as a bare name behind a proxy anyway.
+    /// </summary>
+    internal static string? ParseProxyBypassOption(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null
+        : value.Trim().Equals(ClearProxyBypass, StringComparison.OrdinalIgnoreCase) ? ""
+        : value;
+
     // ─── Verification ────────────────────────────────────────────────────────
 
     /// <summary>
@@ -319,7 +418,7 @@ public static class UpdateSecretCommand
     /// instead. Every failure is printed (option, reason and value; see <see cref="UpdateSecretVerifier"/>)
     /// and also recorded through the verifier, because an EXE custom action's stderr never reaches the MSI log.
     /// </summary>
-    private static bool VerifyBeforeWrite(ParseState args, UpdateSecretVerifier verifier, string? url, string? javaPath)
+    private static bool VerifyBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier, string? url, string? javaPath)
     {
         var options = VerifiedOptionNames(url, javaPath);
         if (options.Length == 0)
@@ -330,7 +429,11 @@ public static class UpdateSecretCommand
         // --skip-verification-steps drops the reachability and java.exe checks, which depend on this machine
         // and this moment. The URL's format does not, so it is still enforced: skipping it would write a URL
         // the service refuses at start, or credentials in clear text.
-        var failures = verifier.Verify(url, javaPath, args.SkipVerification, args.SkipVerification);
+        // --defer-reachability drops the TCP check alone: the URL is checked through the proxy by the merge
+        // that writes it (VerifyRouteBeforeWrite), and the Java path is checked here as usual.
+        var skipReachability = args.SkipVerification || args.DeferReachability;
+        var failures = verifier.Verify(url, javaPath, skipReachability, args.SkipVerification,
+            skipReachability || string.IsNullOrWhiteSpace(url) ? null : ReachabilityRoute(basePath, args));
         foreach (var failure in failures)
         {
             Console.Error.WriteLine($"Error: {failure.Message}");
@@ -343,8 +446,71 @@ public static class UpdateSecretCommand
             return false;
         }
 
-        Console.WriteLine(args.SkipVerification ? SkippedMessage(options) : $"Verified {options}.");
+        Console.WriteLine(args.SkipVerification ? SkippedMessage(options)
+            : args.DeferReachability && !string.IsNullOrWhiteSpace(url) ? DeferredMessage(options)
+            : $"Verified {options}.");
         return true;
+    }
+
+    // A merge that writes the proxy or its bypass list changes the route to the controller.
+    private static bool ChangesRoute(ParseState args) => args.Proxy is not null || args.ProxyBypass is not null;
+
+    /// <summary>
+    /// A merge that changes the route to the controller (--proxy / --proxy-bypass) and writes no --url checks
+    /// the STORED Connection:Url through the new route: the URL is not new, but whether it can be reached is.
+    /// This is where a fresh install's reachability check happens when it has a proxy (#112): WriteConfig
+    /// writes the URL before WriteNetwork1 writes the proxy, so it passes --defer-reachability and this merge
+    /// does the check. A --url on the same merge was already checked through the new route by
+    /// <see cref="VerifyBeforeWrite"/>. Nothing stored, a stored URL that does not parse (the service's
+    /// startup validation reports that), or --skip-verification-steps: nothing to check here.
+    /// </summary>
+    private static bool VerifyRouteBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    {
+        if (!ChangesRoute(args) || args.SkipVerification || !string.IsNullOrWhiteSpace(args.Url))
+        {
+            return true;
+        }
+
+        var stored = InstalledConfig.TryReadJenkinsSection(basePath, _ => { })?[ConfigKeys.Connection.UrlPath];
+        if (string.IsNullOrWhiteSpace(stored) || ControllerUrl.Check(stored) != ControllerUrl.Problem.None)
+        {
+            return true;
+        }
+
+        if (verifier.VerifyUrl(stored, route: ReachabilityRoute(basePath, args)) is not { } failure)
+        {
+            Console.WriteLine("Verified Connection:Url through the proxy route being written.");
+            return true;
+        }
+
+        Console.Error.WriteLine($"Error: {failure.Message}");
+        verifier.Record(failure);
+        Console.Error.WriteLine("Error: Connection:Url is not reachable through the proxy route being written; nothing was written.");
+        return false;
+    }
+
+    private static string DeferredMessage(string options) =>
+        $"Verified {options}; the reachability check is deferred to the merge that writes the proxy ({DeferReachabilityOption}).";
+
+    /// <summary>
+    /// The proxy the service's download will use once this write is in place - the proxy and bypass list being
+    /// written, else the ones already stored - so the reachability check probes what the service will probe
+    /// (#112). A proxy value that does not parse is not this check's to report (the proxy check and the
+    /// service's startup validation do): the probe then goes direct.
+    /// </summary>
+    private static System.Net.IWebProxy? ReachabilityRoute(string basePath, ParseState args)
+    {
+        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
+        var proxy = args.Proxy ?? existing?[ConfigKeys.Connection.ProxyPath];
+        var bypass = args.ProxyBypass ?? existing?[ConfigKeys.Connection.ProxyBypassPath];
+        try
+        {
+            return ProxyResolver.ForReachability(proxy, bypass);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UriFormatException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static string SkippedMessage(string options) =>
@@ -374,6 +540,13 @@ public static class UpdateSecretCommand
         CompactLog = s.CompactLog,
         RetainedLogs = s.RetainedLogs,
         MaxRetries = s.MaxRetries,
+        Proxy = s.Proxy,
+        ProxyBypass = s.ProxyBypass,
+        ProxyUsername = s.ProxyUsername,
+        ProxyPassword = s.ProxyPassword,
+        UseWindowsTrustStore = s.UseWindowsTrustStore,
+        UseConnectionProxy = s.UseConnectionProxy,
+        PassProxyCredentials = s.PassProxyCredentials,
         MaxHeap = s.MaxHeap,
         ExitOnOutOfMemory = s.ExitOnOutOfMemory,
         HeapDumpOnOutOfMemory = s.HeapDumpOnOutOfMemory,
@@ -457,7 +630,8 @@ public static class UpdateSecretCommand
         // Before the secret is resolved: --secret-file deletes its file once read, and a run that is about to
         // fail on a mistyped URL must not consume it. A blank URL is not checked here; it is reported as
         // missing below, after the secret, exactly as before.
-        if (!alreadyVerified && !VerifyBeforeWrite(args, verifier, args.Url, args.JavaPath))
+        if ((!alreadyVerified && !VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
+            || !CheckProxyBeforeWrite(basePath, args, verifier))
         {
             return 1;
         }
@@ -571,7 +745,7 @@ public static class UpdateSecretCommand
         {
             // Pre-create the event source (SYSTEM, elevated): a verification failure is recorded there.
             EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
-            if (!VerifyBeforeWrite(args, verifier, args.Url, args.JavaPath))
+            if (!VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
             {
                 return 1;
             }
@@ -623,6 +797,12 @@ public static class UpdateSecretCommand
 
     private static int RunInteractive(string basePath, ParseState args, UpdateSecretVerifier verifier, TextReader input)
     {
+        // Before any prompt: a proxy-credential combination the service would refuse is not worth typing a secret for.
+        if (!CheckProxyBeforeWrite(basePath, args, verifier))
+        {
+            return 1;
+        }
+
         var configPath = Path.Combine(basePath, ConfigFileName);
         TryReadExistingConfig(basePath, configPath,
             out var existingServer, out var existingAgentName, out var existingJavaPath, out var existingMode);
@@ -650,7 +830,8 @@ public static class UpdateSecretCommand
         }
 
         var verified = InteractiveConfigPrompts.VerifyWithRetry(
-            verifier, server, javaPath, input, Console.Out, Console.Error, args.SkipVerification);
+            verifier, server, javaPath, input, Console.Out, Console.Error, args.SkipVerification,
+            args.SkipVerification ? null : ReachabilityRoute(basePath, args));
         if (!verified.Proceed)
         {
             return 1;
@@ -1004,6 +1185,139 @@ public static class UpdateSecretCommand
         }
 
         return ServiceLifecycle.FormatDependencies(names);
+    }
+
+    /// <summary>
+    /// A bool whose empty value means "unset" rather than false: for settings that default to true on a fresh
+    /// install, where the quoted, unset MSI property must not switch them off.
+    /// </summary>
+    internal static bool? ParseOptionalBool(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : ParseBool(value);
+
+    /// <summary>The keyword --proxy takes for "use the system proxy", since an empty value means "unset".</summary>
+    internal const string SystemProxyKeyword = "system";
+
+    /// <summary>
+    /// <c>--proxy</c>: empty is unset (null); <c>system</c> writes the empty value (system proxy); <c>direct</c> /
+    /// <c>none</c> are kept as written; anything else must parse as a proxy address without credentials. A
+    /// rejected value is not echoed (it may carry <c>user:pass@</c>).
+    /// </summary>
+    internal static string? ParseProxyOption(ParseState state, string option, string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.Equals(SystemProxyKeyword, StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
+        if (ProxyResolver.ClassifyMode(trimmed) == ProxyMode.Direct)
+        {
+            return trimmed;
+        }
+
+        try
+        {
+            ProxyResolver.ParseAddress(trimmed);
+            return trimmed;
+        }
+        catch (InvalidOperationException)
+        {
+            Console.Error.WriteLine(
+                $"Error: {option}: expected host:port or a URL such as http://proxy.example.com:8080 (without "
+                + $"credentials: use --proxy-username / --proxy-password), '{SystemProxyKeyword}' or 'direct'.");
+            state.Failed = true;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Applies a rule that returns a message (or null when the value is fine) and records a failure on
+    /// <paramref name="state"/>. The message names the setting and the rule, never the value.
+    /// </summary>
+    private static string? CheckedOrFail(ParseState state, string option, string? value, Func<string, string?> check)
+    {
+        if (value is null || check(value) is not { } problem)
+        {
+            return value;
+        }
+
+        Console.Error.WriteLine($"Error: {option}: {problem}");
+        state.Failed = true;
+        return null;
+    }
+
+    /// <summary>
+    /// Resolves the proxy password from <c>--proxy-password</c> or <c>--proxy-password-env</c> into
+    /// <see cref="ParseState.ProxyPassword"/>. False (already reported) on a conflict, an empty variable or a
+    /// password the rules refuse. Neither the value nor the variable's name is printed.
+    /// </summary>
+    internal static bool TryResolveProxyPassword(ParseState state)
+    {
+        if (state.ProxyPasswordArg is not null && state.ProxyPasswordEnv is not null)
+        {
+            Console.Error.WriteLine("Error: --proxy-password and --proxy-password-env are mutually exclusive.");
+            return false;
+        }
+
+        if (state.ProxyPasswordEnv is not null)
+        {
+            var fromEnv = Environment.GetEnvironmentVariable(state.ProxyPasswordEnv);
+            if (string.IsNullOrEmpty(fromEnv))
+            {
+                Console.Error.WriteLine("Error: --proxy-password-env: the named environment variable is not set or empty.");
+                return false;
+            }
+
+            if (ProxyCredentialRules.CheckPassword(fromEnv) is { } problem)
+            {
+                Console.Error.WriteLine($"Error: --proxy-password-env: {problem}");
+                return false;
+            }
+
+            state.ProxyPassword = fromEnv;
+            return true;
+        }
+
+        state.ProxyPassword = state.ProxyPasswordArg;
+        return true;
+    }
+
+    /// <summary>
+    /// The cross-field proxy-credential rule (<see cref="ProxyCredentialRules.CheckSettings"/>) against the
+    /// values the config will hold after this write: each supplied value, else what the file already has. Runs
+    /// only when a proxy setting is being written, so an unrelated run never fails on an existing config. A
+    /// refusal is printed and recorded (event log), and nothing is written.
+    /// </summary>
+    private static bool CheckProxyBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    {
+        if (args.Proxy is null && args.ProxyUsername is null && args.ProxyPassword is null)
+        {
+            return true;
+        }
+
+        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
+        var proxy = args.Proxy ?? existing?[ConfigKeys.Connection.ProxyPath];
+        // Switching to the system proxy or 'direct' clears the stored credentials (SecretWriter), so judge the
+        // config as it will be: only values supplied in this run survive such a switch.
+        var cleared = args.Proxy is not null && ProxyCredentialRules.ProxyDiscardsCredentials(args.Proxy);
+        var username = args.ProxyUsername ?? (cleared ? null : existing?[ConfigKeys.Connection.ProxyUsernamePath]);
+        var hasPassword = args.ProxyPassword is not null
+                          || (!cleared && !string.IsNullOrEmpty(existing?[ConfigKeys.Connection.ProxyPasswordPath]));
+
+        if (ProxyCredentialRules.CheckSettings(proxy, username, hasPassword) is not { } problem)
+        {
+            return true;
+        }
+
+        EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
+        Console.Error.WriteLine($"Error: {problem} Nothing was written.");
+        verifier.Record(problem);
+        return false;
     }
 
     // Recovers a filesystem path passed on an MSI custom-action command line. A WiX directory property such as

@@ -45,9 +45,9 @@ public sealed class ConnectionSettings
     /// configuration; <c>direct</c> (or <c>none</c>) bypasses proxies entirely; anything else is an explicit
     /// proxy address (<c>host:port</c>, or a full URL such as <c>http://proxy.example.com:8080</c>).
     /// <para>
-    /// This covers the .NET-side download only. The Java agent's own connection to the controller is the
-    /// JVM's, and needs <c>-Dhttps.proxyHost=&#8230;</c> style flags passed through
-    /// <see cref="AgentSettings.JvmArguments"/>.
+    /// When <see cref="AgentSettings.UseConnectionProxy"/> is on, the Java agent's own connection to the
+    /// controller is given the matching JVM proxy flags too (see <see cref="AgentProxyJvmOptions"/>); otherwise it
+    /// covers the .NET-side download only.
     /// </para>
     /// </summary>
     public string Proxy { get; set; } = "";
@@ -58,6 +58,19 @@ public sealed class ConnectionSettings
     /// explicit proxy. Local addresses always bypass.
     /// </summary>
     public string ProxyBypass { get; set; } = "";
+
+    /// <summary>
+    /// User name for an explicit <see cref="Proxy"/> that requires authentication (HTTP Basic). Empty (default)
+    /// = no proxy authentication. Only valid together with <see cref="ProxyPassword"/> and an explicit proxy.
+    /// </summary>
+    public string ProxyUsername { get; set; } = "";
+
+    /// <summary>
+    /// Password for <see cref="ProxyUsername"/>, protected exactly like the agent secret: stored under
+    /// <see cref="SecretSettings.Mode"/> (and <see cref="SecretSettings.DpapiScope"/>), so the value here is
+    /// the ciphertext, environment variable name or Credential Manager target for that mode. Never logged.
+    /// </summary>
+    public string ProxyPassword { get; set; } = "";
 }
 
 /// <summary>Agent secret storage and protection (<c>Jenkins:Secret</c>).</summary>
@@ -114,6 +127,43 @@ public sealed class AgentSettings
     /// <c>%ProgramData%\JenkinsAsService</c>.
     /// </summary>
     public string DataDirectory { get; set; } = "";
+
+    /// <summary>
+    /// When <c>true</c>, the agent JVM trusts the Windows certificate store instead of the JDK's own
+    /// <c>cacerts</c> (<c>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</c>), so a
+    /// corporate CA deployed to Windows by GPO is trusted by the agent as it already is by the jar download.
+    /// <para>
+    /// The POCO default is <c>false</c> so an upgrade, which adds missing keys at these defaults, does not
+    /// change what an existing agent trusts. A fresh install writes <c>true</c> (see
+    /// <see cref="SecretWriter.FreshInstallUseWindowsTrustStore"/>).
+    /// </para>
+    /// </summary>
+    public bool UseWindowsTrustStore { get; set; }
+
+    /// <summary>
+    /// When <c>true</c>, the agent JVM is given proxy flags derived from <see cref="ConnectionSettings.Proxy"/> /
+    /// <see cref="ConnectionSettings.ProxyBypass"/> (and the proxy credentials), so one setting drives both the
+    /// jar download and the agent's own connection. Empty proxy = <c>-Djava.net.useSystemProxies=true</c>;
+    /// <c>direct</c> = no proxy flags; an explicit proxy = <c>-Dhttp(s).proxyHost/Port</c> + <c>-Dhttp.nonProxyHosts</c>.
+    /// <para>
+    /// The POCO default is <c>false</c> for the same reason as <see cref="UseWindowsTrustStore"/>: an upgraded
+    /// config keeps the agent's previous (JVM default) proxy behaviour. A fresh install writes <c>true</c>.
+    /// </para>
+    /// </summary>
+    public bool UseConnectionProxy { get; set; }
+
+    /// <summary>
+    /// Opt-in (default <c>false</c>, fresh installs included): hand <see cref="ConnectionSettings.ProxyUsername"/> /
+    /// <see cref="ConnectionSettings.ProxyPassword"/> to the agent JVM as well, for an authenticating <c>http://</c>
+    /// proxy. Remoting accepts proxy credentials only as <c>-proxyCredentials user:pass</c> or the
+    /// <c>proxyCredentials</c> system property, neither with a file form, so they travel as
+    /// <c>-DproxyCredentials</c> inside an ACL-restricted java argument file - off the process table - but are then
+    /// a system property of the agent JVM: readable by any code running in it, shown on the controller's System
+    /// Information page for the node, and offered by remoting's process-wide authenticator to every HTTP
+    /// authentication challenge the agent JVM receives, not only the proxy's. Never passed when the controller
+    /// host is bypassed or loopback. Off: the jar download still authenticates; the agent does not.
+    /// </summary>
+    public bool PassProxyCredentials { get; set; }
 
     /// <summary>
     /// Maximum JVM heap, emitted as <c>-Xmx&lt;value&gt;</c> before <c>-jar</c>: a whole number followed by
