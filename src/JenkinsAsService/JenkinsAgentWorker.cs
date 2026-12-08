@@ -102,6 +102,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     internal bool IsStoppingForTests => _stopping;
 
+    // Test seam: runs after StopAsync's kill and before base.StopAsync cancels the supervision loop.
+    internal Action? OnStopKilledForTests { get; set; }
+
     private readonly Meter _meter;
     private readonly Counter<long> _restartCounter;
     private readonly Counter<long> _severeEventCounter;
@@ -237,6 +240,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         AgentSecretFile.Delete(_secretFilePath);
         AgentSecretFile.Delete(_proxyCredentialsFilePath);
         _logger.LogWarning("Jenkins Agent stopped");
+        OnStopKilledForTests?.Invoke();
         await base.StopAsync(cancellationToken);
     }
 

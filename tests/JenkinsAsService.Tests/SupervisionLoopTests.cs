@@ -529,15 +529,19 @@ public sealed class SupervisionLoopTests : IDisposable
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
 
+        // Record, don't assert, inside the hook: StopAsync catches what the hook throws.
         Task? second = null;
+        bool? stoppingBeforeSecond = null;
         worker.OnGracefulStopClaimedForTests = () =>
         {
+            stoppingBeforeSecond = worker.IsStoppingForTests;
             second = worker.StopAsync(new CancellationToken(canceled: true));
-            worker.IsStoppingForTests.Should().BeFalse("the first stop has not published _stopping yet");
         };
 
         var first = worker.StopAsync(CancellationToken.None);
         await second!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        stoppingBeforeSecond.Should().Be(false, "the first stop had not published _stopping when the second killed");
 
         agent.KillAllCount.Should().Be(1,
             "a cancelled stop is still a deliberate stop; the crash path's Kill would leave orphaned build processes");
@@ -569,10 +573,18 @@ public sealed class SupervisionLoopTests : IDisposable
             release.Wait(TimeSpan.FromSeconds(10)); // hold the first stop before ownership publication
         };
 
+        // Keep the loop's token uncancelled until the loop has classified the kill: base.StopAsync cancels it,
+        // and a cancelled loop would exit without ever reaching the crash/stop decision. Without the fix the
+        // loop restarts the agent instead of exiting, so this wait times out and the assertions below fail.
+        var loopExitedBeforeCancel = false;
+        worker.OnStopKilledForTests = () =>
+            loopExitedBeforeCancel |= SpinWait.SpinUntil(() => worker.ExecuteTask!.IsCompleted, TimeSpan.FromSeconds(3));
+
         var first = Task.Run(() => worker.StopAsync(CancellationToken.None));
         await WaitUntil(() => second is not null);
         await second!.WaitAsync(TimeSpan.FromSeconds(10));
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10)); // the loop has observed the kill
+
+        loopExitedBeforeCancel.Should().BeTrue("the loop saw the kill as the stop and returned before cancellation");
 
         logger.Messages.Should().NotContain(m => m.Contains("Crash"), "the kill was the stop");
         _launcher.StartCount.Should().Be(1, "no recovery start after a deliberate stop");
