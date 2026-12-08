@@ -61,6 +61,7 @@ public static class UpdateSecretCommand
         ("--merge", s => s.Merge = true),
         ("--upgrade", s => s.Upgrade = true),
         ("--skip-verification-steps", s => s.SkipVerification = true),
+        ("--defer-reachability", s => s.DeferReachability = true),
     ];
 
     // The one option whose alias is chosen rather than allocated. The shortest free prefix would be --sk:
@@ -84,6 +85,10 @@ public static class UpdateSecretCommand
             ["--use-connection-proxy"] = "--ucp",
         };
 
+    // The installer's hand-off from WriteConfig to WriteNetwork1 (#112). Full name only: it is not an operator
+    // option, and an allocated alias would take a prefix from the options an operator does type.
+    internal const string DeferReachabilityOption = "--defer-reachability";
+
     // The options whose value may legitimately read like a help flag: free-form text. For every other value
     // option a help token in the value position is not a value (a URL, a mode, a path is never "--help"), so
     // `--url --help` still prints usage instead of writing "--help" as the URL and reporting success.
@@ -106,7 +111,7 @@ public static class UpdateSecretCommand
     // are reserved but get no alias - see CliAliases.
     internal static readonly CliAliases Aliases = new(
         ValueOptions.Select(o => o.Name).Concat(FlagOptions.Select(o => o.Name)).Append("--help")
-            .Where(name => !IsSecretOption(name)),
+            .Where(name => !IsSecretOption(name) && name != DeferReachabilityOption),
         ValueOptions.Select(o => o.Name).Where(IsSecretOption),
         ExplicitAliases);
 
@@ -178,6 +183,9 @@ public static class UpdateSecretCommand
                                                   unreachable from here - the check runs as SYSTEM at install time
                                                   (through Connection:Proxy when one applies), and the controller
                                                   may be down for maintenance. The URL's format is still enforced.
+          --defer-reachability                    Installer use: skip only the URL's TCP check, because a later --merge
+                                                  that writes --proxy checks the stored URL through that proxy. Any
+                                                  --merge writing --proxy or --proxy-bypass does that check.
           --px, --proxy <value>                   Connection:Proxy: host:port or http://host:port (no credentials in it),
                                                   'system' (write empty: the system proxy) or 'direct'. Format-checked
                                                   before it is written; --svs does not skip that.
@@ -233,6 +241,13 @@ public static class UpdateSecretCommand
         public bool Merge;
         public bool Upgrade;
         public bool SkipVerification;
+
+        /// <summary>
+        /// --defer-reachability: skip only the URL's TCP check, because a later merge writes the proxy the
+        /// controller is reached through and checks the URL through it then (the installer, #112).
+        /// </summary>
+        public bool DeferReachability;
+
         public ConnectionMethod? Method;
         public bool? ViaFile;
         public string? CustomArgs;
@@ -319,12 +334,13 @@ public static class UpdateSecretCommand
             // A merge that verifies may fail, and a failure is recorded in the event log - so make sure the
             // source exists first, as RunSilent does (best effort: only possible when elevated). A merge with
             // nothing to verify, i.e. every one the installer runs, skips it.
-            if (VerifiedOptionNames(parsed.Url, parsed.JavaPath).Length > 0)
+            if (VerifiedOptionNames(parsed.Url, parsed.JavaPath).Length > 0 || ChangesRoute(parsed))
             {
                 EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
             }
 
             if (!VerifyBeforeWrite(basePath, parsed, verifier, parsed.Url, parsed.JavaPath)
+                || !VerifyRouteBeforeWrite(basePath, parsed, verifier)
                 || !CheckProxyBeforeWrite(basePath, parsed, verifier))
             {
                 return 1;
@@ -399,8 +415,11 @@ public static class UpdateSecretCommand
         // --skip-verification-steps drops the reachability and java.exe checks, which depend on this machine
         // and this moment. The URL's format does not, so it is still enforced: skipping it would write a URL
         // the service refuses at start, or credentials in clear text.
-        var failures = verifier.Verify(url, javaPath, args.SkipVerification, args.SkipVerification,
-            args.SkipVerification || string.IsNullOrWhiteSpace(url) ? null : ReachabilityRoute(basePath, args));
+        // --defer-reachability drops the TCP check alone: the URL is checked through the proxy by the merge
+        // that writes it (VerifyRouteBeforeWrite), and the Java path is checked here as usual.
+        var skipReachability = args.SkipVerification || args.DeferReachability;
+        var failures = verifier.Verify(url, javaPath, skipReachability, args.SkipVerification,
+            skipReachability || string.IsNullOrWhiteSpace(url) ? null : ReachabilityRoute(basePath, args));
         foreach (var failure in failures)
         {
             Console.Error.WriteLine($"Error: {failure.Message}");
@@ -413,9 +432,51 @@ public static class UpdateSecretCommand
             return false;
         }
 
-        Console.WriteLine(args.SkipVerification ? SkippedMessage(options) : $"Verified {options}.");
+        Console.WriteLine(args.SkipVerification ? SkippedMessage(options)
+            : args.DeferReachability && !string.IsNullOrWhiteSpace(url) ? DeferredMessage(options)
+            : $"Verified {options}.");
         return true;
     }
+
+    // A merge that writes the proxy or its bypass list changes the route to the controller.
+    private static bool ChangesRoute(ParseState args) => args.Proxy is not null || args.ProxyBypass is not null;
+
+    /// <summary>
+    /// A merge that changes the route to the controller (--proxy / --proxy-bypass) and writes no --url checks
+    /// the STORED Connection:Url through the new route: the URL is not new, but whether it can be reached is.
+    /// This is where a fresh install's reachability check happens when it has a proxy (#112): WriteConfig
+    /// writes the URL before WriteNetwork1 writes the proxy, so it passes --defer-reachability and this merge
+    /// does the check. A --url on the same merge was already checked through the new route by
+    /// <see cref="VerifyBeforeWrite"/>. Nothing stored, a stored URL that does not parse (the service's
+    /// startup validation reports that), or --skip-verification-steps: nothing to check here.
+    /// </summary>
+    private static bool VerifyRouteBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    {
+        if (!ChangesRoute(args) || args.SkipVerification || !string.IsNullOrWhiteSpace(args.Url))
+        {
+            return true;
+        }
+
+        var stored = InstalledConfig.TryReadJenkinsSection(basePath, _ => { })?[ConfigKeys.Connection.UrlPath];
+        if (string.IsNullOrWhiteSpace(stored) || ControllerUrl.Check(stored) != ControllerUrl.Problem.None)
+        {
+            return true;
+        }
+
+        if (verifier.VerifyUrl(stored, route: ReachabilityRoute(basePath, args)) is not { } failure)
+        {
+            Console.WriteLine("Verified Connection:Url through the proxy route being written.");
+            return true;
+        }
+
+        Console.Error.WriteLine($"Error: {failure.Message}");
+        verifier.Record(failure);
+        Console.Error.WriteLine("Error: Connection:Url is not reachable through the proxy route being written; nothing was written.");
+        return false;
+    }
+
+    private static string DeferredMessage(string options) =>
+        $"Verified {options}; the reachability check is deferred to the merge that writes the proxy ({DeferReachabilityOption}).";
 
     /// <summary>
     /// The proxy the service's download will use once this write is in place - the proxy and bypass list being

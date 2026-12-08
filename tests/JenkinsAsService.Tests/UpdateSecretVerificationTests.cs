@@ -351,6 +351,103 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         checker.DidNotReceive().Check("proxy.corp", Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
+    // ─── A fresh install with a proxy: WriteConfig defers, WriteNetwork1 checks (#112) ───
+
+    [Fact]
+    public void Deferring_skips_only_the_reachability_check()
+    {
+        var checker = Substitute.For<IConnectivityChecker>();
+
+        var (code, stdout, _) = Run(
+            ["--silent", "--secret", "s", "--url", "https://jenkins.corp:8443", "--mode", "Unprotected",
+             UpdateSecretCommand.DeferReachabilityOption], new UpdateSecretVerifier(checker, 100));
+
+        code.Should().Be(0);
+        checker.ReceivedCalls().Should().BeEmpty();
+        stdout.Should().Contain("deferred");
+    }
+
+    [Fact]
+    public void Deferring_still_checks_the_url_format_and_the_java_path()
+    {
+        var checker = Substitute.For<IConnectivityChecker>();
+
+        Run(["--silent", "--secret", "s", "--url", "https://jenkins.corp", "--mode", "Unprotected",
+             UpdateSecretCommand.DeferReachabilityOption], new UpdateSecretVerifier(checker, 100))
+            .Code.Should().Be(1, "a URL with no port is never deferred");
+        Run(["--silent", "--secret", "s", "--url", "https://jenkins.corp:8443", "--mode", "Unprotected",
+             "--java-path", Path.Combine(_tempDir, "nope"), UpdateSecretCommand.DeferReachabilityOption],
+            new UpdateSecretVerifier(checker, 100)).Code.Should().Be(1, "only the TCP check is deferred");
+        File.Exists(ConfigPath).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_deferral_flag_has_no_short_alias()
+    {
+        UpdateSecretCommand.Aliases.All.Should().NotContainKey(UpdateSecretCommand.DeferReachabilityOption);
+        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, UpdateSecretCommand.DeferReachabilityOption])!
+            .DeferReachability.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_merge_writing_a_proxy_checks_the_stored_url_through_it()
+    {
+        var checker = Substitute.For<IConnectivityChecker>();
+        File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
+
+        var (code, stdout, _) = Run(["--silent", "--merge", "--proxy", "proxy.corp:3128"],
+            new UpdateSecretVerifier(checker, 100));
+
+        code.Should().Be(0);
+        stdout.Should().Contain("Verified Connection:Url through the proxy route");
+        checker.Received().Check("proxy.corp", 3128, 100, Arg.Any<CancellationToken>());
+        checker.DidNotReceive().Check("jenkins.corp", Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void A_merge_writing_an_unreachable_proxy_fails_and_writes_nothing()
+    {
+        var closed = TestVerifiers.ClosedLoopbackPort();
+        var recorded = new List<string>();
+        const string before = "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.invalid:8443\"}}}";
+        File.WriteAllText(ConfigPath, before);
+
+        var (code, _, stderr) = Run(["--silent", "--merge", "--proxy", $"127.0.0.1:{closed}"],
+            TestVerifiers.RealTcp(recorded));
+
+        code.Should().Be(1);
+        stderr.Should().Contain($"the proxy 127.0.0.1:{closed}").And.Contain("nothing was written");
+        recorded.Should().ContainSingle();
+        File.ReadAllText(ConfigPath).Should().Be(before);
+    }
+
+    [Fact]
+    public void The_skip_flag_also_skips_the_route_check()
+    {
+        var checker = Substitute.For<IConnectivityChecker>();
+        File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
+
+        Run(["--silent", "--merge", "--svs", "--proxy", "proxy.corp:3128"], new UpdateSecretVerifier(checker, 100))
+            .Code.Should().Be(0);
+
+        checker.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_merge_writing_no_route_or_with_no_stored_url_checks_nothing()
+    {
+        var checker = Substitute.For<IConnectivityChecker>();
+        File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
+        Run(["--silent", "--merge", "--proxy", "", "--proxy-bypass", "", "--debug", "1"],
+            new UpdateSecretVerifier(checker, 100)).Code.Should().Be(0, "empty proxy options leave the route as it is");
+
+        File.WriteAllText(ConfigPath, "{\"Jenkins\":{}}");
+        Run(["--silent", "--merge", "--proxy", "proxy.corp:3128"], new UpdateSecretVerifier(checker, 100))
+            .Code.Should().Be(0, "no URL is stored yet, so there is nothing to reach");
+
+        checker.ReceivedCalls().Should().BeEmpty();
+    }
+
     [Fact]
     public void A_bad_java_path_fails_a_silent_write()
     {

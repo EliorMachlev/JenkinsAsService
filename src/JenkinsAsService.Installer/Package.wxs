@@ -226,6 +226,21 @@
     <SetProperty Id="JasSkipVerificationArg" Value="--svs" Before="CostFinalize" Sequence="execute"
                  Condition="JENKINS_SKIP_VERIFICATION = &quot;1&quot;" />
 
+    <!-- A fresh install with a proxy checks the controller THROUGH it (#112), but WriteConfig writes the URL before
+         WriteNetwork1 writes the proxy, and WriteConfig has no room for the proxy options (247 of 255). So
+         WriteConfig defers only its reachability check (the URL format and java.exe are still checked there), and
+         WriteNetwork1 - a merge writing a proxy - checks the stored URL through the route it writes. The value goes
+         into the same "[JasSkipVerificationArg]" slot; skipping (the row above) wins, and the two conditions
+         exclude each other. Fresh install only, like both custom actions: on upgrade UpgradeConfig reads the
+         stored proxy itself and no WriteNetwork1 runs. -->
+    <SetProperty Action="SetJasDeferReachabilityArg" Id="JasSkipVerificationArg" Value="--defer-reachability"
+                 Before="CostFinalize" Sequence="execute"
+                 Condition="JENKINS_PROXY AND NOT (JENKINS_SKIP_VERIFICATION = &quot;1&quot;) AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+    <!-- The skip flag for WriteNetwork1's route check. A property of its own: JasSkipVerificationArg may hold the
+         deferral, which on WriteNetwork1 would skip the very check it defers to. -->
+    <SetProperty Id="JasSkipNetworkVerificationArg" Value="--svs" Before="CostFinalize" Sequence="execute"
+                 Condition="JENKINS_SKIP_VERIFICATION = &quot;1&quot;" />
+
     <Feature Id="Main" Title="Jenkins Agent Service" Level="1">
       <ComponentGroupRef Id="PublishOutput" />
       <ComponentRef Id="ServiceComponent" />
@@ -308,10 +323,11 @@
          credentials: update-secret refuses credentials without an explicit proxy, and checks that against the
          file as it will be after the merge. WriteNetwork2 carries the proxy password: the property is Hidden
          and the custom action hides its formatted target from the log (HideTarget); update-secret protects the
-         password with the Secret:Mode WriteConfig just wrote. -->
+         password with the Secret:Mode WriteConfig just wrote. WriteNetwork1 is also where a fresh install with a
+         proxy checks that the controller answers through it (see SetJasDeferReachabilityArg). -->
     <CustomAction Id="WriteNetwork1"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --merge --proxy "[JENKINS_PROXY]" --proxy-bypass "[JENKINS_PROXY_BYPASS]" --use-connection-proxy "[JENKINS_USE_CONNECTION_PROXY]" --windows-trust-store "[JENKINS_WINDOWS_TRUST_STORE]"'
+                  ExeCommand='update-secret --silent --merge "[JasSkipNetworkVerificationArg]" --proxy "[JENKINS_PROXY]" --proxy-bypass "[JENKINS_PROXY_BYPASS]" --use-connection-proxy "[JENKINS_USE_CONNECTION_PROXY]" --windows-trust-store "[JENKINS_WINDOWS_TRUST_STORE]"'
                   Execute="deferred" Impersonate="no" />
     <CustomAction Id="WriteNetwork2"
                   FileRef="JenkinsAsService.exe"
