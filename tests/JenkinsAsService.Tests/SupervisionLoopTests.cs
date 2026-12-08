@@ -414,6 +414,36 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task The_shutdown_gate_leaves_the_agent_a_graceful_stop_is_waiting_on()
+    {
+        // The loop can reach its top gate after _stopping is set (a stop arriving just after a bring-up or a
+        // stability check). Run the gate directly while the graceful wait is held open: timing cannot reach it.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores, HoldWaitUntil = gate.Task };
+        _launcher.Enqueue(agent);
+
+        var worker = CreateWorker(maxRetries: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var stop = worker.StopAsync(CancellationToken.None);
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        worker.KillAgentNotOwnedByGracefulStop();
+
+        agent.KillCount.Should().Be(0, "the gate must not cut the graceful wait short");
+        agent.DisposeCount.Should().Be(0);
+
+        gate.SetResult();
+        await stop.WaitAsync(TimeSpan.FromSeconds(10));
+
+        agent.KillAllCount.Should().Be(1, "StopAsync kills what is left once its wait ends");
+        agent.DisposeCount.Should().Be(1);
+    }
+
+    [Fact]
     public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();

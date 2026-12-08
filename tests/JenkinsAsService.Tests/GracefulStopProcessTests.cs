@@ -162,16 +162,23 @@ public sealed class GracefulStopProcessTests
         return new AgentProcessLauncher().Start(psi, onOutput);
     }
 
-    // cmd that, after a short pause, starts a long-running ping. The pause matters: the job is assigned just
-    // after the parent starts (see AgentJobObject), and a child created before that is outside it. java.exe
-    // takes far longer than that to start a build; cmd does not, so it is made to wait.
+    // cmd that starts a long-running ping only once the test says the job is assigned. AgentProcessLauncher.Start
+    // assigns the job just after creating the parent (see AgentJobObject), not suspended, so a child created
+    // before then is outside it; a fixed pause only makes that unlikely. cmd instead polls for a marker file the
+    // test writes after Start has returned, which is after the assignment.
     private static async Task<IAgentProcess> StartParentWithLongChild()
     {
-        // The first ping's output goes to nul, so the first line on stdout is the long ping's: it is running,
-        // and was started after the job was assigned.
-        var (agent, ready) = StartWithReadiness("cmd.exe", "/c", "ping -n 2 127.0.0.1 >nul & ping -n 60 127.0.0.1");
+        var marker = Path.Join(Path.GetTempPath(), $"jas-job-ready-{Guid.NewGuid():N}");
+        marker.Should().NotContain(" ", "the marker path is unquoted on cmd's command line");
+
+        // Up to ~60 one-second polls; once the marker exists the remaining iterations are no-ops. The polls' output
+        // goes to nul, so the first line on stdout is the long ping's: it is running, inside the job.
+        var (agent, ready) = StartWithReadiness("cmd.exe", "/c",
+            $"for /l %i in (1,1,60) do @if not exist {marker} ping -n 2 127.0.0.1 >nul"
+            + " & ping -n 60 127.0.0.1");
         try
         {
+            await File.WriteAllTextAsync(marker, "");
             await ready;
         }
         catch
@@ -179,6 +186,10 @@ public sealed class GracefulStopProcessTests
             agent.KillAll();
             agent.Dispose();
             throw;
+        }
+        finally
+        {
+            File.Delete(marker);
         }
 
         return agent;

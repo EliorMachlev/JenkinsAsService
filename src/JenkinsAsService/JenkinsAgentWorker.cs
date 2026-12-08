@@ -87,6 +87,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // The graceful stop runs once however many times StopAsync is called; later callers await the first.
     private Task? _gracefulStop;
 
+    // The agent StopAsync's graceful wait owns: the loop's shutdown gate must leave it to that wait (and the
+    // kill after it), or a gate reached just after a bring-up or a stability check would kill it before
+    // Service:StopTimeoutSeconds. Written and compared under _gracefulOwnerLock so the gate never sees the
+    // snapshot taken but the owner not yet published.
+    private IAgentProcess? _gracefulStopAgent;
+    private readonly Lock _gracefulOwnerLock = new();
+
     private readonly Meter _meter;
     private readonly Counter<long> _restartCounter;
     private readonly Counter<long> _severeEventCounter;
@@ -176,7 +183,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             try
             {
-                await StopAgentGracefully(Volatile.Read(ref _agent), cancellationToken);
+                IAgentProcess? owned;
+                lock (_gracefulOwnerLock)
+                {
+                    owned = Volatile.Read(ref _agent);
+                    _gracefulStopAgent = owned;
+                }
+
+                await StopAgentGracefully(owned, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -640,7 +654,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // would exit on the cancelled token and orphan the just-started java.exe past service shutdown.
             if (_stopping || ct.IsCancellationRequested)
             {
-                KillAgent();
+                KillAgentNotOwnedByGracefulStop();
                 ct.ThrowIfCancellationRequested();
                 return;
             }
@@ -782,6 +796,28 @@ public sealed class JenkinsAgentWorker : BackgroundService
     internal static int ComputeBackoffDelaySeconds(int attempt, int baseSec, int maxSec, double multiplier) =>
         (int)Math.Min(baseSec * Math.Pow(multiplier, attempt - 1), maxSec);
 
+    /// <summary>
+    /// The shutdown gate's kill: an agent StopAsync's graceful wait owns is left to it (StopAsync kills it once
+    /// the wait ends); any other, such as one a bring-up published after StopAsync took its snapshot, is killed
+    /// here. Internal so a test can run the gate while a graceful wait is held open.
+    /// </summary>
+    internal void KillAgentNotOwnedByGracefulStop()
+    {
+        IAgentProcess? agent;
+        lock (_gracefulOwnerLock)
+        {
+            // Take it inside the lock, so a stop beginning now cannot snapshot an agent this gate then kills.
+            if (ReferenceEquals(Volatile.Read(ref _agent), _gracefulStopAgent))
+            {
+                return;
+            }
+
+            agent = Interlocked.Exchange(ref _agent, null);
+        }
+
+        KillTakenAgent(agent);
+    }
+
     private void KillAgent()
     {
         // Take ownership atomically. StopAsync (host thread) and the supervision loop both call this, and the
@@ -789,7 +825,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // field between another's check and its first dereference (NRE out of StopAsync or ExecuteAsync), and
         // let both threads get past the check and Kill/Dispose the same instance twice. This is the same
         // snapshot rule the loop already follows for _agent — it just wasn't applied here.
-        var agent = Interlocked.Exchange(ref _agent, null);
+        KillTakenAgent(Interlocked.Exchange(ref _agent, null));
+    }
+
+    /// <summary>Kills and disposes an agent the caller has already taken out of <c>_agent</c>.</summary>
+    private void KillTakenAgent(IAgentProcess? agent)
+    {
         if (agent is null)
         {
             return;
