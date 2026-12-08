@@ -60,12 +60,36 @@ public sealed class GracefulStopProcessTests
         }
     }
 
-    [Fact]
-    public async Task The_job_sees_and_kills_a_process_left_behind_when_its_parent_exits()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // a temp path with a space, e.g. under C:\Users\Jane Doe: CI's own temp path has none
+    public async Task The_job_sees_and_kills_a_process_left_behind_when_its_parent_exits(bool directoryWithSpace)
     {
         // cmd starts ping and is then killed on its own (not as a tree): ping is the orphan a build step becomes
         // when java.exe exits on the stop signal. A parent-PID walk from cmd can no longer find it; the job can.
-        using var agent = await StartParentWithLongChild();
+        var directory = Path.GetTempPath();
+        if (directoryWithSpace)
+        {
+            directory = Path.Join(directory, $"jas spaced {Guid.NewGuid():N}");
+            Directory.CreateDirectory(directory);
+        }
+
+        try
+        {
+            await OrphanIsSeenAndKilled(directory);
+        }
+        finally
+        {
+            if (directoryWithSpace)
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    private static async Task OrphanIsSeenAndKilled(string directory)
+    {
+        using var agent = await StartParentWithLongChild(directory);
 
         using (var cmd = Process.GetProcessById(agent.Id))
         {
@@ -172,12 +196,12 @@ public sealed class GracefulStopProcessTests
     // assigns the job just after creating the parent (see AgentJobObject), not suspended, so a child created
     // before then is outside it; a fixed pause only makes that unlikely. cmd instead polls for a marker file the
     // test writes after Start has returned, which is after the assignment.
-    private static async Task<IAgentProcess> StartParentWithLongChild()
+    private static async Task<IAgentProcess> StartParentWithLongChild(string? directory = null)
     {
         // cmd runs in the temp directory and checks a bare file name, so a temp path with spaces (a profile
         // such as C:\Users\Jane Doe) never reaches its command line: quoting it there would not survive
         // ArgumentList's escaping, which cmd does not parse.
-        var directory = Path.GetTempPath();
+        directory ??= Path.GetTempPath();
         var markerName = $"jas-job-ready-{Guid.NewGuid():N}";
         var marker = Path.Join(directory, markerName);
 
