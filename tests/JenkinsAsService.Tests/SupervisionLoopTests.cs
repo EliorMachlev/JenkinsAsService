@@ -328,17 +328,27 @@ public sealed class SupervisionLoopTests : IDisposable
     [Fact]
     public async Task Concurrent_stops_signal_the_agent_once()
     {
-        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores, HoldWaitUntil = gate.Task };
         _launcher.Enqueue(agent);
 
         var worker = CreateWorker(maxRetries: 0);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
-        worker.UseStopTimeoutForTests(TimeSpan.FromMilliseconds(200));
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
 
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => worker.StopAsync(CancellationToken.None))));
+        var first = worker.StopAsync(CancellationToken.None);
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var later = Enumerable.Range(0, 7).Select(_ => worker.StopAsync(CancellationToken.None)).ToList();
+
+        // The wait is held open: every caller must still be waiting on it, and nothing may have been killed.
+        first.IsCompleted.Should().BeFalse("the first stop is inside the held wait");
+        later.Should().OnlyContain(t => !t.IsCompleted, "later stops await the first one's wait instead of killing at once");
+        agent.KillCount.Should().Be(0, "nothing is killed while the graceful wait is open");
+
+        gate.SetResult();
+        await Task.WhenAll(later.Prepend(first)).WaitAsync(TimeSpan.FromSeconds(10));
 
         agent.GracefulExitRequests.Should().Be(1, "later stop calls await the first one's wait instead of starting another");
         agent.KillCount.Should().Be(1);

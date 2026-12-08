@@ -70,8 +70,22 @@ internal sealed class FakeAgentProcess : IAgentProcess
         }
     }
 
+    /// <summary>Completes when a stop starts waiting for the tree, so a test can act while the wait is open.</summary>
+    public TaskCompletionSource WaitEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>When set, the stop wait ends only once this completes (the timeout is ignored), so a test decides
+    /// exactly when the wait is over instead of racing a short timeout.</summary>
+    public Task? HoldWaitUntil { get; init; }
+
     public async Task<bool> WaitForTreeExitAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
+        WaitEntered.TrySetResult();
+        if (HoldWaitUntil is { } gate)
+        {
+            await gate.WaitAsync(cancellationToken);
+            return _exit.Task.IsCompleted;
+        }
+
         await Task.WhenAny(_exit.Task, Task.Delay(timeout, cancellationToken));
         cancellationToken.ThrowIfCancellationRequested();
         return _exit.Task.IsCompleted;
