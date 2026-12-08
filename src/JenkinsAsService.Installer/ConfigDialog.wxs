@@ -372,7 +372,96 @@
                    Condition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
           <Publish Property="JENKINS_MITIGATIONS" Value="111" Order="8"
                    Condition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;" />
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="9" />
+          <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="9" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+
+      </Dialog>
+
+      <!-- ════════════════════════════════════════════════════════════════════
+           Page 4: Agent Network (TLS trust, proxy, proxy credentials)
+           ════════════════════════════════════════════════════════════════════ -->
+      <!-- The two boxes are UI-only (JAS_TRUST_STORE_BOX / JAS_AGENT_PROXY_BOX), seeded ticked by Package.wxs
+           unless an incoming JENKINS_WINDOWS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY says off. Next writes 1
+           or 0 into the real properties, because an unticked box leaves its property empty and empty means
+           "not specified" to update-secret for these two settings (the fresh-install default is on).
+           The credentials are only meaningful with an explicit proxy, so they grey out without one, and Next
+           clears them in that case: a value typed before the proxy was cleared would otherwise fail the install
+           (update-secret refuses credentials without an explicit proxy). -->
+      <Dialog Id="NetworkOptionsDlg" Width="370" Height="270" Title="[ProductName] Setup">
+
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Agent Network" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="15"
+                 Transparent="yes" NoPrefix="yes"
+                 Text="How the Java agent trusts the controller's certificate and reaches it through a proxy." />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="TrustStoreCheck" Type="CheckBox" X="15" Y="54" Width="340" Height="16"
+                 Property="JAS_TRUST_STORE_BOX" CheckBoxValue="1"
+                 Text="Agent trusts the Windows certificate store (corporate / internal CAs)" />
+
+        <Control Id="ProxyLabel" Type="Text" X="15" Y="80" Width="110" Height="13" NoPrefix="yes"
+                 Text="Proxy:" />
+        <Control Id="ProxyEdit" Type="Edit" X="130" Y="78" Width="225" Height="16" Property="JENKINS_PROXY" />
+        <Control Id="ProxyHint" Type="Text" X="130" Y="95" Width="225" Height="13" Transparent="yes" NoPrefix="yes"
+                 Text="Blank = system proxy, direct = none, or host:port" />
+
+        <Control Id="BypassLabel" Type="Text" X="15" Y="113" Width="110" Height="13" NoPrefix="yes"
+                 Text="Bypass hosts:" />
+        <Control Id="BypassEdit" Type="Edit" X="130" Y="111" Width="225" Height="16" Property="JENKINS_PROXY_BYPASS" />
+
+        <Control Id="AgentProxyCheck" Type="CheckBox" X="15" Y="134" Width="340" Height="16"
+                 Property="JAS_AGENT_PROXY_BOX" CheckBoxValue="1"
+                 Text="Agent uses this proxy too (not only the agent.jar download)" />
+
+        <Control Id="UserLabel" Type="Text" X="15" Y="162" Width="110" Height="13" NoPrefix="yes"
+                 Text="Proxy user name:"
+                 DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
+                 EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
+        <Control Id="UserEdit" Type="Edit" X="130" Y="160" Width="225" Height="16" Property="JENKINS_PROXY_USERNAME"
+                 DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
+                 EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
+        <Control Id="PasswordLabel" Type="Text" X="15" Y="186" Width="110" Height="13" NoPrefix="yes"
+                 Text="Proxy password:"
+                 DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
+                 EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
+        <Control Id="PasswordEdit" Type="Edit" Password="yes" X="130" Y="184" Width="225" Height="16"
+                 Property="JENKINS_PROXY_PASSWORD"
+                 DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
+                 EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
+        <!-- Opt-in, unticked by default: the credentials always serve the agent.jar download; ticked, they also go
+             to the agent JVM, where they become a system property (readable by code in the agent, shown on the
+             controller's node System Information page, offered to any HTTP authentication challenge). -->
+        <Control Id="PassCredentialsCheck" Type="CheckBox" X="15" Y="207" Width="340" Height="16"
+                 Property="JENKINS_PASS_PROXY_CREDENTIALS" CheckBoxValue="1"
+                 Text="Also give the credentials to the agent JVM (visible to code in it and controller admins)"
+                 DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
+                 EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="AdvancedOptionsDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Property="JENKINS_WINDOWS_TRUST_STORE" Value="1" Order="1" Condition="JAS_TRUST_STORE_BOX" />
+          <Publish Property="JENKINS_WINDOWS_TRUST_STORE" Value="0" Order="2" Condition="NOT JAS_TRUST_STORE_BOX" />
+          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="1" Order="3" Condition="JAS_AGENT_PROXY_BOX" />
+          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="0" Order="4" Condition="NOT JAS_AGENT_PROXY_BOX" />
+          <Publish Property="JENKINS_PROXY_USERNAME" Value="{}" Order="5"
+                   Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
+          <Publish Property="JENKINS_PROXY_PASSWORD" Value="{}" Order="6"
+                   Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
+          <!-- The opt-in ends with the credentials: kept, it would re-arm for whatever explicit proxy and
+               credentials a later update-secret adds, without the operator opting in again. -->
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="{}" Order="7"
+                   Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -407,7 +496,7 @@
            pages were never shown, so this must stand down and let the stock Order 1 publish (NOT Installed ->
            InstallDirDlg) take Back - otherwise Back walks into AdvancedOptionsDlg and the operator lands on
            JenkinsConfigDlg, blocked by RequiredFieldDlg on fields the upgrade will not use. -->
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="AdvancedOptionsDlg" Order="5"
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="NetworkOptionsDlg" Order="5"
                Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
 
     </UI>

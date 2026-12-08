@@ -35,7 +35,8 @@ public class InstallerVerificationAuthoringTests
     [Fact]
     public void The_derived_argument_is_the_flag_only_for_exactly_1_and_is_computed_in_the_execute_sequence()
     {
-        var row = Load("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == SkipArg);
+        var row = Load("Package.wxs").Descendants(Wix + "SetProperty")
+            .Single(s => Id(s) == SkipArg && s.Attribute("Action") is null);
 
         ((string?)row.Attribute("Value")).Should().Be("--svs");
         ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} = \"1\"");
@@ -53,6 +54,51 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
+    public void With_a_proxy_on_a_fresh_install_WriteConfig_defers_its_reachability_check_to_WriteNetwork1()
+    {
+        // #112: WriteConfig runs before the proxy is written, so it cannot probe through it; WriteNetwork1 does.
+        var row = Load("Package.wxs").Descendants(Wix + "SetProperty")
+            .Single(s => (string?)s.Attribute("Action") == "SetJasDeferReachabilityArg");
+
+        Id(row).Should().Be(SkipArg, "it fills WriteConfig's one free argument slot");
+        ((string?)row.Attribute("Value")).Should().Be(UpdateSecretCommand.DeferReachabilityOption);
+        ((string?)row.Attribute("Sequence")).Should().Be("execute");
+        ((string?)row.Attribute("Before")).Should().Be("CostFinalize");
+        var condition = (string?)row.Attribute("Condition");
+        condition.Should().Contain("JENKINS_PROXY").And.Contain($"NOT ({SkipProperty} = \"1\")",
+            "skipping wins: the two rows must never both apply")
+            .And.Contain("NOT Installed").And.Contain("NOT WIX_UPGRADE_DETECTED");
+
+        var values = new Dictionary<string, string>
+        {
+            [SkipArg] = UpdateSecretCommand.DeferReachabilityOption,
+            ["JENKINS_URL"] = "https://jenkins.example.com:8443",
+            ["JENKINS_JAVA_PATH"] = @"C:\Program Files\Java\jdk-21\bin\",
+        };
+        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command("WriteConfig"), p => values.GetValueOrDefault(p, ""))));
+        parsed!.DeferReachability.Should().BeTrue();
+        parsed.SkipVerification.Should().BeFalse("the Java path is still checked");
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("--svs", true)]
+    public void WriteNetwork1_carries_its_own_quoted_skip_argument(string skipArg, bool skips)
+    {
+        const string networkSkipArg = "JasSkipNetworkVerificationArg";
+        Command("WriteNetwork1").Should().Contain($"\"[{networkSkipArg}]\"")
+            .And.NotContain($"[{SkipArg}]", "that slot may hold the deferral, which would skip the deferred check");
+        var row = Load("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == networkSkipArg);
+        ((string?)row.Attribute("Value")).Should().Be("--svs");
+        ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} = \"1\"");
+
+        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command("WriteNetwork1"),
+            p => p == networkSkipArg ? skipArg : p == "JENKINS_PROXY" ? "proxy.example.com:3128" : "")));
+        parsed!.SkipVerification.Should().Be(skips);
+        parsed.Proxy.Should().Be("proxy.example.com:3128");
+    }
+
+    [Fact]
     public void Every_custom_action_command_line_stays_within_the_msi_limit()
     {
         foreach (var action in Load("Package.wxs").Descendants(Wix + "CustomAction").Where(c => c.Attribute("ExeCommand") is not null))
@@ -63,7 +109,7 @@ public class InstallerVerificationAuthoringTests
 
     public static TheoryData<string> UpdateSecretActions => new()
     {
-        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "WriteAdvanced4", "UpgradeConfig", "SetDataDir"
+        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "WriteAdvanced4", "UpgradeConfig", "SetDataDir", "WriteNetwork1", "WriteNetwork2"
     };
 
     [Theory]
@@ -179,7 +225,7 @@ public class InstallerVerificationAuthoringTests
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
     // [PROP] substitution, as msiexec formats a deferred EXE custom action's command line.
-    private static string Format(string command, Func<string, string> value) =>
+    internal static string Format(string command, Func<string, string> value) =>
         Regex.Replace(command, @"\[([A-Za-z_][A-Za-z0-9_.]*)\]", m => value(m.Groups[1].Value));
 
     /// <summary>
@@ -187,7 +233,7 @@ public class InstallerVerificationAuthoringTests
     /// separates outside quotes; 2n backslashes before a quote give n backslashes and the quote toggles quoting;
     /// 2n+1 give n and a literal quote; other backslashes are literal. A quoted empty string is an argument.
     /// </summary>
-    private static string[] Split(string commandLine)
+    internal static string[] Split(string commandLine)
     {
         var args = new List<string>();
         var current = new StringBuilder();
@@ -254,7 +300,7 @@ public class InstallerVerificationAuthoringTests
         return [.. args];
     }
 
-    private static XDocument Load(string file)
+    internal static XDocument Load(string file)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)

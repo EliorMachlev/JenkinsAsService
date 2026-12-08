@@ -22,4 +22,14 @@ internal static class SecretStoreNames
 
     /// <summary>User name stored alongside the credential. Write-side only; the vault keys on the target.</summary>
     internal const string CredentialUserName = "JenkinsAgent";
+
+    /// <summary>
+    /// Machine-scoped environment variable holding <c>Connection:ProxyPassword</c> under
+    /// <see cref="SecretMode.EnvironmentVariable"/>. The proxy password follows the agent secret's mode, so it
+    /// needs a store of its own in each pointer mode; TPM shares the agent secret's key (ciphertext in the config).
+    /// </summary>
+    internal const string ProxyPasswordEnvironmentVariable = "JENKINS_PROXY_PASSWORD";
+
+    /// <summary>Credential Manager target holding <c>Connection:ProxyPassword</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
+    internal const string ProxyPasswordCredentialTarget = "JenkinsAsService/ProxyPassword";
 }

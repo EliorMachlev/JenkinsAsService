@@ -164,6 +164,19 @@ foreach ($package in $packages) {
                 ("$($package.Name): $setter ({0}) runs before $writer ({1}) formats its command line" -f $sequence[$setter], $sequence[$writer])
         }
     }
+
+    # A fresh install with a proxy defers WriteConfig's reachability check to WriteNetwork1, which checks the
+    # stored URL through the proxy it writes (#112); WriteNetwork1 takes the skip flag through its own property.
+    foreach ($pair in @(
+            @{ Setter = 'SetJasDeferReachabilityArg'; Target = '--defer-reachability'; Writer = 'WriteConfig'; Arg = 'JasSkipVerificationArg' },
+            @{ Setter = 'SetJasSkipNetworkVerificationArg'; Target = '--svs'; Writer = 'WriteNetwork1'; Arg = 'JasSkipNetworkVerificationArg' })) {
+        $s = $pair.Setter; $w = $pair.Writer
+        Assert-That ($actions.ContainsKey($s) -and $actions[$s].Target -ceq $pair.Target) "$($package.Name): $s sets $($pair.Target)"
+        Assert-That ($actions.ContainsKey($w) -and $actions[$w].Target.Contains("`"[$($pair.Arg)]`"")) `
+            "$($package.Name): $w carries the quoted $($pair.Arg)"
+        Assert-That ($sequence.ContainsKey($s) -and $sequence.ContainsKey($w) -and $sequence[$s] -lt $sequence[$w]) `
+            "$($package.Name): $s runs in the execute sequence before $w"
+    }
 }
 
 Complete-AssertionReport -Subject 'MSI architecture'
