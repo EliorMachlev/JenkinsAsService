@@ -215,21 +215,40 @@ internal static class AgentDirectories
     // Containment above is lexical. A junction or symlink at the temp folder, or at any folder between it and the
     // data directory, would make it name some other directory (a shared one, say) whose contents Clean would
     // then delete: enumerating the root follows the link. So any link on that stretch disqualifies it.
-    private static bool IsLinkedBelow(string path, string root)
-    {
-        var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        for (var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-             current is not null && current.Length > top.Length;
-             current = Path.GetDirectoryName(current))
-        {
-            var info = new DirectoryInfo(current);
-            if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null))
-            {
-                return true;
-            }
-        }
+    private static bool IsLinkedBelow(string path, string root) => IsLinkedBelow(path, root, IsLink);
 
-        return false;
+    /// <summary>
+    /// <see cref="IsLinkedBelow(string, string)"/> with the per-folder test passed in, so a test can make it fail.
+    /// A folder that cannot be examined (access denied on its attributes or its link target, say) counts as a
+    /// link: cleanup is optional, and an exception here would otherwise stop the service starting.
+    /// </summary>
+    internal static bool IsLinkedBelow(string path, string root, Func<string, bool> isLink)
+    {
+        try
+        {
+            var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            for (var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                 current is not null && current.Length > top.Length;
+                 current = Path.GetDirectoryName(current))
+            {
+                if (isLink(current))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return true;
+        }
+    }
+
+    private static bool IsLink(string folder)
+    {
+        var info = new DirectoryInfo(folder);
+        return info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null);
     }
 
     /// <summary>
