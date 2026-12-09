@@ -374,6 +374,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
             : DataPaths.ResolveWorkDirectory(_dataDir);
         _logger.LogInformation("Data directory: {DataDir} (agent cache: {AgentDir}, work dir: {WorkDir})",
             _dataDir, _agentDir, _workDir);
+        // Before the agent folders: one under work\ (TempDirectory = work/temp) would otherwise re-create the
+        // missing work folder and hide exactly what FailIfWorkDirIsMissing is meant to report.
+        EnsureWorkDirectoryPresent();
         ResolveAgentFolders();
 
         _effectiveMethod = AgentTransport.InitialMethod(_settings.Connection.Method);
@@ -405,7 +408,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return;
         }
 
-        string?[] inUse = [_agentDir, _workDir, _jarCacheDir, _homeDir, DataPaths.HeapDumpFolderPath(_dataDir)];
+        // The remoting internal folder (work\remoting by default) is listed on its own: it sits inside the work
+        // directory, so a temp folder pointed at it would pass the "holds none of these" test on work\ alone.
+        var internalDir = Path.Join(_workDir, AgentRemotingOptions.EffectiveInternalDir(agent.InternalDir));
+        string?[] inUse = [_agentDir, _workDir, internalDir, _jarCacheDir, _homeDir, DataPaths.HeapDumpFolderPath(_dataDir)];
         if (AgentDirectories.MayClean(_tempDir, _dataDir, inUse))
         {
             AgentDirectories.Clean(_tempDir, msg => _logger.LogWarning("{Warning}", msg));
@@ -898,6 +904,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// </summary>
     private async Task<bool> TryBringUpAgent(CancellationToken ct)
     {
+        // First, and outside the try below: an unreachable controller would otherwise return (and retry forever)
+        // before a missing work folder is ever reported, and the exception is an InvalidOperationException, which
+        // that catch treats as retryable.
+        EnsureWorkDirectoryPresent();
         try
         {
             await TestConnectivity(ct);
@@ -911,7 +921,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
         try
         {
             await _jarDownloader.Download(new Uri(_settings.Connection.Url), _agentDir, ct);
-            EnsureWorkDirectoryPresent();
             _agent = StartAgentProcess();
 
             // The first successful start is the initial launch; subsequent ones are restarts (metric).

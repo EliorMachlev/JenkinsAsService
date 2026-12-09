@@ -36,6 +36,47 @@ public class InstallerCommandArgumentTests
         path.Should().Be(@"D:\Jenkins");
     }
 
+    /// <summary>
+    /// With Agent:FailIfWorkDirIsMissing, remoting refuses to start unless work\ and its internal folder both
+    /// exist, so grant-data-access provisions the configured one (default <c>remoting</c>) before the first start.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "remoting")]
+    [InlineData("", "remoting")]
+    [InlineData(" meta ", "meta")]
+    public void GrantDataAccess_creates_the_work_folder_and_remoting_internal_folder(string? configured, string expected)
+    {
+        var data = Path.Combine(Path.GetTempPath(), "JAS_Grant_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            GrantDataAccessCommand.CreateWorkDirectory(data, configured).Should().BeTrue();
+
+            Directory.Exists(Path.Join(DataPaths.ComputeWorkDirectory(data), expected)).Should().BeTrue();
+        }
+        finally
+        {
+            Directory.Delete(data, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GrantDataAccess_creates_only_the_work_folder_for_an_invalid_internal_folder()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "JAS_Grant_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            GrantDataAccessCommand.CreateWorkDirectory(data, "..").Should().BeTrue();
+
+            var work = DataPaths.ComputeWorkDirectory(data);
+            Directory.Exists(work).Should().BeTrue();
+            Directory.EnumerateFileSystemEntries(work).Should().BeEmpty("the service's validation reports the bad name");
+        }
+        finally
+        {
+            Directory.Delete(data, recursive: true);
+        }
+    }
+
     [Fact]
     public void GrantDataAccess_defers_the_path_when_it_is_not_given()
     {

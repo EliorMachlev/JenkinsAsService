@@ -28,6 +28,16 @@ internal static partial class AgentRemotingOptions
 
     private const int MaxPort = 65535;
 
+    /// <summary>The internal folder name remoting uses when <c>-internalDir</c> is not given.</summary>
+    internal const string DefaultInternalDir = "remoting";
+
+    /// <summary>
+    /// The folder name remoting will use under the work directory for <paramref name="value"/>: the trimmed
+    /// value, or <see cref="DefaultInternalDir"/> when it is empty. Assumes <see cref="IsValidInternalDir"/>.
+    /// </summary>
+    internal static string EffectiveInternalDir(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? DefaultInternalDir : value.Trim();
+
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:InternalDir</c>: empty (remoting's default,
     /// <c>remoting</c>), or one folder name of letters, digits and <c>. _ -</c> - remoting's own mask

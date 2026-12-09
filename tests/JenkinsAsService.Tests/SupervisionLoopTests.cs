@@ -845,6 +845,83 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_temp_folder_inside_a_missing_work_directory_does_not_re_create_it()
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Agent.FailIfWorkDirIsMissing = true;
+            s.Agent.TempDirectory = DataPaths.WorkFolderName + "/temp";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        Directory.Exists(Path.Combine(_dataDir, DataPaths.WorkFolderName))
+            .Should().BeFalse("preparing the temp folder must not create the missing work folder");
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_work_directory_lost_while_the_controller_is_unreachable_still_stops_the_service()
+    {
+        var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);
+        Directory.CreateDirectory(work);
+        var attempts = 0;
+        _connectivity
+            .When(c => c.Check(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()))
+            .Do(_ =>
+            {
+                if (Interlocked.Increment(ref attempts) == 2)
+                {
+                    Directory.Delete(work);
+                }
+
+                throw new InvalidOperationException("controller unreachable");
+            });
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.FailIfWorkDirIsMissing = true);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        attempts.Should().Be(2, "the next bring-up reports the missing folder before trying the network again");
+        _launcher.StartCount.Should().Be(0);
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("meta")]
+    public async Task A_temp_folder_set_to_the_remoting_internal_folder_is_never_emptied(string internalDir)
+    {
+        var effective = internalDir.Length == 0 ? AgentRemotingOptions.DefaultInternalDir : internalDir;
+        var remoting = Path.Combine(_dataDir, DataPaths.WorkFolderName, effective);
+        Directory.CreateDirectory(Path.Combine(remoting, "logs"));
+        File.WriteAllText(Path.Combine(remoting, "logs", "remoting.log"), "x");
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Agent.InternalDir = internalDir;
+            s.Agent.TempDirectory = DataPaths.WorkFolderName + "/" + effective;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.Exists(Path.Combine(remoting, "logs", "remoting.log")).Should().BeTrue("remoting's own logs and cache live there");
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task The_temp_folder_is_emptied_at_service_start()
     {
         var temp = Path.Combine(_dataDir, "temp");

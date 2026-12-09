@@ -33,6 +33,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     [InlineData("agent/temp")]
     [InlineData(@"agent\temp\")]
     [InlineData("a/../b")]
+    [InlineData("cache.")]
     [InlineData(@"C:\agent\temp")]
     [InlineData(@"\\server\share\cache")]
     public void Valid_folders(string? value) => AgentDirectories.IsValid(value).Should().BeTrue();
@@ -43,6 +44,10 @@ public sealed class AgentDirectoriesTests : IDisposable
     [InlineData("a/../..", "climbs out")]
     [InlineData("a/..", "the data directory itself")]
     [InlineData(".", "the data directory itself")]
+    [InlineData(".. .", "Windows strips the trailing periods and spaces: the data directory itself")]
+    [InlineData("...", "Windows strips the trailing periods: the data directory itself")]
+    [InlineData("a/. ./..", "a segment naming nothing")]
+    [InlineData(" . ", "trimmed to the data directory itself")]
     [InlineData("D:cache", "drive-relative")]
     [InlineData(@"\cache", "root-relative")]
     [InlineData("a|b", "invalid character")]
@@ -86,6 +91,75 @@ public sealed class AgentDirectoriesTests : IDisposable
             .Should().BeFalse("a parent of a folder in use");
         AgentDirectories.MayClean(Path.Join(_data + "2", "temp"), _data, inUse)
             .Should().BeFalse("a sibling sharing the data directory's name as a prefix is not inside it");
+    }
+
+    [Fact]
+    public void A_temp_folder_reached_through_a_link_is_never_emptied()
+    {
+        var shared = Path.Join(_root, "shared");
+        Directory.CreateDirectory(shared);
+        var linkedTemp = Path.Join(_data, "temp");
+        var linkedParent = Path.Join(_data, "parent");
+        try
+        {
+            Directory.CreateSymbolicLink(linkedTemp, shared);
+            Directory.CreateSymbolicLink(linkedParent, shared);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // No symlink privilege (non-elevated Windows without developer mode): nothing to test.
+        }
+
+        Directory.CreateDirectory(Path.Join(shared, "tmp"));
+
+        AgentDirectories.MayClean(linkedTemp, _data, []).Should().BeFalse("the temp folder itself is a link");
+        AgentDirectories.MayClean(Path.Join(linkedParent, "tmp"), _data, []).Should().BeFalse("a folder above it is a link");
+        Directory.CreateDirectory(Path.Join(_data, "own", "tmp"));
+        AgentDirectories.MayClean(Path.Join(_data, "own", "tmp"), _data, []).Should().BeTrue("an ordinary folder stays eligible");
+    }
+
+    [Fact]
+    public void Cleaning_a_folder_that_cannot_be_listed_warns_and_does_not_throw()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Denying the listing right needs an ACL edit; the Unix mode bits show the same path.
+        }
+
+        var temp = Path.Join(_data, "temp");
+        Directory.CreateDirectory(temp);
+        File.WriteAllText(Path.Join(temp, "left.tmp"), "x");
+        File.SetUnixFileMode(temp, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var warnings = new List<string>();
+        try
+        {
+            if (CanList(temp))
+            {
+                return; // Running as root: mode bits do not stop the listing.
+            }
+
+            AgentDirectories.Clean(temp, warnings.Add).Should().Be(1);
+        }
+        finally
+        {
+            File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.Agent.TempDirectoryPath).And.Contain("could not be listed");
+        File.Exists(Path.Join(temp, "left.tmp")).Should().BeTrue();
+    }
+
+    private static bool CanList(string path)
+    {
+        try
+        {
+            _ = Directory.EnumerateFileSystemEntries(path).ToList();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     [Fact]

@@ -49,12 +49,13 @@ internal static class AgentDirectories
         var depth = 0;
         foreach (var segment in path.Split(SeparatorChars, StringSplitOptions.RemoveEmptyEntries))
         {
-            depth += segment switch
+            var step = SegmentDepth(segment);
+            if (step is null)
             {
-                ".." => -1,
-                "." => 0,
-                _ => 1,
-            };
+                return false;
+            }
+
+            depth += step.Value;
             if (depth < 0)
             {
                 return false;
@@ -63,6 +64,18 @@ internal static class AgentDirectories
 
         return depth > 0;
     }
+
+    // How a relative segment moves the depth, judged by the name Windows actually uses: it strips trailing
+    // periods and spaces, so ".. ." or "..." would otherwise count as a folder while naming none (the path
+    // resolving to the data directory itself, or above it). Only the exact "." and ".." keep their meaning;
+    // any other segment that normalizes to nothing is refused (null).
+    private static int? SegmentDepth(string segment) => segment switch
+    {
+        ".." => -1,
+        "." => 0,
+        _ when segment.TrimEnd('.', ' ').Length == 0 => null,
+        _ => 1,
+    };
 
     /// <summary>
     /// The absolute folder <paramref name="value"/> names, or null when it is empty (the agent's default).
@@ -89,7 +102,8 @@ internal static class AgentDirectories
     internal static bool MayClean(string tempDirectory, string dataDirectory, IEnumerable<string?> inUse)
     {
         var temp = Normalize(tempDirectory);
-        if (!IsStrictlyInside(temp, Normalize(dataDirectory)))
+        var data = Normalize(dataDirectory);
+        if (!IsStrictlyInside(temp, data) || IsLinkedBelow(tempDirectory, dataDirectory))
         {
             return false;
         }
@@ -98,10 +112,31 @@ internal static class AgentDirectories
             .All(other => !string.Equals(other, temp, StringComparison.OrdinalIgnoreCase) && !IsStrictlyInside(other, temp));
     }
 
+    // Containment above is lexical. A junction or symlink at the temp folder, or at any folder between it and the
+    // data directory, would make it name some other directory (a shared one, say) whose contents Clean would
+    // then delete: enumerating the root follows the link. So any link on that stretch disqualifies it.
+    private static bool IsLinkedBelow(string path, string root)
+    {
+        var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        for (var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+             current is not null && current.Length > top.Length;
+             current = Path.GetDirectoryName(current))
+        {
+            var info = new DirectoryInfo(current);
+            if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Deletes what a previous run left in <paramref name="tempDirectory"/>, keeping the folder itself.
-    /// Best-effort: a file still held open (a build step that outlived the last agent) is skipped and reported.
-    /// Returns the number of entries that could not be deleted.
+    /// Best-effort: a file still held open (a build step that outlived the last agent) is skipped and reported,
+    /// and a folder that cannot be listed is left as it is - an optional cleanup must never stop the agent
+    /// starting. Returns the number of entries that could not be deleted (an unlisted remainder counts as one).
     /// </summary>
     internal static int Clean(string tempDirectory, Action<string>? warn = null)
     {
@@ -112,32 +147,59 @@ internal static class AgentDirectories
         }
 
         var skipped = 0;
-        foreach (var entry in info.EnumerateFileSystemInfos())
+        string? listingError = null;
+        IEnumerator<FileSystemInfo>? entries = null;
+        try
         {
-            try
+            entries = info.EnumerateFileSystemInfos().GetEnumerator();
+            while (entries.MoveNext())
             {
-                // A link (junction or symlink) is removed itself, never followed: its target is not ours.
-                if (entry is DirectoryInfo directory && entry.LinkTarget is null)
-                {
-                    directory.Delete(recursive: true);
-                }
-                else
-                {
-                    entry.Delete();
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                skipped++;
+                skipped += TryDelete(entries.Current) ? 0 : 1;
             }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            listingError = ex.Message;
+            skipped++;
+        }
+        finally
+        {
+            entries?.Dispose();
+        }
 
-        if (skipped > 0)
+        if (listingError is not null)
+        {
+            warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder could not be listed ({listingError}), " +
+                "so what an earlier run left in it stays in place.");
+        }
+        else if (skipped > 0)
         {
             warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: {skipped} item(s) from an earlier run are in use and were left in place.");
         }
 
         return skipped;
+    }
+
+    private static bool TryDelete(FileSystemInfo entry)
+    {
+        try
+        {
+            // A link (junction or symlink) is removed itself, never followed: its target is not ours.
+            if (entry is DirectoryInfo directory && entry.LinkTarget is null)
+            {
+                directory.Delete(recursive: true);
+            }
+            else
+            {
+                entry.Delete();
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static bool IsFullyQualified(string path) =>
