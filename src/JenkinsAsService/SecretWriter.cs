@@ -148,8 +148,7 @@ public static class SecretWriter
     private static string ProtectWithConfiguredMode(JsonObject jenkins, ProtectedSetting setting, string plain)
     {
         var secret = ExistingObject(jenkins, ConfigKeys.Secret.Name);
-        if (!Enum.TryParse<SecretMode>(ExistingString(secret, ConfigKeys.Secret.Mode), ignoreCase: true, out var mode)
-            || !Enum.IsDefined(mode))
+        if (InstalledConfig.ParseSecretMode(ExistingString(secret, ConfigKeys.Secret.Mode)) is not { } mode)
         {
             throw new InvalidOperationException(
                 $"{setting.Path} can only be merged into a config that already has a valid "

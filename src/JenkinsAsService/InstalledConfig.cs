@@ -34,4 +34,11 @@ internal static class InstalledConfig
             return null;
         }
     }
+
+    /// <summary>
+    /// The mode a stored <c>Secret:Mode</c> names, matched case-insensitively as the service's configuration binder
+    /// matches it, or <see langword="null"/> when it is empty or names no mode.
+    /// </summary>
+    internal static SecretMode? ParseSecretMode(string? value) =>
+        Enum.TryParse<SecretMode>(value, ignoreCase: true, out var mode) && Enum.IsDefined(mode) ? mode : null;
 }

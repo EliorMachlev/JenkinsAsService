@@ -1003,8 +1003,7 @@ public static class UpdateSecretCommand
             return 1;
         }
 
-        var configPath = Path.Combine(basePath, ConfigFileName);
-        TryReadExistingConfig(basePath, configPath,
+        TryReadExistingConfig(basePath,
             out var existingServer, out var existingAgentName, out var existingJavaPath, out var existingMode);
 
         var server = InteractiveConfigPrompts.PromptServer(args.Url, existingServer);
@@ -1090,49 +1089,18 @@ public static class UpdateSecretCommand
 
     // ─── Shared helpers ───────────────────────────────────────────────────────
 
-    // Reads existing appsettings.json so interactive prompts can offer defaults.
-    // Falls back to empty strings / Dpapi on a missing or corrupt file.
-    private static void TryReadExistingConfig(string basePath, string configPath,
+    // Reads the existing appsettings.json so the interactive prompts can offer its values as defaults. A missing,
+    // malformed (InvalidDataException) or unreadable file falls back to empty strings, and a Secret:Mode that names
+    // no mode to Dpapi; the mode is matched case-insensitively, as the service binds it.
+    internal static void TryReadExistingConfig(string basePath,
         out string existingServer, out string existingAgentName, out string existingJavaPath,
         out SecretMode existingMode)
     {
-        existingServer = "";
-        existingAgentName = "";
-        existingJavaPath = "";
-        existingMode = SecretMode.Dpapi;
-
-        if (!File.Exists(configPath))
-        {
-            return;
-        }
-
-        try
-        {
-            var config = new ConfigurationBuilder()
-                .SetBasePath(basePath)
-                .AddJsonFile(ConfigFileName, optional: true)
-                .Build();
-            var section = config.GetSection(ConfigSectionName);
-            existingServer = section[ConfigKeys.Connection.UrlPath] ?? "";
-            existingAgentName = section[ConfigKeys.Connection.AgentNamePath] ?? "";
-            existingJavaPath = section[ConfigKeys.Agent.JavaPathPath] ?? "";
-            if (Enum.TryParse<SecretMode>(section[ConfigKeys.Secret.ModePath], out var parsed))
-            {
-                existingMode = parsed;
-            }
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            // Corrupt JSON in config — use defaults
-        }
-        catch (IOException)
-        {
-            // File I/O error reading config — use defaults
-        }
-        catch (InvalidOperationException)
-        {
-            // Invalid config structure — use defaults
-        }
+        var section = InstalledConfig.TryReadJenkinsSection(basePath);
+        existingServer = section?[ConfigKeys.Connection.UrlPath] ?? "";
+        existingAgentName = section?[ConfigKeys.Connection.AgentNamePath] ?? "";
+        existingJavaPath = section?[ConfigKeys.Agent.JavaPathPath] ?? "";
+        existingMode = InstalledConfig.ParseSecretMode(section?[ConfigKeys.Secret.ModePath]) ?? SecretMode.Dpapi;
     }
 
     private static string? ResolveSecretInput(string? secretArg, string? secretFile, string? secretEnv)

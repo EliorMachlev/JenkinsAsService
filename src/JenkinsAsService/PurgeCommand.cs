@@ -114,10 +114,8 @@ internal static class PurgeCommand
             return default;
         }
 
-        _ = Enum.TryParse<SecretMode>(jenkins[ConfigKeys.Secret.ModePath], ignoreCase: true, out var mode);
-
         return new PurgeSettings(
-            mode,
+            InstalledConfig.ParseSecretMode(jenkins[ConfigKeys.Secret.ModePath]) ?? default,
             jenkins[ConfigKeys.Secret.ValuePath],
             jenkins[ConfigKeys.Agent.DataDirectoryPath],
             ProtectedSetting.All.ToDictionary(setting => setting.Key, setting => jenkins[setting.Path]));
