@@ -17,12 +17,13 @@ jobs:
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           # Exceptions, each listed in EXCEPTIONS.md; one with no entry there is not allowed.
-          # EXCEPTIONS.md #1 / issue #111 (review by 2027-02-09): mcp 1.29.0 (the four mcp GHSAs) and
-          # opentelemetry-api 1.37.0 (GHSA-xcq7-p3pf-p88h), pinned by Semgrep 1.185.0 in
+          # EXCEPTIONS.md #1 / issue #111 (review by 2027-02-09): mcp 1.29.0 (the five mcp GHSAs) and
+          # wcmatch 8.5.2 (GHSA-53pm-wgxf-c6qf), pinned by Semgrep 1.188.0 in
           # .github/semgrep/requirements.txt. Remove when a Semgrep release raises the pins.
           allow-ghsas: >-
             GHSA-84m7-p3x7-pcfv,
             GHSA-w4fh-qvv9-3v23,
             GHSA-5h93-6whr-6q8j,
             GHSA-rwrf-2pqf-9j8j,
-            GHSA-xcq7-p3pf-p88h
+            GHSA-qx49-fqc8-xw99,
+            GHSA-53pm-wgxf-c6qf

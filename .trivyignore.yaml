@@ -3,7 +3,7 @@
 # Each is narrowed to one advisory id AND one file, and expires: after expired_at Trivy stops honouring it
 # and the finding is reported again, so nothing stays hidden by default.
 vulnerabilities:
-  # EXCEPTIONS.md #1 / issue #111: Semgrep 1.185.0 pins mcp==1.29.0 and opentelemetry-api~=1.37.0.
+  # EXCEPTIONS.md #1 / issue #111: Semgrep 1.188.0 pins mcp==1.29.0 and wcmatch~=8.3.
   - id: CVE-2026-59951 # GHSA-84m7-p3x7-pcfv, mcp server (streamable-HTTP session accumulation)
     paths:
       - .github/semgrep/requirements.txt
@@ -24,8 +24,13 @@ vulnerabilities:
       - .github/semgrep/requirements.txt
     statement: "EXCEPTIONS.md #1, issue #111: Semgrep's own pin (mcp==1.29.0); MCP client code, and Semgrep never runs an MCP client."
     expired_at: 2027-02-09
-  - id: CVE-2026-114603 # GHSA-xcq7-p3pf-p88h, opentelemetry-api (tracestate parsing)
+  - id: CVE-2026-115563 # GHSA-qx49-fqc8-xw99, mcp client (OAuth credentials to a server-chosen authorization server)
     paths:
       - .github/semgrep/requirements.txt
-    statement: "EXCEPTIONS.md #1, issue #111: Semgrep's own pin (opentelemetry-api~=1.37.0); needs inbound tracestate headers, which Semgrep never parses."
+    statement: "EXCEPTIONS.md #1, issue #111: Semgrep's own pin (mcp==1.29.0); MCP OAuth client code, and Semgrep never runs an MCP client."
+    expired_at: 2027-02-09
+  - id: CVE-2026-132276 # GHSA-53pm-wgxf-c6qf, wcmatch (ReDoS on untrusted names against multi-star patterns)
+    paths:
+      - .github/semgrep/requirements.txt
+    statement: "EXCEPTIONS.md #1, issue #111: Semgrep's own pin (wcmatch~=8.3, fix is 11.2); in CI it matches only this repository's own paths."
     expired_at: 2027-02-09
