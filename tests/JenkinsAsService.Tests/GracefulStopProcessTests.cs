@@ -136,24 +136,24 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public void Signalling_a_process_that_has_exited_reports_success_without_sending()
+    public async Task Signalling_a_process_that_has_exited_reports_success_without_sending()
     {
         using var agent = Start("cmd.exe", "/c", "exit 0");
-        agent.Exited.Wait(Generous).Should().BeTrue();
+        await agent.Exited.WaitAsync(Generous);
 
         agent.RequestGracefulExit(out var failure).Should().BeTrue();
         failure.Should().BeNull();
     }
 
     [Fact]
-    public void A_disposed_process_reports_an_empty_tree_instead_of_throwing()
+    public async Task A_disposed_process_reports_an_empty_tree_instead_of_throwing()
     {
         var agent = Start("cmd.exe", "/c", "exit 0");
-        agent.Exited.Wait(Generous);
+        await agent.Exited.WaitAsync(Generous);
         agent.Dispose();
 
         agent.RunningProcesses().Should().BeEmpty();
-        agent.WaitForTreeExitAsync(TimeSpan.Zero, CancellationToken.None).Result.Should().BeTrue();
+        (await agent.WaitForTreeExitAsync(TimeSpan.Zero, CancellationToken.None)).Should().BeTrue();
         agent.RequestGracefulExit(out _).Should().BeTrue();
     }
 
