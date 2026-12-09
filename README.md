@@ -184,7 +184,7 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 | `Secret:ViaFile` | No | `true` | Pass the secret as `-secret @<file>` (ACL-restricted) instead of inline, keeping it out of the process table |
 | `Agent:JavaPath` | No | `JAVA_HOME` | Path to JDK `bin` folder |
 | `Agent:CustomArguments` | No | *(empty)* | Extra `java.exe` args (supports quoted values and escaped quotes) |
-| `Agent:DataDirectory` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\` |
+| `Agent:DataDirectory` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\`. Must be a full path (env vars expanded); a relative one is refused |
 | `Agent:UseWindowsTrustStore` | No | `false` (fresh install `true`) | Agent JVM trusts the service identity's current-user Windows root store (`-Djavax.net.ssl.trustStoreType=Windows-ROOT`), not the computer store |
 | `Agent:UseConnectionProxy` | No | `false` (fresh install `true`) | Agent JVM gets proxy flags derived from `Connection:Proxy` / `ProxyBypass` |
 | `Agent:PassProxyCredentials` | No | `false` | Opt-in: also hand the proxy credentials to the agent JVM (off the process table, but a JVM system property) |

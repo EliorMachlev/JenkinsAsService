@@ -58,6 +58,23 @@ public class ValidateSettingsTests
     }
 
     [Fact]
+    public void A_relative_data_directory_is_refused_by_setting_name()
+    {
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "secret" },
+            Agent = new() { DataDirectory = "jenkins-data" },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{ConfigKeys.Agent.DataDirectoryPath}*full path*")
+            .Which.Message.Should().NotContain("jenkins-data");
+    }
+
+    [Fact]
     public void Throws_when_url_is_empty()
     {
         var settings = new ServiceSettings { Secret = new() { Value = "secret" } };

@@ -37,6 +37,11 @@ internal static class ServiceSettingsValidator
 
         ValidateProxy(settings.Connection);
 
+        if (DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is { } dataDirectoryProblem)
+        {
+            throw new InvalidOperationException(dataDirectoryProblem);
+        }
+
         // The JVM options behind these are built at every agent start; a bad value fails here, once, with the
         // setting named, instead of as a JVM that refuses to start and a watchdog restarting it forever.
         // The value itself is not echoed (see CLAUDE.md: messages name the setting and say why).

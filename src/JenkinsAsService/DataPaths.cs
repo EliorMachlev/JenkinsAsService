@@ -31,6 +31,20 @@ internal static class DataPaths
         EnsureDirectory(ComputeDataDirectory(configured));
 
     /// <summary>
+    /// Why <paramref name="configured"/> cannot be <c>Agent:DataDirectory</c>, or null when it can (empty means the
+    /// default). The value must be fully qualified once environment variables are expanded: a relative one resolves
+    /// against the working folder, which for a service is <c>C:\Windows\System32</c>, so the agent's data, logs and
+    /// workspaces would be written there. Also refuses the drive-relative <c>C:data</c> form.
+    /// </summary>
+    internal static string? DataDirectoryProblem(string? configured) =>
+        string.IsNullOrWhiteSpace(configured)
+        || Path.IsPathFullyQualified(Environment.ExpandEnvironmentVariables(configured.Trim()))
+            ? null
+            : $"'{ConfigKeys.Agent.DataDirectoryPath}' must be a full path, such as D:\\JenkinsData or "
+              + "%ProgramData%\\JenkinsAsService: a relative path would resolve against the service's working folder "
+              + "(C:\\Windows\\System32). Leave it empty for the default.";
+
+    /// <summary>
     /// The data directory path, <em>without</em> creating it. Uninstall cleanup needs the location of a
     /// directory it is about to delete — resolving through <see cref="ResolveDataDirectory"/> there would
     /// re-create the very tree being removed.

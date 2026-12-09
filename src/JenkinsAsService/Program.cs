@@ -57,8 +57,12 @@ var compactLog = jenkinsSection.GetValue<bool>(CompactLogKey);
 var retainedLogs = jenkinsSection.GetValue<int?>(RetainedLogsKey) ?? DefaultRetainedLogs;
 
 // Logs go to the writable data directory (separate from the read-only install folder), not next to
-// the binary. Resolved here so the file sink points at the same place the worker writes its artifacts.
-var dataDir = DataPaths.ResolveDataDirectory(jenkinsSection[DataDirectoryKey]);
+// the binary. Resolved here so the file sink points at the same place the worker writes its artifacts. A relative
+// value is refused by validation once the host is built; until then the default folder is used, so that refusal is
+// logged where an operator looks, rather than creating a folder under the working directory (System32 for a service).
+var configuredDataDir = jenkinsSection[DataDirectoryKey];
+var dataDir = DataPaths.ResolveDataDirectory(
+    DataPaths.DataDirectoryProblem(configuredDataDir) is null ? configuredDataDir : null);
 
 Log.Logger = BuildLogger(debugMode, compactLog, retainedLogs, dataDir);
 
@@ -258,7 +262,8 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
 static X509Certificate2? LoadJarCaCertificate(ServiceSettings settings)
 {
     var value = settings.Connection.CaCertificate;
-    if (string.IsNullOrWhiteSpace(value) || !AgentDirectories.IsValid(value))
+    if (string.IsNullOrWhiteSpace(value) || !AgentDirectories.IsValid(value)
+        || DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is not null)
     {
         return null;
     }

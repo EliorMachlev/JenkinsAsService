@@ -44,6 +44,34 @@ public class DataPathsTests
         }
     }
 
+    [Theory]
+    [InlineData("data")]
+    [InlineData("..\\data")]
+    [InlineData("C:data")]
+    [InlineData("%JAS_NO_SUCH_VARIABLE%\\data")]
+    public void A_relative_data_directory_is_a_problem_naming_the_setting(string configured)
+    {
+        DataPaths.DataDirectoryProblem(configured).Should()
+            .Contain(ConfigKeys.Agent.DataDirectoryPath).And.Contain("full path").And.NotContain(configured);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void An_empty_data_directory_is_the_default_and_no_problem(string? configured)
+    {
+        DataPaths.DataDirectoryProblem(configured).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_full_path_is_no_problem_including_one_built_from_an_environment_variable()
+    {
+        DataPaths.DataDirectoryProblem(Path.Join(Path.GetTempPath(), "jas")).Should().BeNull();
+        var fromVariable = OperatingSystem.IsWindows() ? @"%ProgramData%\Jenkins" : "%HOME%/jenkins";
+        DataPaths.DataDirectoryProblem(fromVariable).Should().BeNull();
+    }
+
     [Fact]
     public void Environment_variables_are_expanded()
     {

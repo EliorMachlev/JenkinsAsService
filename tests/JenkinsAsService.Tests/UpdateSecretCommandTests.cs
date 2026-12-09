@@ -386,14 +386,32 @@ public class UpdateSecretCommandTests : IDisposable
     public void SetDataDir_with_escaped_trailing_quote_writes_clean_path()
     {
         // Reproduces the installer bug: the mangled 'D:\Jenkins"' must be stored as 'D:\Jenkins',
-        // not 'D:\Jenkins"' (which serialised as "D:\\Jenkins"").
+        // not 'D:\Jenkins"' (which serialised as "D:\\Jenkins""). A full path on this platform, as one is required.
+        var dir = OperatingSystem.IsWindows() ? "D:\\Jenkins" : "/srv/Jenkins";
         var code = RunCommand(
-            ["update-secret", "--silent", "--set-data-dir", "D:\\Jenkins\""],
+            ["update-secret", "--silent", "--set-data-dir", dir + "\""],
             _tempDir);
 
         code.Should().Be(0);
         ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Agent")
-            .GetProperty("DataDirectory").GetString().Should().Be("D:\\Jenkins");
+            .GetProperty("DataDirectory").GetString().Should().Be(dir);
+    }
+
+    [Theory]
+    [InlineData("Jenkins")]
+    [InlineData("..\\Jenkins")]
+    [InlineData("C:Jenkins")]
+    public void SetDataDir_refuses_a_relative_path_and_writes_nothing(string dir)
+    {
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, "{}");
+        var code = 0;
+
+        var stderr = CaptureStderr(() => code = RunCommand(["update-secret", "--silent", "--set-data-dir", dir], _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain(ConfigKeys.Agent.DataDirectoryPath).And.Contain("full path");
+        File.ReadAllText(configPath).Should().Be("{}");
     }
 
     // ─── Upgrade mode ─────────────────────────────────────────────────────────

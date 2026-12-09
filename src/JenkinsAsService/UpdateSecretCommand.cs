@@ -485,6 +485,12 @@ public static class UpdateSecretCommand
         // custom action — the value can't be appended to the main write command (MSI 255-char CA limit).
         if (parsed.SetDataDir is not null)
         {
+            if (DataPaths.DataDirectoryProblem(parsed.SetDataDir) is { } dataDirectoryProblem)
+            {
+                Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
+                return 1;
+            }
+
             SecretWriter.SetDataDirectory(basePath, parsed.SetDataDir);
             Console.WriteLine($"Data directory set to {parsed.SetDataDir}");
             return 0;
