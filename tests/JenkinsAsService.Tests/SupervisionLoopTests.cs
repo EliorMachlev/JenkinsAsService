@@ -65,6 +65,55 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task Agent_that_crashes_before_stability_is_restarted_only_after_a_backoff()
+    {
+        var first = new FakeAgentProcess();
+        var second = new FakeAgentProcess();
+        _launcher.Enqueue(first, second);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 1, backoffMaxSec: 1);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var sw = Stopwatch.StartNew();
+        first.SignalExit(exitCode: 1);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        sw.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(800),
+            "an agent that dies before the stability window must not be relaunched in a tight loop");
+        logger.Messages.Should().Contain(m => m.Contains("waiting 1s before restarting the agent"));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Agent_that_crashes_after_stability_is_restarted_at_once()
+    {
+        var first = new FakeAgentProcess();
+        var second = new FakeAgentProcess();
+        _launcher.Enqueue(first, second);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 50, backoffBaseSec: 1, backoffMaxSec: 1);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await WaitUntil(() => worker.CurrentRunReachedStabilityForTests);
+
+        first.SignalExit(exitCode: 1);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        logger.Messages.Should().NotContain(m => m.Contains("before restarting the agent"),
+            "a crash after a stable run is an isolated failure, restarted without a wait");
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task Service_stops_after_consecutive_crashes_exceed_max_retries()
     {
         // Pre-exited processes: each "start" immediately observes a dead agent → a counted crash.

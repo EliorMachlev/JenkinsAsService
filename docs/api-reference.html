@@ -516,7 +516,7 @@ static LogEventLevel LevelFor(bool debugMode);  // the only place the mapping is
       <li><code>TryBringUpAgent(ct)</code> &mdash; one attempt: connectivity &rarr; <code>IJarDownloader.Download</code> &rarr; <code>StartAgentProcess</code>. Returns <code>false</code> for both "unreachable" and "download/start failed", which drives backoff but never the give-up counter.</li>
       <li><code>ApplyAutoTransportFallback(agentActuallyExited)</code> &mdash; delegates to <code>AgentTransport.ShouldFallback</code> and toggles <code>_effectiveMethod</code>.</li>
       <li><code>KillAgent()</code> &mdash; takes ownership with <code>Interlocked.Exchange(ref _agent, null)</code> so two threads cannot kill or dispose the same instance, then clears the SEVERE tally so a deliberate kill does not inflate the next run's report.</li>
-      <li><code>HasExceededMaxRetries(crashCount, maxRetries)</code> and <code>ComputeBackoffDelaySeconds(attempt, baseSec, maxSec, multiplier)</code> &mdash; <code>internal static</code> pure functions (10&nbsp;s base, &times;2, 300&nbsp;s cap).</li>
+      <li><code>HasExceededMaxRetries(crashCount, maxRetries)</code>, <code>ComputeBackoffDelaySeconds(attempt, baseSec, maxSec, multiplier)</code> and <code>ComputeCrashDelaySeconds(runReachedStability, crashCount, baseSec, maxSec)</code> &mdash; <code>internal static</code> pure functions (10&nbsp;s base, &times;2, 300&nbsp;s cap; no wait after a crash that followed a stable run).</li>
       <li><code>UseFastTimingForTests(stabilityMs, backoffBaseSec, backoffMaxSec)</code> &mdash; test seam that shrinks the windows to milliseconds so the whole loop runs deterministically.</li>
     </ul>
   </main>

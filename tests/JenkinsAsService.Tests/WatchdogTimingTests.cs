@@ -21,6 +21,16 @@ public class WatchdogTimingTests
     }
 
     [Theory]
+    [InlineData(false, 1, 10)]  // a crash before stability waits the base delay...
+    [InlineData(false, 2, 20)]  // ...growing with consecutive crashes
+    [InlineData(false, 9, 300)] // capped like a bring-up
+    [InlineData(true, 1, 0)]    // a crash after a stable run restarts at once
+    public void ComputeCrashDelaySeconds_backs_off_only_a_crash_before_stability(bool stable, int crashCount, int expected)
+    {
+        JenkinsAgentWorker.ComputeCrashDelaySeconds(stable, crashCount, baseSec: 10, maxSec: 300).Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData(0, 5, false)]   // MaxRetries=0 means unlimited — never trips
     [InlineData(0, 999, false)]
     [InlineData(3, 3, false)]   // at the limit — not yet exceeded

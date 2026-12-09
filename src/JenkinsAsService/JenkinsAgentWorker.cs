@@ -120,6 +120,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     internal bool IsStoppingForTests => _stopping;
 
+    internal bool CurrentRunReachedStabilityForTests => _currentRunReachedStability;
+
     // Test seam: runs after StopAsync's kill and before base.StopAsync cancels the supervision loop.
     internal Action? OnStopKilledForTests { get; set; }
 
@@ -1328,7 +1330,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// (transient outage / maintenance) is retried indefinitely and never counts toward the give-up budget.</item>
     /// <item><b>Live agent</b> — wait for the stability window or an exit. A real exit before stability is a
     /// crash; consecutive crashes count toward <c>Recovery:MaxRetries</c>, and exceeding it stops the service
-    /// (so SCM sees it stop) rather than leaving a dead agent behind a RUNNING service.</item>
+    /// (so SCM sees it stop) rather than leaving a dead agent behind a RUNNING service. Below that, the next
+    /// start waits out the same backoff as a failed bring-up (<see cref="ComputeCrashDelaySeconds"/>).</item>
     /// </list>
     /// </summary>
     private async Task RunSupervisionLoop(CancellationToken ct)
@@ -1337,6 +1340,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         var crashCount = 0;      // consecutive real agent deaths — the only thing that trips give-up
         var bringUpAttempts = 0; // consecutive failed connect/download/start attempts — drive backoff only
+        var crashDelaySec = 0;   // backoff owed by a crash before stability, paid before the next bring-up
 
         while (true)
         {
@@ -1356,7 +1360,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
             var agent = _agent;
             if (agent is null)
             {
-                if (bringUpAttempts > 0)
+                if (crashDelaySec > 0)
+                {
+                    _logger.LogInformation("Watchdog: waiting {Delay}s before restarting the agent...", crashDelaySec);
+                    var owed = crashDelaySec;
+                    crashDelaySec = 0;
+                    await Task.Delay(TimeSpan.FromSeconds(owed), ct);
+                }
+                else if (bringUpAttempts > 0)
                 {
                     var delay = ComputeBackoffDelaySeconds(bringUpAttempts, _backoffBaseSec, _backoffMaxSec, BackoffMultiplier);
                     if (delay > 0)
@@ -1430,6 +1441,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 StopAsFailed(ct);
                 return;
             }
+
+            crashDelaySec = ComputeCrashDelaySeconds(_currentRunReachedStability, crashCount, _backoffBaseSec, _backoffMaxSec);
         }
     }
 
@@ -1557,6 +1570,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // Exponential backoff: base * multiplier^(attempt-1), capped at max. Pure so the curve is unit-testable.
     internal static int ComputeBackoffDelaySeconds(int attempt, int baseSec, int maxSec, double multiplier) =>
         (int)Math.Min(baseSec * Math.Pow(multiplier, attempt - 1), maxSec);
+
+    /// <summary>
+    /// The wait before restarting a crashed agent: none when the run had been stable (an isolated failure is
+    /// restarted at once), otherwise the bring-up curve by consecutive crashes, so an agent that dies on start is
+    /// not relaunched in a tight loop until <c>Recovery:MaxRetries</c> (or forever, when that is 0).
+    /// </summary>
+    internal static int ComputeCrashDelaySeconds(bool runReachedStability, int crashCount, int baseSec, int maxSec) =>
+        runReachedStability ? 0 : ComputeBackoffDelaySeconds(crashCount, baseSec, maxSec, BackoffMultiplier);
 
     /// <summary>
     /// The shutdown gate's kill: an agent StopAsync's graceful wait owns is left to it (StopAsync kills it once

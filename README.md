@@ -258,6 +258,7 @@ The watchdog is event-driven — it awaits the process exit signal, not a pollin
 1. On 60s of stability, reset the crash counter
 2. On a **crash** (real exit before stability): log the exit code + SEVERE count, kill, and in `Auto` transport mode toggle WebSocket ↔ direct-TCP for the next attempt
 3. Count the crash; if consecutive crashes exceed `Recovery:MaxRetries`, call `StopApplication()` so the service stops (rather than leaving a dead agent behind a `RUNNING` service), reporting exit code 1 so SCM treats the stop as a failure
+4. Otherwise go back to bring-up, after the same backoff by consecutive crashes (`Watchdog: waiting Ns before restarting the agent...`), so an agent that dies on start is not relaunched in a tight loop; an agent that had been stable is restarted at once
 
 The MSI installer configures Windows-level service recovery automatically: first, second, and third failures all restart the service after 10 seconds, with the failure counter resetting daily — so a crash-loop give-up is itself recovered by SCM. Every stop the service makes on its own because it failed (a give-up, an invalid config, a missing work folder) exits with code 1, and the recovery actions are enabled for such non-crash failures too (`sc.exe qfailureflag Jenkins` reads `TRUE`); a stop you request exits 0 and is left alone.
 
