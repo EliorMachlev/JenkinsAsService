@@ -708,6 +708,25 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_native_jvm_setting_overridden_by_JvmArguments_is_logged_once_and_renders()
+    {
+        // A substitute logger never formats, which hid a template with more placeholders than arguments:
+        // rendering it threw FormatException. Capture the formatted text instead.
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx4g", logger: logger,
+            configure: s => s.Agent.MaxHeap = "1g");
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        logger.Messages.Should().ContainSingle(m => m.Contains("is overridden by", StringComparison.Ordinal))
+            .Which.Should().Contain("-Xmx").And.Contain(ConfigKeys.Agent.JvmArgumentsPath);
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task Default_jvm_settings_change_nothing_on_the_command_line()
     {
         var worker = CreateWorker(maxRetries: 0);

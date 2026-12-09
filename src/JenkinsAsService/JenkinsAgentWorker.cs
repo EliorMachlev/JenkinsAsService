@@ -564,7 +564,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             foreach (var conflict in jvm.Conflicts)
             {
                 _logger.LogWarning(
-                    "{Setting} is overridden by {Flag} in {Source}; the {Source} value is used",
+                    "{Setting} is overridden by {Flag} in {Source}; that value is used",
                     conflict.Setting, conflict.Flag, ConfigKeys.Agent.JvmArgumentsPath);
             }
         }
