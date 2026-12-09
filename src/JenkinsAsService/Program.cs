@@ -231,8 +231,9 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     var thumbprint = jenkinsConfig[ControllerCertThumbprintKey];
     var pinning = !string.IsNullOrWhiteSpace(thumbprint);
     var proxyMode = ProxyResolver.ClassifyMode(jenkinsConfig[ProxyKey]);
-    var caCertificate = pinning ? null : LoadJarCaCertificate(settings);
-    var credentials = ResolveHttpCredentials(settings);
+    // Each reported, not thrown: the worker refuses a bad one by name (see JarDownloadTrust.Optional).
+    var caCertificate = pinning ? null : JarDownloadTrust.Optional(() => LoadJarCaCertificate(settings), WarnJarInput);
+    var credentials = JarDownloadTrust.Optional(() => ResolveHttpCredentials(settings), WarnJarInput);
 
     if (!pinning && proxyMode == ProxyMode.System && caCertificate is null && credentials is null)
     {
@@ -247,7 +248,8 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     // Resolved eagerly so a malformed address fails at startup with a clear message, rather than on the
     // first download attempt where it would look like an unreachable controller.
     var proxy = ProxyResolver.Create(
-        jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey], ResolveProxyCredentials(jenkinsConfig, proxyMode));
+        jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey],
+        JarDownloadTrust.Optional(() => ResolveProxyCredentials(jenkinsConfig, proxyMode), WarnJarInput));
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
     // Everything replaces parts of the primary handler, so it is applied in ONE callback — calling
@@ -255,6 +257,8 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     jarClient.ConfigurePrimaryHttpMessageHandler(
         () => BuildJarHandler(proxyMode, proxy, pinning ? thumbprint : null, caCertificate, credentials));
 }
+
+static void WarnJarInput(string message) => Log.Warning("{Warning}", message);
 
 // Connection:CaCertificate (#121) for the jar download too, so it trusts the controller exactly as the agent's
 // -cert does. Pinning replaces chain trust altogether, so the caller skips this when a thumbprint is set. A value

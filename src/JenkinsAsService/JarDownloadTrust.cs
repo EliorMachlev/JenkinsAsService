@@ -52,6 +52,27 @@ internal static class JarDownloadTrust
     }
 
     /// <summary>
+    /// One optional input of the download client (the CA certificate, the HTTP or proxy credentials), read while the
+    /// host is built. A failure there would end the process as "terminated unexpectedly", before the worker that
+    /// refuses the same setting by name ever runs; so it is reported through <paramref name="warn"/> and the client
+    /// goes without the input. The worker re-reads every one of them before any download and refuses to start the
+    /// agent, so nothing is ever downloaded without it.
+    /// </summary>
+    internal static T? Optional<T>(Func<T?> resolve, Action<string> warn) where T : class
+    {
+        try
+        {
+            return resolve();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Every reader here names the setting in its message and never the secret it holds.
+            warn($"{ex.Message} The {AgentJar.FileName} download is set up without it; the agent is not started until it is fixed.");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// HTTP Basic credentials scoped to the controller's origin (scheme, host and port), so a redirect to another
     /// host never receives them. <see langword="null"/> when no user is configured.
     /// </summary>

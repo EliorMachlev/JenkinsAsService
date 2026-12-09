@@ -92,4 +92,28 @@ public class JarDownloadTrustTests
     [InlineData("  ")]
     public void No_user_means_no_credentials(string? user) =>
         JarDownloadTrust.ControllerCredentials(new Uri("https://jenkins.example:8443/"), user, "x").Should().BeNull();
+
+    [Fact]
+    public void An_optional_input_that_cannot_be_read_is_warned_about_and_left_out()
+    {
+        // While the host is built a throw ends the process as "terminated unexpectedly"; the worker refuses it by name.
+        var warnings = new List<string>();
+
+        var result = JarDownloadTrust.Optional<X509Certificate2>(
+            () => throw new InvalidOperationException("'Connection:CaCertificate': D:\\ca.pem cannot be read."), warnings.Add);
+
+        result.Should().BeNull();
+        warnings.Should().ContainSingle().Which.Should()
+            .StartWith("'Connection:CaCertificate'").And.Contain("agent is not started");
+    }
+
+    [Fact]
+    public void An_optional_input_that_reads_is_used_without_a_warning()
+    {
+        var warnings = new List<string>();
+        var credentials = new System.Net.NetworkCredential("user", "pw");
+
+        JarDownloadTrust.Optional(() => credentials, warnings.Add).Should().BeSameAs(credentials);
+        warnings.Should().BeEmpty();
+    }
 }
