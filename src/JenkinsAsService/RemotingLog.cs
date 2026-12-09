@@ -44,6 +44,13 @@ internal static class RemotingLog
             }
 
             var keep = Math.Max(retained - 1, 0);
+
+            // Backups beyond the limit, left by a larger Logging:RetainedLogs earlier, never expire otherwise.
+            for (var i = keep + 1; File.Exists(Numbered(path, i)); i++)
+            {
+                File.Delete(Numbered(path, i));
+            }
+
             if (keep == 0)
             {
                 File.Delete(path);
@@ -66,6 +73,26 @@ internal static class RemotingLog
         {
             warn?.Invoke($"{ConfigKeys.Agent.RemotingLogFilePath}: the previous log could not be kept ({ex.Message}).");
         }
+    }
+
+    /// <summary>
+    /// The name of the first input in <paramref name="inputs"/> that <paramref name="logPath"/> resolves to, or
+    /// <see langword="null"/>. <see cref="Rotate"/> moves or deletes the log path before the agent starts, so a log
+    /// path that is also an input (the logging configuration, the CA certificate, a launch file) would destroy it.
+    /// Compared as full paths, case-insensitively (Windows file names).
+    /// </summary>
+    internal static string? InputClash(string logPath, IEnumerable<(string Name, string? Path)> inputs)
+    {
+        var log = Path.GetFullPath(logPath);
+        foreach (var (name, path) in inputs)
+        {
+            if (!string.IsNullOrEmpty(path) && string.Equals(log, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+            {
+                return name;
+            }
+        }
+
+        return null;
     }
 
     /// <summary><c>NAME.EXT</c> → <c>NAME.n.EXT</c> (<c>NAME</c> → <c>NAME.n</c> without an extension).</summary>

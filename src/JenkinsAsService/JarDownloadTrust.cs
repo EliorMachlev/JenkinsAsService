@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace JenkinsAsService;
@@ -10,6 +11,9 @@ namespace JenkinsAsService;
 /// </summary>
 internal static class JarDownloadTrust
 {
+    /// <summary>The TLS server-authentication extended key usage (id-kp-serverAuth).</summary>
+    internal const string ServerAuthOid = "1.3.6.1.5.5.7.3.1";
+
     /// <summary>
     /// Server-certificate check with an extra trusted root, mirroring remoting's <c>-cert</c>: the certificate is
     /// <em>added</em> to the system trust, not a replacement for it. A chain the system already accepts passes; a
@@ -32,6 +36,8 @@ internal static class JarDownloadTrust
         custom.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         custom.ChainPolicy.CustomTrustStore.Add(extraRoot);
         custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        // The usage the TLS stack checks by default: a clientAuth-only certificate must not pass as the controller.
+        custom.ChainPolicy.ApplicationPolicy.Add(new Oid(ServerAuthOid));
         if (chain is not null)
         {
             // The intermediates the server sent; without them a leaf issued by an intermediate cannot chain.

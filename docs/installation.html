@@ -495,7 +495,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>JENKINS_CA_CERTIFICATE</code></td><td>&mdash;</td><td><code>Connection:CaCertificate</code> &mdash; certificate file the agent trusts besides the JVM trust store</td></tr>
+          <tr><td><code>JENKINS_CA_CERTIFICATE</code></td><td>&mdash;</td><td><code>Connection:CaCertificate</code> &mdash; certificate file the agent trusts besides the JVM trust store; also set <code>JENKINS_WINDOWS_TRUST_STORE=0</code>, or the install fails (or instead import the CA into the Windows trust store and leave this empty)</td></tr>
           <tr><td><code>JENKINS_DIRECT</code></td><td>&mdash;</td><td><code>Connection:Direct</code> &mdash; <code>HOST:PORT</code> of the controller's TCP agent port; needs <code>JENKINS_INSTANCE_IDENTITY</code></td></tr>
           <tr><td><code>JENKINS_INSTANCE_IDENTITY</code></td><td>&mdash;</td><td><code>Connection:InstanceIdentity</code> &mdash; the controller's base64 RSA public key</td></tr>
           <tr><td><code>JENKINS_JNLP_URL</code></td><td>&mdash;</td><td><code>Connection:JnlpUrl</code> &mdash; legacy <code>-jnlpUrl</code></td></tr>

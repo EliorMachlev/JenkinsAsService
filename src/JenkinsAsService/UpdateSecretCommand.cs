@@ -1229,7 +1229,8 @@ public static class UpdateSecretCommand
             return null;
         }
 
-        if (Enum.TryParse<T>(value, ignoreCase: true, out var parsed))
+        // A bare number parses to any value of T; only named members are valid.
+        if (Enum.TryParse<T>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
         {
             return parsed;
         }
@@ -1590,7 +1591,7 @@ public static class UpdateSecretCommand
     {
         if (args.Method is null && args.Tunnel is null && args.CaCertificate is null && args.Direct is null
             && args.InstanceIdentity is null && args.JnlpUrl is null && args.WebSocketHeaders is null
-            && args.HttpUsername is null && args.HttpPassword is null)
+            && args.HttpUsername is null && args.HttpPassword is null && args.UseWindowsTrustStore is null)
         {
             return true;
         }
@@ -1613,7 +1614,16 @@ public static class UpdateSecretCommand
             HttpUsername = Value(args.HttpUsername, ConfigKeys.Connection.HttpUsernamePath),
             HttpPassword = Value(args.HttpPassword, ConfigKeys.Connection.HttpPasswordPath),
         };
-        if (AgentConnectionOptions.Conflict(connection) is not { } problem)
+        // The trust-store setting the file will hold: the supplied one, else the stored one, else the default the
+        // write applies (on for a brand-new config, the POCO default when the file exists without the key).
+        var useWindowsTrustStore = args.UseWindowsTrustStore
+                                   ?? (bool.TryParse(existing?[ConfigKeys.Agent.UseWindowsTrustStorePath], out var storedTrust)
+                                       ? storedTrust
+                                       : existing is null
+                                           ? SecretWriter.FreshInstallUseWindowsTrustStore
+                                           : new AgentSettings().UseWindowsTrustStore);
+        if ((AgentConnectionOptions.Conflict(connection)
+             ?? ServiceSettingsValidator.CaCertificateTrustConflict(connection.CaCertificate, useWindowsTrustStore)) is not { } problem)
         {
             return true;
         }

@@ -162,6 +162,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             ValidateSettings();
             ResolveJavaPath();
+            CheckArgumentFileCharset();
 
             // A crash, kill or power loss skips the delete in StopAsync and leaves the files below on disk -
             // possibly holding a credential from before the operator changed how it is stored. Start clean.
@@ -369,7 +370,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         var uri = new Uri(_settings.Connection.Url);
         if (uri.Scheme != Uri.UriSchemeHttps)
         {
-            _logger.LogWarning("Connection:Url uses {Scheme} — agent secret will be sent unencrypted. Consider HTTPS.", uri.Scheme);
+            // The agent.jar download pre-authenticates, so HTTP Basic credentials go out on its first request too.
+            var sent = string.IsNullOrWhiteSpace(_settings.Connection.HttpUsername)
+                ? "agent secret"
+                : "agent secret and the HTTP Basic credentials (Connection:HttpUsername/HttpPassword)";
+            _logger.LogWarning("Connection:Url uses {Scheme} — {Sent} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
         }
 
         if (string.IsNullOrWhiteSpace(_settings.Connection.AgentName))
@@ -548,6 +553,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
+    // The HTTP Basic pair and the WebSocket headers reach remoting in UTF-8 argument files; refuse what an older
+    // JVM would read back differently. Needs the Java version, so it runs after ResolveJavaPath.
+    private void CheckArgumentFileCharset()
+    {
+        if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor, _settings.Agent.Encoding,
+            [
+                (ConfigKeys.Connection.HttpUsernamePath, HasHttpCredentials ? _settings.Connection.HttpUsername : null),
+                (ConfigKeys.Connection.HttpPasswordPath, _httpPassword),
+                .. _webSocketHeaders.Select(h => (ConfigKeys.Connection.WebSocketHeadersPath, (string?)(h.Key + h.Value))),
+            ]) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+    }
+
     // Connection:CaCertificate (#121): read once here as remoting will, so a bad file stops the service now.
     private void ResolveConnectionFiles()
     {
@@ -594,6 +614,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _loggingConfigFile = Path.Join(_dataDir, RemotingLog.DebugConfigFileName);
             File.WriteAllText(_loggingConfigFile, RemotingLog.DebugConfig);
             _logger.LogInformation("Debug mode: remoting logs at FINE through {File}", _loggingConfigFile);
+        }
+
+        if (_remotingLogFile is not null)
+        {
+            var inputs = AgentSecretFile.LaunchFileNames
+                .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
+                .Append((ConfigKeys.Agent.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, agent.LoggingConfig)))
+                .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
+                .Append((ConfigKeys.Connection.CaCertificatePath, AgentDirectories.Resolve(_dataDir, _settings.Connection.CaCertificate)));
+            if (RemotingLog.InputClash(_remotingLogFile, inputs) is { } clash)
+            {
+                throw new InvalidOperationException(
+                    $"'{ConfigKeys.Agent.RemotingLogFilePath}' names the same file as {clash}; the log is rotated before " +
+                    "each start, which would move or delete it. Choose another log file.");
+            }
         }
 
         if (_remotingLogFile is not null || _loggingConfigFile is not null)

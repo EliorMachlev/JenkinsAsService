@@ -86,8 +86,9 @@ public sealed class ConnectionSettings
     /// <summary>
     /// The certificate to trust for the controller's HTTPS (<c>-cert</c>), for a controller behind a private CA: one
     /// PEM or DER certificate under 64 KB (the issuing CA, or the controller's own); relative = under
-    /// <c>Agent:DataDirectory</c>. Remoting then trusts <em>only</em> it for the controller connection, not the JVM's
-    /// trust store, and so does the service's <c>agent.jar</c> download. Not with <c>Agent:UseWindowsTrustStore</c>
+    /// <c>Agent:DataDirectory</c>. Added to the trust, not a replacement for it: remoting trusts it besides the JVM's
+    /// trust store, and the service's <c>agent.jar</c> download besides the Windows trust. It does not pin the
+    /// controller certificate. Not with <c>Agent:UseWindowsTrustStore</c>
     /// (import the CA into Windows instead). Empty (default) = none.
     /// </summary>
     public string CaCertificate { get; set; } = "";

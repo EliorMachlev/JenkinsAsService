@@ -324,6 +324,70 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     public void Rotation_without_a_log_does_nothing() =>
         ((Action)(() => RemotingLog.Rotate(Path.Join(_tempDir, "none.log"), 3))).Should().NotThrow();
 
+    [Fact]
+    public void Rotation_drops_backups_beyond_a_lowered_retained_count()
+    {
+        var log = Path.Join(_tempDir, "remoting.log");
+        foreach (var name in new[] { "remoting.log", "remoting.1.log", "remoting.2.log", "remoting.3.log" })
+        {
+            File.WriteAllText(Path.Join(_tempDir, name), name);
+        }
+
+        RemotingLog.Rotate(log, retained: 2);
+
+        File.ReadAllText(Path.Join(_tempDir, "remoting.1.log")).Should().Be("remoting.log");
+        File.Exists(Path.Join(_tempDir, "remoting.2.log")).Should().BeFalse();
+        File.Exists(Path.Join(_tempDir, "remoting.3.log")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Retaining_one_drops_every_earlier_backup()
+    {
+        var log = Path.Join(_tempDir, "remoting.log");
+        foreach (var name in new[] { "remoting.log", "remoting.1.log", "remoting.2.log" })
+        {
+            File.WriteAllText(Path.Join(_tempDir, name), name);
+        }
+
+        RemotingLog.Rotate(log, retained: 1);
+
+        Directory.EnumerateFileSystemEntries(_tempDir).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_remoting_log_path_that_is_also_an_input_is_named()
+    {
+        var config = Path.Join(_tempDir, "logging.properties");
+        (string, string?)[] inputs = [("the secret", Path.Join(_tempDir, ".agent-secret")), ("Agent:LoggingConfig", config), ("none", null)];
+
+        RemotingLog.InputClash(Path.Join(_tempDir, "sub", "..", "LOGGING.properties"), inputs).Should().Be("Agent:LoggingConfig");
+        RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs).Should().BeNull();
+    }
+
+    // ─── Argument-file charset ───────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(18, null, true)]
+    [InlineData(21, "", true)]
+    [InlineData(17, null, false)]
+    [InlineData(null, null, false)]
+    [InlineData(17, "UTF-8", true)]
+    [InlineData(11, " utf8 ", true)]
+    [InlineData(21, "windows-1252", false)]
+    public void Argument_files_are_read_as_UTF8_only_when_the_JVM_defaults_to_it(int? javaMajor, string? encoding, bool expected) =>
+        AgentConnectionOptions.ArgumentFilesReadAsUtf8(javaMajor, encoding).Should().Be(expected);
+
+    [Fact]
+    public void Non_ASCII_secrets_are_refused_where_the_JVM_would_misread_them()
+    {
+        (string, string?)[] values = [("Connection:HttpUsername", "agent"), ("Connection:HttpPassword", "p\u00e4ss")];
+
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, null, values).Should().Contain("Connection:HttpPassword");
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, "UTF-8", values).Should().BeNull();
+        AgentConnectionOptions.ArgumentFileCharsetProblem(21, null, values).Should().BeNull();
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, null, [("Connection:HttpPassword", "ascii"), ("x", null)]).Should().BeNull();
+    }
+
     // ─── Job limits ──────────────────────────────────────────────────────────
 
     [Theory]

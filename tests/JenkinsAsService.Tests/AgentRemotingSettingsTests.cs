@@ -313,6 +313,49 @@ public sealed class AgentRemotingSettingsTests : IDisposable
             _tempDir, TestVerifiers.AlwaysReachable()).Should().Be(0);
     }
 
+    [Theory]
+    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "ca.pem" })]
+    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "ca.pem", "--windows-trust-store", "" })]
+    [InlineData("""{"Jenkins":{"Connection":{"CaCertificate":"ca.pem"},"Agent":{"UseWindowsTrustStore":false}}}""", new[] { "--windows-trust-store", "true" })]
+    public void A_merge_that_would_pair_a_CA_certificate_with_the_Windows_trust_store_writes_nothing(string existing, string[] options)
+    {
+        WriteJson(existing);
+
+        var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", .. options],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1, "the service would refuse to start with this pair");
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(existing);
+    }
+
+    [Theory]
+    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "ca.pem", "--windows-trust-store", "false" })]
+    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":false}}}""", new[] { "--ca-certificate", "ca.pem" })]
+    [InlineData("""{"Jenkins":{"Connection":{"CaCertificate":"ca.pem"},"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "default" })]
+    public void A_merge_that_leaves_the_CA_certificate_usable_is_written(string existing, string[] options)
+    {
+        WriteJson(existing);
+
+        var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", .. options],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("3")]
+    [InlineData("-1")]
+    [InlineData("Realtime")]
+    public void An_undefined_priority_class_is_rejected(string value) =>
+        UpdateSecretCommand.ParsePriority(value).Should().BeNull();
+
+    [Theory]
+    [InlineData("Normal", AgentPriority.Normal)]
+    [InlineData("belownormal", AgentPriority.BelowNormal)]
+    [InlineData("Idle", AgentPriority.Idle)]
+    public void A_named_priority_class_is_accepted(string value, AgentPriority expected) =>
+        UpdateSecretCommand.ParsePriority(value).Should().Be(expected);
+
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
     private static UpdateSecretCommand.ParseState? Parse(params string[] options) =>

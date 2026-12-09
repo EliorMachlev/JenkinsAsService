@@ -128,6 +128,45 @@ internal static partial class AgentConnectionOptions
             ? $"'{ConfigKeys.Connection.HttpPasswordPath}' must not be empty or contain line breaks or other control characters."
             : null;
 
+    /// <summary>The first JDK whose default charset is UTF-8 whatever the locale (JEP 400).</summary>
+    internal const int FirstJdkDefaultingToUtf8 = 18;
+
+    /// <summary>
+    /// Whether the agent JVM reads the argument files, which the service writes in UTF-8, as UTF-8: remoting's
+    /// <c>@file</c> expansion uses the default charset. That is <c>Agent:Encoding</c> when set (it becomes
+    /// <c>file.encoding</c>), else UTF-8 from JDK 18 and the Windows code page before it. An undetected JDK counts
+    /// as an old one.
+    /// </summary>
+    internal static bool ArgumentFilesReadAsUtf8(int? javaMajor, string? encoding) =>
+        string.IsNullOrWhiteSpace(encoding)
+            ? javaMajor >= FirstJdkDefaultingToUtf8
+            : encoding.Trim().Replace("-", "", StringComparison.Ordinal).Equals("UTF8", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The first of <paramref name="values"/> (setting, value) holding a non-ASCII character when the agent would not
+    /// read its argument file as UTF-8 (<see cref="ArgumentFilesReadAsUtf8"/>), as a message; otherwise
+    /// <see langword="null"/>. Such a character would reach the controller as different bytes.
+    /// </summary>
+    internal static string? ArgumentFileCharsetProblem(int? javaMajor, string? encoding, IEnumerable<(string Setting, string? Value)> values)
+    {
+        if (ArgumentFilesReadAsUtf8(javaMajor, encoding))
+        {
+            return null;
+        }
+
+        foreach (var (setting, value) in values)
+        {
+            if (value is not null && value.Any(c => c > '\u007F'))
+            {
+                return $"'{setting}' holds non-ASCII characters, which this Java ({(javaMajor is { } major ? $"version {major}" : "version unknown")}) " +
+                       $"reads from the agent's argument file in the Windows code page, not the UTF-8 it is written in. " +
+                       $"Set '{ConfigKeys.Agent.EncodingPath}' to UTF-8, or use Java {FirstJdkDefaultingToUtf8} or later.";
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// The headers in a resolved <c>Connection:WebSocketHeaders</c>: one <c>NAME=VALUE</c> per line, blank lines
     /// ignored. Null with <paramref name="problem"/> set when a line is not a header: NAME must be an HTTP token

@@ -61,6 +61,19 @@ internal static class ServiceSettingsValidator
         ValidateRemotingProperties(settings.Remoting);
     }
 
+
+    /// <summary>
+    /// <c>Connection:CaCertificate</c> with <c>Agent:UseWindowsTrustStore</c>, refused at start and by
+    /// <c>update-secret</c> before it writes: remoting adds the <c>-cert</c> certificate to a keystore of the JVM's
+    /// trust store type, and for Windows-ROOT that is a write into the Windows certificate store, not a private
+    /// copy. <see langword="null"/> when the pair is fine.
+    /// </summary>
+    internal static string? CaCertificateTrustConflict(string? caCertificate, bool useWindowsTrustStore) =>
+        !string.IsNullOrWhiteSpace(caCertificate) && useWindowsTrustStore
+            ? $"'{ConfigKeys.Connection.CaCertificatePath}' cannot be used with '{ConfigKeys.Agent.UseWindowsTrustStorePath}': " +
+              "import the CA into the Windows trust store and clear the certificate, or turn the Windows trust store off."
+            : null;
+
     /// <summary>
     /// The connection settings of #114, #115, #120, #121 and #127: each value's own format, then the combinations
     /// remoting refuses (<see cref="AgentConnectionOptions.Conflict"/>). The protected values (WebSocket headers,
@@ -100,13 +113,9 @@ internal static class ServiceSettingsValidator
             throw new InvalidOperationException(FileRule(ConfigKeys.Connection.CaCertificatePath, @"ca\controller-ca.pem"));
         }
 
-        if (!string.IsNullOrWhiteSpace(connection.CaCertificate) && useWindowsTrustStore)
+        if (CaCertificateTrustConflict(connection.CaCertificate, useWindowsTrustStore) is { } trustConflict)
         {
-            // Remoting adds the -cert certificate to a keystore of the JVM's trust store type; for Windows-ROOT that
-            // is a write into the Windows certificate store, not a private copy.
-            throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.CaCertificatePath}' cannot be used with '{ConfigKeys.Agent.UseWindowsTrustStorePath}': " +
-                "import the CA into the Windows trust store and clear the certificate, or turn the Windows trust store off.");
+            throw new InvalidOperationException(trustConflict);
         }
 
         if (AgentConnectionOptions.Conflict(connection) is { } conflict)

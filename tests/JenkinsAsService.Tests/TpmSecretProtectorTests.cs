@@ -1,4 +1,5 @@
 // Copyright (c) 2024 All rights reserved
+using System.Security.Cryptography;
 using System.Security.Principal;
 using FluentAssertions;
 
@@ -184,5 +185,51 @@ public class TpmSecretProtectorTests : IDisposable
         var resolved = TpmSecretProtector.Resolve(cipher, machineKey: true);
 
         resolved.Should().Be(secret);
+    }
+}
+
+/// <summary>
+/// <see cref="TpmSecretProtector.Seal"/> / <see cref="TpmSecretProtector.Open"/> with a software RSA key of the TPM
+/// key's size, so the format runs everywhere: one OAEP block up to the limit, the wrapped AES-GCM envelope above it.
+/// </summary>
+public class TpmSecretEnvelopeTests
+{
+    [Theory]
+    [InlineData(0)]
+    [InlineData(64)]
+    [InlineData(TpmSecretProtector.MaxDirectBytes)]
+    [InlineData(TpmSecretProtector.MaxDirectBytes + 1)]
+    [InlineData(8192)]
+    public void Values_of_any_length_round_trip(int length)
+    {
+        using var rsa = RSA.Create(2048);
+        var plain = RandomNumberGenerator.GetBytes(length);
+
+        var sealedValue = TpmSecretProtector.Seal(rsa, plain);
+
+        TpmSecretProtector.Open(rsa, sealedValue).Should().Equal(plain);
+        if (length <= TpmSecretProtector.MaxDirectBytes)
+        {
+            sealedValue.Should().HaveCount(256, "short values keep the single-block format earlier versions wrote");
+        }
+    }
+
+    [Fact]
+    public void A_single_block_from_an_earlier_version_still_opens()
+    {
+        using var rsa = RSA.Create(2048);
+        var legacy = rsa.Encrypt("0123456789abcdef"u8.ToArray(), RSAEncryptionPadding.OaepSHA256);
+
+        TpmSecretProtector.Open(rsa, legacy).Should().Equal("0123456789abcdef"u8.ToArray());
+    }
+
+    [Fact]
+    public void A_tampered_envelope_fails()
+    {
+        using var rsa = RSA.Create(2048);
+        var sealedValue = TpmSecretProtector.Seal(rsa, new byte[500]);
+        sealedValue[^1] ^= 1;
+
+        ((Action)(() => TpmSecretProtector.Open(rsa, sealedValue))).Should().Throw<CryptographicException>();
     }
 }

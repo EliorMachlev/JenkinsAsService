@@ -391,10 +391,12 @@
                   Execute="deferred" Impersonate="no" />
     <!-- The connection endpoint, agent logging, resource limits and remoting properties: four more merges, for the
          same 255-character reason. Direct and InstanceIdentity share WriteAdvanced8 because update-secret refuses
-         one without the other; the endpoint is checked there against the Connection:Method WriteAdvanced1 wrote. -->
+         one without the other; the endpoint is checked there against the Connection:Method WriteAdvanced1 wrote.
+         WriteAdvanced8 also carries JENKINS_WINDOWS_TRUST_STORE (WriteNetwork1 writes it again, later): update-secret
+         refuses a CA certificate while the Windows trust store is on, so the override must be in the same write. -->
     <CustomAction Id="WriteAdvanced8"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --merge --ca-certificate "[JENKINS_CA_CERTIFICATE]" --direct "[JENKINS_DIRECT]" --instance-identity "[JENKINS_INSTANCE_IDENTITY]" --jnlp-url "[JENKINS_JNLP_URL]"'
+                  ExeCommand='update-secret --silent --merge --ca-certificate "[JENKINS_CA_CERTIFICATE]" --direct "[JENKINS_DIRECT]" --instance-identity "[JENKINS_INSTANCE_IDENTITY]" --jnlp-url "[JENKINS_JNLP_URL]" --windows-trust-store "[JENKINS_WINDOWS_TRUST_STORE]"'
                   Execute="deferred" Impersonate="no" />
     <CustomAction Id="WriteAdvanced9"
                   FileRef="JenkinsAsService.exe"

@@ -41,6 +41,19 @@ public class JarDownloadTrustTests
     }
 
     [Fact]
+    public void A_leaf_for_client_authentication_only_is_not_accepted_as_the_controller()
+    {
+        using var ca = CreateCa("Internal CA");
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=jenkins.example", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false));
+        using var clientOnly = request.Create(ca, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(7),
+            RandomNumberGenerator.GetBytes(8));
+
+        JarDownloadTrust.Validate(clientOnly, null, SslPolicyErrors.RemoteCertificateChainErrors, ca).Should().BeFalse();
+    }
+
+    [Fact]
     public void A_leaf_from_another_ca_still_fails()
     {
         using var ca = CreateCa("Internal CA");
