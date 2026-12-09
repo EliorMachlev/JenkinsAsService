@@ -124,7 +124,7 @@
             <td><code>Connection:CaCertificate</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>A PEM or DER X.509 certificate file (under 64&nbsp;KB) the agent trusts for the controller (<code>-cert</code>) <em>in addition to</em> the JVM trust store; the agent.jar download trusts it too (not when <code>Connection:ControllerCertThumbprint</code> pins the download). Relative = under the data directory. Not with <code>Connection:JnlpUrl</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td>A PEM or DER X.509 certificate file (under 64&nbsp;KB) the agent trusts for the controller (<code>-cert</code>) <em>in addition to</em> the JVM trust store; the agent.jar download trusts it too (not when <code>Connection:ControllerCertThumbprint</code> pins the download). Relative = under the data directory. On Windows the file must be owned by SYSTEM, Administrators or the service account, or the start fails. Not with <code>Connection:JnlpUrl</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
             <td><code>Connection:WebSocketHeaders</code></td>
