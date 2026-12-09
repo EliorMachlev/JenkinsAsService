@@ -640,6 +640,22 @@ public sealed class JenkinsAgentWorker : BackgroundService
             DataPaths.EnsureFolder(logFolder);
         }
 
+        // Before anything below writes: the generated debug configuration would otherwise replace the log first.
+        if (_remotingLogFile is not null)
+        {
+            var inputs = AgentSecretFile.LaunchFileNames
+                .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
+                .Append((ConfigKeys.Agent.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, agent.LoggingConfig)))
+                .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
+                .Append((ConfigKeys.Connection.CaCertificatePath, AgentDirectories.Resolve(_dataDir, _settings.Connection.CaCertificate)));
+            if (RemotingLog.InputClash(_remotingLogFile, inputs) is { } clash)
+            {
+                throw new InvalidOperationException(
+                    $"'{ConfigKeys.Agent.RemotingLogFilePath}' names the same file as {clash}; the log is rotated before " +
+                    "each start, which would move or delete it. Choose another log file.");
+            }
+        }
+
         _loggingConfigFile = AgentDirectories.Resolve(_dataDir, agent.LoggingConfig);
         if (_loggingConfigFile is not null)
         {
@@ -663,21 +679,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             File.WriteAllText(_loggingConfigFile, RemotingLog.DebugConfig);
             _logger.LogInformation("Debug mode: remoting logs at FINE through {File}", _loggingConfigFile);
-        }
-
-        if (_remotingLogFile is not null)
-        {
-            var inputs = AgentSecretFile.LaunchFileNames
-                .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
-                .Append((ConfigKeys.Agent.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, agent.LoggingConfig)))
-                .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
-                .Append((ConfigKeys.Connection.CaCertificatePath, AgentDirectories.Resolve(_dataDir, _settings.Connection.CaCertificate)));
-            if (RemotingLog.InputClash(_remotingLogFile, inputs) is { } clash)
-            {
-                throw new InvalidOperationException(
-                    $"'{ConfigKeys.Agent.RemotingLogFilePath}' names the same file as {clash}; the log is rotated before " +
-                    "each start, which would move or delete it. Choose another log file.");
-            }
         }
 
         if (_remotingLogFile is not null || _loggingConfigFile is not null)

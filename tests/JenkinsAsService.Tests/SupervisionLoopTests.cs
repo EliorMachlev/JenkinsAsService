@@ -1037,6 +1037,56 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Theory]
+    [InlineData("direct", "agents.corp", 50000)]
+    [InlineData("jnlp", "legacy.corp", 9443)]
+    public async Task Bring_up_also_probes_the_agents_own_endpoint(string endpoint, string host, int port)
+    {
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            if (endpoint == "direct")
+            {
+                s.Connection.Direct = host + ":" + port;
+                s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+            }
+            else
+            {
+                s.Connection.JnlpUrl = $"https://{host}:{port}/computer/a/jenkins-agent.jnlp";
+            }
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await _connectivity.Received().Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _connectivity.Received().Check(host, port, Arg.Any<int>(), Arg.Any<CancellationToken>());
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Debug_mode_never_overwrites_a_remoting_log_at_the_generated_config_path()
+    {
+        var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
+        File.WriteAllText(path, "previous run's log");
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Logging.DebugMode = true;
+            s.Agent.RemotingLogFile = RemotingLog.DebugConfigFileName;
+        });
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        File.ReadAllText(path).Should().Be("previous run's log");
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Agent.RemotingLogFilePath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
     [InlineData("caf\u00e9.pem", "", false)]
     [InlineData("caf\u00e9.pem", "UTF-8", true)]
     [InlineData("ca.pem", "", true)]
