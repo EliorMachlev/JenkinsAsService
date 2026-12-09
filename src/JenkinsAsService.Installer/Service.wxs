@@ -43,8 +43,9 @@
     <!-- Creates the DATA folder: the writable home for agent.jar, logs, the secret file and the agent
          -workDir. The install folder stays read-only under the default Program Files ACL, so a pipeline
          running under the agent identity cannot overwrite the service binary.
-         The write grant is applied by the GrantDataAccess custom action, not util:PermissionEx - see the
-         .wixproj. Inheritance is left on either way, so the folder keeps its inherited SYSTEM/Admins ACEs. -->
+         Its DACL is set by the GrantDataAccess custom action, not util:PermissionEx - see the .wixproj:
+         SYSTEM/Admins full control and the service account Modify, with nothing inherited from ProgramData,
+         which would let every local user create (and own) files in it. -->
     <Component Id="DataFolderAcl" Directory="DATAFOLDER"
                Guid="$(var.JasDataFolderComponentGuid)">
       <CreateFolder />

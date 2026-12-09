@@ -116,10 +116,9 @@ For environments where MSI installation isn't possible, download the `.7z` archi
 # Least-privilege virtual service account (matches the MSI default). Use obj= LocalSystem only if required.
 sc.exe create Jenkins binPath= "D:\Jenkins\JenkinsAsService.exe" start= auto obj= "NT SERVICE\Jenkins"
 
-# The two steps the MSI does for you. Both are idempotent, and both need the service to exist first:
-# the virtual account's SID is created by sc.exe create, so an earlier ACL grant cannot resolve it.
+# The two steps the MSI does for you. Both are idempotent; configure-recovery needs the service to exist.
 .\JenkinsAsService.exe configure-recovery                                  # restart on the first 3 failures
-.\JenkinsAsService.exe grant-data-access --account "NT SERVICE\Jenkins"    # make the data folder writable
+.\JenkinsAsService.exe grant-data-access --account "NT SERVICE\Jenkins"    # give the data folder its own DACL
 
 sc.exe start Jenkins
 ```

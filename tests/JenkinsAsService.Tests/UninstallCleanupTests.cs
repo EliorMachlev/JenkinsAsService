@@ -66,6 +66,34 @@ public class UninstallCleanupTests : IDisposable
         UninstallCleanup.IsSafeToDelete(@"D:\JenkinsData\agent-node-1").Should().BeTrue();
     }
 
+    // ---- IsSafeToRestrict: the guard on grant-data-access replacing a folder's DACL -----------------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("relative\\path")]
+    [InlineData("C:data")]
+    public void Restrict_refuses_paths_that_are_not_fully_qualified(string? path)
+    {
+        UninstallCleanup.IsSafeToRestrict(path).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Restrict_refuses_roots_and_system_folders_but_accepts_a_shallow_folder_of_its_own()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // drive-letter paths are not fully qualified elsewhere
+        }
+
+        UninstallCleanup.IsSafeToRestrict(@"C:\").Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData))
+            .Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(@"D:\Jenkins").Should().BeTrue("unlike a recursive delete, one level is fine");
+        UninstallCleanup.IsSafeToRestrict(DataPaths.ComputeDataDirectory(null)).Should().BeTrue();
+    }
+
     // ---- Purge ---------------------------------------------------------------------------------------
 
     [Fact]

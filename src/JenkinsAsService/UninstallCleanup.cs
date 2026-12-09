@@ -71,8 +71,23 @@ internal static class UninstallCleanup
     /// root (so <c>C:\Data</c> is refused), and is not a well-known system directory.
     /// </para>
     /// </summary>
-    internal static bool IsSafeToDelete(string? path)
+    internal static bool IsSafeToDelete(string? path) =>
+        TryResolveOwnFolder(path, out var full, out var root)
+        // Deleting C:\Something wholesale is never what was meant.
+        && CountSegments(full.AsSpan(root.Length)) >= MinimumSegmentsBelowRoot;
+
+    /// <summary>
+    /// Whether <paramref name="path"/> may be given a DACL of its own (<c>grant-data-access</c>): the checks of
+    /// <see cref="IsSafeToDelete"/> without the depth minimum, so <c>D:\Jenkins</c> qualifies but a drive root,
+    /// a well-known system folder or a path that is not fully qualified does not. Replacing the DACL of
+    /// <c>%ProgramData%</c> itself would lock every local user out of it.
+    /// </summary>
+    internal static bool IsSafeToRestrict(string? path) => TryResolveOwnFolder(path, out _, out _);
+
+    private static bool TryResolveOwnFolder(string? path, out string full, out string root)
     {
+        full = string.Empty;
+        root = string.Empty;
         if (string.IsNullOrWhiteSpace(path))
         {
             return false;
@@ -89,7 +104,6 @@ internal static class UninstallCleanup
             return false;
         }
 
-        string full;
         try
         {
             full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
@@ -99,17 +113,11 @@ internal static class UninstallCleanup
             return false;
         }
 
-        var root = Path.GetPathRoot(full);
-        if (string.IsNullOrEmpty(root) || string.Equals(full, Path.TrimEndingDirectorySeparator(root),
+        root = Path.GetPathRoot(full) ?? string.Empty;
+        if (root.Length == 0 || string.Equals(full, Path.TrimEndingDirectorySeparator(root),
                 StringComparison.OrdinalIgnoreCase))
         {
             return false; // a drive root, or not rooted at all
-        }
-
-        // Deleting C:\Something wholesale is never what was meant.
-        if (CountSegments(full.AsSpan(root.Length)) < MinimumSegmentsBelowRoot)
-        {
-            return false;
         }
 
         return !ProtectedPaths.Contains(full);

@@ -415,7 +415,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
           <tr>
             <td><code>DataDirectoryAcl</code></td>
             <td><code>Grant(directoryPath, serviceAccount, log)</code></td>
-            <td>Grants the service account <strong>Modify</strong> on the runtime data directory, inheritable by its contents. Deliberately the <em>inverse</em> of <code>ConfigAclHardener</code>: that one replaces the DACL and switches inheritance <em>off</em>, because the config file may hold the secret; this one adds to the DACL and leaves inheritance <em>on</em>, so the folder keeps the inherited SYSTEM/Administrators full control while becoming writable by the agent identity. Uses <code>SetAccessRule</code>, not <code>AddAccessRule</code>, so a re-run on upgrade or repair replaces the account's entry instead of stacking duplicates. Backs the <code>grant-data-access</code> command.</td>
+            <td>Replaces the runtime data directory's DACL: SYSTEM and Administrators <strong>Full control</strong>, the service account <strong>Modify</strong>, inherited by its contents, inheritance from the parent <em>off</em> &mdash; <code>%ProgramData%</code> lets every local user create files there, which would let them plant a <code>jarCache</code> jar. Propagates to existing children that inherit; takes over a folder owned by anyone but SYSTEM/Administrators/TrustedInstaller/the caller; refuses a link, a drive root and a system folder (<code>UninstallCleanup.IsSafeToRestrict</code>). Idempotent on upgrade and repair. Backs the <code>grant-data-access</code> command.</td>
           </tr>
           <tr>
             <td><code>ServiceRecoveryConfigurator</code></td>
