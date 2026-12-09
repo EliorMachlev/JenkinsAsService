@@ -598,6 +598,52 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stop_that_disposes_the_agent_while_its_exit_is_read_is_not_a_failure()
+    {
+        // The agent exits on its own; the loop passes its _stopping check, and while it reads the exit code a stop
+        // begins and kills and disposes the agent. The read must not throw (which logged "Service failed") and the
+        // exit must be classified as the stop, not counted as a crash.
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var agent = new FakeAgentProcess();
+        _launcher.Enqueue(agent, new FakeAgentProcess());
+
+        var worker = CreateWorker(maxRetries: 5, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        Task? stop = null;
+        var disposedInWindow = false;
+        agent.OnExitCodeRead = () =>
+        {
+            agent.OnExitCodeRead = null;
+            stop = Task.Run(() => worker.StopAsync(CancellationToken.None));
+            disposedInWindow = SpinWait.SpinUntil(() => agent.WasDisposed, TimeSpan.FromSeconds(5));
+        };
+
+        agent.SignalExit(exitCode: 1);
+        await WaitUntil(() => stop is not null);
+        await stop!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        disposedInWindow.Should().BeTrue("the stop disposed the agent while the loop was reading its exit");
+        logger.Messages.Should().NotContain(m => m.Contains("Service failed"), "a disposed agent's exit is not a fault");
+        logger.Messages.Should().NotContain(m => m.Contains("Crash"), "the exit was the stop");
+        _launcher.StartCount.Should().Be(1, "no recovery start after a deliberate stop");
+        _exitStatus.Failed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void An_exit_code_that_cannot_be_read_is_reported_as_unknown()
+    {
+        var agent = new FakeAgentProcess();
+        agent.SignalExit(exitCode: 3);
+        agent.Dispose();
+
+        JenkinsAgentWorker.ReadExitCode(agent).Should().Be(-1);
+    }
+
+    [Fact]
     public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();

@@ -17,7 +17,22 @@ internal sealed class FakeAgentProcess : IAgentProcess
     public int Id { get; } = Random.Shared.Next(1000, 9999);
 
     public bool HasExited { get; private set; }
-    public int ExitCode { get; private set; }
+    private int _exitCode;
+
+    /// <summary>Runs as the exit code is read, before it is returned, so a test can act inside that window.</summary>
+    public Action? OnExitCodeRead { get; set; }
+
+    /// <summary>Like <see cref="Process.ExitCode"/>, throws once disposed.</summary>
+    public int ExitCode
+    {
+        get
+        {
+            OnExitCodeRead?.Invoke();
+            ObjectDisposedException.ThrowIf(WasDisposed, this);
+            return _exitCode;
+        }
+    }
+
     public Task Exited => _exit.Task;
     public string? JobLimitError { get; init; }
     public long? PeakJobMemoryUsed { get; init; }
@@ -34,7 +49,7 @@ internal sealed class FakeAgentProcess : IAgentProcess
     /// <summary>Simulates the process exiting on its own with the given code.</summary>
     public void SignalExit(int exitCode = 1)
     {
-        ExitCode = exitCode;
+        _exitCode = exitCode;
         HasExited = true;
         _exit.TrySetResult();
     }

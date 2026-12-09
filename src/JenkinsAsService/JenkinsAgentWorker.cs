@@ -1371,8 +1371,16 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 _logger.LogWarning("Watchdog: Agent emitted {Count} SEVERE event(s) before exiting.", severeCount);
             }
 
-            var exitCode = agent.HasExited ? agent.ExitCode : UnknownExitCode;
+            var exitCode = ReadExitCode(agent);
             ReportMemoryLimit(agent);
+
+            // A stop can begin after the check above, while the agent's own exit is being read: StopAsync then
+            // kills and disposes it on its thread. The exit is still the stop, not a crash to count or recover.
+            if (_stopping)
+            {
+                return;
+            }
+
             KillAgent(deliberateStop: false);
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
@@ -1467,11 +1475,39 @@ public sealed class JenkinsAgentWorker : BackgroundService
             previous, _effectiveMethod);
     }
 
+    /// <summary>
+    /// The exit code of an agent the loop saw exit, or <see cref="UnknownExitCode"/>. A stop that begins once the
+    /// loop has seen the exit disposes the process on another thread, and a disposed process throws rather than
+    /// answering (<see cref="ObjectDisposedException"/> is an <see cref="InvalidOperationException"/>).
+    /// </summary>
+    internal static int ReadExitCode(IAgentProcess agent)
+    {
+        try
+        {
+            return agent.HasExited ? agent.ExitCode : UnknownExitCode;
+        }
+        catch (InvalidOperationException)
+        {
+            return UnknownExitCode;
+        }
+    }
+
     // Agent:JobMemoryLimitMb (#136): a commit over the cap fails, so a JVM that hit it dies of an allocation failure
-    // that names nothing; say so. Read before the kill disposes the job.
+    // that names nothing; say so. Read before the kill disposes the job; a stop on another thread can dispose it
+    // first (see ReadExitCode), and then there is nothing to report.
     private void ReportMemoryLimit(IAgentProcess agent)
     {
-        if (agent.PeakJobMemoryUsed is { } peak && _jobLimits.ReachedMemoryLimit(peak))
+        long? peakUsed;
+        try
+        {
+            peakUsed = agent.PeakJobMemoryUsed;
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+
+        if (peakUsed is { } peak && _jobLimits.ReachedMemoryLimit(peak))
         {
             _logger.LogWarning(
                 "Watchdog: the agent's processes reached {Setting} ({Limit} MB, peak {Peak} MB); an allocation over it " +
