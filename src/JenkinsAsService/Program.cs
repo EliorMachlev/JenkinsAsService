@@ -87,16 +87,22 @@ try
 {
     var host = BuildHost(args, basePath);
 
+    // A failure exits non-zero, so SCM's recovery actions (and anything else judging the exit code) see it.
     if (!ValidateBoundSettings(host, basePath))
     {
+        Environment.ExitCode = ServiceExitStatus.FailureExitCode;
         return;
     }
 
+    // Resolved before RunAsync, which disposes the host and its services.
+    var exitStatus = host.Services.GetRequiredService<ServiceExitStatus>();
     await host.RunAsync();
+    Environment.ExitCode = exitStatus.ExitCode;
 }
 catch (Exception ex)
 {
     Log.Fatal(ex, "Service terminated unexpectedly");
+    Environment.ExitCode = ServiceExitStatus.FailureExitCode;
 }
 finally
 {
@@ -383,6 +389,7 @@ static void RegisterCoreServices(HostApplicationBuilder builder)
     builder.Services.AddSingleton<IConnectivityChecker, TcpConnectivityChecker>();
     builder.Services.AddSingleton<ISecretResolver, SecretResolver>();
     builder.Services.AddSingleton<IAgentProcessLauncher, AgentProcessLauncher>();
+    builder.Services.AddSingleton<ServiceExitStatus>();
     builder.Services.AddHostedService<LogLevelController>();
     builder.Services.AddHostedService<JenkinsAgentWorker>();
 

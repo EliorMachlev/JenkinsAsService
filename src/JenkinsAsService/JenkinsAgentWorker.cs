@@ -58,6 +58,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private readonly ISecretResolver _secretResolver;
     private readonly IAgentProcessLauncher _launcher;
     private readonly IHostApplicationLifetime _lifetime;
+    private readonly ServiceExitStatus _exitStatus;
     private readonly string _basePath;
     private string _dataDir = "";
     private string _agentDir = "";
@@ -133,7 +134,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         IConnectivityChecker connectivityChecker,
         ISecretResolver secretResolver,
         IAgentProcessLauncher launcher,
-        IHostApplicationLifetime lifetime)
+        IHostApplicationLifetime lifetime,
+        ServiceExitStatus exitStatus)
     {
         _logger = logger;
         _settings = settings.Value;
@@ -142,6 +144,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _secretResolver = secretResolver;
         _launcher = launcher;
         _lifetime = lifetime;
+        _exitStatus = exitStatus;
         _basePath = AppContext.BaseDirectory;
         _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.ResolveStopTimeoutSeconds(
             _settings.Service.StopTimeoutSeconds, message => logger.LogWarning("{Warning}", message)));
@@ -182,14 +185,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             // An operator condition, not a fault: the message says what to do, a stack trace would only bury it.
             _logger.LogError("{Reason} Stopping the service.", ex.Message);
-            _lifetime.StopApplication();
+            StopAsFailed(stoppingToken);
         }
         catch (Exception ex)
         {
             // Non-transient failure (bad config, unresolvable secret, missing Java). Retrying will not help,
             // so shut the host down cleanly rather than faulting — SCM recovery, if configured, restarts us.
             _logger.LogError(ex, "Service failed — shutting down");
-            _lifetime.StopApplication();
+            StopAsFailed(stoppingToken);
         }
         finally
         {
@@ -1381,10 +1384,25 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 _logger.LogError(
                     "Watchdog: Max retries ({Max}) exceeded — the agent keeps crashing. Stopping the service.",
                     _settings.Recovery.MaxRetries);
-                _lifetime.StopApplication();
+                StopAsFailed(ct);
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// Stops the host because the service failed, with a failure exit code so SCM's recovery actions run (see
+    /// <see cref="ServiceExitStatus"/>). A stop that was already requested is not marked: SCM would otherwise
+    /// restart a service the operator has just stopped.
+    /// </summary>
+    private void StopAsFailed(CancellationToken stoppingToken)
+    {
+        if (!stoppingToken.IsCancellationRequested && !_stopping)
+        {
+            _exitStatus.MarkFailed();
+        }
+
+        _lifetime.StopApplication();
     }
 
     /// <summary>

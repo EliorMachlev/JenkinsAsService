@@ -34,6 +34,25 @@ public sealed class PreshutdownServiceLifetimeTests
     }
 
     [Fact]
+    public void A_failed_service_reports_a_failure_exit_code_and_any_other_keeps_zero()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // ServiceBase is Windows-only
+        }
+
+        using var healthy = new ServiceBase();
+        PreshutdownServiceLifetime.ReportExitStatus(healthy, new ServiceExitStatus());
+        healthy.ExitCode.Should().Be(0, "a requested stop must not trigger SCM recovery");
+
+        var status = new ServiceExitStatus();
+        status.MarkFailed();
+        using var failed = new ServiceBase();
+        PreshutdownServiceLifetime.ReportExitStatus(failed, status);
+        failed.ExitCode.Should().Be(ServiceExitStatus.FailureExitCode, "SCM recovery acts only on a non-zero exit code");
+    }
+
+    [Fact]
     public void The_lifetime_accepts_preshutdown_and_still_accepts_shutdown_and_stop()
     {
         using var lifetime = new PreshutdownServiceLifetime(
@@ -41,7 +60,8 @@ public sealed class PreshutdownServiceLifetimeTests
             Substitute.For<IHostApplicationLifetime>(),
             NullLoggerFactory.Instance,
             Options.Create(new HostOptions { ShutdownTimeout = ServiceLifecycle.HostShutdownTimeout(10) }),
-            Options.Create(new WindowsServiceLifetimeOptions { ServiceName = "Jenkins" }));
+            Options.Create(new WindowsServiceLifetimeOptions { ServiceName = "Jenkins" }),
+            new ServiceExitStatus());
 
         lifetime.AcceptsPreshutdown.Should().BeTrue();
         PreshutdownServiceLifetime.AcceptedCommandsOf(lifetime).Should()

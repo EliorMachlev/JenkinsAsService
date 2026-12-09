@@ -246,6 +246,10 @@ Assert-That ($failure -match 'RESTART') `
     "SCM failure actions are set to RESTART (ConfigureRecovery replaced util:ServiceConfig)"
 Assert-That ($failure -match 'RESET_PERIOD.*86400') `
     "SCM failure count resets after a day"
+# The service gives up by stopping cleanly with exit code 1, which SCM only counts as a failure with this flag.
+$failureFlag = & "$env:SystemRoot\System32\sc.exe" qfailureflag $serviceName 2>&1 | Out-String
+Assert-That ($failureFlag -match 'NONCRASH_FAILURES\s*:\s*TRUE') `
+    "SCM failure actions also run for a stop with a failure exit code"
 
 # Jenkins:Service, applied by the same custom action (issues #133/#134): read back from the SCM's own registry
 # key, for the same reason as the failure actions above. The pre-shutdown timeout is the default stop timeout

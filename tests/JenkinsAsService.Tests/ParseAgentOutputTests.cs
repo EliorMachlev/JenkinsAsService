@@ -32,7 +32,8 @@ public class ParseAgentOutputTests
             Substitute.For<IConnectivityChecker>(),
             Substitute.For<ISecretResolver>(),
             Substitute.For<IAgentProcessLauncher>(),
-            Substitute.For<IHostApplicationLifetime>());
+            Substitute.For<IHostApplicationLifetime>(),
+            new ServiceExitStatus());
 
     /// <summary>
     /// Asserts one log call at <paramref name="level"/> whose rendered state contains <paramref name="expected"/>.

@@ -26,6 +26,10 @@ namespace JenkinsAsService;
 /// the rename is noticed at build time rather than at the next reboot. An unrecognised control code reaches
 /// <see cref="OnCustomCommand"/>, which is how the pre-shutdown arrives.
 /// </para>
+/// <para>
+/// It also reports a failed service's exit code (<see cref="ServiceExitStatus"/>) in the SERVICE_STOPPED status, which
+/// is what SCM's recovery actions are triggered by when the service stops itself.
+/// </para>
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class PreshutdownServiceLifetime : WindowsServiceLifetime
@@ -41,13 +45,15 @@ internal sealed class PreshutdownServiceLifetime : WindowsServiceLifetime
     private static readonly TimeSpan StopWaitHintMargin = TimeSpan.FromSeconds(10);
 
     private readonly TimeSpan _stopWaitHint;
+    private readonly ServiceExitStatus _exitStatus;
 
     public PreshutdownServiceLifetime(IHostEnvironment environment, IHostApplicationLifetime applicationLifetime,
         ILoggerFactory loggerFactory, IOptions<HostOptions> optionsAccessor,
-        IOptions<WindowsServiceLifetimeOptions> windowsServiceOptionsAccessor)
+        IOptions<WindowsServiceLifetimeOptions> windowsServiceOptionsAccessor, ServiceExitStatus exitStatus)
         : base(environment, applicationLifetime, loggerFactory, optionsAccessor, windowsServiceOptionsAccessor)
     {
         _stopWaitHint = optionsAccessor.Value.ShutdownTimeout;
+        _exitStatus = exitStatus;
         AcceptsPreshutdown = TryAcceptPreshutdown(this);
     }
 
@@ -73,6 +79,18 @@ internal sealed class PreshutdownServiceLifetime : WindowsServiceLifetime
 
     /// <summary>The controls <paramref name="service"/> will report as accepted (for tests).</summary>
     internal static int AcceptedCommandsOf(ServiceBase service) => AcceptedCommands(service);
+
+    /// <summary>
+    /// Puts a failed service's exit code into the status <paramref name="service"/> reports when it stops
+    /// (<see cref="ServiceBase.ExitCode"/> is that status's dwWin32ExitCode). A service that did not fail keeps its 0.
+    /// </summary>
+    internal static void ReportExitStatus(ServiceBase service, ServiceExitStatus status)
+    {
+        if (status.Failed)
+        {
+            service.ExitCode = ServiceExitStatus.FailureExitCode;
+        }
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_acceptedCommands")]
     private static extern ref int AcceptedCommands(ServiceBase service);
@@ -104,6 +122,10 @@ internal sealed class PreshutdownServiceLifetime : WindowsServiceLifetime
             // Fall through to the stop itself.
         }
 
+        // Waits for the host to finish stopping, so a failure the worker marked on its way down is already recorded.
         base.OnStop();
+
+        // ServiceBase reports SERVICE_STOPPED with this exit code as soon as OnStop returns.
+        ReportExitStatus(this, _exitStatus);
     }
 }

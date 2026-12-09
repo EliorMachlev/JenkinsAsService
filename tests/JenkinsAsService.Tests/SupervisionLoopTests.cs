@@ -24,6 +24,7 @@ public sealed class SupervisionLoopTests : IDisposable
     private readonly IConnectivityChecker _connectivity = Substitute.For<IConnectivityChecker>();
     private readonly ISecretResolver _secretResolver = Substitute.For<ISecretResolver>();
     private readonly IHostApplicationLifetime _lifetime = Substitute.For<IHostApplicationLifetime>();
+    private readonly ServiceExitStatus _exitStatus = new();
 
     public SupervisionLoopTests()
     {
@@ -60,6 +61,7 @@ public sealed class SupervisionLoopTests : IDisposable
         _lifetime.DidNotReceive().StopApplication();
 
         await StopQuietly(worker);
+        _exitStatus.Failed.Should().BeFalse("a requested stop exits 0, or SCM recovery would restart a stopped service");
     }
 
     [Fact]
@@ -76,6 +78,7 @@ public sealed class SupervisionLoopTests : IDisposable
         // crash 1, 2, then crash 3 > MaxRetries(2) → give up and stop the host.
         await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
         _launcher.StartCount.Should().Be(3, "three crashes are needed to exceed a MaxRetries of 2");
+        _exitStatus.ExitCode.Should().Be(ServiceExitStatus.FailureExitCode, "SCM recovery acts only on a non-zero exit code");
 
         await StopQuietly(worker);
     }
@@ -839,6 +842,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
         _launcher.StartCount.Should().Be(0, "retrying cannot bring a missing volume back");
         Directory.Exists(Path.Combine(_dataDir, DataPaths.WorkFolderName)).Should().BeFalse("the service must not paper over it");
+        _exitStatus.Failed.Should().BeTrue("a restart by SCM recovery re-checks for the volume");
         logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
@@ -1007,6 +1011,7 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
 
         _launcher.StartCount.Should().Be(0);
+        _exitStatus.Failed.Should().BeTrue("a non-transient failure stops the service with a failure exit code");
         File.Exists(path).Should().BeTrue("the launch-file clean-up must not run over a configured input");
         logger.Exceptions.Should().Contain(e => e.Message.Contains(setting, StringComparison.Ordinal) && e.Message.Contains(launchFile, StringComparison.Ordinal));
 
@@ -1240,7 +1245,8 @@ public sealed class SupervisionLoopTests : IDisposable
             _connectivity,
             _secretResolver,
             _launcher,
-            _lifetime);
+            _lifetime,
+            _exitStatus);
     }
 
     private static FakeAgentProcess ExitedProcess()
