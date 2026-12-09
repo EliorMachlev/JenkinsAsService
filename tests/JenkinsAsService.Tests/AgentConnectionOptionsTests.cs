@@ -604,6 +604,61 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     }
 
     [Fact]
+    public void A_refused_priority_does_not_cost_the_memory_cap()
+    {
+        var calls = new List<AgentJobLimits>();
+        var applied = AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 1024, 0), set =>
+        {
+            calls.Add(set);
+            return set.Priority == AgentPriority.Idle ? "Access is denied." : null;
+        }, out var error, out var limitError);
+
+        applied.Should().BeTrue();
+        error.Should().BeNull();
+        limitError.Should().Be($"{ConfigKeys.Agent.PriorityClassPath} not applied: Access is denied.");
+        calls.Should().Equal(
+            AgentJobLimits.None,
+            new AgentJobLimits(AgentPriority.Idle, 0, 0),
+            AgentJobLimits.None, // the accepted set again after the refusal
+            new AgentJobLimits(AgentPriority.Normal, 1024, 0));
+    }
+
+    [Fact]
+    public void A_refused_memory_cap_keeps_the_priority_and_each_refusal_is_named()
+    {
+        var calls = new List<AgentJobLimits>();
+        AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.BelowNormal, 2048, 0), set =>
+        {
+            calls.Add(set);
+            return set.MemoryLimitMb > 0 ? "The parameter is incorrect." : null;
+        }, out _, out var limitError).Should().BeTrue();
+
+        limitError.Should().Be($"{ConfigKeys.Agent.JobMemoryLimitMbPath} not applied: The parameter is incorrect.");
+        calls[^1].Should().Be(new AgentJobLimits(AgentPriority.BelowNormal, 0, 0), "the accepted priority is what the job keeps");
+
+        AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 2048, 0),
+                set => set == AgentJobLimits.None ? null : "no", out _, out var both).Should().BeTrue();
+        both.Should().Contain(ConfigKeys.Agent.PriorityClassPath).And.Contain(ConfigKeys.Agent.JobMemoryLimitMbPath);
+    }
+
+    [Fact]
+    public void Both_limits_accepted_end_in_one_set_and_a_refused_breakaway_flag_is_fatal()
+    {
+        var calls = new List<AgentJobLimits>();
+        AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 512, 30), set =>
+        {
+            calls.Add(set);
+            return null;
+        }, out _, out var limitError).Should().BeTrue();
+        limitError.Should().BeNull();
+        calls[^1].Should().Be(new AgentJobLimits(AgentPriority.Idle, 512, 0), "the CPU rate is set through its own class");
+
+        AgentJobObject.ApplyExtendedLimits(AgentJobLimits.None, _ => "Access is denied.", out var error, out _)
+            .Should().BeFalse();
+        error.Should().Be("Access is denied.");
+    }
+
+    [Fact]
     public void A_peak_near_the_cap_counts_as_reaching_it()
     {
         var limits = new AgentJobLimits(AgentPriority.Normal, 100, 0);
