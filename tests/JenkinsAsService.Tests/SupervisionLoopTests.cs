@@ -962,6 +962,28 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_temp_folder_holding_the_remoting_log_is_never_emptied()
+    {
+        var temp = Path.Combine(_dataDir, "temp");
+        Directory.CreateDirectory(temp);
+        var backup = Path.Combine(temp, "remoting.1.log");
+        File.WriteAllText(backup, "previous run");
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Agent.TempDirectory = "temp";
+            s.Agent.RemotingLogFile = "temp/remoting.log";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.Exists(backup).Should().BeTrue("the log's backups sit beside it");
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task A_temp_folder_shared_with_the_work_directory_is_never_emptied()
     {
         var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);

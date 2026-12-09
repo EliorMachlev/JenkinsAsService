@@ -458,7 +458,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _agentDir, internalDir, _jarCacheDir, _homeDir, EffectiveUserHome(_workDir, agent.JvmArguments),
             DataPaths.HeapDumpFolderPath(_dataDir),
         ];
-        string?[] inUse = [_workDir, .. owned];
+        // The files the agent reads or keeps (#121, #125) must not be inside it either: cleanup runs before they
+        // are resolved, and the remoting log's backups sit beside the log.
+        string?[] inUse =
+        [
+            _workDir, .. owned,
+            AgentDirectories.Resolve(_dataDir, _settings.Connection.CaCertificate),
+            AgentDirectories.Resolve(_dataDir, agent.LoggingConfig),
+            AgentDirectories.Resolve(_dataDir, agent.RemotingLogFile),
+        ];
         if (AgentDirectories.MayClean(_tempDir, _dataDir, inUse, owned))
         {
             AgentDirectories.Clean(_tempDir, msg => _logger.LogWarning("{Warning}", msg));
