@@ -1115,6 +1115,29 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Theory]
+    [InlineData("agent.log", "service's own log")]
+    [InlineData("agent_002.clef", "service's own log")]
+    [InlineData("agent/logs/remoting.log", "agent.jar cache folder")]
+    [InlineData("heapdumps/remoting.log", "heap-dump folder")]
+    [InlineData("work/remoting/jarCache/remoting.log", "remoting's jar cache")]
+    public async Task A_remoting_log_among_files_the_service_manages_is_refused(string log, string named)
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.RemotingLogFile = log);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        logger.Exceptions.Should().Contain(e =>
+            e.Message.Contains(ConfigKeys.Agent.RemotingLogFilePath, StringComparison.Ordinal)
+            && e.Message.Contains(named, StringComparison.Ordinal));
+        Directory.Exists(Path.Combine(_dataDir, "agent", "logs")).Should().BeFalse("the folder is refused before it is created");
+
+        await StopQuietly(worker);
+    }
+
     [Fact]
     public async Task Debug_mode_never_overwrites_a_remoting_log_at_the_generated_config_path()
     {

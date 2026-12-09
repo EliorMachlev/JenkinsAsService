@@ -459,6 +459,31 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     public void An_input_named_like_a_rotated_backup_of_an_extensionless_log_clashes() =>
         RemotingLog.InputClash(Path.Join(_tempDir, "agent"), [("x", Path.Join(_tempDir, "agent.3"))]).Should().Be("x");
 
+    [Theory]
+    [InlineData("agent.log", true)]
+    [InlineData("AGENT.CLEF", true)]
+    [InlineData("agent_001.log", true)]
+    [InlineData("agent_0042.clef", true)]
+    [InlineData("agent_01.log", false)]
+    [InlineData("agent_abc.log", false)]
+    [InlineData("agent.1.log", false)]
+    [InlineData("agentx.log", false)]
+    [InlineData("remoting.log", false)]
+    [InlineData("logs/agent.log", false)]
+    public void The_services_own_log_files_and_their_rolled_copies_are_recognised(string name, bool isServiceLog) =>
+        RemotingLog.IsServiceLog(Path.Join(_tempDir, name), _tempDir).Should().Be(isServiceLog);
+
+    [Fact]
+    public void A_log_inside_a_managed_folder_at_any_depth_clashes_with_it()
+    {
+        (string, string?)[] folders = [("the agent.jar cache folder", Path.Join(_tempDir, "agent")), ("unset", null)];
+
+        RemotingLog.FolderClash(Path.Join(_tempDir, "AGENT", "remoting.log"), folders).Should().Be("the agent.jar cache folder");
+        RemotingLog.FolderClash(Path.Join(_tempDir, "agent", "logs", "remoting.log"), folders).Should().Be("the agent.jar cache folder");
+        RemotingLog.FolderClash(Path.Join(_tempDir, "agent.log"), folders).Should().BeNull("a sibling named like the folder is outside it");
+        RemotingLog.FolderClash(Path.Join(_tempDir, "agents", "remoting.log"), folders).Should().BeNull();
+    }
+
     // ─── Argument-file charset ───────────────────────────────────────────────
 
     [Theory]

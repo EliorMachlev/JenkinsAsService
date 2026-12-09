@@ -96,6 +96,7 @@ internal static class ConfigKeys
         internal const string CpuRatePercent = "CpuRatePercent";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
+        internal const string CustomArgumentsPath = Name + ":" + CustomArguments;
         internal const string DataDirectoryPath = Name + ":" + DataDirectory;
         internal const string JvmArgumentsPath = Name + ":" + JvmArguments;
         internal const string MaxHeapPath = Name + ":" + MaxHeap;

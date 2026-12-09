@@ -23,6 +23,12 @@ internal static class DataPaths
     /// <summary>Subfolder used as the Jenkins agent <c>-workDir</c> (remoting/, workspace/, build output).</summary>
     internal const string WorkFolderName = "work";
 
+    /// <summary>The service's own log in the data folder (text form); Serilog rolls it into <c>agent_NNN.log</c>.</summary>
+    internal const string TextLogFileName = "agent.log";
+
+    /// <summary>The service's own log in the data folder (<c>Logging:CompactLog</c> form), rolled like the text one.</summary>
+    internal const string CompactLogFileName = "agent.clef";
+
     /// <summary>
     /// Returns the absolute data directory (creating it best-effort): the configured value if set
     /// (environment variables expanded), otherwise <c>%ProgramData%\JenkinsAsService</c>.

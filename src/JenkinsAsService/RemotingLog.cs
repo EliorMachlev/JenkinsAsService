@@ -165,6 +165,70 @@ internal static class RemotingLog
         return null;
     }
 
+    /// <summary>
+    /// The name of the first folder in <paramref name="folders"/> that holds <paramref name="logPath"/> at any depth,
+    /// or <see langword="null"/>. Each belongs to something that deletes or replaces what it finds there (the
+    /// <c>agent.jar</c> cache and its download temp files, remoting's jar cache, the pruned heap-dump folder), and
+    /// the log and its backups would sit among them. Compared as full paths, case-insensitively.
+    /// </summary>
+    internal static string? FolderClash(string logPath, IEnumerable<(string Name, string? Folder)> folders)
+    {
+        var log = Path.GetFullPath(logPath);
+        foreach (var (name, folder) in folders)
+        {
+            if (string.IsNullOrEmpty(folder))
+            {
+                continue;
+            }
+
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            if (log.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="logPath"/> is one of the service's own log files in <paramref name="dataDirectory"/>:
+    /// <c>agent.log</c> or <c>agent.clef</c>, either form whatever <c>Logging:CompactLog</c> says now, or a file Serilog
+    /// rolls one into (<c>agent_001.log</c>, ...), which it writes and prunes. Remoting would truncate it, and
+    /// <see cref="Rotate"/> would move the file the service is writing.
+    /// </summary>
+    internal static bool IsServiceLog(string logPath, string dataDirectory)
+    {
+        var log = Path.GetFullPath(logPath);
+        var dataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
+        if (!string.Equals(Path.GetDirectoryName(log), dataRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var fileName = Path.GetFileName(log);
+        foreach (var serviceLog in (string[])[DataPaths.TextLogFileName, DataPaths.CompactLogFileName])
+        {
+            var stem = Path.GetFileNameWithoutExtension(serviceLog);
+            var extension = Path.GetExtension(serviceLog);
+            if (fileName.Length < stem.Length + extension.Length
+                || !fileName.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
+                || !fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            // Serilog's roll suffix: nothing, or "_" and at least three digits.
+            var roll = fileName[stem.Length..^extension.Length];
+            if (roll.Length == 0 || (roll.Length >= 4 && roll[0] == '_' && roll[1..].All(char.IsAsciiDigit)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // log itself, or Numbered(log, n) for some n >= 1; both full paths.
     private static bool IsRotatedBy(string log, string file)
     {

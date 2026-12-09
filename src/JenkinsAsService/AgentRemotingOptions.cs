@@ -32,6 +32,9 @@ internal static partial class AgentRemotingOptions
     /// <summary>The internal folder name remoting uses when <c>-internalDir</c> is not given.</summary>
     internal const string DefaultInternalDir = "remoting";
 
+    /// <summary>Remoting's jar cache inside its internal folder when no <c>-jar-cache</c> is given.</summary>
+    internal const string DefaultJarCacheFolderName = "jarCache";
+
     /// <summary>
     /// The folder name remoting will use under the work directory for <paramref name="value"/>: the trimmed
     /// value, or <see cref="DefaultInternalDir"/> when it is empty. Assumes <see cref="IsValidInternalDir"/>.

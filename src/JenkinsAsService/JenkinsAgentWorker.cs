@@ -700,12 +700,47 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
+    // The folders the remoting log may not be in (FolderClash): the agent.jar cache, remoting's jar cache wherever
+    // it is (configured, overridden in Agent:CustomArguments, or remoting's default under the internal folder) and
+    // the heap-dump folder.
+    private IEnumerable<(string Name, string? Folder)> RemotingLogFolderClashes()
+    {
+        var jarCacheOverride = FullPathOrNull(_customOverrides.JarCache, _workDir);
+        return
+        [
+            ($"the {AgentJar.FileName} cache folder", _agentDir),
+            ($"'{ConfigKeys.Agent.JarCacheDirectoryPath}'", _jarCacheDir),
+            ($"the {AgentRemotingOptions.JarCacheOption} folder of '{ConfigKeys.Agent.CustomArgumentsPath}'", jarCacheOverride),
+            ("remoting's jar cache",
+                _jarCacheDir is null && jarCacheOverride is null
+                    ? Path.Join(EffectiveInternalDirectory(), AgentRemotingOptions.DefaultJarCacheFolderName)
+                    : null),
+            ("the heap-dump folder", DataPaths.HeapDumpFolderPath(_dataDir)),
+        ];
+    }
+
     // Agent:RemotingLogFile and Agent:LoggingConfig (#125); with Logging:DebugMode and no LoggingConfig, a
     // generated configuration that logs remoting at FINE.
     private void ResolveRemotingLogging()
     {
         var agent = _settings.Agent;
         _remotingLogFile = AgentDirectories.Resolve(_dataDir, agent.RemotingLogFile);
+        // Before PrepareFolder, which would create (and restrict) a folder inside one of them.
+        if (_remotingLogFile is not null && RemotingLog.IsServiceLog(_remotingLogFile, _dataDir))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.RemotingLogFilePath}' names one of the service's own log files " +
+                $"({DataPaths.TextLogFileName}, {DataPaths.CompactLogFileName} or a rolled copy), which remoting would " +
+                "truncate. Choose another log file.");
+        }
+
+        if (_remotingLogFile is not null && RemotingLog.FolderClash(_remotingLogFile, RemotingLogFolderClashes()) is { } folder)
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.RemotingLogFilePath}' is inside {folder}, whose contents are replaced or deleted " +
+                "without regard to the log. Choose a log file in another folder.");
+        }
+
         if (_remotingLogFile is not null
             && RemotingLog.PrepareFolder(_remotingLogFile, _dataDir, msg => _logger.LogWarning("{Warning}", msg)) is { } folderProblem)
         {
