@@ -210,7 +210,7 @@ JenkinsAsService.exe update-secret --secret "your-secret" --url "https://jenkins
 | `Unprotected` | Plaintext | Returned as-is |
 | `Dpapi` | Base64 DPAPI ciphertext | `ProtectedData.Unprotect` (machine-scoped, non-portable) |
 | `Tpm` | Base64 RSA ciphertext | `RSACng` decrypt via the TPM Platform Crypto Provider (non-exportable, machine-bound key) |
-| `EnvironmentVariable` | Env var name | Reads machine-level environment variable (default: `JENKINS_SECRET`) |
+| `EnvironmentVariable` | Env var name | Reads machine-level environment variable (default: `JENKINS_SECRET`). Every local user can read it; the service warns at startup |
 | `CredentialManager` | Target name | Reads from Windows Credential Manager |
 
 ### OpenTelemetry

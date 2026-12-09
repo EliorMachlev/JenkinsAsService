@@ -63,6 +63,19 @@ internal static class ServiceSettingsValidator
 
 
     /// <summary>
+    /// The warning for a <c>Secret:Mode</c> that leaves the secrets readable by other local accounts, or
+    /// <see langword="null"/>. <c>EnvironmentVariable</c> stores the agent secret, and the proxy password, WebSocket
+    /// headers and HTTP password with it, as machine environment variables: they live under HKLM, which every local
+    /// user can read, and are copied into every process started afterwards. Logged at each service start and printed
+    /// by <c>update-secret</c> when it writes that mode; not refused, because existing installs rely on it.
+    /// </summary>
+    internal static string? SecretModeWarning(SecretMode mode) => mode == SecretMode.EnvironmentVariable
+        ? $"'{ConfigKeys.Secret.ModePath}' is EnvironmentVariable: the agent secret (and the proxy password, WebSocket " +
+          "headers and HTTP password, when set) are machine environment variables, which every local user and every " +
+          "process can read. Use Dpapi, Tpm or CredentialManager unless no one else can log on to this machine."
+        : null;
+
+    /// <summary>
     /// <c>Connection:CaCertificate</c> with <c>Agent:UseWindowsTrustStore</c>, refused at start and by
     /// <c>update-secret</c> before it writes: remoting adds the <c>-cert</c> certificate to a keystore of the JVM's
     /// trust store type, and for Windows-ROOT that is a write into the Windows certificate store, not a private

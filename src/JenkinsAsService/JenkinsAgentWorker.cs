@@ -378,6 +378,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.LogWarning("Connection:Url uses {Scheme} — {Sent} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
         }
 
+        if (ServiceSettingsValidator.SecretModeWarning(_settings.Secret.Mode) is { } modeWarning)
+        {
+            _logger.LogWarning("{Warning}", modeWarning);
+        }
+
         if (string.IsNullOrWhiteSpace(_settings.Connection.AgentName))
         {
             _agentName = Environment.MachineName;

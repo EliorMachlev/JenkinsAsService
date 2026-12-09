@@ -578,7 +578,7 @@
           <tr>
             <td><code>EnvironmentVariable</code></td>
             <td>Name of a system env var (default: <code>JENKINS_SECRET</code>)</td>
-            <td><code>Environment.GetEnvironmentVariable(..., Machine)</code></td>
+            <td><code>Environment.GetEnvironmentVariable(..., Machine)</code> &mdash; machine environment variables are readable by every local user and process, so the service logs a warning at startup and <code>update-secret</code> prints one</td>
           </tr>
           <tr>
             <td><code>CredentialManager</code></td>

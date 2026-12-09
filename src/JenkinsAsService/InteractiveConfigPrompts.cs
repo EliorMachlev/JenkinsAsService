@@ -62,7 +62,7 @@ internal static class InteractiveConfigPrompts
         Console.WriteLine();
         Console.WriteLine("Secret protection mode:");
         Console.WriteLine("  1. DPAPI — machine-scoped encryption (recommended)");
-        Console.WriteLine("  2. Environment Variable — system env var");
+        Console.WriteLine("  2. Environment Variable — system env var, readable by every local user");
         Console.WriteLine("  3. Credential Manager — Windows credential vault");
         Console.WriteLine("  4. Unprotected — plaintext (dev only)");
         Console.WriteLine("  5. TPM — hardware-backed, non-exportable key (strongest; needs TPM 2.0)");

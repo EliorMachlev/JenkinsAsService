@@ -5,6 +5,39 @@ namespace JenkinsAsService.Tests;
 
 public class ValidateSettingsTests
 {
+    [Theory]
+    [InlineData(SecretMode.Dpapi)]
+    [InlineData(SecretMode.Tpm)]
+    [InlineData(SecretMode.CredentialManager)]
+    [InlineData(SecretMode.Unprotected)]
+    public void Only_the_environment_variable_mode_carries_a_secret_mode_warning(SecretMode mode)
+    {
+        ServiceSettingsValidator.SecretModeWarning(mode).Should().BeNull();
+    }
+
+    [Fact]
+    public void The_environment_variable_mode_warning_names_the_setting_and_who_can_read_it()
+    {
+        var warning = ServiceSettingsValidator.SecretModeWarning(SecretMode.EnvironmentVariable);
+
+        warning.Should().Contain(ConfigKeys.Secret.ModePath).And.Contain("every local user");
+    }
+
+    [Fact]
+    public void The_environment_variable_mode_still_validates()
+    {
+        // A warning, not a refusal: existing installs rely on the mode.
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "JENKINS_AGENT_SECRET", Mode = SecretMode.EnvironmentVariable },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().NotThrow();
+    }
+
     [Fact]
     public void Throws_when_url_is_empty()
     {

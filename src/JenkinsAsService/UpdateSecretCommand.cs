@@ -884,7 +884,18 @@ public static class UpdateSecretCommand
     {
         var configPath = Path.Combine(basePath, ConfigFileName);
         Console.WriteLine($"Configuration written to {configPath} (mode: {mode})");
+        WarnAboutMode(mode);
         return 0;
+    }
+
+    // Written, not refused: the mode is the operator's choice, but one that exposes the secret says so where they
+    // chose it. The service repeats it at every start.
+    private static void WarnAboutMode(SecretMode mode)
+    {
+        if (ServiceSettingsValidator.SecretModeWarning(mode) is { } warning)
+        {
+            Console.Error.WriteLine($"Warning: {warning}");
+        }
     }
 
     // ─── Upgrade mode ────────────────────────────────────────────────────────
@@ -1067,6 +1078,7 @@ public static class UpdateSecretCommand
         Console.WriteLine($"Configuration saved to {configPath}");
         Console.WriteLine($"  Mode: {selectedMode}");
         Console.WriteLine($"  URL:  {ControllerUrl.WithoutUserInfo(server)}");
+        WarnAboutMode(selectedMode);
         return 0;
     }
 

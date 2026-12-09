@@ -359,7 +359,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td><code>JENKINS_SECRET_MODE</code></td>
             <td>No</td>
             <td><code>Dpapi</code></td>
-            <td><code>Dpapi</code> (default), <code>Tpm</code> (hardware-backed), <code>CredentialManager</code>, <code>EnvironmentVariable</code>, or <code>Unprotected</code></td>
+            <td><code>Dpapi</code> (default), <code>Tpm</code> (hardware-backed), <code>CredentialManager</code>, <code>EnvironmentVariable</code> (readable by every local user), or <code>Unprotected</code></td>
           </tr>
           <tr>
             <td><code>JENKINS_THUMBPRINT</code></td>
