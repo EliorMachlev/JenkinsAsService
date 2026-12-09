@@ -364,6 +364,26 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("remoting.1.log", true)]
+    [InlineData("REMOTING.12.LOG", true)]
+    [InlineData("remoting.0.log", false)]
+    [InlineData("remoting.x.log", false)]
+    [InlineData("remoting..log", false)]
+    [InlineData("remoting.1.txt", false)]
+    [InlineData("sub/remoting.1.log", false)]
+    public void An_input_named_like_a_rotated_backup_of_the_log_clashes(string input, bool clashes)
+    {
+        (string, string?)[] inputs = [("Connection:CaCertificate", Path.Join(_tempDir, input))];
+
+        RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs)
+            .Should().Be(clashes ? "Connection:CaCertificate" : null);
+    }
+
+    [Fact]
+    public void An_input_named_like_a_rotated_backup_of_an_extensionless_log_clashes() =>
+        RemotingLog.InputClash(Path.Join(_tempDir, "agent"), [("x", Path.Join(_tempDir, "agent.3"))]).Should().Be("x");
+
     // ─── Argument-file charset ───────────────────────────────────────────────
 
     [Theory]
@@ -382,11 +402,31 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     {
         (string, string?)[] values = [("Connection:HttpUsername", "agent"), ("Connection:HttpPassword", "p\u00e4ss")];
 
-        AgentConnectionOptions.ArgumentFileCharsetProblem(17, null, values).Should().Contain("Connection:HttpPassword");
-        AgentConnectionOptions.ArgumentFileCharsetProblem(17, "UTF-8", values).Should().BeNull();
-        AgentConnectionOptions.ArgumentFileCharsetProblem(21, null, values).Should().BeNull();
-        AgentConnectionOptions.ArgumentFileCharsetProblem(17, null, [("Connection:HttpPassword", "ascii"), ("x", null)]).Should().BeNull();
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], null, values).Should().Contain("Connection:HttpPassword");
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], "UTF-8", values).Should().BeNull();
+        AgentConnectionOptions.ArgumentFileCharsetProblem(21, [], null, values).Should().BeNull();
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], null, [("Connection:HttpPassword", "ascii"), ("x", null)]).Should().BeNull();
     }
+
+    [Fact]
+    public void A_file_encoding_in_the_JVM_arguments_overrides_Agent_Encoding_for_the_charset_check()
+    {
+        (string, string?)[] values = [("Connection:HttpPassword", "p\u00e4ss")];
+
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, ["-Xmx1g", "-Dfile.encoding=UTF-8"], "windows-1252", values).Should().BeNull();
+        AgentConnectionOptions.ArgumentFileCharsetProblem(21, ["-Dfile.encoding=COMPAT"], "UTF-8", values)
+            .Should().Contain("Agent:JvmArguments").And.Contain("COMPAT");
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, ["-Dfile.encoding=UTF-8", "-Dfile.encoding=Cp1252"], null, values)
+            .Should().Contain("Cp1252");
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, ["-Dfile.encodingX=UTF-8"], null, values).Should().Contain("Agent:Encoding");
+    }
+
+    [Theory]
+    [InlineData(new string[0], "UTF-8", "UTF-8", "Agent:Encoding")]
+    [InlineData(new[] { "-Dfile.encoding=Cp1252" }, "UTF-8", "Cp1252", "Agent:JvmArguments")]
+    [InlineData(new[] { "-Dfile.encoding" }, "UTF-8", "", "Agent:JvmArguments")]
+    public void The_effective_encoding_prefers_the_JVM_arguments(string[] jvm, string? encoding, string expected, string setting) =>
+        AgentConnectionOptions.EffectiveEncoding(jvm, encoding).Should().Be((expected, setting));
 
     // ─── Job limits ──────────────────────────────────────────────────────────
 

@@ -557,7 +557,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // JVM would read back differently. Needs the Java version, so it runs after ResolveJavaPath.
     private void CheckArgumentFileCharset()
     {
-        if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor, _settings.Agent.Encoding,
+        if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
+            AgentArgumentParser.Parse(_settings.Agent.JvmArguments), _settings.Agent.Encoding,
             [
                 (ConfigKeys.Connection.HttpUsernamePath, HasHttpCredentials ? _settings.Connection.HttpUsername : null),
                 (ConfigKeys.Connection.HttpPasswordPath, _httpPassword),

@@ -143,13 +143,31 @@ internal static partial class AgentConnectionOptions
             : encoding.Trim().Replace("-", "", StringComparison.Ordinal).Equals("UTF8", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The first of <paramref name="values"/> (setting, value) holding a non-ASCII character when the agent would not
-    /// read its argument file as UTF-8 (<see cref="ArgumentFilesReadAsUtf8"/>), as a message; otherwise
-    /// <see langword="null"/>. Such a character would reach the controller as different bytes.
+    /// The <c>file.encoding</c> the agent JVM runs with and the setting it comes from: the last
+    /// <c>-Dfile.encoding=</c> in <paramref name="userJvmArguments"/> (<c>Agent:JvmArguments</c>, which replaces the
+    /// generated one, see <see cref="AgentJvmOptions.Build"/>; the JVM keeps the last of repeated properties), else
+    /// <paramref name="encoding"/> (<c>Agent:Encoding</c>). A null value means the JDK default.
     /// </summary>
-    internal static string? ArgumentFileCharsetProblem(int? javaMajor, string? encoding, IEnumerable<(string Setting, string? Value)> values)
+    internal static (string? Value, string Setting) EffectiveEncoding(IEnumerable<string> userJvmArguments, string? encoding)
     {
-        if (ArgumentFilesReadAsUtf8(javaMajor, encoding))
+        const string key = "-D" + AgentJvmOptions.FileEncodingProperty;
+        var user = userJvmArguments.LastOrDefault(a => string.Equals(AgentJvmOptions.OptionKey(a), key, StringComparison.Ordinal));
+        return user is not null
+            ? (user.Length > key.Length ? user[(key.Length + 1)..] : "", ConfigKeys.Agent.JvmArgumentsPath)
+            : (encoding, ConfigKeys.Agent.EncodingPath);
+    }
+
+    /// <summary>
+    /// The first of <paramref name="values"/> (setting, value) holding a non-ASCII character when the agent would not
+    /// read its argument file as UTF-8 (<see cref="ArgumentFilesReadAsUtf8"/>, with the encoding from
+    /// <see cref="EffectiveEncoding"/>), as a message; otherwise <see langword="null"/>. Such a character would reach
+    /// the controller as different bytes.
+    /// </summary>
+    internal static string? ArgumentFileCharsetProblem(int? javaMajor, IEnumerable<string> userJvmArguments, string? encoding,
+        IEnumerable<(string Setting, string? Value)> values)
+    {
+        var (effective, source) = EffectiveEncoding(userJvmArguments, encoding);
+        if (ArgumentFilesReadAsUtf8(javaMajor, effective))
         {
             return null;
         }
@@ -158,9 +176,13 @@ internal static partial class AgentConnectionOptions
         {
             if (value is not null && value.Any(c => c > '\u007F'))
             {
+                var how = source == ConfigKeys.Agent.JvmArgumentsPath
+                    ? $"Make the -D{AgentJvmOptions.FileEncodingProperty} in '{source}' UTF-8"
+                    : $"Set '{source}' to UTF-8";
                 return $"'{setting}' holds non-ASCII characters, which this Java ({(javaMajor is { } major ? $"version {major}" : "version unknown")}) " +
-                       $"reads from the agent's argument file in the Windows code page, not the UTF-8 it is written in. " +
-                       $"Set '{ConfigKeys.Agent.EncodingPath}' to UTF-8, or use Java {FirstJdkDefaultingToUtf8} or later.";
+                       $"reads from the agent's argument file in {(string.IsNullOrWhiteSpace(effective) ? "the Windows code page" : $"'{effective.Trim()}'")}, " +
+                       $"not the UTF-8 it is written in. {how}, or use Java {FirstJdkDefaultingToUtf8} or later" +
+                       $"{(source == ConfigKeys.Agent.JvmArgumentsPath ? " without that override" : "")}.";
             }
         }
 

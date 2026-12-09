@@ -76,23 +76,51 @@ internal static class RemotingLog
     }
 
     /// <summary>
-    /// The name of the first input in <paramref name="inputs"/> that <paramref name="logPath"/> resolves to, or
-    /// <see langword="null"/>. <see cref="Rotate"/> moves or deletes the log path before the agent starts, so a log
-    /// path that is also an input (the logging configuration, the CA certificate, a launch file) would destroy it.
-    /// Compared as full paths, case-insensitively (Windows file names).
+    /// The name of the first input in <paramref name="inputs"/> that <see cref="Rotate"/> could move or delete, or
+    /// <see langword="null"/>: the log path itself, or any of its numbered backups <c>NAME.n.EXT</c> (any n, since
+    /// rotation also prunes backups beyond the retained count). Such an input (the logging configuration, the CA
+    /// certificate, a launch file) would be destroyed before the agent starts. Compared as full paths,
+    /// case-insensitively (Windows file names).
     /// </summary>
     internal static string? InputClash(string logPath, IEnumerable<(string Name, string? Path)> inputs)
     {
         var log = Path.GetFullPath(logPath);
         foreach (var (name, path) in inputs)
         {
-            if (!string.IsNullOrEmpty(path) && string.Equals(log, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(path) && IsRotatedBy(log, Path.GetFullPath(path)))
             {
                 return name;
             }
         }
 
         return null;
+    }
+
+    // log itself, or Numbered(log, n) for some n >= 1; both full paths.
+    private static bool IsRotatedBy(string log, string file)
+    {
+        if (string.Equals(log, file, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.Equals(Path.GetDirectoryName(log), Path.GetDirectoryName(file), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var prefix = Path.GetFileNameWithoutExtension(log) + ".";
+        var suffix = Path.GetExtension(log);
+        var fileName = Path.GetFileName(file);
+        if (fileName.Length <= prefix.Length + suffix.Length
+            || !fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            || !fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var number = fileName[prefix.Length..^suffix.Length];
+        return number.All(char.IsAsciiDigit) && number.TrimStart('0').Length > 0;
     }
 
     /// <summary><c>NAME.EXT</c> → <c>NAME.n.EXT</c> (<c>NAME</c> → <c>NAME.n</c> without an extension).</summary>
