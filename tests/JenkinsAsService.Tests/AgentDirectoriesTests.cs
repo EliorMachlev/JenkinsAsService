@@ -119,6 +119,67 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
+    public void A_temp_folder_an_in_use_folder_reaches_through_a_link_is_never_emptied()
+    {
+        var temp = Path.Join(_data, "temp");
+        var linkedHome = Path.Join(_data, "home");
+        var linkedParent = Path.Join(_data, "up");
+        Directory.CreateDirectory(Path.Join(temp, "inner"));
+        try
+        {
+            Directory.CreateSymbolicLink(linkedHome, temp);
+            Directory.CreateSymbolicLink(linkedParent, _data);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // No symlink privilege (non-elevated Windows without developer mode): nothing to test.
+        }
+
+        AgentDirectories.MayClean(temp, _data, [linkedHome]).Should().BeFalse("the home folder is the temp folder");
+        AgentDirectories.MayClean(temp, _data, [Path.Join(linkedParent, "temp", "inner")])
+            .Should().BeFalse("a linked ancestor puts the folder inside the temp folder");
+        AgentDirectories.MayClean(temp, _data, [Path.Join(_data, "work"), Path.Join(linkedParent, "missing")])
+            .Should().BeTrue("ordinary and missing folders elsewhere keep it eligible");
+    }
+
+    [Fact]
+    public void FinalPath_resolves_links_at_every_level_and_keeps_missing_tails()
+    {
+        var target = Path.Join(_root, "target");
+        Directory.CreateDirectory(Path.Join(target, "sub"));
+        var link = Path.Join(_data, "link");
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        var expected = AgentDirectories.FinalPath(Path.Join(target, "sub"));
+        AgentDirectories.FinalPath(Path.Join(link, "sub")).Should().Be(expected);
+        AgentDirectories.FinalPath(Path.Join(link, "sub", "no", "such")).Should()
+            .Be(AgentDirectories.FinalPath(Path.Join(target, "sub")) + @"\no\such");
+    }
+
+    [Fact]
+    public void FinalPath_gives_up_on_a_link_loop()
+    {
+        var loop = Path.Join(_data, "loop");
+        try
+        {
+            Directory.CreateSymbolicLink(loop, Path.Join(_data, "loop", "inner"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        AgentDirectories.MayClean(Path.Join(_data, "temp"), _data, [Path.Join(loop, "x")]).Should().BeFalse();
+    }
+
+    [Fact]
     public void Cleaning_a_folder_that_cannot_be_listed_warns_and_does_not_throw()
     {
         if (OperatingSystem.IsWindows())

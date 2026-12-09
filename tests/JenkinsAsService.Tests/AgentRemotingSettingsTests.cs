@@ -31,6 +31,21 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     // ─── Binding and defaults ────────────────────────────────────────────────
 
     [Fact]
+    public void FailIfWorkDirIsMissing_names_the_missing_work_or_internal_folder()
+    {
+        var work = Path.Join(_tempDir, "work");
+        JenkinsAgentWorker.MissingWorkFolder(work, null).Should().Be(("work directory", work));
+
+        Directory.CreateDirectory(work);
+        JenkinsAgentWorker.MissingWorkFolder(work, null)!.Value.Path.Should().Be(Path.Join(work, "remoting"));
+        JenkinsAgentWorker.MissingWorkFolder(work, "meta")!.Value.Kind.Should().Contain("Agent:InternalDir");
+
+        Directory.CreateDirectory(Path.Join(work, "meta"));
+        JenkinsAgentWorker.MissingWorkFolder(work, "meta").Should().BeNull();
+        JenkinsAgentWorker.MissingWorkFolder(work, null).Should().NotBeNull();
+    }
+
+    [Fact]
     public void The_settings_bind_from_their_sections()
     {
         const string json = """

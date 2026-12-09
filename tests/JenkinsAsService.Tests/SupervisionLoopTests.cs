@@ -758,7 +758,7 @@ public sealed class SupervisionLoopTests : IDisposable
             s.Agent.TempDirectory = "temp";
             s.Agent.HomeDirectory = "home";
         });
-        Directory.CreateDirectory(Path.Combine(_dataDir, DataPaths.WorkFolderName));
+        Directory.CreateDirectory(Path.Combine(_dataDir, DataPaths.WorkFolderName, "meta"));
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -867,10 +867,32 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_lost_internal_folder_with_FailIfWorkDirIsMissing_stops_the_service_naming_it()
+    {
+        Directory.CreateDirectory(Path.Combine(_dataDir, DataPaths.WorkFolderName));
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Agent.FailIfWorkDirIsMissing = true;
+            s.Agent.InternalDir = "meta";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0, "remoting would fail on the missing internal folder at every relaunch");
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.InternalDirPath, StringComparison.Ordinal)
+            && m.Contains(Path.Join(DataPaths.WorkFolderName, "meta"), StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task A_work_directory_lost_while_the_controller_is_unreachable_still_stops_the_service()
     {
         var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);
-        Directory.CreateDirectory(work);
+        Directory.CreateDirectory(Path.Join(work, AgentRemotingOptions.DefaultInternalDir));
         var attempts = 0;
         _connectivity
             .When(c => c.Check(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()))
@@ -878,7 +900,7 @@ public sealed class SupervisionLoopTests : IDisposable
             {
                 if (Interlocked.Increment(ref attempts) == 2)
                 {
-                    Directory.Delete(work);
+                    Directory.Delete(work, recursive: true);
                 }
 
                 throw new InvalidOperationException("controller unreachable");

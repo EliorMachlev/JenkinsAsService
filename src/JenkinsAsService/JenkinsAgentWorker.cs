@@ -453,16 +453,36 @@ public sealed class JenkinsAgentWorker : BackgroundService
     }
 
     // Agent:FailIfWorkDirIsMissing: checked before every start, because a volume can go away while the service
-    // runs. Not a retryable bring-up failure - retrying cannot mount a disk - so it stops the service.
+    // runs. Not a retryable bring-up failure - retrying cannot mount a disk - so it stops the service. Remoting's
+    // -failIfWorkDirIsMissing also fails on a missing internal folder, so that is checked too: otherwise the agent
+    // would exit at once on every relaunch.
     private void EnsureWorkDirectoryPresent()
     {
-        if (_settings.Agent.FailIfWorkDirIsMissing && !Directory.Exists(_workDir))
+        if (_settings.Agent.FailIfWorkDirIsMissing
+            && MissingWorkFolder(_workDir, _settings.Agent.InternalDir) is { } missing)
         {
             throw new WorkDirectoryMissingException(
-                $"The agent work directory {_workDir} does not exist and {ConfigKeys.Agent.FailIfWorkDirIsMissingPath} " +
+                $"The agent {missing.Kind} {missing.Path} does not exist and {ConfigKeys.Agent.FailIfWorkDirIsMissingPath} " +
                 "is on, so the agent is not started. Restore the folder (or the volume it is on), or run " +
                 $"'JenkinsAsService {GrantDataAccessCommand.Name}' to create it, then start the service.");
         }
+    }
+
+    /// <summary>
+    /// The first folder remoting's <c>-failIfWorkDirIsMissing</c> would find missing - the work directory, then the
+    /// internal folder in it (<c>Agent:InternalDir</c>, default <c>remoting</c>) - or null when both exist.
+    /// </summary>
+    internal static (string Kind, string Path)? MissingWorkFolder(string workDir, string? internalDir)
+    {
+        if (!Directory.Exists(workDir))
+        {
+            return ("work directory", workDir);
+        }
+
+        var internalPath = Path.Join(workDir, AgentRemotingOptions.EffectiveInternalDir(internalDir));
+        return Directory.Exists(internalPath)
+            ? null
+            : ($"remoting internal folder ({ConfigKeys.Agent.InternalDirPath})", internalPath);
     }
 
     private bool HasProxyCredentials => _proxyPassword.Length > 0;
