@@ -71,6 +71,16 @@ public sealed class ConnectionSettings
     /// the ciphertext, environment variable name or Credential Manager target for that mode. Never logged.
     /// </summary>
     public string ProxyPassword { get; set; } = "";
+
+    /// <summary>
+    /// Route the agent's direct-TCP (inbound) connection through this endpoint instead of the one the controller
+    /// advertises, for a controller behind a load balancer or TCP reverse proxy: <c>HOST:PORT</c>, or
+    /// <c>HOST:</c> / <c>:PORT</c> to replace only one half, or <c>[IPv6]:PORT</c>. Emitted as <c>-tunnel</c>.
+    /// Applies to direct TCP only: rejected with <c>Method = WebSocket</c>, and passed in <c>Auto</c> only on the
+    /// attempts that use direct TCP (remoting refuses <c>-tunnel</c> together with <c>-webSocket</c>). Empty
+    /// (default) = no tunnel.
+    /// </summary>
+    public string Tunnel { get; set; } = "";
 }
 
 /// <summary>Agent secret storage and protection (<c>Jenkins:Secret</c>).</summary>
@@ -198,6 +208,58 @@ public sealed class AgentSettings
     /// </para>
     /// </summary>
     public string Encoding { get; set; } = "";
+
+    /// <summary>
+    /// Name of remoting's metadata folder inside the work directory (<c>-internalDir</c>): one folder name of
+    /// letters, digits and <c>. _ -</c>, so it stays under the work directory and its ACL. Empty (default) keeps
+    /// remoting's own <c>remoting</c>.
+    /// </summary>
+    public string InternalDir { get; set; } = "";
+
+    /// <summary>
+    /// When <c>true</c>, the agent is started with <c>-failIfWorkDirIsMissing</c> and the service does not create
+    /// the work directory itself: a missing <c>work\</c> (for instance a volume that did not mount) stops the
+    /// service at start with an error naming this setting, instead of the agent silently building into a fresh,
+    /// empty folder. The installer's <c>grant-data-access</c> creates <c>work\</c> with the data folder's ACL, so a
+    /// fresh install starts. Default <c>false</c>.
+    /// </summary>
+    public bool FailIfWorkDirIsMissing { get; set; }
+
+    /// <summary>
+    /// Bound remoting's own reconnect loop (<c>-noReconnectAfter</c>): after this long without a connection the
+    /// agent exits, and the service's auto-recovery takes over with a fresh JVM and a re-downloaded jar. A whole
+    /// number with a unit (<c>ns ms s m h d</c>, e.g. <c>10m</c>) or ISO-8601 (<c>PT10M</c>). Only meaningful with
+    /// a fixed <c>Connection:Method</c>: <c>Auto</c> already starts the agent with <c>-noReconnect</c>, which
+    /// remoting refuses alongside this option, so it is skipped there with a warning. Empty (default) = remoting
+    /// retries for ever.
+    /// </summary>
+    public string NoReconnectAfter { get; set; } = "";
+
+    /// <summary>
+    /// Folder for the jars the controller sends the agent (<c>-jar-cache</c>). Relative = under
+    /// <see cref="DataDirectory"/>; fully qualified = used as written (see <see cref="AgentDirectories"/>). Empty
+    /// (default) keeps remoting's default, which with the service's <c>-workDir</c> is already inside the data
+    /// folder (<c>work\remoting\jarCache</c>).
+    /// </summary>
+    public string JarCacheDirectory { get; set; } = "";
+
+    /// <summary>
+    /// Temp folder for the agent JVM (<c>-Djava.io.tmpdir</c>) and, as <c>TEMP</c>/<c>TMP</c>, for the build
+    /// steps it starts. Relative = under <see cref="DataDirectory"/>, e.g. <c>temp</c>. Emptied at every service
+    /// start when it is a folder of its own inside the data directory. Empty (default) keeps the account's temp
+    /// folder (for <c>NT SERVICE\Jenkins</c>, under the system profile).
+    /// </summary>
+    public string TempDirectory { get; set; } = "";
+
+    /// <summary>
+    /// Home folder for the agent JVM (<c>-Duser.home</c>): what Jenkins and plugins running inside the agent
+    /// resolve <c>~</c> to (tool caches such as <c>.m2</c> and <c>.gradle</c> used in-process). Build steps that start
+    /// their own JVM or tool keep the account's profile; point those at the folder with their own settings (e.g.
+    /// <c>GRADLE_USER_HOME</c>, <c>-Dmaven.repo.local</c>). Relative = under <see cref="DataDirectory"/>, e.g.
+    /// <c>home</c>. Empty (default) keeps the account's profile: switching it moves every cache and setting found
+    /// there, so it is opt-in.
+    /// </summary>
+    public string HomeDirectory { get; set; } = "";
 }
 
 /// <summary>Process-hardening toggles for the spawned agent (<c>Jenkins:Hardening</c>).</summary>

@@ -81,6 +81,17 @@
     <Property Id="JENKINS_MAX_HEAP" Secure="yes" />
     <Property Id="JENKINS_EXIT_ON_OOM" Secure="yes" />
     <Property Id="JENKINS_HEAP_DUMP_ON_OOM" Secure="yes" />
+    <!-- Agent folders and remoting options (Agent Folders page; WriteAdvanced6/7): Agent:InternalDir,
+         FailIfWorkDirIsMissing, NoReconnectAfter, JarCacheDirectory, TempDirectory, HomeDirectory and
+         Connection:Tunnel. All default to "not set" - empty is remoting's or the JVM's own default, and the
+         checkbox is opt-in - so, like the JVM settings above, none has a Property value or an empty-value restore. -->
+    <Property Id="JENKINS_INTERNAL_DIR" Secure="yes" />
+    <Property Id="JENKINS_FAIL_IF_WORKDIR_MISSING" Secure="yes" />
+    <Property Id="JENKINS_NO_RECONNECT_AFTER" Secure="yes" />
+    <Property Id="JENKINS_TUNNEL" Secure="yes" />
+    <Property Id="JENKINS_JAR_CACHE" Secure="yes" />
+    <Property Id="JENKINS_TEMP_DIR" Secure="yes" />
+    <Property Id="JENKINS_HOME_DIR" Secure="yes" />
 
     <!-- ─── Service identity (least privilege). Default: virtual service account 'NT SERVICE\Jenkins'.
          For a password-based or gMSA account override SERVICE_ACCOUNT='DOMAIN\svc' (+ '$' for gMSA) and
@@ -128,6 +139,11 @@
          would be stored without an error. -->
     <Launch Condition="Installed OR NOT (JENKINS_PROXY_USERNAME &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_PROXY_USERNAME &gt;&gt; &quot;\&quot;)"
             Message="The proxy user name cannot contain a double quote or end with a backslash when set through the installer. Set it afterwards with: JenkinsAsService.exe update-secret --merge --proxy-username NAME --proxy-password-env VAR." />
+    <!-- The three folders are typed paths spliced between quotes on the WriteAdvanced7 command line, so the same two
+         characters break them: a trailing '\' escapes the closing quote and the next option is swallowed into the
+         path. A folder needs neither (update-secret drops a trailing separator anyway), so refuse both up front. -->
+    <Launch Condition="Installed OR NOT (JENKINS_JAR_CACHE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_JAR_CACHE &gt;&gt; &quot;\&quot; OR JENKINS_TEMP_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_TEMP_DIR &gt;&gt; &quot;\&quot; OR JENKINS_HOME_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_HOME_DIR &gt;&gt; &quot;\&quot;)"
+            Message="The jar cache, temp and home folders cannot contain a double quote or end with a backslash. Remove the trailing backslash (C:\agent\temp, not C:\agent\temp\)." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
     <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property
@@ -294,7 +310,7 @@
                   ExeCommand='update-secret --silent --set-data-dir "[DATAFOLDER]\"'
                   Execute="deferred" Impersonate="no" />
 
-    <!-- Advanced optional fields, applied via the update-secret merge flag. Split across four CAs purely to
+    <!-- Advanced optional fields, applied via the update-secret merge flag. Split across seven CAs purely to
          keep each authored command under the MSI 255-char Target limit.
          EVERY [PROPERTY] expansion in every ExeCommand on this page is quoted, without exception. An empty
          one otherwise collapses to nothing and its flag swallows the NEXT flag as a value, so one blank
@@ -330,6 +346,19 @@
     <CustomAction Id="WriteAdvanced5"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --delayed-auto-start "[JENKINS_DELAYED_AUTO_START]" --dependencies "[JENKINS_SERVICE_DEPENDENCIES]"'
+                  Execute="deferred" Impersonate="no" />
+    <!-- The remoting options and the agent folders (Agent Folders page): a sixth and seventh merge, for the same
+         255-character reason. Unset text fields arrive as "" and are not applied; an unticked box writes false.
+         WriteAdvanced6 also checks Connection:Tunnel against the Connection:Method WriteAdvanced1 wrote (remoting
+         refuses -tunnel with -webSocket), so that pair fails here, naming both, instead of at service start.
+         Each folder is quoted; the launch condition by JENKINS_WINDOWS_TRUST_STORE keeps a trailing backslash out. -->
+    <CustomAction Id="WriteAdvanced6"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --internal-dir "[JENKINS_INTERNAL_DIR]" --fail-if-workdir-missing "[JENKINS_FAIL_IF_WORKDIR_MISSING]" --no-reconnect-after "[JENKINS_NO_RECONNECT_AFTER]" --tunnel "[JENKINS_TUNNEL]"'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="WriteAdvanced7"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --jar-cache "[JENKINS_JAR_CACHE]" --temp-dir "[JENKINS_TEMP_DIR]" --home-dir "[JENKINS_HOME_DIR]"'
                   Execute="deferred" Impersonate="no" />
 
     <!-- Agent network settings (Network Options page), merged like the advanced fields and split for the same
@@ -388,10 +417,10 @@
          the standard StartServices action. If appsettings.json / the data dir aren't written yet, the service
          fails its pre-flight config validation, StartServices reports failure, and the install rolls back.
          Writing config before StartServices is the fix — do not move these back to Before=InstallFinalize.
-         WriteConfig/WriteAdvanced1-5/SetDataDir run on fresh install only (Condition NOT Installed AND NOT
+         WriteConfig/WriteAdvanced1-7/SetDataDir run on fresh install only (Condition NOT Installed AND NOT
          WIX_UPGRADE_DETECTED) — NOT Installed excludes repair (msiexec /f, ARP Repair, component self-heal),
          where Installed is true and WIX_UPGRADE_DETECTED is unset, so these CAs must not re-run and blow away
-         the existing secret with an empty write. WriteAdvanced1-5 apply the optional fields via the
+         the existing secret with an empty write. WriteAdvanced1-7 apply the optional fields via the
          update-secret merge flag between WriteConfig (required fields) and SetDataDir (data directory),
          preserving that ordering guarantee. UpgradeConfig runs on upgrade only (Condition WIX_UPGRADE_DETECTED)
          and performs the non-destructive reconcile instead of rewriting the full config. -->
@@ -402,7 +431,9 @@
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced4" After="WriteAdvanced3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced5" After="WriteAdvanced4" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="SetDataDir" After="WriteAdvanced5" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced6" After="WriteAdvanced5" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced7" After="WriteAdvanced6" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="SetDataDir" After="WriteAdvanced7" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on

@@ -14,7 +14,8 @@ internal static class GrantDataAccessCommand
     private const string UsageText = """
         Usage: JenkinsAsService grant-data-access --path <directory> --account <account>
 
-        Grants <account> Modify access to <directory>, inheritable by its files and subfolders.
+        Grants <account> Modify access to <directory>, inheritable by its files and subfolders, and
+        creates the agent's work\ folder in it (which Agent:FailIfWorkDirIsMissing expects to exist).
 
         The runtime data directory is the writable half of the install: agent.jar and its integrity
         sidecars, the logs, the secret file and the agent -workDir all live there, while the install
@@ -49,7 +50,30 @@ internal static class GrantDataAccessCommand
         // Honours a relocated Agent:DataDirectory the same way purge does.
         path ??= DataPaths.ComputeDataDirectory(ReadConfiguredDataDirectory(basePath ?? AppContext.BaseDirectory));
 
-        return DataDirectoryAcl.Grant(path, account!, Console.WriteLine) ? 0 : 1;
+        if (!DataDirectoryAcl.Grant(path, account!, Console.WriteLine))
+        {
+            return 1;
+        }
+
+        return CreateWorkDirectory(path) ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Creates the agent work folder under the granted directory, so it exists (with the inherited grant) before
+    /// the first start: with <c>Agent:FailIfWorkDirIsMissing</c> on, the service will not create it itself.
+    /// </summary>
+    private static bool CreateWorkDirectory(string dataDirectory)
+    {
+        try
+        {
+            Directory.CreateDirectory(DataPaths.ComputeWorkDirectory(dataDirectory));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Console.WriteLine($"Error: could not create the work folder under the --path directory: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>Short aliases for this command's options (<c>--p</c>, <c>--a</c>).</summary>

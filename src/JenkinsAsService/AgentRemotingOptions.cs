@@ -1,0 +1,142 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// The rules behind the native remoting settings <c>Agent:InternalDir</c> (<c>-internalDir</c>),
+/// <c>Agent:NoReconnectAfter</c> (<c>-noReconnectAfter</c>) and <c>Connection:Tunnel</c> (<c>-tunnel</c>), stated
+/// once for the startup validator and <c>update-secret</c>. Pure: no I/O, no logging.
+/// <para>
+/// Each rule mirrors what <c>agent.jar</c> itself accepts (jenkinsci/remoting <c>WorkDirManager</c>,
+/// <c>DurationStyle</c>, <c>HostPort</c>), so a value that passes here is not then refused by the agent, which
+/// would only show as a crash loop. Where remoting is looser, the rule is narrower and says why.
+/// </para>
+/// </summary>
+internal static partial class AgentRemotingOptions
+{
+    internal const string InternalDirOption = "-internalDir";
+    internal const string FailIfWorkDirIsMissingOption = "-failIfWorkDirIsMissing";
+    internal const string NoReconnectAfterOption = "-noReconnectAfter";
+    internal const string JarCacheOption = "-jar-cache";
+    internal const string TunnelOption = "-tunnel";
+
+    /// <summary>Longest accepted <c>Agent:InternalDir</c>: a folder name, not a path.</summary>
+    private const int MaxInternalDirLength = 64;
+
+    private const int MaxPort = 65535;
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a usable <c>Agent:InternalDir</c>: empty (remoting's default,
+    /// <c>remoting</c>), or one folder name of letters, digits and <c>. _ -</c> - remoting's own mask
+    /// (<c>[a-zA-Z0-9._-]*</c>), so it can only name a subfolder of the work directory and inherits its ACL.
+    /// <c>.</c> and <c>..</c> pass that mask but would put remoting's metadata in, or above, the work directory
+    /// itself, so they are refused here.
+    /// </summary>
+    internal static bool IsValidInternalDir(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var name = value.Trim();
+        return name.Length <= MaxInternalDirLength && InternalDirPattern().IsMatch(name) && name.Trim('.').Length > 0;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a usable <c>Agent:NoReconnectAfter</c>: empty (remoting reconnects
+    /// for ever), or a positive duration in one of the two forms remoting's <c>DurationStyle</c> parses -
+    /// a whole number with a unit (<c>ns</c>, <c>ms</c>, <c>s</c>, <c>m</c>, <c>h</c>, <c>d</c>; e.g.
+    /// <c>10m</c>) or ISO-8601 (<c>PT10M</c>, <c>P1DT2H</c>). A bare number is refused although remoting takes
+    /// it: it means milliseconds there, so <c>600</c> would bail out after 0.6 s, not ten minutes. There is no
+    /// microsecond unit: remoting names it <c>µs</c>, which its own <c>[a-zA-Z]{0,2}</c> suffix pattern never
+    /// matches, and it knows no <c>us</c>.
+    /// </summary>
+    internal static bool IsValidNoReconnectAfter(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var text = value.Trim();
+        var simple = SimpleDurationPattern().Match(text);
+        if (simple.Success)
+        {
+            return long.TryParse(simple.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var amount)
+                   && amount > 0;
+        }
+
+        var iso = IsoDurationPattern().Match(text);
+        return iso.Success && iso.Groups.Values.Skip(1).Any(g => g.Success && g.Value.Any(c => c is >= '1' and <= '9'));
+    }
+
+    /// <summary>
+    /// The one cross-field rule of <c>Connection:Tunnel</c>: remoting refuses <c>-tunnel</c> together with
+    /// <c>-webSocket</c>, so a tunnel with a fixed WebSocket method is an error (Auto passes it on direct-TCP
+    /// attempts only). Shared by the startup validator and <c>update-secret</c>. Null when the pair is usable.
+    /// </summary>
+    internal static string? TunnelConflict(string? tunnel, ConnectionMethod method) =>
+        !string.IsNullOrWhiteSpace(tunnel) && method == ConnectionMethod.WebSocket
+            ? $"'{ConfigKeys.Connection.TunnelPath}' applies to direct TCP only and cannot be used with " +
+              $"'{ConfigKeys.Connection.MethodPath}' = WebSocket. Clear it, or use Auto or Https."
+            : null;
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a usable <c>Connection:Tunnel</c>: empty (no tunnel), or remoting's
+    /// <c>HOST:PORT</c>, <c>HOST:</c> or <c>:PORT</c> (the missing half comes from the controller, as without a
+    /// tunnel), or <c>[IPv6]:PORT</c>. HOST is a DNS name or an IP address; PORT is 1-65535.
+    /// </summary>
+    internal static bool IsValidTunnel(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var text = value.Trim();
+        if (text.StartsWith('['))
+        {
+            // Remoting requires the port after a bracketed IPv6 host.
+            var end = text.IndexOf(']', StringComparison.Ordinal);
+            return end > 1
+                   && Uri.CheckHostName(text[1..end]) == UriHostNameType.IPv6
+                   && text.Length > end + 1 && text[end + 1] == ':'
+                   && IsPort(text[(end + 2)..]);
+        }
+
+        var separator = text.LastIndexOf(':');
+        if (separator < 0)
+        {
+            return false;
+        }
+
+        var host = text[..separator];
+        var port = text[(separator + 1)..];
+        if (host.Length == 0 && port.Length == 0)
+        {
+            return false; // ":" alone changes nothing; most likely a value that lost both halves.
+        }
+
+        return (host.Length == 0 || Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4)
+               && (port.Length == 0 || IsPort(port));
+    }
+
+    private static bool IsPort(string text) =>
+        text.Length is > 0 and <= 5 && text.All(char.IsAsciiDigit)
+        && int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture) is > 0 and <= MaxPort;
+
+    [GeneratedRegex(@"^[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex InternalDirPattern();
+
+    [GeneratedRegex(@"^\+?(\d{1,18})(ns|ms|s|m|h|d)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SimpleDurationPattern();
+
+    // java.time.Duration.parse: days, hours, minutes and (fractional) seconds; at least one, and no bare "T".
+    [GeneratedRegex(@"^\+?P(?:(\d{1,9})D)?(?:T(?=\d)(?:(\d{1,9})H)?(?:(\d{1,9})M)?(?:(\d{1,9}(?:[.,]\d{1,9})?)S)?)?$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex IsoDurationPattern();
+}

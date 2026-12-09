@@ -30,14 +30,17 @@ internal static class ConfigKeys
         internal const string ProxyBypass = "ProxyBypass";
         internal const string ProxyUsername = "ProxyUsername";
         internal const string ProxyPassword = "ProxyPassword";
+        internal const string Tunnel = "Tunnel";
 
         internal const string UrlPath = Name + ":" + Url;
+        internal const string MethodPath = Name + ":" + Method;
         internal const string AgentNamePath = Name + ":" + AgentName;
         internal const string ControllerCertThumbprintPath = Name + ":" + ControllerCertThumbprint;
         internal const string ProxyPath = Name + ":" + Proxy;
         internal const string ProxyBypassPath = Name + ":" + ProxyBypass;
         internal const string ProxyUsernamePath = Name + ":" + ProxyUsername;
         internal const string ProxyPasswordPath = Name + ":" + ProxyPassword;
+        internal const string TunnelPath = Name + ":" + Tunnel;
     }
 
     internal static class Secret
@@ -66,6 +69,12 @@ internal static class ConfigKeys
         internal const string UseWindowsTrustStore = "UseWindowsTrustStore";
         internal const string UseConnectionProxy = "UseConnectionProxy";
         internal const string PassProxyCredentials = "PassProxyCredentials";
+        internal const string InternalDir = "InternalDir";
+        internal const string FailIfWorkDirIsMissing = "FailIfWorkDirIsMissing";
+        internal const string NoReconnectAfter = "NoReconnectAfter";
+        internal const string JarCacheDirectory = "JarCacheDirectory";
+        internal const string TempDirectory = "TempDirectory";
+        internal const string HomeDirectory = "HomeDirectory";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
         internal const string DataDirectoryPath = Name + ":" + DataDirectory;
@@ -77,6 +86,12 @@ internal static class ConfigKeys
         internal const string UseWindowsTrustStorePath = Name + ":" + UseWindowsTrustStore;
         internal const string UseConnectionProxyPath = Name + ":" + UseConnectionProxy;
         internal const string PassProxyCredentialsPath = Name + ":" + PassProxyCredentials;
+        internal const string InternalDirPath = Name + ":" + InternalDir;
+        internal const string FailIfWorkDirIsMissingPath = Name + ":" + FailIfWorkDirIsMissing;
+        internal const string NoReconnectAfterPath = Name + ":" + NoReconnectAfter;
+        internal const string JarCacheDirectoryPath = Name + ":" + JarCacheDirectory;
+        internal const string TempDirectoryPath = Name + ":" + TempDirectory;
+        internal const string HomeDirectoryPath = Name + ":" + HomeDirectory;
     }
 
     internal static class Hardening

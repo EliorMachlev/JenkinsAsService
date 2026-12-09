@@ -119,7 +119,7 @@ Assert-VersionLadder -Rungs ([ordered]@{
 # checked by reading the navigation graph back out of the package instead.
 #
 # The invariant: on an upgrade the operator must not be routed into the configuration pages. Those pages
-# collect properties that WriteConfig / WriteAdvanced1-3 / SetDataDir consume, and all five are gated
+# collect properties that WriteConfig / WriteAdvanced1-7 / SetDataDir consume, and all nine are gated
 # NOT WIX_UPGRADE_DETECTED - so an upgrade would demand the controller URL and the AGENT SECRET (blocking
 # Next until both are filled in) and then discard both. Every edge INTO the config flow from outside it must
 # therefore carry that same gate; edges between the config pages are the flow's own Back/Next and are
@@ -128,7 +128,7 @@ Assert-VersionLadder -Rungs ([ordered]@{
 # Asserting the routes exist at all is load-bearing too: this fragment is pulled in by a UIRef, and when that
 # reference was missing the linker dropped the whole thing and shipped an MSI with no custom pages.
 Write-Host "`n=== 0b. Upgrade skips the configuration pages ==="
-$configDialogs = @('JenkinsConfigDlg', 'SecurityOptionsDlg', 'AdvancedOptionsDlg', 'NetworkOptionsDlg')
+$configDialogs = @('JenkinsConfigDlg', 'SecurityOptionsDlg', 'AdvancedOptionsDlg', 'NetworkOptionsDlg', 'AgentFoldersDlg')
 # @() so an empty result is an empty array rather than $null: Set-StrictMode turns .Count on $null into a
 # terminating error, which would abort the run instead of failing the assertion it is meant to fail.
 $intoConfigFlow = @(Get-MsiControlEvent -Path $V2Msi |

@@ -55,6 +55,13 @@ public static class UpdateSecretCommand
         ("--stop-timeout", (s, o, v) => s.StopTimeout = ParseOrFail(s, o, v, ParseStopTimeout, StopTimeoutRange)),
         ("--delayed-auto-start", (s, o, v) => s.DelayedAutoStart = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--dependencies", (s, o, v) => s.Dependencies = ParseDependenciesOrFail(s, o, v)),
+        ("--internal-dir", (s, o, v) => s.InternalDir = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidInternalDir, InternalDirExpected)),
+        ("--fail-if-workdir-missing", (s, o, v) => s.FailIfWorkDirIsMissing = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
+        ("--no-reconnect-after", (s, o, v) => s.NoReconnectAfter = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidNoReconnectAfter, DurationExpected)),
+        ("--jar-cache", (s, o, v) => s.JarCacheDirectory = ParseFolderSetting(s, o, v)),
+        ("--temp-dir", (s, o, v) => s.TempDirectory = ParseFolderSetting(s, o, v)),
+        ("--home-dir", (s, o, v) => s.HomeDirectory = ParseFolderSetting(s, o, v)),
+        ("--tunnel", (s, o, v) => s.Tunnel = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidTunnel, TunnelExpected)),
     ];
 
     private static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -76,11 +83,15 @@ public static class UpdateSecretCommand
     // initials too, rather than an allocated --pa that reads like the start of "password". --use-connection-proxy
     // would be allocated --use, one letter from --us (username), so it is --ucp.
     // --heap-dump-on-oom is chosen too: allocated, it would take --h from --help, which is allocated last.
+    // --home-dir likewise (--hom). --internal-dir would be allocated --i, which --impersonate (a flag, allocated after
+    // the value options) has always had, so it is --in.
     private static readonly Dictionary<string, string> ExplicitAliases =
         new(StringComparer.Ordinal)
         {
             ["--skip-verification-steps"] = "--svs",
             ["--heap-dump-on-oom"] = "--hd",
+            ["--home-dir"] = "--hom",
+            ["--internal-dir"] = "--in",
             ["--proxy"] = "--px",
             ["--proxy-bypass"] = "--pb",
             ["--proxy-username"] = "--pu",
@@ -212,6 +223,24 @@ public static class UpdateSecretCommand
                                                   system property: readable by code in the agent, shown on the
                                                   controller's node System Information page, and offered to any HTTP
                                                   auth challenge the agent receives. Never for a bypassed controller.
+          --in, --internal-dir <name>             Agent:InternalDir - remoting's metadata folder in the work directory
+                                                  (-internalDir): one name of letters, digits and . _ -; "default"
+                                                  clears it (remoting's own "remoting").
+          --f, --fail-if-workdir-missing <bool>   Agent:FailIfWorkDirIsMissing - stop instead of starting the agent
+                                                  in a fresh work\ when it is missing, e.g. an unmounted volume
+          --n, --no-reconnect-after <duration>    Agent:NoReconnectAfter - stop retrying after this long without a
+                                                  connection, e.g. 10m or PT10M (fixed --method only; Auto ignores
+                                                  it); "default" clears it (retry for ever).
+          --ja, --jar-cache <folder>              Agent:JarCacheDirectory - folder for the jars the controller sends
+          --te, --temp-dir <folder>               Agent:TempDirectory - temp folder for the agent JVM and its build
+                                                  steps (TEMP/TMP), emptied at each service start when it is a
+                                                  folder of its own inside the data directory
+          --hom, --home-dir <folder>              Agent:HomeDirectory - user.home of the agent JVM
+                                                  The three folders: relative = under the data directory (e.g. temp),
+                                                  or fully qualified; "default" clears it (the agent's default).
+          --tu, --tunnel <host:port>              Connection:Tunnel - route direct-TCP connections through HOST:PORT
+                                                  (also HOST: or :PORT); not with --method WebSocket; "default"
+                                                  clears it.
           --h, --help                            Show this help
         """;
 
@@ -224,6 +253,11 @@ public static class UpdateSecretCommand
     private const string WholeNumber = "a whole number";
     private const string MaxHeapExpected = "a size such as 512m or 1g (a whole number and k, m, g or t; at least 2m), or default";
     private const string EncodingExpected = "a charset name such as UTF-8, or default";
+    private const string InternalDirExpected = "one folder name of letters, digits and . _ - (not . or ..), or default";
+    private const string DurationExpected = "a positive duration such as 10m, 2h or PT10M, or default";
+    private const string FolderExpected =
+        "a folder under the data directory (e.g. temp) or a fully qualified path, without \" < > | * ? or a .. climbing out, or default";
+    private const string TunnelExpected = "HOST:PORT, HOST: or :PORT (port 1-65535), or default";
     private static readonly string StopTimeoutRange = $"a whole number from 0 to {ServiceLifecycle.MaxStopTimeoutSeconds}";
 
     private const string ConfigFileName = ConfigKeys.FileName;
@@ -291,6 +325,13 @@ public static class UpdateSecretCommand
         public int? StopTimeout;
         public bool? DelayedAutoStart;
         public string? Dependencies;
+        public string? InternalDir;
+        public bool? FailIfWorkDirIsMissing;
+        public string? NoReconnectAfter;
+        public string? JarCacheDirectory;
+        public string? TempDirectory;
+        public string? HomeDirectory;
+        public string? Tunnel;
 
         /// <summary>
         /// Set when an option was supplied with a value that could not be used. Parsing continues so the
@@ -355,7 +396,7 @@ public static class UpdateSecretCommand
 
             if (!VerifyBeforeWrite(basePath, parsed, verifier, parsed.Url, parsed.JavaPath)
                 || !VerifyRouteBeforeWrite(basePath, parsed, verifier)
-                || !CheckProxyBeforeWrite(basePath, parsed, verifier))
+                || !CheckCombinationsBeforeWrite(basePath, parsed, verifier))
             {
                 return 1;
             }
@@ -553,7 +594,14 @@ public static class UpdateSecretCommand
         Encoding = s.Encoding,
         StopTimeoutSeconds = s.StopTimeout,
         DelayedAutoStart = s.DelayedAutoStart,
-        Dependencies = s.Dependencies
+        Dependencies = s.Dependencies,
+        InternalDir = s.InternalDir,
+        FailIfWorkDirIsMissing = s.FailIfWorkDirIsMissing,
+        NoReconnectAfter = s.NoReconnectAfter,
+        JarCacheDirectory = s.JarCacheDirectory,
+        TempDirectory = s.TempDirectory,
+        HomeDirectory = s.HomeDirectory,
+        Tunnel = s.Tunnel
     };
 
     // ─── Argument parsing ────────────────────────────────────────────────────
@@ -631,7 +679,7 @@ public static class UpdateSecretCommand
         // fail on a mistyped URL must not consume it. A blank URL is not checked here; it is reported as
         // missing below, after the secret, exactly as before.
         if ((!alreadyVerified && !VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
-            || !CheckProxyBeforeWrite(basePath, args, verifier))
+            || !CheckCombinationsBeforeWrite(basePath, args, verifier))
         {
             return 1;
         }
@@ -798,7 +846,7 @@ public static class UpdateSecretCommand
     private static int RunInteractive(string basePath, ParseState args, UpdateSecretVerifier verifier, TextReader input)
     {
         // Before any prompt: a proxy-credential combination the service would refuse is not worth typing a secret for.
-        if (!CheckProxyBeforeWrite(basePath, args, verifier))
+        if (!CheckCombinationsBeforeWrite(basePath, args, verifier))
         {
             return 1;
         }
@@ -1099,7 +1147,8 @@ public static class UpdateSecretCommand
     }
 
     /// <summary>
-    /// A string-valued JVM setting (<c>--max-heap</c>, <c>--encoding</c>). Empty is "unset" (null, not applied),
+    /// A string-valued agent setting (<c>--max-heap</c>, <c>--encoding</c>, <c>--internal-dir</c>, <c>--tunnel</c>, ...).
+    /// Empty is "unset" (null, not applied),
     /// per <see cref="ParseOrFail"/>; the keyword <c>default</c> (any case) writes an empty value, i.e. the JVM
     /// default, which is the only way to clear the setting from the command line; anything else must pass
     /// <paramref name="isValid"/> - the same rule the service applies at start - or it is a hard error that
@@ -1128,6 +1177,14 @@ public static class UpdateSecretCommand
         state.Failed = true;
         return null;
     }
+
+    /// <summary>
+    /// <c>--jar-cache</c>, <c>--temp-dir</c>, <c>--home-dir</c>: <see cref="ParseJvmSetting"/> after the installer's
+    /// path clean-up (a stray quote or trailing separator from a folder property), checked by
+    /// <see cref="AgentDirectories.IsValid"/>.
+    /// </summary>
+    private static string? ParseFolderSetting(ParseState state, string option, string? raw) =>
+        ParseJvmSetting(state, option, raw is null ? null : SanitizePathArgument(raw) ?? "", AgentDirectories.IsValid, FolderExpected);
 
     internal static ConnectionMethod? ParseMethod(string? value) =>
         ParseEnumOption<ConnectionMethod>(value, "method", "Auto, WebSocket, Https");
@@ -1285,6 +1342,39 @@ public static class UpdateSecretCommand
 
         state.ProxyPassword = state.ProxyPasswordArg;
         return true;
+    }
+
+    // The cross-field rules a write can break, checked against the config as it will be after the write.
+    private static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier) =>
+        CheckProxyBeforeWrite(basePath, args, verifier) && CheckTunnelBeforeWrite(basePath, args, verifier);
+
+    /// <summary>
+    /// <see cref="AgentRemotingOptions.TunnelConflict"/> against the values the config will hold after this write
+    /// (each supplied value, else the file's), so an install with <c>--method WebSocket</c> and a tunnel fails
+    /// here, naming both settings, rather than at service start. Runs only when one of the two is being written.
+    /// </summary>
+    private static bool CheckTunnelBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    {
+        if (args.Tunnel is null && args.Method is null)
+        {
+            return true;
+        }
+
+        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
+        var tunnel = args.Tunnel ?? existing?[ConfigKeys.Connection.TunnelPath];
+        var method = args.Method
+                     ?? (Enum.TryParse<ConnectionMethod>(existing?[ConfigKeys.Connection.MethodPath], ignoreCase: true, out var stored)
+                         ? stored
+                         : ConnectionMethod.Auto);
+        if (AgentRemotingOptions.TunnelConflict(tunnel, method) is not { } problem)
+        {
+            return true;
+        }
+
+        EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
+        Console.Error.WriteLine($"Error: {problem} Nothing was written.");
+        verifier.Record(problem);
+        return false;
     }
 
     /// <summary>

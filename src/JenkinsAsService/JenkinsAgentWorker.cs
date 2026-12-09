@@ -28,6 +28,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private const string ArgWebSocket = "-webSocket";
     private const string ArgNoReconnect = "-noReconnect";
 
+    // ─── Child-process environment ────────────────────────────────────────────
+    private const string TempVariable = "TEMP";
+    private const string TmpVariable = "TMP";
+
     // ─── Agent stdout/stderr log-level prefixes ───────────────────────────────
     private const string InfoPrefix = "INFO: ";
     private const string WarningPrefix = "WARNING: ";
@@ -58,6 +62,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private string _dataDir = "";
     private string _agentDir = "";
     private string _workDir = "";
+    private string? _jarCacheDir;
+    private string? _tempDir;
+    private string? _homeDir;
     private string _javaExe = "";
     private int? _javaMajor;
     private bool _jvmOptionConflictsLogged;
@@ -160,6 +167,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Normal shutdown
+        }
+        catch (WorkDirectoryMissingException ex)
+        {
+            // An operator condition, not a fault: the message says what to do, a stack trace would only bury it.
+            _logger.LogError("{Reason} Stopping the service.", ex.Message);
+            _lifetime.StopApplication();
         }
         catch (Exception ex)
         {
@@ -354,15 +367,96 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         _dataDir = DataPaths.ResolveDataDirectory(_settings.Agent.DataDirectory);
         _agentDir = DataPaths.ResolveAgentDirectory(_dataDir);
-        _workDir = DataPaths.ResolveWorkDirectory(_dataDir);
+        // With FailIfWorkDirIsMissing a missing work folder is what the operator asked to be told about, so it is
+        // not created here; EnsureWorkDirectoryPresent checks it before every start.
+        _workDir = _settings.Agent.FailIfWorkDirIsMissing
+            ? DataPaths.ComputeWorkDirectory(_dataDir)
+            : DataPaths.ResolveWorkDirectory(_dataDir);
         _logger.LogInformation("Data directory: {DataDir} (agent cache: {AgentDir}, work dir: {WorkDir})",
             _dataDir, _agentDir, _workDir);
+        ResolveAgentFolders();
 
         _effectiveMethod = AgentTransport.InitialMethod(_settings.Connection.Method);
         _logger.LogInformation("Connection method: {Configured} (starting transport: {Effective})",
             _settings.Connection.Method, _effectiveMethod);
+        LogRemotingOptions();
 
         PlanJvmOptions();
+    }
+
+    // Agent:JarCacheDirectory, TempDirectory and HomeDirectory: resolved and created once per service start.
+    // The temp folder is also emptied here, before any agent runs, when it is safely a folder of its own.
+    private void ResolveAgentFolders()
+    {
+        var agent = _settings.Agent;
+        _jarCacheDir = PrepareAgentFolder(agent.JarCacheDirectory);
+        _tempDir = PrepareAgentFolder(agent.TempDirectory);
+        _homeDir = PrepareAgentFolder(agent.HomeDirectory);
+        if (_jarCacheDir is null && _tempDir is null && _homeDir is null)
+        {
+            return;
+        }
+
+        _logger.LogInformation("Agent folders: jar cache {JarCache}, temp {Temp}, home {Home}",
+            _jarCacheDir ?? "(remoting default)", _tempDir ?? "(account default)", _homeDir ?? "(account default)");
+
+        if (_tempDir is null)
+        {
+            return;
+        }
+
+        string?[] inUse = [_agentDir, _workDir, _jarCacheDir, _homeDir, DataPaths.HeapDumpFolderPath(_dataDir)];
+        if (AgentDirectories.MayClean(_tempDir, _dataDir, inUse))
+        {
+            AgentDirectories.Clean(_tempDir, msg => _logger.LogWarning("{Warning}", msg));
+        }
+        else
+        {
+            _logger.LogInformation(
+                "{Setting} is not a folder of its own inside the data directory, so it is not emptied at start",
+                ConfigKeys.Agent.TempDirectoryPath);
+        }
+    }
+
+    private string? PrepareAgentFolder(string configured)
+    {
+        var folder = AgentDirectories.Resolve(_dataDir, configured);
+        return folder is null ? null : DataPaths.EnsureFolder(folder);
+    }
+
+    // Startup-only settings whose effect depends on the transport: said once, at start.
+    private void LogRemotingOptions()
+    {
+        if (!string.IsNullOrWhiteSpace(_settings.Agent.NoReconnectAfter)
+            && AgentTransport.UsesWatchdogReconnect(_settings.Connection.Method))
+        {
+            _logger.LogWarning(
+                "{Setting} is ignored with {Method} = Auto: the service starts the agent with {NoReconnect} and " +
+                "reconnects it itself, and remoting refuses both options together. Set a fixed method to use it.",
+                ConfigKeys.Agent.NoReconnectAfterPath, ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.Method,
+                ArgNoReconnect);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel)
+            && _settings.Connection.Method == ConnectionMethod.Auto)
+        {
+            _logger.LogInformation(
+                "{Setting} is passed only on direct-TCP attempts; WebSocket attempts connect to the controller URL",
+                ConfigKeys.Connection.TunnelPath);
+        }
+    }
+
+    // Agent:FailIfWorkDirIsMissing: checked before every start, because a volume can go away while the service
+    // runs. Not a retryable bring-up failure - retrying cannot mount a disk - so it stops the service.
+    private void EnsureWorkDirectoryPresent()
+    {
+        if (_settings.Agent.FailIfWorkDirIsMissing && !Directory.Exists(_workDir))
+        {
+            throw new WorkDirectoryMissingException(
+                $"The agent work directory {_workDir} does not exist and {ConfigKeys.Agent.FailIfWorkDirIsMissingPath} " +
+                "is on, so the agent is not started. Restore the folder (or the volume it is on), or run " +
+                $"'JenkinsAsService {GrantDataAccessCommand.Name}' to create it, then start the service.");
+        }
     }
 
     private bool HasProxyCredentials => _proxyPassword.Length > 0;
@@ -470,6 +564,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
             EnvironmentSanitizer.Apply(psi.Environment, _settings.Hardening.AllowedEnvironmentVariables);
         }
 
+        // After the sanitizer, so the build steps the agent starts use Agent:TempDirectory whatever it keeps.
+        if (_tempDir is not null)
+        {
+            psi.Environment[TempVariable] = _tempDir;
+            psi.Environment[TmpVariable] = _tempDir;
+        }
+
         LogLaunchCommand(psi);
         return psi;
     }
@@ -520,10 +621,17 @@ public sealed class JenkinsAgentWorker : BackgroundService
         psi.ArgumentList.Add(_agentName);
         psi.ArgumentList.Add(ArgWorkDir);
         psi.ArgumentList.Add(_workDir);
+        AddRemotingArguments(psi);
 
         if (_effectiveMethod == ConnectionMethod.WebSocket)
         {
             psi.ArgumentList.Add(ArgWebSocket);
+        }
+        else if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel))
+        {
+            // Direct TCP only: remoting refuses -tunnel together with -webSocket (Auto alternates the two).
+            psi.ArgumentList.Add(AgentRemotingOptions.TunnelOption);
+            psi.ArgumentList.Add(_settings.Connection.Tunnel.Trim());
         }
 
         // In Auto mode the watchdog owns reconnection. Without -noReconnect the Java agent retries a failed
@@ -535,10 +643,39 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             psi.ArgumentList.Add(ArgNoReconnect);
         }
+        else if (!string.IsNullOrWhiteSpace(_settings.Agent.NoReconnectAfter))
+        {
+            // A fixed transport keeps remoting's own reconnect loop; this bounds it, after which the agent exits
+            // and the watchdog restarts it like any other exit.
+            psi.ArgumentList.Add(AgentRemotingOptions.NoReconnectAfterOption);
+            psi.ArgumentList.Add(_settings.Agent.NoReconnectAfter.Trim());
+        }
 
         foreach (var arg in AgentArgumentParser.Parse(_settings.Agent.CustomArguments))
         {
             psi.ArgumentList.Add(arg);
+        }
+    }
+
+    // The work-directory options of agent.jar: -internalDir, -failIfWorkDirIsMissing and -jar-cache.
+    private void AddRemotingArguments(ProcessStartInfo psi)
+    {
+        var agent = _settings.Agent;
+        if (!string.IsNullOrWhiteSpace(agent.InternalDir))
+        {
+            psi.ArgumentList.Add(AgentRemotingOptions.InternalDirOption);
+            psi.ArgumentList.Add(agent.InternalDir.Trim());
+        }
+
+        if (agent.FailIfWorkDirIsMissing)
+        {
+            psi.ArgumentList.Add(AgentRemotingOptions.FailIfWorkDirIsMissingOption);
+        }
+
+        if (_jarCacheDir is not null)
+        {
+            psi.ArgumentList.Add(AgentRemotingOptions.JarCacheOption);
+            psi.ArgumentList.Add(_jarCacheDir);
         }
     }
 
@@ -555,7 +692,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             HeapDumpDirectory.Clear(_dataDir, msg => _logger.LogWarning("{Warning}", msg));
         }
 
-        var jvm = AgentJvmOptions.Build(_settings.Agent, _javaMajor, heapDumpDirectory, userJvmArguments);
+        var jvm = AgentJvmOptions.Build(_settings.Agent, _javaMajor, heapDumpDirectory, userJvmArguments, _tempDir, _homeDir);
 
         // Once per service run: the settings are startup-only, so every restart would repeat the same lines.
         if (!_jvmOptionConflictsLogged)
@@ -774,6 +911,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         try
         {
             await _jarDownloader.Download(new Uri(_settings.Connection.Url), _agentDir, ct);
+            EnsureWorkDirectoryPresent();
             _agent = StartAgentProcess();
 
             // The first successful start is the initial launch; subsequent ones are restarts (metric).
@@ -787,7 +925,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 _agent.Id, _effectiveMethod);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not (OperationCanceledException or WorkDirectoryMissingException))
         {
             _logger.LogError(ex, "Watchdog: Failed to download or start the agent — will retry");
             return false;
