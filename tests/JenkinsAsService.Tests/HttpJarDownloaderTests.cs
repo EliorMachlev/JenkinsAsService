@@ -355,7 +355,7 @@ public class HttpJarDownloaderTests : IDisposable
         await act.Should().ThrowAsync<HttpRequestException>();
         File.ReadAllText(JarPath).Should().Be("GOODJAR", "a failed download must not overwrite the good jar");
         File.ReadAllText(ETagPath).Should().Be(ETagV1);
-        File.Exists(JarPath + ".tmp").Should().BeFalse("no partial temp file should be left behind");
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty("no partial temp file should be left behind");
     }
 
     [Fact]
@@ -377,7 +377,28 @@ public class HttpJarDownloaderTests : IDisposable
         (await act.Should().ThrowAsync<HttpRequestException>()).WithInnerException<IOException>();
         File.ReadAllText(JarPath).Should().Be("GOODJAR",
             "a truncated download must never replace the previous, complete jar");
-        File.Exists(JarPath + ".tmp").Should().BeFalse("the partial temp file must be cleaned up");
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty("the partial temp file must be cleaned up");
+    }
+
+    [Fact]
+    public async Task Download_is_not_blocked_by_a_folder_at_the_old_temp_name_and_removes_stale_partials()
+    {
+        // Earlier versions streamed into a fixed agent.jar.tmp: a folder planted at that name failed every start.
+        Directory.CreateDirectory(JarPath + ".tmp");
+        var stale = Path.Combine(_tempDir, "agent.jar.0123456789abcdef0123456789abcdef.tmp");
+        File.WriteAllText(stale, "PARTIAL");
+        var handler = new FakeHandler(_ =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("JARBYTES")) };
+            resp.Headers.ETag = new EntityTagHeaderValue(ETagV1);
+            return resp;
+        });
+
+        await CreateDownloader(handler).Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        File.ReadAllText(JarPath).Should().Be("JARBYTES");
+        File.Exists(stale).Should().BeFalse("a partial download a crash left behind is removed by the next one");
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty();
     }
 
     private sealed class FakeHandler : HttpMessageHandler

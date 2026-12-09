@@ -85,14 +85,72 @@ internal static class AgentSecretFile
         // UTF-8 without BOM: a BOM would be read by the agent as part of the secret and break the handshake.
         var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(secret);
 
-        if (!OperatingSystem.IsWindows())
+        try
         {
-            File.WriteAllBytes(path, bytes);
+            // A DACL given at creation applies only to a NEW file: truncating an existing one keeps its old DACL.
+            // The previous file is ours (we hold Modify on it), so it is removed and the file created afresh. A
+            // folder or link left at the name is cleared too, rather than blocking every start or being followed.
+            ClearPath(path);
+            using var stream = OperatingSystem.IsWindows()
+                ? new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None,
+                    bufferSize: 4096, FileOptions.None, RestrictedSecurity())
+                : new FileStream(path, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                });
+            stream.Write(bytes);
             return path;
         }
+        catch (Exception ex) when (
+            ex is IOException
+                or UnauthorizedAccessException
+                or IdentityNotMappedException
+                or System.Security.SecurityException
+                or InvalidOperationException)
+        {
+            Delete(path);
+            // The path is not a secret, and the operator needs it to find what is in the way.
+            throw new InvalidOperationException(
+                $"Could not create the ACL-restricted agent secret file '{path}': {ex.Message}", ex);
+        }
+    }
 
-        WriteRestricted(path, bytes);
-        return path;
+    /// <summary>
+    /// Removes whatever is at <paramref name="path"/> so a new file can be created there: a file, a link of any
+    /// kind (the link itself, never its target) or an empty folder. A folder with something in it is not
+    /// emptied - it was not made by the service - and fails with a message that says what is in the way.
+    /// </summary>
+    /// <exception cref="IOException">A folder that is not empty is at the path, or the entry could not be removed.</exception>
+    internal static void ClearPath(string path)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+
+        var isLink = attributes.HasFlag(FileAttributes.ReparsePoint) || new FileInfo(path).LinkTarget is not null;
+        if (!attributes.HasFlag(FileAttributes.Directory) || (isLink && !OperatingSystem.IsWindows()))
+        {
+            // A file, or (outside Windows) a link of either kind: unlinked, never followed.
+            File.Delete(path);
+            return;
+        }
+
+        if (!isLink && Directory.EnumerateFileSystemEntries(path).Any())
+        {
+            throw new IOException("A folder that is not empty is in the way of the file; remove the folder.");
+        }
+
+        // An empty folder, or a junction / directory symbolic link, which RemoveDirectory removes as itself.
+        Directory.Delete(path, recursive: false);
     }
 
     /// <summary>Best-effort deletion of the secret file. Never throws.</summary>
@@ -117,33 +175,6 @@ internal static class AgentSecretFile
         catch (UnauthorizedAccessException)
         {
             // ACL prevents deletion — leave it; it is already locked down.
-        }
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void WriteRestricted(string path, byte[] bytes)
-    {
-        try
-        {
-            // A DACL given at creation applies only to a NEW file: truncating an existing one keeps its old DACL.
-            // The previous file is ours (we hold Modify on it), so it is removed and the file created afresh.
-            File.Delete(path);
-            using var stream = new FileInfo(path).Create(
-                FileMode.CreateNew, FileSystemRights.Write, FileShare.None, bufferSize: 4096, FileOptions.None,
-                RestrictedSecurity());
-            stream.Write(bytes);
-        }
-        catch (Exception ex) when (
-            ex is IOException
-                or UnauthorizedAccessException
-                or IdentityNotMappedException
-                or System.Security.SecurityException
-                or InvalidOperationException)
-        {
-            Delete(path);
-            // The path is not a secret, and the operator needs it to find what is in the way.
-            throw new InvalidOperationException(
-                $"Could not create the ACL-restricted agent secret file '{path}': {ex.Message}", ex);
         }
     }
 

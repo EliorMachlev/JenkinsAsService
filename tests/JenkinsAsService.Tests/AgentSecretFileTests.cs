@@ -47,6 +47,86 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
+    public void Write_replaces_an_empty_folder_left_at_the_name()
+    {
+        // A folder at the secret file's name used to fail every agent start.
+        Directory.CreateDirectory(Path.Join(_tempDir, AgentSecretFile.FileName));
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.ReadAllText(path).Should().Be("s3cret");
+    }
+
+    [Fact]
+    public void Write_names_a_folder_with_content_in_the_way_and_leaves_it_alone()
+    {
+        var folder = Path.Join(_tempDir, AgentSecretFile.FileName);
+        var inside = Path.Join(folder, "keep.txt");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(inside, "keep");
+
+        var act = () => AgentSecretFile.Write(_tempDir, "s3cret");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*folder*")
+            .Which.Message.Should().NotContain("s3cret");
+        File.Exists(inside).Should().BeTrue("a folder the service did not make is not emptied");
+    }
+
+    [Fact]
+    public void Write_replaces_a_link_at_the_name_without_writing_through_it()
+    {
+        var target = Path.Join(_tempDir, "elsewhere.txt");
+        File.WriteAllText(target, "untouched");
+        try
+        {
+            File.CreateSymbolicLink(Path.Join(_tempDir, AgentSecretFile.FileName), target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.ReadAllText(target).Should().Be("untouched", "the secret must not land wherever a planted link points");
+        new FileInfo(path).LinkTarget.Should().BeNull();
+        File.ReadAllText(path).Should().Be("s3cret");
+    }
+
+    [Fact]
+    public void Write_replaces_a_directory_link_at_the_name_and_leaves_its_target_alone()
+    {
+        var target = Directory.CreateDirectory(Path.Join(_tempDir, "elsewhere")).FullName;
+        File.WriteAllText(Path.Join(target, "keep.txt"), "keep");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Join(_tempDir, AgentSecretFile.FileName), target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.ReadAllText(path).Should().Be("s3cret");
+        File.Exists(Path.Join(target, "keep.txt")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Write_on_unix_is_owner_only()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Windows restricts the file with a DACL instead; see Write_restricts_acl_to_system_and_admins
+        }
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.GetUnixFileMode(path).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    [Fact]
     public void Delete_removes_the_file_and_is_safe_on_missing_path()
     {
         var path = AgentSecretFile.Write(_tempDir, "x");

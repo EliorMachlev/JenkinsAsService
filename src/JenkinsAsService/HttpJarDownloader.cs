@@ -52,6 +52,7 @@ public sealed class HttpJarDownloader : IJarDownloader
     {
         var paths = new JarCachePaths(destinationPath);
         var jarUri = BuildJarUri(jenkinsUri);
+        RemoveStaleTemps(paths);
 
         // Deliberately not "Downloading …": this runs before the conditional GET, so at this point no
         // download is known to be needed. The old wording appeared on every start and made a working cache
@@ -143,26 +144,51 @@ public sealed class HttpJarDownloader : IJarDownloader
     // Stream to a temp file then atomically move it into place, so a failure mid-download (network drop,
     // cancellation) can never leave a truncated agent.jar behind the still-valid previous validator — which
     // would 304 on the next start and launch a corrupt jar.
+    // CreateNew on a name of its own: an existing file is never truncated or written through (a link planted at the
+    // name would redirect the write), and the move only ever publishes what this download wrote.
     private static async Task<long> StreamToFile(HttpResponseMessage response, JarCachePaths paths, CancellationToken ct)
     {
+        var temp = paths.NewTemp();
         try
         {
             long length;
-            await using (var fs = new FileStream(paths.Temp, FileMode.Create, FileAccess.Write, FileShare.None,
+            await using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                              StreamBufferBytes, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 await response.Content.CopyToAsync(fs, ct);
                 length = fs.Length;
             }
 
-            File.Move(paths.Temp, paths.Jar, overwrite: true);
+            File.Move(temp, paths.Jar, overwrite: true);
             return length;
         }
         catch
         {
-            // Best-effort cleanup of the partial download; a leftover .tmp is harmless (never used).
-            TryDelete(paths.Temp);
+            // Best-effort cleanup of the partial download; one left behind is removed by the next download.
+            TryDelete(temp);
             throw;
+        }
+    }
+
+    // Partial downloads a crash or power loss left behind. Files only: a folder at the old fixed name is no longer in
+    // the way and is left alone. Best effort - one that cannot be deleted now is tried again next start.
+    private static void RemoveStaleTemps(JarCachePaths paths)
+    {
+        if (!Directory.Exists(paths.Directory))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var stale in Directory.EnumerateFiles(paths.Directory, JarCachePaths.TempPattern))
+            {
+                TryDelete(stale);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The download that follows reports a real problem with the folder.
         }
     }
 
