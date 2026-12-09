@@ -145,8 +145,18 @@
           </tr>
           <tr>
             <td><code>AgentJvmOptions</code></td>
-            <td><code>Build(agent, javaMajor, heapDumpDir, userJvmArgs)</code>, <code>IsValidMaxHeap</code>, <code>IsValidEncoding</code></td>
-            <td>The JVM options behind <code>Agent:MaxHeap</code> / <code>ExitOnOutOfMemory</code> / <code>HeapDumpOnOutOfMemory</code> / <code>Encoding</code>, the encoding properties per JDK, and the conflicts with <code>Agent:JvmArguments</code> (same key: the user's value wins). Pure.</td>
+            <td><code>Build(agent, javaMajor, heapDumpDir, userJvmArgs, tempDir?, homeDir?)</code>, <code>IsValidMaxHeap</code>, <code>IsValidEncoding</code></td>
+            <td>The JVM options behind <code>Agent:MaxHeap</code> / <code>ExitOnOutOfMemory</code> / <code>HeapDumpOnOutOfMemory</code> / <code>Encoding</code>, <code>java.io.tmpdir</code> / <code>user.home</code> from <code>Agent:TempDirectory</code> / <code>HomeDirectory</code>, the encoding properties per JDK, and the conflicts with <code>Agent:JvmArguments</code> (same key: the user's value wins). Pure.</td>
+          </tr>
+          <tr>
+            <td><code>AgentRemotingOptions</code></td>
+            <td><code>IsValidInternalDir</code>, <code>IsValidNoReconnectAfter</code>, <code>IsValidTunnel</code>, <code>TunnelConflict(tunnel, method)</code></td>
+            <td>The remoting flag names and the rules for <code>Agent:InternalDir</code> (remoting's <code>[a-zA-Z0-9._-]</code>, 64 chars), <code>Agent:NoReconnectAfter</code> (a unit-suffixed duration or ISO-8601; a bare number is refused) and <code>Connection:Tunnel</code> (<code>HOST:PORT</code>, either side may be empty; not with WebSocket). Pure; shared by the validator and <code>update-secret</code>.</td>
+          </tr>
+          <tr>
+            <td><code>AgentDirectories</code></td>
+            <td><code>IsValid</code>, <code>Resolve(dataDir, value)</code>, <code>MayClean</code>, <code>Clean</code></td>
+            <td>The agent folder settings (<code>JarCacheDirectory</code>, <code>TempDirectory</code>, <code>HomeDirectory</code>): environment variables expanded, relative paths anchored to the data folder and kept inside it, drive- and root-relative paths refused. <code>Clean</code> empties the temp folder at service start, only when <code>MayClean</code> finds it a folder of its own inside the data directory holding none of the folders in use; never throws.</td>
           </tr>
           <tr>
             <td><code>HeapDumpDirectory</code></td>
