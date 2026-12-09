@@ -832,8 +832,20 @@ public static class UpdateSecretCommand
             return RunSilentImpersonated(basePath, secret, args);
         }
 
-        SecretWriter.WriteConfig(basePath, secret, args.Mode.Value, args.Url, args.AgentName, args.JavaPath,
-            args.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, OptionalFields(args));
+        try
+        {
+            SecretWriter.WriteConfig(basePath, secret, args.Mode.Value, args.Url, args.AgentName, args.JavaPath,
+                args.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, OptionalFields(args));
+        }
+        catch (InvalidOperationException ex)
+        {
+            // A refused write (the config DACL for --service-account, a TPM or vault error): stderr is lost by an
+            // EXE custom action, so the reason also goes to the event log. Names options, never values.
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            verifier.Record(ex.Message);
+            return 1;
+        }
+
         return ReportConfigWritten(basePath, args.Mode.Value);
     }
 

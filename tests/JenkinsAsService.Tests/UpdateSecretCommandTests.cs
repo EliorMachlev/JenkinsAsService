@@ -50,6 +50,23 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
+    public void Silent_write_for_an_unresolvable_service_account_returns_1_without_writing()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // the config DACL, and so the account lookup, is Windows-only
+        }
+
+        var code = RunCommand(
+            ["update-secret", "--silent", "--secret", "s3cr3t", "--url", "https://jenkins:8443", "--mode", "Unprotected",
+             "--service-account", @"JasNoSuchDomain\JasNoSuchUser"],
+            _tempDir);
+
+        code.Should().Be(1);
+        File.Exists(Path.Join(_tempDir, "appsettings.json")).Should().BeFalse();
+    }
+
+    [Fact]
     public void Silent_missing_url_returns_1()
     {
         var code = RunCommand(

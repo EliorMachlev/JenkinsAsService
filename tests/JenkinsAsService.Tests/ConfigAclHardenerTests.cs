@@ -84,6 +84,41 @@ public class ConfigAclHardenerTests : IDisposable
         SidsOf(_file).Should().NotContain(users.Value, "hardening must strip the seeded Users grant");
     }
 
+    [Fact]
+    public void Harden_resolves_a_virtual_service_account_whose_service_does_not_exist_yet()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // ACL hardening is a Windows-only operation
+        }
+
+        // The installer writes the config before InstallServices registers NT SERVICE\Jenkins, so the name cannot
+        // be translated then. It used to be looked up, fail, and leave the file under its inherited ACL with only a
+        // warning; the SID is now computed from the name, as for the TPM key.
+        var account = @"NT SERVICE\JasNoSuchService" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength];
+
+        ConfigAclHardener.Harden(_file, account);
+
+        new FileInfo(_file).GetAccessControl().AreAccessRulesProtected.Should().BeTrue();
+        SidsOf(_file).Should().Contain(AccountSid.Resolve(account).Value);
+    }
+
+    [Fact]
+    public void Harden_refuses_an_account_that_cannot_be_resolved_naming_the_option_not_the_account()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // ACL hardening is a Windows-only operation
+        }
+
+        const string account = @"JasNoSuchDomain\JasNoSuchUser";
+
+        var act = () => ConfigAclHardener.Harden(_file, account);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("--service-account").And.NotContain("JasNoSuchUser");
+    }
+
     private static List<string> SidsOf(string file) =>
         new FileInfo(file).GetAccessControl()
             .GetAccessRules(true, false, typeof(SecurityIdentifier))

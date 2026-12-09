@@ -241,45 +241,20 @@ internal static class TpmSecretProtector
             SecurityDescriptorProperty, sdBytes, DaclSecurityInformation | CngPropertyOptions.Persist));
     }
 
-    private const string ServiceAccountPrefix = "NT SERVICE\\";
-
     /// <summary>
-    /// Resolves an account name to a SID. Virtual service accounts (<c>NT SERVICE\Name</c>) are computed
-    /// from the name rather than looked up, because their SID is name-derived and the OS cannot translate
-    /// it until the service exists — but the installer grants key access <em>before</em> the service is
-    /// created. Other identities (gMSA, domain/local accounts) are resolved normally.
+    /// Resolves the service account through <see cref="AccountSid"/> (which computes a virtual service account's
+    /// SID, since the installer grants key access before the service exists), naming the option on failure.
     /// </summary>
     internal static SecurityIdentifier ResolveAccountSid(string account)
     {
-        if (account.StartsWith(ServiceAccountPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return ComputeServiceSid(account[ServiceAccountPrefix.Length..]);
-        }
-
         try
         {
-            return (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier));
+            return AccountSid.Resolve(account);
         }
-        catch (IdentityNotMappedException ex)
+        catch (Exception ex) when (ex is IdentityNotMappedException or ArgumentException)
         {
             throw new InvalidOperationException(
                 "Could not resolve the service account (--service-account) to grant TPM key access.", ex);
         }
-    }
-
-    // Windows service SID: S-1-5-80-{five LE uint32 of SHA-1(uppercase service name, UTF-16LE)}.
-    // SHA-1 here is mandated by the OS service-SID derivation, not used as a security hash.
-    private static SecurityIdentifier ComputeServiceSid(string serviceName)
-    {
-        var nameBytes = Encoding.Unicode.GetBytes(serviceName.ToUpperInvariant());
-        var hash = SHA1.HashData(nameBytes); // nosemgrep: csharp.lang.security.weak-hash.weak-hash
-
-        var sid = new StringBuilder("S-1-5-80");
-        for (var i = 0; i < 5; i++)
-        {
-            sid.Append('-').Append(BitConverter.ToUInt32(hash, i * 4));
-        }
-
-        return new SecurityIdentifier(sid.ToString());
     }
 }

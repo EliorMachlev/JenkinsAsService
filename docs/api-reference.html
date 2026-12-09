@@ -242,7 +242,7 @@
         <tbody>
           <tr>
             <td><code>WriteConfig(basePath, secret, mode, server, agentName?, javaPath?, dpapiScope, controllerCertThumbprint?, serviceAccount?)</code></td>
-            <td>Processes the secret for <code>mode</code> (DPAPI/TPM encrypt, store env var, store credential, or leave plaintext) and writes the nested <code>Jenkins</code> section. Preserves other top-level sections (e.g. <code>Telemetry</code>) and in-section fields not passed in. With <code>serviceAccount</code>, hardens the file ACL to SYSTEM + Administrators + that account.</td>
+            <td>Processes the secret for <code>mode</code> (DPAPI/TPM encrypt, store env var, store credential, or leave plaintext) and writes the nested <code>Jenkins</code> section. Preserves other top-level sections (e.g. <code>Telemetry</code>) and in-section fields not passed in. With <code>serviceAccount</code>, the file is written under a protected DACL for SYSTEM + Administrators + that account; an account that cannot be resolved fails the write before anything is stored.</td>
           </tr>
           <tr>
             <td><code>MergeConfig(basePath, ConfigMergeFields)</code></td>
@@ -410,7 +410,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
           <tr>
             <td><code>ConfigAclHardener</code></td>
             <td><code>Harden(filePath, serviceAccount)</code></td>
-            <td>Breaks inheritance on <code>appsettings.json</code> and reduces access to SYSTEM, Administrators and the service account, removing <code>Users</code>. Called from the <code>update-secret</code> write path.</td>
+            <td>Breaks inheritance on <code>appsettings.json</code> and reduces access to SYSTEM, Administrators and the service account, removing <code>Users</code>. <code>update-secret</code> writes the config <em>under</em> this DACL (<code>SecurityFor</code> + <code>ConfigFileWriter</code>), so the secret never sits under the folder's inherited ACL. The account is resolved through <code>AccountSid</code>, which computes an <code>NT SERVICE\Name</code> SID from the name, because the installer writes the config before the service exists. A failure is an error: nothing is written and the command exits 1.</td>
           </tr>
           <tr>
             <td><code>DataDirectoryAcl</code></td>

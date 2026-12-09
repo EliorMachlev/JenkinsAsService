@@ -2,6 +2,7 @@
 
 using System.Net;
 using System.Security;
+using System.Security.AccessControl;
 using System.Security.Cryptography; // NOSONAR — ProtectedData is from a NuGet package; standalone analysis can't resolve it
 using System.Text;
 using System.Text.Json;
@@ -37,14 +38,22 @@ public static class SecretWriter
     /// with the same null-means-unchanged rule, as <see cref="MergeConfig"/>, so an option given on a full
     /// write is applied rather than parsed and dropped. Its <see cref="ConfigMergeFields.DpapiScope"/> is
     /// ignored in favour of <paramref name="dpapiScope"/>, which the secret was actually protected with.
-    /// When <paramref name="serviceAccount"/> is supplied, the written file's ACL is hardened so that
-    /// only SYSTEM, Administrators and that account can read it (removes inherited Users access).
+    /// When <paramref name="serviceAccount"/> is supplied, the file is written with a protected DACL so that
+    /// only SYSTEM, Administrators and that account can read it (no inherited Users access), from the moment
+    /// it holds the secret. An account that cannot be resolved, or a DACL that cannot be set, refuses the
+    /// write (<see cref="InvalidOperationException"/>) before anything is stored.
     /// </summary>
     public static void WriteConfig(string basePath, string secret, SecretMode mode,
         string server, string? agentName, string? javaPath,
         DpapiScope dpapiScope = DpapiScope.Machine, string? controllerCertThumbprint = null,
         string? serviceAccount = null, ConfigMergeFields? optionalFields = null)
     {
+        // Resolved first, so an account that cannot be resolved refuses the write before the secret is stored
+        // anywhere (a pointer store such as an environment variable included).
+        var security = OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(serviceAccount)
+            ? ConfigAclHardener.SecurityFor(serviceAccount)
+            : null;
+
         var configSecret = ProcessSecret(secret, mode, dpapiScope, serviceAccount);
         var configPath = ConfigPath(basePath);
 
@@ -75,20 +84,15 @@ public static class SecretWriter
                 Protect);
         }
 
-        WriteRoot(configPath, existingRoot, jenkins);
-
-        if (!string.IsNullOrWhiteSpace(serviceAccount))
-        {
-            ConfigAclHardener.Harden(configPath, serviceAccount);
-        }
+        WriteRoot(configPath, existingRoot, jenkins, security);
 
         // Emit every schema key on a fresh install. BuildJenkinsSection only sets the keys this writer knows,
         // so newer POCO keys and the whole Telemetry section would
         // otherwise be absent until an MSI upgrade ran the reconcile. Reconcile here to the same POCO schema
         // the upgrade path uses, so fresh-install output matches upgrade output and can't drift as the schema
         // grows. Adds missing keys at their defaults; the secret is an in-schema value (preserved verbatim),
-        // and File.Replace keeps the hardened DACL just applied.
-        NormalizeConfig(basePath);
+        // and the rewrite is made under the hardened DACL just applied.
+        NormalizeConfig(configPath, security);
     }
 
     /// <summary>
@@ -121,7 +125,7 @@ public static class SecretWriter
     /// Surgically merges the supplied optional fields into the <c>Jenkins</c> section of appsettings.json,
     /// creating any missing sub-section. Every field not supplied (null) — and every other top-level
     /// section, plus the already-written secret — is preserved verbatim. Used by the installer's advanced
-    /// custom actions. The file's existing ACL is preserved (File.WriteAllText truncates in place).
+    /// custom actions. The file's existing ACL is preserved (<see cref="ConfigFileWriter"/> replaces it in place).
     /// </summary>
     public static void MergeConfig(string basePath, ConfigMergeFields fields)
     {
@@ -364,14 +368,18 @@ public static class SecretWriter
     /// <summary>
     /// Reconciles appsettings.json to the current schema (adds missing keys at their POCO defaults,
     /// prunes keys/sections the schema no longer defines) via <see cref="ServiceSettingsNormalizer"/>.
-    /// Rewrites the file only when something changed, atomically via a temp file + <c>File.Replace</c>,
-    /// which preserves the destination file's DACL — so the hardened ACL survives. Never reads, resolves,
+    /// Rewrites the file only when something changed, atomically through <see cref="ConfigFileWriter"/>
+    /// (a unique temp file + <c>File.Replace</c>, which preserves the destination file's DACL — so the
+    /// hardened ACL survives). Never reads, resolves,
     /// or rewrites the secret value (it is an in-schema key, preserved by the reconcile). Returns the
     /// dotted paths added and removed, for the caller to log.
     /// </summary>
-    public static (IReadOnlyList<string> added, IReadOnlyList<string> removed) NormalizeConfig(string basePath)
+    public static (IReadOnlyList<string> added, IReadOnlyList<string> removed) NormalizeConfig(string basePath) =>
+        NormalizeConfig(ConfigPath(basePath), security: null);
+
+    private static (IReadOnlyList<string> added, IReadOnlyList<string> removed) NormalizeConfig(
+        string configPath, FileSecurity? security)
     {
-        var configPath = ConfigPath(basePath);
         var existingJson = File.Exists(configPath) ? File.ReadAllText(configPath) : "{}";
 
         var (merged, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existingJson);
@@ -381,35 +389,7 @@ public static class SecretWriter
             return (added, removed); // nothing changed — leave the file (and its ACL/ordering) untouched
         }
 
-        if (File.Exists(configPath))
-        {
-            // Atomic replace: File.Replace keeps the destination's security descriptor (DACL), so the
-            // ConfigAclHardener-applied ACL is preserved across the rewrite.
-            var tempPath = configPath + ".tmp";
-            File.WriteAllText(tempPath, merged, Encoding.UTF8);
-            try
-            {
-                File.Replace(tempPath, configPath, null);
-            }
-            catch
-            {
-                // Don't orphan the temp file if the replace itself fails.
-                try
-                {
-                    File.Delete(tempPath);
-                }
-                catch (Exception deleteEx) when (deleteEx is IOException or UnauthorizedAccessException)
-                {
-                    // best-effort cleanup — surface the original failure
-                }
-
-                throw;
-            }
-        }
-        else
-        {
-            File.WriteAllText(configPath, merged, Encoding.UTF8);
-        }
+        ConfigFileWriter.Write(configPath, merged, security);
 
         return (added, removed);
     }
@@ -439,7 +419,10 @@ public static class SecretWriter
     }
 
     // Rebuilds the root: every non-Jenkins top-level section is preserved, the Jenkins section replaced.
-    private static void WriteRoot(string configPath, JsonObject? existingRoot, JsonObject jenkins)
+    // Whole or not at all, through ConfigFileWriter: an in-place truncate-and-write that fails half way would
+    // leave a config the service cannot parse, with the secret gone.
+    private static void WriteRoot(string configPath, JsonObject? existingRoot, JsonObject jenkins,
+        FileSecurity? security = null)
     {
         var root = new JsonObject();
         if (existingRoot != null)
@@ -458,7 +441,7 @@ public static class SecretWriter
         var options = new JsonSerializerOptions { WriteIndented = true };
         // basePath is the trusted application base directory; filename is a constant — no traversal vector.
         // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine
-        File.WriteAllText(configPath, root.ToJsonString(options), Encoding.UTF8);
+        ConfigFileWriter.Write(configPath, root.ToJsonString(options), security);
     }
 
     private static string ProcessSecret(string secret, SecretMode mode, DpapiScope dpapiScope,

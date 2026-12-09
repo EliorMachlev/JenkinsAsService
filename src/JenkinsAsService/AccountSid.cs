@@ -1,0 +1,59 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// Resolves a service-account name to the SID every ACL in this product is written with: the config file
+/// (<see cref="ConfigAclHardener"/>), the data folder (<see cref="DataDirectoryAcl"/>) and the TPM key
+/// (<see cref="TpmSecretProtector"/>).
+/// <para>
+/// Virtual service accounts (<c>NT SERVICE\Name</c>) are computed from the name rather than looked up: their
+/// SID is name-derived and the OS cannot translate the name until the service exists, but the installer writes
+/// the config (and creates the TPM key) <em>before</em> InstallServices registers it. A lookup there fails, and
+/// the grant it was for silently does not happen. Other identities (gMSA, domain and local accounts) are
+/// translated normally.
+/// </para>
+/// </summary>
+internal static class AccountSid
+{
+    internal const string VirtualServicePrefix = "NT SERVICE\\";
+
+    /// <summary>
+    /// The SID of <paramref name="account"/>. Throws <see cref="IdentityNotMappedException"/> when an account
+    /// that is not a virtual service account cannot be translated, and <see cref="ArgumentException"/> when the
+    /// name is empty; the callers turn those into a message naming their own option.
+    /// </summary>
+    internal static SecurityIdentifier Resolve(string account)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(account);
+
+        if (account.StartsWith(VirtualServicePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var serviceName = account[VirtualServicePrefix.Length..];
+            ArgumentException.ThrowIfNullOrWhiteSpace(serviceName, nameof(account));
+            return ComputeServiceSid(serviceName);
+        }
+
+        return (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier));
+    }
+
+    // Windows service SID: S-1-5-80-{five LE uint32 of SHA-1(uppercase service name, UTF-16LE)}.
+    // SHA-1 here is mandated by the OS service-SID derivation, not used as a security hash.
+    private static SecurityIdentifier ComputeServiceSid(string serviceName)
+    {
+        var nameBytes = Encoding.Unicode.GetBytes(serviceName.ToUpperInvariant());
+        var hash = SHA1.HashData(nameBytes); // nosemgrep: csharp.lang.security.weak-hash.weak-hash
+
+        var sid = new StringBuilder("S-1-5-80");
+        for (var i = 0; i < 5; i++)
+        {
+            sid.Append('-').Append(BitConverter.ToUInt32(hash, i * 4));
+        }
+
+        return new SecurityIdentifier(sid.ToString());
+    }
+}
