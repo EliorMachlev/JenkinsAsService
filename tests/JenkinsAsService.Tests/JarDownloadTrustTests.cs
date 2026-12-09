@@ -25,6 +25,76 @@ public class JarDownloadTrustTests
             RandomNumberGenerator.GetBytes(8));
     }
 
+    private static X509Certificate2 CreateIntermediate(X509Certificate2 root, string name)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        using var issued = request.Create(root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(20),
+            RandomNumberGenerator.GetBytes(8));
+        return issued.CopyWithPrivateKey(key);
+    }
+
+    private static X509Chain ServerSent(params X509Certificate2[] certificates)
+    {
+        // The chain the TLS stack hands the callback: what the server sent, built against the (empty) system trust.
+        var chain = new X509Chain();
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        chain.ChainPolicy.ExtraStore.AddRange(certificates[1..]);
+        chain.Build(certificates[0]);
+        return chain;
+    }
+
+    [Fact]
+    public void A_leaf_under_a_configured_intermediate_passes_as_the_agents_cert_would()
+    {
+        // remoting's -cert makes the certificate a trust anchor whatever its position, like any Java trust store.
+        using var root = CreateCa("Unknown Root");
+        using var intermediate = CreateIntermediate(root, "Issuing CA");
+        using var leaf = CreateLeaf(intermediate);
+        using var anchor = X509CertificateLoader.LoadCertificate(intermediate.RawData);
+
+        using var leafOnly = ServerSent(leaf);
+        JarDownloadTrust.Validate(leaf, leafOnly, SslPolicyErrors.RemoteCertificateChainErrors, anchor)
+            .Should().BeTrue("the server sent only its own certificate");
+
+        using var withRoot = ServerSent(leaf, intermediate, root);
+        JarDownloadTrust.Validate(leaf, withRoot, SslPolicyErrors.RemoteCertificateChainErrors, anchor)
+            .Should().BeTrue("the server also sent the root above the configured certificate");
+    }
+
+    [Fact]
+    public void A_leaf_under_a_sibling_of_the_configured_intermediate_fails()
+    {
+        using var root = CreateCa("Unknown Root");
+        using var configured = CreateIntermediate(root, "Issuing CA");
+        using var sibling = CreateIntermediate(root, "Other Issuing CA");
+        using var leaf = CreateLeaf(sibling);
+        using var anchor = X509CertificateLoader.LoadCertificate(configured.RawData);
+
+        using var sent = ServerSent(leaf, sibling, root);
+        JarDownloadTrust.Validate(leaf, sent, SslPolicyErrors.RemoteCertificateChainErrors, anchor).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_client_only_leaf_under_a_configured_intermediate_is_not_accepted_as_the_controller()
+    {
+        using var root = CreateCa("Unknown Root");
+        using var intermediate = CreateIntermediate(root, "Issuing CA");
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=jenkins.example", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], false));
+        using var clientOnly = request.Create(intermediate, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(7),
+            RandomNumberGenerator.GetBytes(8));
+        using var anchor = X509CertificateLoader.LoadCertificate(intermediate.RawData);
+
+        using var sent = ServerSent(clientOnly, intermediate, root);
+        JarDownloadTrust.Validate(clientOnly, sent, SslPolicyErrors.RemoteCertificateChainErrors, anchor).Should().BeFalse();
+    }
+
     [Fact]
     public void A_chain_the_system_accepts_passes_whatever_the_extra_root()
     {
