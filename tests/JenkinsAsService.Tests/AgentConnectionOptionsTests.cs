@@ -512,7 +512,50 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [InlineData(AgentJobLimits.MaxMemoryLimitMb, true)]
     [InlineData(AgentJobLimits.MaxMemoryLimitMb + 1, false)]
     [InlineData(-1, false)]
-    public void Memory_limit_range(int value, bool valid) => AgentJobLimits.IsValidMemoryLimit(value).Should().Be(valid);
+    public void Memory_limit_range(int value, bool valid) =>
+        AgentJobLimits.IsValidMemoryLimit(value, AgentJobLimits.MaxMemoryLimitMbFor(pointerSize: 8)).Should().Be(valid);
+
+    [Theory]
+    [InlineData(64, true)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb32Bit, true)]
+    [InlineData(4096, false)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb, false)]
+    public void A_32_bit_service_refuses_a_memory_limit_of_4_GiB_or_more(int value, bool valid) =>
+        AgentJobLimits.IsValidMemoryLimit(value, AgentJobLimits.MaxMemoryLimitMbFor(pointerSize: 4)).Should().Be(valid);
+
+    [Fact]
+    public void This_process_validates_against_its_own_pointer_size()
+    {
+        AgentJobLimits.EffectiveMaxMemoryLimitMb.Should().Be(AgentJobLimits.MaxMemoryLimitMbFor(IntPtr.Size));
+        AgentJobLimits.IsValidMemoryLimit(AgentJobLimits.EffectiveMaxMemoryLimitMb).Should().BeTrue();
+        AgentJobLimits.IsValidMemoryLimit(AgentJobLimits.EffectiveMaxMemoryLimitMb + 1).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_32_bit_range_names_why_it_stops_short_of_4_GiB()
+    {
+        AgentJobLimits.MemoryLimitRange(AgentJobLimits.MaxMemoryLimitMb32Bit).Should().Contain("4095").And.Contain("32-bit");
+        AgentJobLimits.MemoryLimitRange(AgentJobLimits.MaxMemoryLimitMb).Should().NotContain("32-bit");
+    }
+
+    [Theory]
+    [InlineData(4095, 4095UL * 1024 * 1024)]
+    [InlineData(4096, uint.MaxValue)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb, uint.MaxValue)]
+    public void A_32_bit_job_memory_cap_saturates_instead_of_wrapping_to_zero(int mb, ulong expected) =>
+        ((ulong)AgentJobObject.JobMemoryLimitBytes(mb, uint.MaxValue)).Should().Be(expected);
+
+    [Fact]
+    public void A_64_bit_job_memory_cap_is_the_exact_byte_count()
+    {
+        if (IntPtr.Size != 8)
+        {
+            return; // the cast to a pointer-sized value is what is being tested
+        }
+
+        ((ulong)AgentJobObject.JobMemoryLimitBytes(AgentJobLimits.MaxMemoryLimitMb, ulong.MaxValue))
+            .Should().Be((ulong)AgentJobLimits.MaxMemoryLimitMb * 1024 * 1024);
+    }
 
     [Theory]
     [InlineData(0, true)]

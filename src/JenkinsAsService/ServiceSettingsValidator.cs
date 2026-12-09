@@ -181,8 +181,8 @@ internal static class ServiceSettingsValidator
         if (!AgentJobLimits.IsValidMemoryLimit(agent.JobMemoryLimitMb))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.JobMemoryLimitMbPath}' must be 0 (no cap) or {AgentJobLimits.MinMemoryLimitMb}-" +
-                $"{AgentJobLimits.MaxMemoryLimitMb} (MB).");
+                $"'{ConfigKeys.Agent.JobMemoryLimitMbPath}' must be " +
+                $"{AgentJobLimits.MemoryLimitRange(AgentJobLimits.EffectiveMaxMemoryLimitMb)}.");
         }
 
         if (!AgentJobLimits.IsValidCpuRate(agent.CpuRatePercent))

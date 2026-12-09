@@ -138,7 +138,7 @@ internal sealed class AgentJobObject : IDisposable
         if (limits.MemoryLimitMb > 0)
         {
             flags |= NativeMethods.JobObjectLimitJobMemory;
-            jobMemory = (UIntPtr)(ulong)(limits.MemoryLimitMb * 1024L * 1024L);
+            jobMemory = JobMemoryLimitBytes(limits.MemoryLimitMb, nuint.MaxValue);
         }
 
         return new NativeMethods.JobObjectExtendedLimitInformation
@@ -151,6 +151,14 @@ internal sealed class AgentJobObject : IDisposable
             JobMemoryLimit = jobMemory,
         };
     }
+
+    /// <summary>
+    /// <paramref name="memoryLimitMb"/> in bytes, saturated at <paramref name="maxBytes"/> (the largest pointer-sized
+    /// value) rather than wrapped: in a 32-bit process 4096 MB would otherwise truncate to 0. The validator already
+    /// refuses a cap the process cannot apply; this keeps a value that slipped past it from becoming no memory at all.
+    /// </summary>
+    internal static nuint JobMemoryLimitBytes(int memoryLimitMb, ulong maxBytes) =>
+        (nuint)Math.Min((ulong)memoryLimitMb * 1024UL * 1024UL, maxBytes);
 
     /// <summary>The most memory the job ever had committed, in bytes; null when it cannot be read.</summary>
     internal long? PeakJobMemoryUsed

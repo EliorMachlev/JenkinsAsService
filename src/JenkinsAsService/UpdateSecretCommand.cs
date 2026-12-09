@@ -303,8 +303,9 @@ public static class UpdateSecretCommand
           --pc, --priority-class <value>          Agent:PriorityClass - Normal, BelowNormal or Idle, for the agent and
                                                   every build process it starts.
           --jo, --job-memory-limit-mb <n>         Agent:JobMemoryLimitMb - memory cap for the agent and all its build
-                                                  processes together (0 = none, else 64 or more). An allocation over it
-                                                  fails, which can end a build or the agent.
+                                                  processes together (0 = none, else 64 or more; at most 4095 in the
+                                                  x86 build). An allocation over it fails, which can end a build or
+                                                  the agent.
           --cp, --cpu-rate-percent <n>            Agent:CpuRatePercent - hard CPU cap for the same tree (0 = none, 1-100)
           --so, --socket-timeout-ms <n>           Remoting:SocketTimeoutMs - the agent's socket read timeout (default
                                                   1800000, 30 minutes)
@@ -335,7 +336,7 @@ public static class UpdateSecretCommand
     private const string JnlpUrlExpected = "an absolute http(s) URL without credentials (the agent's jenkins-agent.jnlp), or default";
     private const string HttpUsernameExpected = "a user name without ':' or control characters, or default";
     private static readonly string MemoryLimitExpected =
-        $"0 (no cap) or a whole number of MB from {AgentJobLimits.MinMemoryLimitMb} to {AgentJobLimits.MaxMemoryLimitMb}";
+        AgentJobLimits.MemoryLimitRange(AgentJobLimits.EffectiveMaxMemoryLimitMb);
     private const string CpuRateExpected = "0 (no cap) or a whole number from 1 to 100";
     private const string SocketTimeoutExpected = "a whole number of milliseconds greater than 0";
     private static readonly string StopTimeoutRange = $"a whole number from 0 to {ServiceLifecycle.MaxStopTimeoutSeconds}";

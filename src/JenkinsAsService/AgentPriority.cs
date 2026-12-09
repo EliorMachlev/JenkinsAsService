@@ -28,6 +28,27 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     /// <summary>Largest accepted <c>Agent:JobMemoryLimitMb</c>: 1 TiB in MB, far above any build host.</summary>
     internal const int MaxMemoryLimitMb = 1024 * 1024;
 
+    /// <summary>
+    /// Largest <c>Agent:JobMemoryLimitMb</c> a 32-bit (x86) service can apply: the job object takes the cap as a
+    /// pointer-sized byte count, which tops out just under 4 GiB, so 4096 MB would wrap to 0.
+    /// </summary>
+    internal const int MaxMemoryLimitMb32Bit = 4095;
+
+    /// <summary>The largest <c>Agent:JobMemoryLimitMb</c> this process can apply.</summary>
+    internal static int EffectiveMaxMemoryLimitMb => MaxMemoryLimitMbFor(IntPtr.Size);
+
+    /// <summary>The largest cap a process with pointers of <paramref name="pointerSize"/> bytes can apply.</summary>
+    internal static int MaxMemoryLimitMbFor(int pointerSize) =>
+        pointerSize == 4 ? MaxMemoryLimitMb32Bit : MaxMemoryLimitMb;
+
+    /// <summary>
+    /// The accepted <c>Agent:JobMemoryLimitMb</c> values in words, for messages: 0, or 64 MB to
+    /// <see cref="EffectiveMaxMemoryLimitMb"/>, naming the 32-bit cap when it is the one that applies.
+    /// </summary>
+    internal static string MemoryLimitRange(int maxMb) =>
+        $"0 (no cap) or a whole number of MB from {MinMemoryLimitMb} to {maxMb}"
+        + (maxMb == MaxMemoryLimitMb32Bit ? ", the most a 32-bit (x86) installation can apply" : "");
+
     /// <summary>Smallest non-zero <c>Agent:JobMemoryLimitMb</c>: below it a JVM cannot even start.</summary>
     internal const int MinMemoryLimitMb = 64;
 
@@ -41,9 +62,15 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     internal static AgentJobLimits From(AgentSettings agent) =>
         new(agent.PriorityClass, agent.JobMemoryLimitMb, agent.CpuRatePercent);
 
-    /// <summary>True when <paramref name="value"/> is a valid <c>Agent:JobMemoryLimitMb</c>: 0 (none) or 64 MB to 1 TiB.</summary>
-    internal static bool IsValidMemoryLimit(int value) =>
-        value == 0 || value is >= MinMemoryLimitMb and <= MaxMemoryLimitMb;
+    /// <summary>
+    /// True when <paramref name="value"/> is a valid <c>Agent:JobMemoryLimitMb</c>: 0 (none) or 64 MB to 1 TiB,
+    /// or to <see cref="MaxMemoryLimitMb32Bit"/> in a 32-bit process.
+    /// </summary>
+    internal static bool IsValidMemoryLimit(int value) => IsValidMemoryLimit(value, EffectiveMaxMemoryLimitMb);
+
+    /// <summary><see cref="IsValidMemoryLimit(int)"/> against an explicit largest value.</summary>
+    internal static bool IsValidMemoryLimit(int value, int maxMb) =>
+        value == 0 || (value >= MinMemoryLimitMb && value <= maxMb);
 
     /// <summary>True when <paramref name="value"/> is a valid <c>Agent:CpuRatePercent</c>: 0 (none) or 1-100.</summary>
     internal static bool IsValidCpuRate(int value) => value is >= 0 and <= 100;

@@ -310,7 +310,7 @@
             <td><code>Agent:JobMemoryLimitMb</code></td>
             <td>No</td>
             <td><code>0</code></td>
-            <td>Memory cap, in MB, for the agent and all its build processes together (a Windows job object). <code>0</code> = none, else at least 64. An allocation over it fails, which can end a build or the agent; the service logs when the cap was reached. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td>Memory cap, in MB, for the agent and all its build processes together (a Windows job object). <code>0</code> = none, else at least 64; the 32-bit (x86) package caps it at 4095, the most a 32-bit job object can hold. An allocation over it fails, which can end a build or the agent; the service logs when the cap was reached. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
             <td><code>Agent:CpuRatePercent</code></td>
