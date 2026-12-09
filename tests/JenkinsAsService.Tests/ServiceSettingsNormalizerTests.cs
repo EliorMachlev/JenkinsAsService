@@ -43,6 +43,33 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
+    public void Keys_spelled_in_another_case_keep_their_values_under_the_schema_spelling()
+    {
+        // The configuration binder is case-insensitive, so these are the settings the service runs with.
+        const string existing = """{"jenkins":{"connection":{"URL":"https://j:8443"},"SECRET":{"value":"keep-me"}}}""";
+
+        var (_, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
+        var merged = Merged(existing);
+
+        merged["Jenkins"]!["Connection"]!["Url"]!.GetValue<string>().Should().Be("https://j:8443");
+        merged["Jenkins"]!["Secret"]!["Value"]!.GetValue<string>().Should().Be("keep-me");
+        merged.ContainsKey("jenkins").Should().BeFalse("the key is canonicalised, not duplicated");
+        added.Should().NotContain(["Jenkins:Connection:Url", "Jenkins:Secret:Value"]);
+        removed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void An_exact_spelling_wins_over_a_variant_which_is_pruned()
+    {
+        const string existing = """{"Jenkins":{"Connection":{"url":"https://old:8443","Url":"https://new:8443"}}}""";
+
+        var (_, _, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
+
+        Merged(existing)["Jenkins"]!["Connection"]!["Url"]!.GetValue<string>().Should().Be("https://new:8443");
+        removed.Should().Equal("Jenkins:Connection:url");
+    }
+
+    [Fact]
     public void Prunes_unknown_key_within_a_known_section()
     {
         const string existing = """{"Jenkins":{"Secret":{"Value":"s","LegacyFlag":true}}}""";

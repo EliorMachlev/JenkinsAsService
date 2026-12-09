@@ -1060,7 +1060,7 @@
     <p>The check for an existing secret is a raw-string presence check on <code>Jenkins:Secret:Value</code>, not a decryption attempt &mdash; so it works as SYSTEM regardless of which identity the secret is bound to. A secret protected with User-scope DPAPI, TPM, or Credential Manager under the service account is preserved untouched rather than re-written. If no secret is present after reconciliation, the upgrade performs a full write from the <code>--secret</code>/<code>--url</code>/<code>--mode</code> values supplied to the CA; with none supplied, it fails the same way a fresh silent install with no secret does.</p>
     <div class="callout callout-warning">
       <div class="callout-title">Warning</div>
-      <p>Reconciliation prunes unrecognized keys. Hand-added settings under <code>Jenkins</code> or <code>Telemetry</code>, and any other top-level section, are removed on the next upgrade &mdash; configure only documented settings.</p>
+      <p>Reconciliation prunes unrecognized keys. Hand-added settings under <code>Jenkins</code> or <code>Telemetry</code>, and any other top-level section, are removed on the next upgrade &mdash; configure only documented settings. Key names are matched case-insensitively, as the service itself reads them: a hand-typed <code>"jenkins"</code> or <code>"URL"</code> keeps its value and is rewritten in the documented spelling.</p>
     </div>
 
     <h2 id="telemetry-opentelemetry">Telemetry (OpenTelemetry)</h2>
