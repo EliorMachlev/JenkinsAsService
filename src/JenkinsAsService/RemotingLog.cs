@@ -28,6 +28,75 @@ internal static class RemotingLog
         "jenkins.slaves.level=FINE\n";
 
     /// <summary>
+    /// Creates the folder of the remoting log <paramref name="logPath"/> if needed and returns null, or returns why the
+    /// folder cannot hold the log. Remoting opens the log for writing as the service account and <see cref="Rotate"/>
+    /// moves and deletes in that folder, so a link there would send both wherever it points; inside
+    /// <paramref name="dataDirectory"/> every folder below it is checked, elsewhere the log's own folder. On Windows
+    /// an existing folder must also be owned by SYSTEM, Administrators or the service identity: its owner could
+    /// otherwise plant a link at the log's name. A folder the service creates gets the service-only DACL
+    /// (<see cref="ServiceFolderAcl"/>); a failure to set it is reported to <paramref name="warn"/>.
+    /// </summary>
+    internal static string? PrepareFolder(string logPath, string dataDirectory, Action<string>? warn = null)
+    {
+        var setting = ConfigKeys.Agent.RemotingLogFilePath;
+        var folder = Path.GetDirectoryName(Path.GetFullPath(logPath));
+        if (string.IsNullOrEmpty(folder))
+        {
+            return null;
+        }
+
+        var dataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
+        if (string.Equals(folder, dataRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return null; // the data folder itself: the service's own, and an operator may well have made it a link
+        }
+
+        try
+        {
+            // Inside the data folder every folder below it is checked; elsewhere the log's own folder only.
+            var insideData = folder.StartsWith(dataRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            for (var current = folder;
+                 current is not null && (insideData ? current.Length > dataRoot.Length : current == folder);
+                 current = Path.GetDirectoryName(current))
+            {
+                var info = new DirectoryInfo(current);
+                if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null))
+                {
+                    return $"'{setting}': the folder {current} is a link (junction or symbolic link), so the remoting " +
+                           "log would be written wherever it points. Use a real folder.";
+                }
+            }
+
+            // The topmost missing folder is the one the service creates, and so restricts.
+            string? created = null;
+            for (var current = folder; current is not null && !Directory.Exists(current); current = Path.GetDirectoryName(current))
+            {
+                created = current;
+            }
+
+            if (created is null)
+            {
+                return OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(new DirectoryInfo(folder))
+                    ? $"'{setting}': the folder {folder} is not owned by SYSTEM, Administrators or the service account, " +
+                      "so another user could redirect the remoting log. Make Administrators its owner or choose another folder."
+                    : null;
+            }
+
+            Directory.CreateDirectory(folder);
+            if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(created) is { } aclError)
+            {
+                warn?.Invoke($"'{setting}': could not restrict the new folder {created} to the service: {aclError}");
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return $"'{setting}': the folder {folder} cannot be prepared ({ex.Message}).";
+        }
+    }
+
+    /// <summary>
     /// Keeps the previous runs' logs before remoting truncates <paramref name="path"/>: <c>NAME.EXT</c> becomes
     /// <c>NAME.1.EXT</c>, <c>NAME.1.EXT</c> becomes <c>NAME.2.EXT</c>, and so on, so that at most
     /// <paramref name="retained"/> files exist counting the one about to be written (<c>Logging:RetainedLogs</c>,

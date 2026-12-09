@@ -364,6 +364,81 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs).Should().BeNull();
     }
 
+    [Fact]
+    public void The_remoting_log_folder_is_created_when_missing()
+    {
+        var log = Path.Join(_tempDir, "logs", "agent", "remoting.log");
+
+        RemotingLog.PrepareFolder(log, _tempDir).Should().BeNull();
+
+        Directory.Exists(Path.Join(_tempDir, "logs", "agent")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_remoting_log_directly_in_the_data_folder_needs_no_folder()
+    {
+        RemotingLog.PrepareFolder(Path.Join(_tempDir, "remoting.log"), _tempDir).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("logs")]
+    [InlineData("logs/agent")]
+    public void A_link_on_the_way_to_the_remoting_log_is_refused_and_not_written_through(string linked)
+    {
+        // Remoting opens the log as the service account and rotation moves and deletes beside it: a junction on the
+        // way would send both somewhere else.
+        var outside = Directory.CreateDirectory(Path.Join(_tempDir, "outside")).FullName;
+        var data = Directory.CreateDirectory(Path.Join(_tempDir, "data")).FullName;
+        var link = Path.Join(data, linked);
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        try
+        {
+            Directory.CreateSymbolicLink(link, outside);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var problem = RemotingLog.PrepareFolder(Path.Join(data, "logs", "agent", "remoting.log"), data);
+
+        problem.Should().Contain(ConfigKeys.Agent.RemotingLogFilePath).And.Contain("link");
+        Directory.EnumerateFileSystemEntries(outside).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_linked_log_folder_outside_the_data_folder_is_refused()
+    {
+        var outside = Directory.CreateDirectory(Path.Join(_tempDir, "outside")).FullName;
+        var link = Path.Join(_tempDir, "logs");
+        try
+        {
+            Directory.CreateSymbolicLink(link, outside);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        RemotingLog.PrepareFolder(Path.Join(link, "remoting.log"), Path.Join(_tempDir, "data"))
+            .Should().Contain("link");
+    }
+
+    [Fact]
+    public void A_remoting_log_folder_the_service_creates_is_restricted_to_it()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // the DACL is a Windows operation
+        }
+
+        var created = Path.Join(_tempDir, "logs");
+        RemotingLog.PrepareFolder(Path.Join(created, "agent", "remoting.log"), _tempDir).Should().BeNull();
+
+        new DirectoryInfo(created).GetAccessControl().AreAccessRulesProtected.Should()
+            .BeTrue("the topmost folder the service creates no longer inherits who may add entries to it");
+    }
+
     [Theory]
     [InlineData("remoting.1.log", true)]
     [InlineData("REMOTING.12.LOG", true)]

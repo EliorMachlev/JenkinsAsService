@@ -698,9 +698,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         var agent = _settings.Agent;
         _remotingLogFile = AgentDirectories.Resolve(_dataDir, agent.RemotingLogFile);
-        if (_remotingLogFile is not null && Path.GetDirectoryName(_remotingLogFile) is { Length: > 0 } logFolder)
+        if (_remotingLogFile is not null
+            && RemotingLog.PrepareFolder(_remotingLogFile, _dataDir, msg => _logger.LogWarning("{Warning}", msg)) is { } folderProblem)
         {
-            DataPaths.EnsureFolder(logFolder);
+            throw new InvalidOperationException(folderProblem);
         }
 
         // Before anything below writes: the generated debug configuration would otherwise replace the log first.
