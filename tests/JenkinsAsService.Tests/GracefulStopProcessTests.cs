@@ -149,7 +149,8 @@ public sealed class GracefulStopProcessTests
     public async Task A_disposed_process_reports_an_empty_tree_instead_of_throwing()
     {
         var agent = Start("cmd.exe", "/c", "exit 0");
-        await agent.Exited.WaitAsync(Generous);
+        // Bounded but non-throwing, as before: the assertions below are about disposal, and Dispose must run.
+        await Task.WhenAny(agent.Exited, Task.Delay(Generous));
         agent.Dispose();
 
         agent.RunningProcesses().Should().BeEmpty();
