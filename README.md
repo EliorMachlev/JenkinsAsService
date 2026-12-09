@@ -162,7 +162,7 @@ The per-architecture `.msi` packages are still published for deployment tools th
 >
 > It also removes the **secret from its store** — the TPM key, Credential Manager entry, or machine environment variable, per `Secret:Mode` — so nothing usable is left behind. A Credential Manager entry written with `--impersonate` belongs to that user's vault and must be removed while logged on as them (`cmdkey /delete:JenkinsAsService/AgentSecret`); the purge tells you if it hit this.
 >
-> For a manual install there is no MSI to run the cleanup, hence the `purge` call above. It honours a relocated `Agent:DataDirectory` and refuses to delete a drive root or a system folder.
+> For a manual install there is no MSI to run the cleanup, hence the `purge` call above. It honours a relocated `Agent:DataDirectory`, refuses to delete a drive root, a system folder or a data directory that is a link, and never follows a link inside the tree.
 
 ## Configuration
 

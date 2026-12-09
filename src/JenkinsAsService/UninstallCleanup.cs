@@ -25,6 +25,9 @@ internal static class UninstallCleanup
     /// </summary>
     private const int MinimumSegmentsBelowRoot = 2;
 
+    /// <summary>Per-item failures listed in the uninstall log before the summary line; the rest are counted.</summary>
+    private const int MaxReportedFailures = 10;
+
     /// <summary>
     /// Directories that must never be deleted as a data directory, even if configured as one.
     /// <para>
@@ -167,8 +170,7 @@ internal static class UninstallCleanup
         }
         else if (Directory.Exists(dataDirectory))
         {
-            TryDo(() => Directory.Delete(dataDirectory, recursive: true),
-                $"Removed data directory {dataDirectory}", $"Could not remove data directory {dataDirectory}", report);
+            RemoveDataDirectory(dataDirectory, report);
         }
 
         var configPath = Path.Combine(basePath, ConfigKeys.FileName);
@@ -178,6 +180,126 @@ internal static class UninstallCleanup
                 $"Removed {configPath}", $"Could not remove {configPath}", report);
         }
     }
+
+    /// <summary>
+    /// Deletes the data tree as SYSTEM without following a link anywhere in it.
+    /// <para>
+    /// The tree was writable by the service account, and on older installs by every local user (it inherited
+    /// <c>%ProgramData%</c>'s DACL). A junction swapped in for a folder while a SYSTEM recursive delete walked it
+    /// would redirect the delete to wherever it points. So the root is refused when it is a link, its DACL is first
+    /// reduced to SYSTEM and Administrators (<see cref="ServiceFolderAcl"/>, propagated to every child that
+    /// inherits) so nobody else can add entries while the walk runs, and the walk removes a link itself rather
+    /// than descending into it. A user who owns a folder in the tree can still re-grant themselves access to it;
+    /// the re-check before descending narrows that race but cannot close it.
+    /// </para>
+    /// </summary>
+    private static void RemoveDataDirectory(string dataDirectory, Action<string> report)
+    {
+        // No trailing separator: with one, the link check would look at the link's target instead.
+        var root = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory)));
+        if (IsLink(root))
+        {
+            report($"Refusing to delete data directory '{dataDirectory}' — it is a link (junction or symbolic "
+                + "link); its target is left alone.");
+            return;
+        }
+
+        // As SYSTEM, ServiceFolderAcl leaves SYSTEM and Administrators only (the service is stopped by now).
+        if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(root.FullName) is { } aclError)
+        {
+            // Still deleted: the walk below never follows a link, this only narrows who can race it.
+            report($"Could not restrict data directory {dataDirectory} before removing it: {aclError}");
+        }
+
+        var failures = new List<string>();
+        DeleteTree(root, failures);
+        if (failures.Count == 0)
+        {
+            TryDo(() => root.Delete(recursive: false),
+                $"Removed data directory {dataDirectory}", $"Could not remove data directory {dataDirectory}", report);
+            return;
+        }
+
+        foreach (var failure in failures.Take(MaxReportedFailures))
+        {
+            report(failure);
+        }
+
+        report($"Could not remove data directory {dataDirectory}: {failures.Count} item(s) could not be removed.");
+    }
+
+    /// <summary>
+    /// Deletes everything below <paramref name="directory"/> (not the folder itself). A link of any kind is
+    /// deleted as an entry of its own; a real folder is re-checked immediately before it is descended into.
+    /// </summary>
+    private static void DeleteTree(DirectoryInfo directory, List<string> failures)
+    {
+        List<FileSystemInfo> entries;
+        try
+        {
+            entries = directory.EnumerateFileSystemInfos("*", new EnumerationOptions
+            {
+                AttributesToSkip = 0,
+                IgnoreInaccessible = false,
+                RecurseSubdirectories = false,
+            }).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failures.Add($"Could not remove {directory.FullName}: {ex.Message}");
+            return;
+        }
+
+        foreach (var entry in entries)
+        {
+            try
+            {
+                DeleteEntry(entry, failures);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failures.Add($"Could not remove {entry.FullName}: {ex.Message}");
+            }
+        }
+    }
+
+    private static void DeleteEntry(FileSystemInfo entry, List<string> failures)
+    {
+        if (entry is DirectoryInfo folder)
+        {
+            // Fresh attributes, not the enumeration's snapshot: the narrower the gap before descending, the
+            // smaller the window for swapping the folder for a junction.
+            folder.Refresh();
+            if (!IsLink(folder))
+            {
+                var before = failures.Count;
+                DeleteTree(folder, failures);
+                if (failures.Count == before)
+                {
+                    folder.Delete(recursive: false);
+                }
+
+                return;
+            }
+
+            // Windows removes a junction or directory symlink with RemoveDirectory; elsewhere a link is a file.
+            if (OperatingSystem.IsWindows())
+            {
+                folder.Delete(recursive: false);
+                return;
+            }
+        }
+        else if (!IsLink(entry) && entry.Attributes.HasFlag(FileAttributes.ReadOnly))
+        {
+            // Git marks its object files read-only; Windows refuses to delete those until the flag is cleared.
+            entry.Attributes &= ~FileAttributes.ReadOnly;
+        }
+
+        File.Delete(entry.FullName);
+    }
+
+    private static bool IsLink(FileSystemInfo entry) =>
+        entry.Attributes.HasFlag(FileAttributes.ReparsePoint) || entry.LinkTarget is not null;
 
     private static void TryDo(Action action, string success, string failure, Action<string> report)
     {

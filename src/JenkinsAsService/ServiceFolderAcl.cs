@@ -11,7 +11,8 @@ namespace JenkinsAsService;
 /// identity Modify - the shape of the secret file (<see cref="AgentSecretFile"/>). Used for the heap-dump folder
 /// (a dump holds the agent's memory) and for the agent temp folder that is emptied at start (the data folder
 /// inherits ProgramData's "Users may create" entry, and the service must not delete a tree another user can
-/// still rearrange under it).
+/// still rearrange under it). Uninstall's purge applies it to the data folder before deleting the tree, for the
+/// same reason.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal static class ServiceFolderAcl

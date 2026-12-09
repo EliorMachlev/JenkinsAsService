@@ -156,6 +156,67 @@ public class UninstallCleanupTests : IDisposable
         messages.Should().Contain(m => m.Contains("Could not remove", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Removes_a_link_in_the_data_tree_without_touching_its_target()
+    {
+        // Purge runs as SYSTEM over a tree other accounts could write to: a link planted there must not turn the
+        // recursive delete into a delete of whatever the link points at.
+        var install = CreateDirectory("install");
+        var data = CreateDirectory("data", "JenkinsAsServiceData");
+        var outside = CreateDirectory("outside");
+        var precious = Path.Combine(outside, "precious.txt");
+        File.WriteAllText(precious, "keep");
+        File.WriteAllText(Path.Combine(data, "agent.log"), "log");
+        if (!TryLink(Path.Combine(data, "agent", "linked"), outside))
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var messages = new List<string>();
+        UninstallCleanup.Purge(install, data, messages.Add);
+
+        Directory.Exists(data).Should().BeFalse(string.Join(Environment.NewLine, messages));
+        File.Exists(precious).Should().BeTrue("the link is removed, never what it points to");
+    }
+
+    [Fact]
+    public void Refuses_a_data_directory_that_is_itself_a_link()
+    {
+        var install = CreateDirectory("install");
+        var outside = CreateDirectory("outside");
+        var precious = Path.Combine(outside, "precious.txt");
+        File.WriteAllText(precious, "keep");
+        var data = Path.Combine(_root, "data", "JenkinsAsServiceData");
+        if (!TryLink(data, outside))
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var messages = new List<string>();
+        UninstallCleanup.Purge(install, data + Path.DirectorySeparatorChar, messages.Add);
+
+        File.Exists(precious).Should().BeTrue();
+        messages.Should().ContainSingle(m => m.Contains("Refusing", StringComparison.Ordinal)
+            && m.Contains("link", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Removes_read_only_files()
+    {
+        // Git checkouts in the agent work tree mark their object files read-only.
+        var install = CreateDirectory("install");
+        var data = CreateDirectory("data", "JenkinsAsServiceData");
+        var objects = CreateDirectory("data", "JenkinsAsServiceData", "workspace", ".git", "objects");
+        var pack = Path.Combine(objects, "pack-1.pack");
+        File.WriteAllText(pack, "pack");
+        File.SetAttributes(pack, FileAttributes.ReadOnly);
+
+        var messages = new List<string>();
+        UninstallCleanup.Purge(install, data, messages.Add);
+
+        Directory.Exists(data).Should().BeFalse(string.Join(Environment.NewLine, messages));
+    }
+
     // ---- PurgeCommand: the CLI surface the installer invokes ------------------------------------------
 
     [Fact]
@@ -206,5 +267,19 @@ public class UninstallCleanupTests : IDisposable
         var path = Path.Combine([_root, .. segments]);
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private static bool TryLink(string link, string target)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }
