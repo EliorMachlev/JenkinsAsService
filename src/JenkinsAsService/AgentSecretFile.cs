@@ -46,6 +46,20 @@ internal static class AgentSecretFile
     internal static readonly string[] LaunchFileNames =
         [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName];
 
+    /// <summary>The launch file <paramref name="path"/> names in <paramref name="directory"/>, or null. A configured
+    /// input that is one would be deleted (or overwritten) by the clean-up around each launch.</summary>
+    internal static string? LaunchFileAt(string directory, string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+
+        var full = Path.GetFullPath(path);
+        return LaunchFileNames.FirstOrDefault(name =>
+            string.Equals(full, Path.GetFullPath(Path.Join(directory, name)), StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
     /// Writes <paramref name="secret"/> (no BOM, no trailing newline) to <see cref="FileName"/> in
     /// <paramref name="directory"/>, replacing any existing file, restricted to SYSTEM / Administrators / the

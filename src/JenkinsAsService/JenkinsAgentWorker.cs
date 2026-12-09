@@ -399,7 +399,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
              .. _webSocketHeaders.Select(h => h.Value)]);
         _logger.LogInformation("Secret resolved via {Mode} mode", _settings.Secret.Mode);
 
-        _dataDir = DataPaths.ResolveDataDirectory(_settings.Agent.DataDirectory);
+        var dataDir = DataPaths.ResolveDataDirectory(_settings.Agent.DataDirectory);
+        // Before _dataDir is set: the launch-file clean-up on the way out deletes by name in it, and must not take
+        // a configured input with it.
+        RefuseLaunchFileInputs(dataDir);
+        _dataDir = dataDir;
         _agentDir = DataPaths.ResolveAgentDirectory(_dataDir);
         // With FailIfWorkDirIsMissing a missing work folder is what the operator asked to be told about, so it is
         // not created here; EnsureWorkDirectoryPresent checks it before every start.
@@ -578,6 +582,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 (ConfigKeys.Connection.HttpUsernamePath, HasHttpCredentials ? _settings.Connection.HttpUsername : null),
                 (ConfigKeys.Connection.HttpPasswordPath, _httpPassword),
                 .. _webSocketHeaders.Select(h => (ConfigKeys.Connection.WebSocketHeadersPath, (string?)(h.Key + h.Value))),
+                // -cert @<.agent-cert.args> holds the certificate's path, read back with the same charset.
+                (ConfigKeys.Connection.CaCertificatePath, _caCertificatePath),
             ]) is { } problem)
         {
             throw new InvalidOperationException(problem);
@@ -605,6 +611,24 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
+    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames).
+    private void RefuseLaunchFileInputs(string dataDir)
+    {
+        foreach (var (setting, value) in new[]
+                 {
+                     (ConfigKeys.Agent.LoggingConfigPath, _settings.Agent.LoggingConfig),
+                     (ConfigKeys.Connection.CaCertificatePath, _settings.Connection.CaCertificate),
+                 })
+        {
+            if (AgentSecretFile.LaunchFileAt(dataDir, AgentDirectories.Resolve(dataDir, value)) is { } name)
+            {
+                throw new InvalidOperationException(
+                    $"'{setting}' names {name}, a file the service writes for each agent launch and deletes; " +
+                    "choose another file.");
+            }
+        }
+    }
+
     // Agent:RemotingLogFile and Agent:LoggingConfig (#125); with Logging:DebugMode and no LoggingConfig, a
     // generated configuration that logs remoting at FINE.
     private void ResolveRemotingLogging()
@@ -628,6 +652,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
         else if (_settings.Logging.DebugMode)
         {
             _loggingConfigFile = Path.Join(_dataDir, RemotingLog.DebugConfigFileName);
+            if (_caCertificatePath is not null
+                && string.Equals(Path.GetFullPath(_caCertificatePath), Path.GetFullPath(_loggingConfigFile), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"'{ConfigKeys.Connection.CaCertificatePath}' names {RemotingLog.DebugConfigFileName}, which " +
+                    $"'{ConfigKeys.Logging.DebugModePath}' overwrites with the generated remoting logging configuration. " +
+                    "Move the certificate to another file.");
+            }
+
             File.WriteAllText(_loggingConfigFile, RemotingLog.DebugConfig);
             _logger.LogInformation("Debug mode: remoting logs at FINE through {File}", _loggingConfigFile);
         }
