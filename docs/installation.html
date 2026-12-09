@@ -515,7 +515,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
 
     <div class="callout callout-note">
       <div class="callout-title">Keeping the secret out of the MSI log</div>
-      <p>The install-time secret travels on a deferred custom-action command line &mdash; an accepted MSI trade-off, mitigated by <code>Hidden="yes"</code> and running as SYSTEM without impersonation. A scripted install that must avoid even a verbose MSI log should install without <code>JENKINS_SECRET</code> and then call <code>update-secret --secret-file</code> or <code>--secret-env</code> directly.</p>
+      <p>The install-time secret travels on a deferred custom-action command line &mdash; an accepted MSI trade-off, mitigated by <code>Hidden="yes"</code>, by <code>HideTarget="yes"</code> on every custom action that carries the secret or a password (so a verbose <code>/l*v</code> log does not record those command lines), and by running as SYSTEM without impersonation. A failed <code>WriteConfig</code> is therefore diagnosed from the Application event log, not the MSI log. A scripted install that would rather not put the secret on any command line can install without <code>JENKINS_SECRET</code> and then call <code>update-secret --secret-file</code> or <code>--secret-env</code> directly.</p>
     </div>
 
     <h3 id="portable-archive">Portable (Archive)</h3>

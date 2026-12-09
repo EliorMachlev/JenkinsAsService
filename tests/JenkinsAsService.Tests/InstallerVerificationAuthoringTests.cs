@@ -217,6 +217,21 @@ public class InstallerVerificationAuthoringTests
         forwarded.Split('=', 2)[1].Split(';').Select(s => s.Trim()).Should().Contain(SkipProperty);
     }
 
+    [Fact]
+    public void Every_custom_action_that_carries_a_secret_hides_its_command_line_from_the_log()
+    {
+        // A verbose MSI log (/l*v) records each deferred action's formatted target unless HideTarget is set;
+        // the property's Hidden flag does not reach that line. Any command line with the agent secret or a
+        // password in it must hide its target, including one added later.
+        var carriers = Load("Package.wxs").Descendants(Wix + "CustomAction")
+            .Where(c => Regex.IsMatch((string?)c.Attribute("ExeCommand") ?? string.Empty,
+                @"\[(JENKINS_SECRET|[A-Z_]*PASSWORD)\]"))
+            .ToList();
+
+        carriers.Select(c => Id(c)).Should().Contain(["WriteConfig", "UpgradeConfig", "WriteNetwork2", "WriteNetwork3"]);
+        carriers.Should().OnlyContain(c => (string?)c.Attribute("HideTarget") == "yes");
+    }
+
     // ─── Helpers (shared with InstallerServiceLifecycleAuthoringTests) ───
 
     internal static string Command(string action) =>
