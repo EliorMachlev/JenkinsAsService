@@ -142,6 +142,16 @@
             <td>Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.)</td>
           </tr>
           <tr>
+            <td><code>'Connection:JnlpUrl' uses http: the JNLP file the agent fetches from it ... travels unencrypted and can be read or altered. Consider HTTPS.</code></td>
+            <td>Warning</td>
+            <td>The JNLP file names the endpoint the agent connects to and can carry the secret. Use an <code>https</code> JNLP URL. (Not blocked.)</td>
+          </tr>
+          <tr>
+            <td><code>'Secret:Mode' is EnvironmentVariable: ... which every local user and every process can read.</code></td>
+            <td>Warning</td>
+            <td>Machine environment variables are readable by every local user. Switch to <code>Dpapi</code>, <code>Tpm</code> or <code>CredentialManager</code> with <code>update-secret</code>. (Not blocked.)</td>
+          </tr>
+          <tr>
             <td><code>Connectivity test to &lt;host&gt;:&lt;port&gt; timed out</code> / <code>failed</code></td>
             <td>Warning</td>
             <td>Controller unreachable &mdash; check firewall, DNS, the port, and that Jenkins is running.</td>

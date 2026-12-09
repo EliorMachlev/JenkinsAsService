@@ -76,6 +76,19 @@ internal static class ServiceSettingsValidator
         : null;
 
     /// <summary>
+    /// The warning for a plain-http <c>Connection:JnlpUrl</c>, or null: the JNLP file the agent fetches from it names
+    /// the endpoint and identity to connect to and can carry the agent secret, so on http it can be read and altered
+    /// in transit - the exposure the start-up warning on an http <c>Connection:Url</c> names. (HTTP Basic credentials
+    /// are refused with a JNLP URL.)
+    /// </summary>
+    internal static string? JnlpUrlWarning(ConnectionSettings connection) =>
+        Uri.TryCreate(connection.JnlpUrl?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp
+            ? $"'{ConfigKeys.Connection.JnlpUrlPath}' uses http: the JNLP file the agent fetches from it, which names the " +
+              "endpoint to connect to and can carry the agent secret, travels unencrypted and can be read or altered. " +
+              "Consider HTTPS."
+            : null;
+
+    /// <summary>
     /// <c>Connection:CaCertificate</c> with <c>Agent:UseWindowsTrustStore</c>, refused at start and by
     /// <c>update-secret</c> before it writes: remoting adds the <c>-cert</c> certificate to a keystore of the JVM's
     /// trust store type, and for Windows-ROOT that is a write into the Windows certificate store, not a private

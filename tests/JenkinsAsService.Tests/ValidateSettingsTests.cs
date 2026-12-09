@@ -38,6 +38,25 @@ public class ValidateSettingsTests
         act.Should().NotThrow();
     }
 
+    [Theory]
+    [InlineData("http://jenkins:8080/computer/a/jenkins-agent.jnlp", true)]
+    [InlineData(" HTTP://jenkins:8080/computer/a/jenkins-agent.jnlp ", true)]
+    [InlineData("https://jenkins:8443/computer/a/jenkins-agent.jnlp", false)]
+    [InlineData("", false)]
+    public void Only_a_plain_http_jnlp_url_is_warned_about(string jnlpUrl, bool warned)
+    {
+        var warning = ServiceSettingsValidator.JnlpUrlWarning(new ConnectionSettings { JnlpUrl = jnlpUrl });
+
+        if (warned)
+        {
+            warning.Should().Contain(ConfigKeys.Connection.JnlpUrlPath).And.Contain("unencrypted");
+        }
+        else
+        {
+            warning.Should().BeNull();
+        }
+    }
+
     [Fact]
     public void Throws_when_url_is_empty()
     {

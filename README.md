@@ -278,6 +278,8 @@ Log messages the service emits, by severity. **Errors** stop the service (or the
 | `Watchdog: Failed to download or start the agent — will retry` | Error | Jar download or process launch failed — check the jar URL, disk permissions, and Java. Retried automatically with backoff. |
 | `Watchdog: Max retries (N) exceeded — the agent keeps crashing. Stopping the service.` | Error | A persistent crash-loop hit `Recovery:MaxRetries`; the service stops itself so Windows Service Recovery restarts it. Enable `DebugMode` and inspect the exit codes. |
 | `Connection:Url uses http — agent secret will be sent unencrypted. Consider HTTPS.` | Warning | Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.) |
+| `'Connection:JnlpUrl' uses http: the JNLP file ... travels unencrypted and can be read or altered.` | Warning | The JNLP file names the endpoint and can carry the secret. Use an `https` JNLP URL. (Not blocked.) |
+| `'Secret:Mode' is EnvironmentVariable: ... every local user and every process can read.` | Warning | Switch to `Dpapi`, `Tpm` or `CredentialManager` with `update-secret`. (Not blocked.) |
 | `Connectivity test to <host>:<port> timed out` / `failed` | Warning | Controller unreachable — check firewall, DNS, the port, and that Jenkins is running. |
 | `Watchdog: Jenkins unreachable — will keep retrying.` | Warning | Controller down during (re)connect. Retried indefinitely with backoff; does **not** count toward `MaxRetries`. |
 | `Watchdog: Agent emitted N SEVERE event(s) before exiting.` | Warning | The agent logged SEVERE lines before dying — check the controller logs and that `AgentName`/`Secret` match the node exactly. |
