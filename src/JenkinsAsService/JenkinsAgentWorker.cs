@@ -1154,11 +1154,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private JvmOptions BuildJvmOptions(IReadOnlyList<string> userJvmArguments)
     {
         // Prepared (created, ACL-restricted, pruned to the newest dumps) before every start, so the folder the
-        // JVM is pointed at exists and a crash loop cannot fill the disk with dumps.
+        // JVM is pointed at exists and a crash loop cannot fill the disk with dumps. Null when the folder is not
+        // trusted, which turns dumps off for the run (Build emits nothing without a folder).
         var heapDumpDirectory = _settings.Agent.HeapDumpOnOutOfMemory
             ? HeapDumpDirectory.Prepare(_dataDir, msg => _logger.LogWarning("{Warning}", msg))
             : null;
-        if (heapDumpDirectory is null)
+        if (!_settings.Agent.HeapDumpOnOutOfMemory)
         {
             // Switched off: dumps from earlier runs hold the agent's heap (and its secret), so do not leave them.
             HeapDumpDirectory.Clear(_dataDir, msg => _logger.LogWarning("{Warning}", msg));

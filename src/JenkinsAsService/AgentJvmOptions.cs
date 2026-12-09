@@ -77,7 +77,8 @@ internal static partial class AgentJvmOptions
 
     /// <param name="agent">The native settings.</param>
     /// <param name="javaMajor">The detected JDK major version, or null when unknown.</param>
-    /// <param name="heapDumpDirectory">Where heap dumps go, when <c>Agent:HeapDumpOnOutOfMemory</c> is on.</param>
+    /// <param name="heapDumpDirectory">Where heap dumps go, when <c>Agent:HeapDumpOnOutOfMemory</c> is on. Without one
+    /// no dump is enabled: the JVM would write it to its working directory, which builds can read.</param>
     /// <param name="userJvmArguments">The parsed <c>Agent:JvmArguments</c>.</param>
     /// <param name="tempDirectory">The resolved <c>Agent:TempDirectory</c>, or null to keep the JVM default.</param>
     /// <param name="homeDirectory">The resolved <c>Agent:HomeDirectory</c>, or null to keep the JVM default.</param>
@@ -113,13 +114,10 @@ internal static partial class AgentJvmOptions
             Add(ConfigKeys.Agent.ExitOnOutOfMemoryPath, ExitOnOutOfMemoryOption);
         }
 
-        if (agent.HeapDumpOnOutOfMemory)
+        if (agent.HeapDumpOnOutOfMemory && !string.IsNullOrWhiteSpace(heapDumpDirectory))
         {
             Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpOnOutOfMemoryOption);
-            if (!string.IsNullOrWhiteSpace(heapDumpDirectory))
-            {
-                Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
-            }
+            Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
         }
 
         if (!string.IsNullOrWhiteSpace(tempDirectory))

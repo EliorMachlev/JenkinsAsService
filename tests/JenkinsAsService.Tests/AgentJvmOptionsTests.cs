@@ -34,10 +34,12 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void Heap_dump_without_a_folder_still_enables_the_dump()
+    public void Heap_dump_without_a_trusted_folder_is_not_enabled()
     {
+        // HeapDumpDirectory.Prepare returns null for a folder it cannot trust; the JVM's fallback would be its
+        // working directory, which builds can read, and a dump holds the agent secret.
         Build(new AgentSettings { HeapDumpOnOutOfMemory = true }, heapDumpDir: null)
-            .Arguments.Should().Equal("-XX:+HeapDumpOnOutOfMemoryError");
+            .Arguments.Should().BeEmpty();
     }
 
     [Theory]
