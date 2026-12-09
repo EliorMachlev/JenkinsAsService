@@ -483,6 +483,36 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
       </table>
     </div>
 
+    <p id="connection-properties">The connection, logging, resource and remoting settings have no wizard page: set these on the <code>msiexec</code> or bundle command line. <code>WriteAdvanced8</code>&ndash;<code>11</code> apply them, and <code>WriteNetwork3</code> the HTTP Basic pair. All are empty by default, which leaves the setting at its default. A path, user name or password containing <code>"</code> or ending in <code>\</code> is refused before the install starts; a value the service would refuse fails the install. <code>Connection:WebSocketHeaders</code> has no property, because it is a multi-line secret: set it afterwards with <code>update-secret --merge --websocket-headers-file</code>. See <a href="configuration.html#connection-options">Connection, logging and resource options</a>.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>Default</th>
+            <th>Sets</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>JENKINS_CA_CERTIFICATE</code></td><td>&mdash;</td><td><code>Connection:CaCertificate</code> &mdash; certificate file the agent trusts besides the JVM trust store</td></tr>
+          <tr><td><code>JENKINS_DIRECT</code></td><td>&mdash;</td><td><code>Connection:Direct</code> &mdash; <code>HOST:PORT</code> of the controller's TCP agent port; needs <code>JENKINS_INSTANCE_IDENTITY</code></td></tr>
+          <tr><td><code>JENKINS_INSTANCE_IDENTITY</code></td><td>&mdash;</td><td><code>Connection:InstanceIdentity</code> &mdash; the controller's base64 RSA public key</td></tr>
+          <tr><td><code>JENKINS_JNLP_URL</code></td><td>&mdash;</td><td><code>Connection:JnlpUrl</code> &mdash; legacy <code>-jnlpUrl</code></td></tr>
+          <tr><td><code>JENKINS_BASIC_AUTH_USER</code></td><td>&mdash;</td><td><code>Connection:HttpUsername</code> &mdash; HTTP Basic user for the controller (direct TCP only)</td></tr>
+          <tr><td><code>JENKINS_BASIC_AUTH_PASSWORD</code></td><td>&mdash;</td><td><code>Connection:HttpPassword</code>, protected with <code>JENKINS_SECRET_MODE</code>. Hidden, like <code>JENKINS_SECRET</code>, with the same command-line trade-off</td></tr>
+          <tr><td><code>JENKINS_REMOTING_LOG</code></td><td>&mdash;</td><td><code>Agent:RemotingLogFile</code> &mdash; remoting's own log (<code>-agentLog</code>)</td></tr>
+          <tr><td><code>JENKINS_LOGGING_CONFIG</code></td><td>&mdash;</td><td><code>Agent:LoggingConfig</code> &mdash; <code>java.util.logging</code> properties file</td></tr>
+          <tr><td><code>JENKINS_PRIORITY_CLASS</code></td><td>&mdash; (Normal)</td><td><code>Agent:PriorityClass</code> &mdash; <code>Normal</code>, <code>BelowNormal</code> or <code>Idle</code></td></tr>
+          <tr><td><code>JENKINS_JOB_MEMORY_LIMIT_MB</code></td><td>&mdash; (none)</td><td><code>Agent:JobMemoryLimitMb</code> &mdash; MB, at least 64</td></tr>
+          <tr><td><code>JENKINS_CPU_RATE_PERCENT</code></td><td>&mdash; (none)</td><td><code>Agent:CpuRatePercent</code> &mdash; 1&ndash;100</td></tr>
+          <tr><td><code>JENKINS_SOCKET_TIMEOUT_MS</code></td><td>&mdash; (1800000)</td><td><code>Remoting:SocketTimeoutMs</code></td></tr>
+          <tr><td><code>JENKINS_FAIL_ON_SOCKET_TIMEOUT</code></td><td>&mdash; (off)</td><td><code>Remoting:FailOnSocketTimeout</code>; <code>1</code> turns it on</td></tr>
+          <tr><td><code>JENKINS_DISABLE_NIO_HUB</code></td><td>&mdash; (off)</td><td><code>Remoting:DisableNioChannelHub</code>; <code>1</code> turns it on</td></tr>
+        </tbody>
+      </table>
+    </div>
+
     <div class="callout callout-note">
       <div class="callout-title">Keeping the secret out of the MSI log</div>
       <p>The install-time secret travels on a deferred custom-action command line &mdash; an accepted MSI trade-off, mitigated by <code>Hidden="yes"</code> and running as SYSTEM without impersonation. A scripted install that must avoid even a verbose MSI log should install without <code>JENKINS_SECRET</code> and then call <code>update-secret --secret-file</code> or <code>--secret-env</code> directly.</p>

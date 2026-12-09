@@ -145,8 +145,8 @@
           </tr>
           <tr>
             <td><code>AgentJvmOptions</code></td>
-            <td><code>Build(agent, javaMajor, heapDumpDir, userJvmArgs, tempDir?, homeDir?)</code>, <code>IsValidMaxHeap</code>, <code>IsValidEncoding</code></td>
-            <td>The JVM options behind <code>Agent:MaxHeap</code> / <code>ExitOnOutOfMemory</code> / <code>HeapDumpOnOutOfMemory</code> / <code>Encoding</code>, <code>java.io.tmpdir</code> / <code>user.home</code> from <code>Agent:TempDirectory</code> / <code>HomeDirectory</code>, the encoding properties per JDK, and the conflicts with <code>Agent:JvmArguments</code> (same key: the user's value wins). Pure.</td>
+            <td><code>Build(agent, javaMajor, heapDumpDir, userJvmArgs, tempDir?, homeDir?, remoting?)</code>, <code>IsValidMaxHeap</code>, <code>IsValidEncoding</code></td>
+            <td>The JVM options behind <code>Agent:MaxHeap</code> / <code>ExitOnOutOfMemory</code> / <code>HeapDumpOnOutOfMemory</code> / <code>Encoding</code>, <code>java.io.tmpdir</code> / <code>user.home</code> from <code>Agent:TempDirectory</code> / <code>HomeDirectory</code>, the <code>Jenkins:Remoting</code> properties, the encoding properties per JDK, and the conflicts with <code>Agent:JvmArguments</code> (same key: the user's value wins). Pure.</td>
           </tr>
           <tr>
             <td><code>AgentRemotingOptions</code></td>
@@ -157,6 +157,41 @@
             <td><code>AgentDirectories</code></td>
             <td><code>IsValid</code>, <code>Resolve(dataDir, value)</code>, <code>MayClean</code>, <code>Clean</code></td>
             <td>The agent folder settings (<code>JarCacheDirectory</code>, <code>TempDirectory</code>, <code>HomeDirectory</code>): environment variables expanded, relative paths anchored to the data folder and kept inside it, drive- and root-relative paths refused. <code>Clean</code> empties the temp folder at service start, only when <code>MayClean</code> finds it a folder of its own inside the data directory holding none of the folders in use; never throws.</td>
+          </tr>
+          <tr>
+            <td><code>AgentConnectionOptions</code></td>
+            <td><code>EndpointOf</code>, <code>TransportMethod</code>, <code>IsValidDirect</code>, <code>IsValidInstanceIdentity</code>, <code>IsValidJnlpUrl</code>, <code>IsValidHttpUsername</code>, <code>CheckHttpPassword</code>, <code>ParseWebSocketHeaders</code>, <code>Conflict</code></td>
+            <td>Which endpoint (<code>-url</code>, <code>-direct</code>, <code>-jnlpUrl</code>) and transport a <code>Connection</code> section selects, the rules for <code>Direct</code>, <code>InstanceIdentity</code> (an RSA <code>SubjectPublicKeyInfo</code> in strict base64), <code>JnlpUrl</code>, the HTTP Basic pair and the WebSocket headers, the combinations remoting refuses, and the argument-file contents that keep the secrets off argv. Pure; shared by the validator and <code>update-secret</code>.</td>
+          </tr>
+          <tr>
+            <td><code>CaCertificateFile</code></td>
+            <td><code>Load(path, out extraCertificates)</code>, <code>Parse(bytes, out extraCertificates)</code></td>
+            <td>Reads <code>Connection:CaCertificate</code> the way remoting does: the first certificate of a PEM or DER file under 64&nbsp;KB. Throws naming the setting otherwise.</td>
+          </tr>
+          <tr>
+            <td><code>JarDownloadTrust</code></td>
+            <td><code>Validate(certificate, chain, errors, extraRoot)</code>, <code>ControllerCredentials(controller, user, password)</code></td>
+            <td>Gives the agent.jar download the agent's trust and credentials: the system chain plus the extra root, and HTTP Basic for the controller only.</td>
+          </tr>
+          <tr>
+            <td><code>RemotingLog</code></td>
+            <td><code>Rotate(path, retained, warn)</code>, <code>Numbered(path, n)</code>, <code>DebugConfig</code></td>
+            <td>Keeps earlier <code>Agent:RemotingLogFile</code> runs (remoting truncates it) and holds the <code>FINE</code> logging config written for <code>Logging:DebugMode</code>. Never throws.</td>
+          </tr>
+          <tr>
+            <td><code>AgentJobLimits</code></td>
+            <td><code>From(agent)</code>, <code>IsValidMemoryLimit</code>, <code>IsValidCpuRate</code>, <code>ReachedMemoryLimit(peak)</code></td>
+            <td><code>Agent:PriorityClass</code>, <code>JobMemoryLimitMb</code> and <code>CpuRatePercent</code>, applied by <code>AgentJobObject</code> to the agent's whole process tree.</td>
+          </tr>
+          <tr>
+            <td><code>AgentRemotingProperties</code></td>
+            <td><code>Options(remoting)</code>, <code>IsValidSocketTimeout</code></td>
+            <td>The <code>-D</code> options behind <code>Jenkins:Remoting</code>, emitted only when a value differs from remoting's default.</td>
+          </tr>
+          <tr>
+            <td><code>ProtectedSetting</code></td>
+            <td><code>ProxyPassword</code>, <code>WebSocketHeaders</code>, <code>HttpPassword</code>, <code>All</code></td>
+            <td>The connection settings stored like the agent secret: their key, environment variable, Credential Manager target and <code>update-secret</code> option, so the resolver, writer and <code>purge</code> treat them alike.</td>
           </tr>
           <tr>
             <td><code>HeapDumpDirectory</code></td>
