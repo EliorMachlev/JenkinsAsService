@@ -563,7 +563,7 @@
            than skipping ahead. The previous Order 2 lost to the stock Order 4 publish, so every config page
            was skipped and WriteConfig ran with an empty URL and secret (installer error 1722). -->
       <!-- On an UPGRADE the config pages are skipped entirely and the wizard goes straight to the confirm
-           page. The execute-sequence CAs that consume these properties (WriteConfig / WriteAdvanced1-7 /
+           page. The execute-sequence CAs that consume these properties (WriteConfig / WriteAdvanced1-11 /
            SetDataDir) are gated NOT WIX_UPGRADE_DETECTED and do not run on an upgrade - UpgradeConfig
            reconciles the existing appsettings.json in place instead. Showing the pages anyway asked the
            operator to re-type the controller URL and re-paste the AGENT SECRET (RequiredFieldDlg blocks Next

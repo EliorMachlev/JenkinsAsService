@@ -19,6 +19,8 @@ internal sealed class FakeAgentProcess : IAgentProcess
     public bool HasExited { get; private set; }
     public int ExitCode { get; private set; }
     public Task Exited => _exit.Task;
+    public string? JobLimitError { get; init; }
+    public long? PeakJobMemoryUsed { get; init; }
     public bool WasKilled => KillCount > 0;
     public bool WasDisposed => DisposeCount > 0;
 
@@ -138,10 +140,14 @@ internal sealed class FakeAgentProcessLauncher : IAgentProcessLauncher
         }
     }
 
-    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine)
+    /// <summary>The <see cref="AgentJobLimits"/> from the most recent <see cref="Start"/> call.</summary>
+    public AgentJobLimits? LastLimits { get; private set; }
+
+    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null)
     {
         StartCount++;
         LastStartInfo = startInfo;
+        LastLimits = limits;
         var process = _queued.TryDequeue(out var next) ? next : new FakeAgentProcess();
         Started.Enqueue(process);
         return process;

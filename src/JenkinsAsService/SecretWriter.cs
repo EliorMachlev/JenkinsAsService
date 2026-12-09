@@ -53,20 +53,26 @@ public static class SecretWriter
         var jenkins = BuildJenkinsSection(
             configSecret, mode, server, agentName, javaPath, dpapiScope, controllerCertThumbprint, existingJenkins);
 
-        string ProtectProxyPassword(string plain) => ProcessProxyPassword(plain, mode, dpapiScope, serviceAccount);
+        string Protect(ProtectedSetting setting, string plain) =>
+            ProcessProtected(setting, plain, mode, dpapiScope, serviceAccount);
 
-        // A new password replaces the stored one, and a move to the system proxy or 'direct' discards it: either
-        // way the stored value is not kept, so it need not (and, when unreadable, must not have to) be reprotected.
+        // A new value replaces the stored one, and a move to the system proxy or 'direct' discards the proxy
+        // password: either way the stored value is not kept, so it need not (and, when unreadable, must not have
+        // to) be reprotected.
         var discardsCredentials = optionalFields?.Proxy is { } newProxy && ProxyCredentialRules.ProxyDiscardsCredentials(newProxy);
-        if (optionalFields?.ProxyPassword is null && !discardsCredentials)
+        foreach (var setting in ProtectedSetting.All)
         {
-            ReprotectProxyPassword(jenkins, existingJenkins, mode, dpapiScope, ProtectProxyPassword);
+            var replaced = optionalFields is not null && optionalFields.Protected(setting) is not null;
+            if (!replaced && !(setting == ProtectedSetting.ProxyPassword && discardsCredentials))
+            {
+                Reprotect(setting, jenkins, existingJenkins, mode, dpapiScope, Protect);
+            }
         }
 
         if (optionalFields is not null)
         {
             ApplyFields(jenkins, optionalFields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null },
-                ProtectProxyPassword);
+                Protect);
         }
 
         WriteRoot(configPath, existingRoot, jenkins);
@@ -125,34 +131,34 @@ public static class SecretWriter
             ? (JsonObject)existingJenkins.DeepClone()
             : new JsonObject();
 
-        ApplyFields(jenkins, fields, plain => ProtectWithConfiguredMode(jenkins, plain));
+        ApplyFields(jenkins, fields, (setting, plain) => ProtectWithConfiguredMode(jenkins, setting, plain));
         WriteRoot(configPath, existingRoot, jenkins);
     }
 
     /// <summary>
-    /// A merged proxy password is protected exactly like the agent secret already in the file: with its
+    /// A merged protected value (proxy password, WebSocket headers, HTTP password) is protected exactly like the agent secret already in the file: with its
     /// <c>Secret:Mode</c> and <c>Secret:DpapiScope</c>. Refused when the file states no valid mode, rather than
     /// falling back to the enum default - which is <c>Unprotected</c>, i.e. plaintext. For TPM the key already
     /// exists and carries the service account's grant from the full write, so no account is needed here.
     /// </summary>
-    private static string ProtectWithConfiguredMode(JsonObject jenkins, string plain)
+    private static string ProtectWithConfiguredMode(JsonObject jenkins, ProtectedSetting setting, string plain)
     {
         var secret = ExistingObject(jenkins, ConfigKeys.Secret.Name);
         if (!Enum.TryParse<SecretMode>(ExistingString(secret, ConfigKeys.Secret.Mode), ignoreCase: true, out var mode)
             || !Enum.IsDefined(mode))
         {
             throw new InvalidOperationException(
-                $"{ConfigKeys.Connection.ProxyPasswordPath} can only be merged into a config that already has a valid "
+                $"{setting.Path} can only be merged into a config that already has a valid "
                 + $"{ConfigKeys.Secret.ModePath}: it is protected with the agent secret's mode. Write the full config first.");
         }
 
         _ = Enum.TryParse<DpapiScope>(ExistingString(secret, ConfigKeys.Secret.DpapiScope), ignoreCase: true, out var scope);
-        return ProcessProxyPassword(plain, mode, scope, serviceAccount: null);
+        return ProcessProtected(setting, plain, mode, scope, serviceAccount: null);
     }
 
     /// <summary>
-    /// A full write that changes <c>Secret:Mode</c> or <c>Secret:DpapiScope</c> without supplying a new proxy
-    /// password would otherwise preserve a value protected the OLD way, which the service then cannot read. So
+    /// A full write that changes <c>Secret:Mode</c> or <c>Secret:DpapiScope</c> without supplying a new value for a
+    /// <see cref="ProtectedSetting"/> would otherwise preserve a value protected the OLD way, which the service then cannot read. So
     /// the old value is unprotected and protected again the new way; when that is impossible (decryptable only
     /// by another identity, say) the write is refused with what to do, instead of storing a dead credential.
     /// As with the agent secret, a value left in an old pointer store (env var, Credential Manager) stays there.
@@ -164,12 +170,12 @@ public static class SecretWriter
     /// and stored again as the writing identity, and refused when that identity cannot read it.
     /// </para>
     /// </summary>
-    private static void ReprotectProxyPassword(JsonObject jenkins, JsonObject? existingJenkins,
-        SecretMode mode, DpapiScope scope, Func<string, string> protect)
+    private static void Reprotect(ProtectedSetting setting, JsonObject jenkins, JsonObject? existingJenkins,
+        SecretMode mode, DpapiScope scope, Func<ProtectedSetting, string, string> protect)
     {
         var existingConnection = ExistingObject(existingJenkins, ConfigKeys.Connection.Name);
         var existingSecret = ExistingObject(existingJenkins, ConfigKeys.Secret.Name);
-        var stored = ExistingString(existingConnection, ConfigKeys.Connection.ProxyPassword);
+        var stored = ExistingString(existingConnection, setting.Key);
         if (string.IsNullOrWhiteSpace(stored))
         {
             return;
@@ -181,8 +187,8 @@ public static class SecretWriter
             && (!Enum.TryParse(oldModeText, ignoreCase: true, out oldMode) || !Enum.IsDefined(oldMode)))
         {
             throw new InvalidOperationException(
-                $"{ConfigKeys.Connection.ProxyPasswordPath} is stored under an invalid {ConfigKeys.Secret.ModePath}, so it "
-                + "cannot be read to protect it with the new one. Supply the proxy password again (--proxy-password-env).");
+                $"{setting.Path} is stored under an invalid {ConfigKeys.Secret.ModePath}, so it "
+                + $"cannot be read to protect it with the new one. Supply it again ({setting.SupplyOption}).");
         }
 
         _ = Enum.TryParse<DpapiScope>(ExistingString(existingSecret, ConfigKeys.Secret.DpapiScope), ignoreCase: true, out var oldScope);
@@ -194,16 +200,16 @@ public static class SecretWriter
         string plain;
         try
         {
-            plain = SecretResolver.ResolveValue(stored, oldMode, oldScope, ConfigKeys.Connection.ProxyPasswordPath);
+            plain = SecretResolver.ResolveValue(stored, oldMode, oldScope, setting.Path);
         }
         catch (Exception ex) when (ex is InvalidOperationException or CryptographicException)
         {
             throw new InvalidOperationException(
-                $"{ConfigKeys.Connection.ProxyPasswordPath} is protected with the previous {ConfigKeys.Secret.ModePath} and could "
-                + "not be read to protect it with the new one. Supply the proxy password again (--proxy-password-env).", ex);
+                $"{setting.Path} is protected with the previous {ConfigKeys.Secret.ModePath} and could "
+                + $"not be read to protect it with the new one. Supply it again ({setting.SupplyOption}).", ex);
         }
 
-        GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] = protect(plain);
+        GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] = protect(setting, plain);
     }
 
     /// <summary>
@@ -215,8 +221,8 @@ public static class SecretWriter
         mode == SecretMode.CredentialManager || (mode == SecretMode.Dpapi && scope == DpapiScope.User);
 
     // The one statement of where each optional field lives, shared by MergeConfig and WriteConfig.
-    // protectProxyPassword turns a plaintext proxy password into what is stored for the secret mode in force.
-    private static void ApplyFields(JsonObject jenkins, ConfigMergeFields fields, Func<string, string> protectProxyPassword)
+    // protect turns a plaintext protected value into what is stored for the secret mode in force.
+    private static void ApplyFields(JsonObject jenkins, ConfigMergeFields fields, Func<ProtectedSetting, string, string> protect)
     {
         if (fields.Url is { } url)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Url] = url;
@@ -270,7 +276,8 @@ public static class SecretWriter
         if (fields.ProxyUsername is { } proxyUsername)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyUsername] = proxyUsername;
         if (fields.ProxyPassword is { } proxyPassword)
-            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] = protectProxyPassword(proxyPassword);
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] =
+                protect(ProtectedSetting.ProxyPassword, proxyPassword);
         if (fields.UseWindowsTrustStore is { } trustStore)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseWindowsTrustStore] = trustStore;
         if (fields.UseConnectionProxy is { } connectionProxy)
@@ -304,6 +311,54 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.HomeDirectory] = homeDirectory;
         if (fields.Tunnel is { } tunnel)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Tunnel] = tunnel;
+        ApplyConnectionOptions(jenkins, fields, protect);
+        ApplyAgentOptions(jenkins, fields);
+    }
+
+    // Connection options of #114/#115/#120/#121/#127. An empty string is a real value (cleared); an empty protected
+    // value is stored as "" rather than protected, so a cleared header list or password leaves nothing to resolve.
+    private static void ApplyConnectionOptions(JsonObject jenkins, ConfigMergeFields fields,
+        Func<ProtectedSetting, string, string> protect)
+    {
+        if (fields.CaCertificate is { } caCertificate)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.CaCertificate] = caCertificate;
+        if (fields.Direct is { } direct)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Direct] = direct;
+        if (fields.InstanceIdentity is { } identity)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.InstanceIdentity] = identity;
+        if (fields.JnlpUrl is { } jnlpUrl)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.JnlpUrl] = jnlpUrl;
+        if (fields.HttpUsername is { } httpUsername)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.HttpUsername] = httpUsername;
+        foreach (var setting in (ProtectedSetting[])[ProtectedSetting.WebSocketHeaders, ProtectedSetting.HttpPassword])
+        {
+            if (fields.Protected(setting) is { } plain)
+            {
+                GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] =
+                    plain.Length == 0 ? "" : protect(setting, plain);
+            }
+        }
+    }
+
+    // Agent options of #125/#136 and the Remoting section of #119.
+    private static void ApplyAgentOptions(JsonObject jenkins, ConfigMergeFields fields)
+    {
+        if (fields.RemotingLogFile is { } remotingLog)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.RemotingLogFile] = remotingLog;
+        if (fields.LoggingConfig is { } loggingConfig)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.LoggingConfig] = loggingConfig;
+        if (fields.PriorityClass is { } priority)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.PriorityClass] = priority.ToString();
+        if (fields.JobMemoryLimitMb is { } memoryLimit)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.JobMemoryLimitMb] = memoryLimit;
+        if (fields.CpuRatePercent is { } cpuRate)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.CpuRatePercent] = cpuRate;
+        if (fields.SocketTimeoutMs is { } socketTimeout)
+            GetOrCreate(jenkins, ConfigKeys.Remoting.Name)[ConfigKeys.Remoting.SocketTimeoutMs] = socketTimeout;
+        if (fields.FailOnSocketTimeout is { } failOnTimeout)
+            GetOrCreate(jenkins, ConfigKeys.Remoting.Name)[ConfigKeys.Remoting.FailOnSocketTimeout] = failOnTimeout;
+        if (fields.DisableNioChannelHub is { } disableNio)
+            GetOrCreate(jenkins, ConfigKeys.Remoting.Name)[ConfigKeys.Remoting.DisableNioChannelHub] = disableNio;
     }
 
     /// <summary>
@@ -422,13 +477,20 @@ public static class SecretWriter
     /// password's own pointer-store names so the two never overwrite each other. Internal for the tests.
     /// </summary>
     internal static string ProcessProxyPassword(string password, SecretMode mode, DpapiScope dpapiScope,
+        string? serviceAccount) => ProcessProtected(ProtectedSetting.ProxyPassword, password, mode, dpapiScope, serviceAccount);
+
+    /// <summary>
+    /// The stored form of a <see cref="ProtectedSetting"/>: the agent secret's protection, applied with that
+    /// setting's own pointer-store names so no two values ever overwrite each other. Internal for the tests.
+    /// </summary>
+    internal static string ProcessProtected(ProtectedSetting setting, string plain, SecretMode mode, DpapiScope dpapiScope,
         string? serviceAccount) => mode switch
     {
-        SecretMode.Dpapi => ProtectDpapi(password, dpapiScope),
-        SecretMode.EnvironmentVariable => StoreEnvironmentVariable(password, SecretStoreNames.ProxyPasswordEnvironmentVariable),
-        SecretMode.CredentialManager => StoreCredentialManager(password, SecretStoreNames.ProxyPasswordCredentialTarget),
-        SecretMode.Tpm => TpmSecretProtector.Protect(password, serviceAccount),
-        SecretMode.Unprotected => password,
+        SecretMode.Dpapi => ProtectDpapi(plain, dpapiScope),
+        SecretMode.EnvironmentVariable => StoreEnvironmentVariable(plain, setting.EnvironmentVariable),
+        SecretMode.CredentialManager => StoreCredentialManager(plain, setting.CredentialTarget),
+        SecretMode.Tpm => TpmSecretProtector.Protect(plain, serviceAccount),
+        SecretMode.Unprotected => plain,
         _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown SecretMode.")
     };
 
@@ -464,6 +526,7 @@ public static class SecretWriter
         var hardening = ExistingObject(existingJenkins, ConfigKeys.Hardening.Name);
         var logging = ExistingObject(existingJenkins, ConfigKeys.Logging.Name);
         var recovery = ExistingObject(existingJenkins, ConfigKeys.Recovery.Name);
+        var remoting = ExistingObject(existingJenkins, ConfigKeys.Remoting.Name);
         var service = ExistingObject(existingJenkins, ConfigKeys.Service.Name);
 
         return new JsonObject
@@ -482,7 +545,15 @@ public static class SecretWriter
                 [ConfigKeys.Connection.ProxyBypass] = ExistingString(conn, ConfigKeys.Connection.ProxyBypass),
                 [ConfigKeys.Connection.ProxyUsername] = ExistingString(conn, ConfigKeys.Connection.ProxyUsername),
                 [ConfigKeys.Connection.ProxyPassword] = ExistingString(conn, ConfigKeys.Connection.ProxyPassword),
-                [ConfigKeys.Connection.Tunnel] = ExistingString(conn, ConfigKeys.Connection.Tunnel)
+                [ConfigKeys.Connection.Tunnel] = ExistingString(conn, ConfigKeys.Connection.Tunnel),
+                [ConfigKeys.Connection.CaCertificate] = ExistingString(conn, ConfigKeys.Connection.CaCertificate),
+                // Stored forms, like the proxy password; Reprotect handles a change of Secret:Mode.
+                [ConfigKeys.Connection.WebSocketHeaders] = ExistingString(conn, ConfigKeys.Connection.WebSocketHeaders),
+                [ConfigKeys.Connection.Direct] = ExistingString(conn, ConfigKeys.Connection.Direct),
+                [ConfigKeys.Connection.InstanceIdentity] = ExistingString(conn, ConfigKeys.Connection.InstanceIdentity),
+                [ConfigKeys.Connection.JnlpUrl] = ExistingString(conn, ConfigKeys.Connection.JnlpUrl),
+                [ConfigKeys.Connection.HttpUsername] = ExistingString(conn, ConfigKeys.Connection.HttpUsername),
+                [ConfigKeys.Connection.HttpPassword] = ExistingString(conn, ConfigKeys.Connection.HttpPassword)
             },
             [ConfigKeys.Secret.Name] = new JsonObject
             {
@@ -507,6 +578,11 @@ public static class SecretWriter
                 [ConfigKeys.Agent.JarCacheDirectory] = ExistingString(agent, ConfigKeys.Agent.JarCacheDirectory),
                 [ConfigKeys.Agent.TempDirectory] = ExistingString(agent, ConfigKeys.Agent.TempDirectory),
                 [ConfigKeys.Agent.HomeDirectory] = ExistingString(agent, ConfigKeys.Agent.HomeDirectory),
+                [ConfigKeys.Agent.RemotingLogFile] = ExistingString(agent, ConfigKeys.Agent.RemotingLogFile),
+                [ConfigKeys.Agent.LoggingConfig] = ExistingString(agent, ConfigKeys.Agent.LoggingConfig),
+                [ConfigKeys.Agent.PriorityClass] = ExistingPriority(agent),
+                [ConfigKeys.Agent.JobMemoryLimitMb] = ExistingValue(agent, ConfigKeys.Agent.JobMemoryLimitMb, 0),
+                [ConfigKeys.Agent.CpuRatePercent] = ExistingValue(agent, ConfigKeys.Agent.CpuRatePercent, 0),
                 // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
                 // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
                 // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
@@ -530,6 +606,8 @@ public static class SecretWriter
                 [ConfigKeys.Logging.CompactLog] = ExistingValue(logging, ConfigKeys.Logging.CompactLog, false),
                 [ConfigKeys.Logging.RetainedLogs] = ExistingValue(logging, ConfigKeys.Logging.RetainedLogs, 3)
             },
+            // Preserved whole: every key of it is the operator's tuning, none is written by this method.
+            [ConfigKeys.Remoting.Name] = remoting?.DeepClone() ?? new JsonObject(),
             [ConfigKeys.Recovery.Name] = new JsonObject
             {
                 [ConfigKeys.Recovery.MaxRetries] = ExistingValue(recovery, ConfigKeys.Recovery.MaxRetries, 0)
@@ -573,6 +651,13 @@ public static class SecretWriter
     // upgrade reconcile adds - so re-running update-secret over an old config does not change its encoding.
     private static string ExistingEncoding(JsonObject? existingJenkins, JsonObject? agent) =>
         existingJenkins is null ? NewConfigEncoding : ExistingString(agent, ConfigKeys.Agent.Encoding);
+
+    // Preserve an existing Agent:PriorityClass, else Normal (so the enum binds to a valid value).
+    private static string ExistingPriority(JsonObject? agent)
+    {
+        var value = ExistingString(agent, ConfigKeys.Agent.PriorityClass);
+        return string.IsNullOrEmpty(value) ? nameof(AgentPriority.Normal) : value;
+    }
 
     // Preserve an existing Connection:Method, else default to Auto (so the enum binds to a valid value).
     private static string ExistingMethod(JsonObject? connection)
@@ -702,9 +787,22 @@ public sealed record ConfigMergeFields
     // message that formats this value - would print every property, the plaintext proxy password included.
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append(nameof(ProxyPassword)).Append(" = ").Append(ProxyPassword is null ? "null" : SecretRedactor.Replacement);
+        builder.Append(nameof(ProxyPassword)).Append(" = ").Append(ProxyPassword is null ? "null" : SecretRedactor.Replacement)
+            .Append(", ").Append(nameof(WebSocketHeaders)).Append(" = ")
+            .Append(WebSocketHeaders is null ? "null" : SecretRedactor.Replacement)
+            .Append(", ").Append(nameof(HttpPassword)).Append(" = ")
+            .Append(HttpPassword is null ? "null" : SecretRedactor.Replacement);
         return true;
     }
+
+    /// <summary>The plaintext supplied for <paramref name="setting"/>, or null when it is left unchanged.</summary>
+    internal string? Protected(ProtectedSetting setting) => setting.Key switch
+    {
+        ConfigKeys.Connection.ProxyPassword => ProxyPassword,
+        ConfigKeys.Connection.WebSocketHeaders => WebSocketHeaders,
+        ConfigKeys.Connection.HttpPassword => HttpPassword,
+        _ => null,
+    };
 
     // Agent JVM runtime (issues #130/#131). An empty MaxHeap/Encoding is a real value here (the JVM default);
     // the CLI maps its "default" keyword to it, since an empty option value means "unset" there.
@@ -721,4 +819,28 @@ public sealed record ConfigMergeFields
     public string? TempDirectory { get; init; }
     public string? HomeDirectory { get; init; }
     public string? Tunnel { get; init; }
+
+    // Connection options (#114/#115/#120/#121/#127). Empty strings are real values (cleared).
+    public string? CaCertificate { get; init; }
+
+    /// <summary>PLAINTEXT, one <c>NAME=VALUE</c> per line. Protected like <see cref="ProxyPassword"/>.</summary>
+    public string? WebSocketHeaders { get; init; }
+
+    public string? Direct { get; init; }
+    public string? InstanceIdentity { get; init; }
+    public string? JnlpUrl { get; init; }
+    public string? HttpUsername { get; init; }
+
+    /// <summary>PLAINTEXT. Protected like <see cref="ProxyPassword"/>.</summary>
+    public string? HttpPassword { get; init; }
+
+    // Agent logging and resource controls (#125/#136) and the Remoting section (#119).
+    public string? RemotingLogFile { get; init; }
+    public string? LoggingConfig { get; init; }
+    public AgentPriority? PriorityClass { get; init; }
+    public int? JobMemoryLimitMb { get; init; }
+    public int? CpuRatePercent { get; init; }
+    public int? SocketTimeoutMs { get; init; }
+    public bool? FailOnSocketTimeout { get; init; }
+    public bool? DisableNioChannelHub { get; init; }
 }

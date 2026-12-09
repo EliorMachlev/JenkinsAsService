@@ -76,16 +76,23 @@ internal static class SecretPurger
     /// with the config file.
     /// </summary>
     internal static SecretStoreOutcome PurgeProxyPassword(SecretMode mode, string? configuredValue, Action<string> report) =>
+        PurgeProtected(ProtectedSetting.ProxyPassword, mode, configuredValue, report);
+
+    /// <summary>
+    /// Removes the out-of-config material of any <see cref="ProtectedSetting"/> (the proxy password, the WebSocket
+    /// headers, the HTTP Basic password), as <see cref="PurgeProxyPassword"/> describes: only the pointer modes
+    /// keep it outside the config; <paramref name="configuredValue"/> is the stored pointer, else the default name.
+    /// </summary>
+    internal static SecretStoreOutcome PurgeProtected(ProtectedSetting setting, SecretMode mode, string? configuredValue,
+        Action<string> report) =>
         mode switch
         {
             SecretMode.EnvironmentVariable => PurgeEnvironmentVariable(
-                TargetOrDefault(configuredValue, SecretStoreNames.ProxyPasswordEnvironmentVariable), report),
-
+                TargetOrDefault(configuredValue, setting.EnvironmentVariable), report),
             SecretMode.CredentialManager => PurgeCredential(
-                TargetOrDefault(configuredValue, SecretStoreNames.ProxyPasswordCredentialTarget), report),
-
+                TargetOrDefault(configuredValue, setting.CredentialTarget), report),
             _ => Report(report, SecretStoreOutcome.InConfigFile,
-                $"Secret mode {mode}: the proxy password, if any, is in {ConfigKeys.FileName} and goes with it."),
+                $"Secret mode {mode}: {setting.Path}, if set, is in {ConfigKeys.FileName} and goes with it."),
         };
 
     /// <summary>

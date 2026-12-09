@@ -53,8 +53,7 @@ internal static class TpmSecretProtector
             }
 
             using var rsa = new RSACng(key);
-            var cipher = rsa.Encrypt(Encoding.UTF8.GetBytes(secret), RSAEncryptionPadding.OaepSHA256);
-            return Convert.ToBase64String(cipher);
+            return Convert.ToBase64String(Seal(rsa, Encoding.UTF8.GetBytes(secret)));
         }
         catch (CryptographicException ex)
         {
@@ -89,13 +88,83 @@ internal static class TpmSecretProtector
         {
             using var key = CngKey.Open(KeyName, Provider, openOptions);
             using var rsa = new RSACng(key);
-            return Encoding.UTF8.GetString(rsa.Decrypt(cipher, RSAEncryptionPadding.OaepSHA256));
+            return Encoding.UTF8.GetString(Open(rsa, cipher));
         }
         catch (CryptographicException ex)
         {
             throw new InvalidOperationException(
                 "TPM decryption failed. The service account may lack use-rights on the TPM key, or the " +
                 "ciphertext is corrupt. Re-run update-secret with --mode Tpm and --service-account.", ex);
+        }
+    }
+
+    // RSA-OAEP-SHA256 on a 2048-bit key: 256 - 2*32 - 2 = 190 bytes of plaintext at most (RFC 8017, 7.1.1).
+    private const int RsaBlockBytes = KeyLengthBits / 8;
+    internal const int MaxDirectBytes = RsaBlockBytes - (2 * 32) - 2;
+    private const int NonceBytes = 12;
+    private const int TagBytes = 16;
+    private const int DataKeyBytes = 32;
+
+    /// <summary>
+    /// Encrypts <paramref name="plain"/> with <paramref name="rsa"/>. Up to <see cref="MaxDirectBytes"/> (the agent
+    /// secret, a password) it is one RSA-OAEP block, exactly <see cref="RsaBlockBytes"/> long - the format every
+    /// earlier version wrote. Longer values (WebSocket headers carrying a token) are sealed with a fresh AES-256-GCM
+    /// key that the RSA key wraps: <c>wrapped key | nonce | tag | ciphertext</c>, always longer than one block, so
+    /// <see cref="Open"/> tells the two apart by length.
+    /// </summary>
+    internal static byte[] Seal(RSA rsa, byte[] plain)
+    {
+        if (plain.Length <= MaxDirectBytes)
+        {
+            return rsa.Encrypt(plain, RSAEncryptionPadding.OaepSHA256);
+        }
+
+        var dataKey = RandomNumberGenerator.GetBytes(DataKeyBytes);
+        try
+        {
+            var wrapped = rsa.Encrypt(dataKey, RSAEncryptionPadding.OaepSHA256);
+            var sealedValue = new byte[wrapped.Length + NonceBytes + TagBytes + plain.Length];
+            wrapped.CopyTo(sealedValue, 0);
+            var nonce = sealedValue.AsSpan(wrapped.Length, NonceBytes);
+            RandomNumberGenerator.Fill(nonce);
+            using var aes = new AesGcm(dataKey, TagBytes);
+            aes.Encrypt(nonce, plain, sealedValue.AsSpan(wrapped.Length + NonceBytes + TagBytes),
+                sealedValue.AsSpan(wrapped.Length + NonceBytes, TagBytes));
+            return sealedValue;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(dataKey);
+        }
+    }
+
+    /// <summary>The inverse of <see cref="Seal"/>, for both of its formats.</summary>
+    /// <exception cref="CryptographicException">The value is corrupt, or not for this key.</exception>
+    internal static byte[] Open(RSA rsa, byte[] sealedValue)
+    {
+        var block = rsa.KeySize / 8;
+        if (sealedValue.Length <= block)
+        {
+            return rsa.Decrypt(sealedValue, RSAEncryptionPadding.OaepSHA256);
+        }
+
+        if (sealedValue.Length < block + NonceBytes + TagBytes)
+        {
+            throw new CryptographicException("The TPM-protected value is truncated.");
+        }
+
+        var dataKey = rsa.Decrypt(sealedValue.AsSpan(0, block).ToArray(), RSAEncryptionPadding.OaepSHA256);
+        try
+        {
+            var plain = new byte[sealedValue.Length - block - NonceBytes - TagBytes];
+            using var aes = new AesGcm(dataKey, TagBytes);
+            aes.Decrypt(sealedValue.AsSpan(block, NonceBytes), sealedValue.AsSpan(block + NonceBytes + TagBytes),
+                sealedValue.AsSpan(block + NonceBytes, TagBytes), plain);
+            return plain;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(dataKey);
         }
     }
 

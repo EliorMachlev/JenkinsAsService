@@ -119,7 +119,7 @@ Assert-VersionLadder -Rungs ([ordered]@{
 # checked by reading the navigation graph back out of the package instead.
 #
 # The invariant: on an upgrade the operator must not be routed into the configuration pages. Those pages
-# collect properties that WriteConfig / WriteAdvanced1-7 / SetDataDir consume, and all nine are gated
+# collect properties that WriteConfig / WriteAdvanced1-11 / SetDataDir consume, and all thirteen are gated
 # NOT WIX_UPGRADE_DETECTED - so an upgrade would demand the controller URL and the AGENT SECRET (blocking
 # Next until both are filled in) and then discard both. Every edge INTO the config flow from outside it must
 # therefore carry that same gate; edges between the config pages are the flow's own Back/Next and are

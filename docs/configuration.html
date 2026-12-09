@@ -121,6 +121,48 @@
             <td>Route the agent's direct-TCP connection through <code>HOST:PORT</code> (<code>-tunnel</code>); <code>HOST:</code> or <code>:PORT</code> replaces only that half of the address the controller advertises. Direct TCP only: refused with <code>Connection:Method</code> = <code>WebSocket</code>; with <code>Auto</code>, passed on the direct-TCP attempts only. See <a href="#agent-folders-remoting">Agent folders and remoting options</a>.</td>
           </tr>
           <tr>
+            <td><code>Connection:CaCertificate</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>A PEM or DER X.509 certificate file (under 64&nbsp;KB) the agent trusts for the controller (<code>-cert</code>) <em>in addition to</em> the JVM trust store; the agent.jar download trusts it too (not when <code>Connection:ControllerCertThumbprint</code> pins the download). Relative = under the data directory. Not with <code>Connection:JnlpUrl</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:WebSocketHeaders</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>Extra headers on the WebSocket handshake (<code>-webSocketHeader</code>), one <code>NAME=VALUE</code> per line, <strong>protected like the agent secret</strong>. WebSocket only. Write it with <code>update-secret --websocket-headers-file</code> or <code>--websocket-headers-env</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:Direct</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td><code>HOST:PORT</code> of the controller's TCP agent port (<code>-direct</code>); the agent connects there without asking <code>Connection:Url</code>, which then serves the agent.jar download only. Requires <code>Connection:InstanceIdentity</code>; direct TCP, so not with <code>Method</code> = <code>WebSocket</code> or a tunnel. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:InstanceIdentity</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>The controller's RSA public key in base64, as its <code>X-Instance-Identity</code> response header shows it (<code>-instanceIdentity</code>). Required with, and only with, <code>Connection:Direct</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:JnlpUrl</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td><strong>Legacy.</strong> The agent's <code>jenkins-agent.jnlp</code> URL (<code>-jnlpUrl</code>), deprecated by remoting; the service logs a warning. Replaces <code>-url</code>/<code>-name</code>; not with <code>Connection:Direct</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:HttpUsername</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>HTTP Basic user for the controller (<code>-credentials</code>, and the agent.jar download), for a controller behind an authenticating reverse proxy. No <code>:</code> or control characters. Direct TCP only: refused with <code>Method</code> = <code>WebSocket</code>; with <code>Auto</code>, passed on the direct-TCP attempts only. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Connection:HttpPassword</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>Its password, <strong>protected like the agent secret</strong> and passed to the agent through an access-restricted argument file, never the command line. Write it with <code>update-secret --basic-auth-password-env</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
             <td><code>Secret:Value</code></td>
             <td><strong>Yes</strong></td>
             <td>&mdash;</td>
@@ -247,6 +289,36 @@
             <td>Home folder of the agent JVM (<code>-Duser.home</code>), where build tools keep <code>.m2</code>, <code>.gradle</code> and the like. Empty = the service account's profile. Relative = under the data directory.</td>
           </tr>
           <tr>
+            <td><code>Agent:RemotingLogFile</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>Remoting's own log file (<code>-agentLog</code>), replacing its <code>work\remoting\logs</code>. Relative = under the data directory. The service keeps <code>Logging:RetainedLogs</code> earlier runs' files (<code>NAME.1.EXT</code>, &hellip;), since remoting truncates it at each start. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:LoggingConfig</code></td>
+            <td>No</td>
+            <td><em>(empty)</em></td>
+            <td>A <code>java.util.logging</code> properties file for the agent (<code>-loggingConfig</code>); must exist. Without it, <code>Logging:DebugMode</code> = <code>true</code> makes remoting log at <code>FINE</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:PriorityClass</code></td>
+            <td>No</td>
+            <td><code>Normal</code></td>
+            <td><code>Normal</code>, <code>BelowNormal</code> or <code>Idle</code>: the CPU priority of the agent and every build process it starts. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:JobMemoryLimitMb</code></td>
+            <td>No</td>
+            <td><code>0</code></td>
+            <td>Memory cap, in MB, for the agent and all its build processes together (a Windows job object). <code>0</code> = none, else at least 64. An allocation over it fails, which can end a build or the agent; the service logs when the cap was reached. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:CpuRatePercent</code></td>
+            <td>No</td>
+            <td><code>0</code></td>
+            <td>Hard CPU cap for the same process tree, 1&ndash;100 (percent of the whole machine). <code>0</code> = none. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
             <td><code>Hardening:SanitizeEnvironment</code></td>
             <td>No</td>
             <td><code>true</code></td>
@@ -281,6 +353,24 @@
             <td>No</td>
             <td><code>3</code></td>
             <td>Number of rolled log files to keep. Oldest are permanently deleted (skips recycle bin).</td>
+          </tr>
+          <tr>
+            <td><code>Remoting:SocketTimeoutMs</code></td>
+            <td>No</td>
+            <td><code>1800000</code></td>
+            <td>The agent's socket read timeout in ms (<code>-Dhudson.remoting.Engine.socketTimeout</code>); passed only when changed. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Remoting:FailOnSocketTimeout</code></td>
+            <td>No</td>
+            <td><code>false</code></td>
+            <td><code>true</code> ends the connection when a read times out instead of retrying the read (<code>-Dhudson.remoting.SynchronousCommandTransport.failOnSocketTimeoutInReader</code>), so the watchdog reconnects. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Remoting:DisableNioChannelHub</code></td>
+            <td>No</td>
+            <td><code>false</code></td>
+            <td><code>true</code> uses one thread per channel instead of the NIO hub (<code>-Dorg.jenkinsci.remoting.nio.NioChannelHub.disabled</code>). See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
             <td><code>Recovery:MaxRetries</code></td>
@@ -322,7 +412,14 @@
       "ProxyBypass": "",
       "ProxyUsername": "",
       "ProxyPassword": "",
-      "Tunnel": ""
+      "Tunnel": "",
+      "CaCertificate": "",
+      "WebSocketHeaders": "",
+      "Direct": "",
+      "InstanceIdentity": "",
+      "JnlpUrl": "",
+      "HttpUsername": "",
+      "HttpPassword": ""
     },
     "Secret": {
       "Value": "your-agent-secret-here",
@@ -347,7 +444,12 @@
       "NoReconnectAfter": "",
       "JarCacheDirectory": "",
       "TempDirectory": "",
-      "HomeDirectory": ""
+      "HomeDirectory": "",
+      "RemotingLogFile": "",
+      "LoggingConfig": "",
+      "PriorityClass": "Normal",
+      "JobMemoryLimitMb": 0,
+      "CpuRatePercent": 0
     },
     "Hardening": {
       "SanitizeEnvironment": true,
@@ -358,6 +460,11 @@
       "DebugMode": false,
       "CompactLog": false,
       "RetainedLogs": 3
+    },
+    "Remoting": {
+      "SocketTimeoutMs": 1800000,
+      "FailOnSocketTimeout": false,
+      "DisableNioChannelHub": false
     },
     "Recovery": {
       "MaxRetries": 0
@@ -693,9 +800,34 @@
       <li><code>Agent:InternalDir</code> &rarr; <code>-internalDir</code>; <code>Agent:FailIfWorkDirIsMissing</code> &rarr; <code>-failIfWorkDirIsMissing</code>. With the latter on, the service no longer creates <code>work\</code> and checks it before every agent start; when it is missing the service logs why and stops rather than retrying, since a retry cannot bring a volume back. Remoting also requires its internal folder (<code>work\remoting</code>, or <code>work\</code> + <code>Agent:InternalDir</code>) to exist, so the service checks that one too and names whichever is missing. The installer creates both with the data folder's permissions, so a fresh install starts normally; <code>JenkinsAsService grant-data-access</code> re-creates them.</li>
       <li><code>Agent:NoReconnectAfter</code> &rarr; <code>-noReconnectAfter</code>. A bare number is refused, because remoting would read <code>30</code> as 30&nbsp;ms, and so is anything under one minute: the watchdog counts an agent exit within its 60-second stability window as a crash, so a shorter give-up during a controller restart would count toward <code>Recovery:MaxRetries</code>. It applies to a fixed <code>Connection:Method</code> only: in <code>Auto</code> the service passes <code>-noReconnect</code> and reconnects the agent itself (that is what lets it switch transport), remoting refuses the two together, and the setting is ignored with a startup warning.</li>
       <li><code>Connection:Tunnel</code> &rarr; <code>-tunnel</code>, for a direct-TCP port reached through another host or port than the one the controller advertises. Remoting refuses it with <code>-webSocket</code>, so <code>WebSocket</code> plus a tunnel fails at startup and in <code>update-secret</code>; <code>Auto</code> passes it on its direct-TCP attempts only.</li>
-      <li><code>Agent:JarCacheDirectory</code> &rarr; <code>-jar-cache</code>; <code>Agent:TempDirectory</code> &rarr; <code>-Djava.io.tmpdir</code> plus <code>TEMP</code>/<code>TMP</code> for the agent and its build steps (set after environment sanitization); <code>Agent:HomeDirectory</code> &rarr; <code>-Duser.home</code>. Environment variables are expanded; a relative folder sits under the data directory and may not climb out of it; a drive-relative (<code>C:temp</code>) or root-relative (<code>\temp</code>) path is refused. The folders are created at service start and again before every agent start (a warning names the setting when that fails). The temp folder is emptied at each start only when it is a folder of its own inside the data directory holding none of the others and lying inside none of them but <code>work\</code> (so not under the remoting internal folder or the home folder, including a home set by <code>-Duser.home</code> in <code>Agent:JvmArguments</code>), with no junction or symbolic link on the way to it. The other folders are compared by where they really are (links at any level resolved), so a link cannot hide one inside it; a link that cannot be resolved skips the cleanup. Links inside it are removed, never followed; read-only files are deleted too, and a service stop cancels the cleanup. A <code>-workDir</code>, <code>-internalDir</code>, <code>-jar-cache</code> or <code>-failIfWorkDirIsMissing</code> in <code>Agent:CustomArguments</code> goes last, so the agent uses it; the cleanup protects those folders and the missing-folder check follows them. On Windows, before emptying it the service replaces the temp folder&rsquo;s access list with its own (inheritance off; SYSTEM and Administrators full control, the service account Modify, like the heap-dump folder), and it enters only folders owned by SYSTEM, Administrators or the service account: a temp folder owned by anyone else is left as it is, with a warning. Folders are also compared by file identity, which catches 8.3 short names, <code>\\?\</code> paths, admin shares and <code>SUBST</code> drives.</li>
+      <li><code>Agent:JarCacheDirectory</code> &rarr; <code>-jar-cache</code>; <code>Agent:TempDirectory</code> &rarr; <code>-Djava.io.tmpdir</code> plus <code>TEMP</code>/<code>TMP</code> for the agent and its build steps (set after environment sanitization); <code>Agent:HomeDirectory</code> &rarr; <code>-Duser.home</code>. Environment variables are expanded; a relative folder sits under the data directory and may not climb out of it; a drive-relative (<code>C:temp</code>) or root-relative (<code>\temp</code>) path is refused. The folders are created at service start and again before every agent start (a warning names the setting when that fails). The temp folder is emptied at each start only when it is a folder of its own inside the data directory holding none of the others and lying inside none of them but <code>work\</code> (so not under the remoting internal folder or the home folder, including a home set by <code>-Duser.home</code> in <code>Agent:JvmArguments</code>) and holding none of <code>Connection:CaCertificate</code>, <code>Agent:LoggingConfig</code> or <code>Agent:RemotingLogFile</code>, with no junction or symbolic link on the way to it. The other folders are compared by where they really are (links at any level resolved), so a link cannot hide one inside it; a link that cannot be resolved skips the cleanup. Links inside it are removed, never followed; read-only files are deleted too, and a service stop cancels the cleanup. A <code>-workDir</code>, <code>-internalDir</code>, <code>-jar-cache</code> or <code>-failIfWorkDirIsMissing</code> in <code>Agent:CustomArguments</code> goes last, so the agent uses it; the cleanup protects those folders and the missing-folder check follows them. On Windows, before emptying it the service replaces the temp folder&rsquo;s access list with its own (inheritance off; SYSTEM and Administrators full control, the service account Modify, like the heap-dump folder), and it enters only folders owned by SYSTEM, Administrators or the service account: a temp folder owned by anyone else is left as it is, with a warning. Folders are also compared by file identity, which catches 8.3 short names, <code>\\?\</code> paths, admin shares and <code>SUBST</code> drives.</li>
     </ul>
     <p><code>Agent:JvmArguments</code> still wins: a <code>-Djava.io.tmpdir</code> or <code>-Duser.home</code> there replaces the setting's property, with a warning. On the command line: <code>update-secret --merge --internal-dir NAME --fail-if-workdir-missing true --no-reconnect-after 12h --tunnel HOST:PORT --jar-cache FOLDER --temp-dir FOLDER --home-dir FOLDER</code>; <code>default</code> clears a value. The installer's <strong>Agent Folders &amp; Remoting</strong> page collects all seven.</p>
+
+    <h3 id="connection-options">Connection, logging and resource options</h3>
+    <p>Optional settings for unusual networks, remoting's own logging, and limits on what the agent's builds may use. All are empty, <code>0</code>, <code>Normal</code> or off by default, which leaves remoting's and Windows' behaviour unchanged; an upgrade adds them that way.</p>
+    <h4>Endpoint</h4>
+    <ul>
+      <li><code>Connection:Direct</code> + <code>Connection:InstanceIdentity</code> &rarr; <code>-direct HOST:PORT -instanceIdentity KEY</code>: the agent connects to the controller's TCP agent port without first asking the controller where it is, e.g. when the HTTP endpoint is not reachable from the agent. Remoting requires both together, and the service refuses one without the other. <code>Connection:Url</code> is still required: the agent.jar is downloaded from it. The pre-flight reachability check probes <code>Connection:Url</code> (or the proxy it goes through) and then <code>Connection:Direct</code>; with <code>Agent:UseConnectionProxy</code> on, the agent reaches <code>Direct</code> through the proxy, which a plain TCP connect cannot test, so <code>Direct</code> is not probed and a passing check does not show it is reachable. Direct TCP: not with <code>Method</code> = <code>WebSocket</code>, nor with <code>Connection:Tunnel</code>; with <code>Auto</code> the service stays on direct TCP.</li>
+      <li><code>Connection:JnlpUrl</code> &rarr; <code>-jnlpUrl</code>, for setups that still hand out a <code>.jnlp</code> file. Remoting deprecates it and the service logs a warning at each start; <code>-url</code> and <code>-name</code> are then not passed, because remoting reads both from the file.</li>
+    </ul>
+    <h4>Trust and credentials</h4>
+    <ul>
+      <li><code>Connection:CaCertificate</code> &rarr; <code>-cert @FILE</code>: the agent trusts this certificate (typically a private CA) <em>besides</em> the JVM trust store, and the agent.jar download trusts it too, unless <code>Connection:ControllerCertThumbprint</code> is set: the pin replaces chain trust for the download, so a new controller certificate needs a new pin even when this CA issued it. Only the file's first certificate is used, as remoting reads only that one; the service warns when there are more. It is loaded at startup, so a missing or unreadable file, or one that is not a certificate, fails the start naming the setting, and the startup log names the certificate's subject and expiry.</li>
+      <li><code>Connection:HttpUsername</code> + <code>Connection:HttpPassword</code> &rarr; <code>-credentials</code>, through an access-restricted argument file the agent's parser expands (never the command line); the agent.jar download sends the same HTTP Basic credentials. Remoting refuses <code>-credentials</code> with <code>-webSocket</code>, so <code>WebSocket</code> plus credentials fails at startup and in <code>update-secret</code>; <code>Auto</code> passes them on its direct-TCP attempts only.</li>
+      <li><code>Connection:WebSocketHeaders</code> &rarr; one <code>-webSocketHeader NAME=VALUE</code> per line, through the same kind of argument file; header names must be HTTP tokens. Typical use: an access token a reverse proxy or zero-trust gateway requires. WebSocket only (<code>Auto</code> passes them on its WebSocket attempts).</li>
+    </ul>
+    <p>The password and the headers are protected with <code>Secret:Mode</code> exactly like the proxy password: ciphertext, or the name of an environment variable (<code>JENKINS_HTTP_PASSWORD</code>, <code>JENKINS_WEBSOCKET_HEADERS</code>) or Credential Manager entry (<code>JenkinsAsService/HttpPassword</code>, <code>JenkinsAsService/WebSocketHeaders</code>). They are redacted from the service log, and <code>purge</code> removes them with the agent secret. The argument files are deleted when the agent stops and at the next start. They are written in UTF-8 and remoting reads them in the JVM's default charset, so a non-ASCII password, user name, header or <code>Connection:CaCertificate</code> path fails the start unless that charset is UTF-8: Java 18 or later, or <code>Agent:Encoding</code> = <code>UTF-8</code>. A <code>-Dfile.encoding</code> in <code>Agent:JvmArguments</code> replaces both, so the check uses it. Under <code>Secret:Mode</code> = <code>Tpm</code>, a value longer than one TPM RSA block (190 bytes, e.g. headers carrying a token) is encrypted with a fresh AES-256-GCM key that the TPM key wraps. Shorter values keep the single-block format.</p>
+    <h4>Remoting logging</h4>
+    <ul>
+      <li><code>Agent:RemotingLogFile</code> &rarr; <code>-agentLog</code>. Remoting truncates the file at each start, so before each start the service renames the previous one to <code>NAME.1.EXT</code> (and so on), keeping <code>Logging:RetainedLogs</code> of them (backups beyond a lowered count are deleted). Neither the file nor any <code>NAME.n.EXT</code> beside it may be one of the agent's inputs (<code>Agent:LoggingConfig</code>, the CA certificate, the generated debug configuration, a launch file): the start fails instead of rotating it away.</li>
+      <li><code>Agent:LoggingConfig</code> &rarr; <code>-loggingConfig</code>, a <code>java.util.logging</code> properties file. With <code>Logging:DebugMode</code> on and no such file, the service writes <code>remoting-debug-logging.properties</code> to the data directory (remoting at <code>FINE</code>) and passes that. Neither <code>Agent:LoggingConfig</code> nor <code>Connection:CaCertificate</code> may name one of the launch files the service deletes around each start (<code>.agent-*.args</code>, the secret file), and with debug mode the certificate may not be <code>remoting-debug-logging.properties</code>, which would be overwritten: the start fails instead.</li>
+    </ul>
+    <h4>Resource limits</h4>
+    <p><code>Agent:PriorityClass</code>, <code>Agent:JobMemoryLimitMb</code> and <code>Agent:CpuRatePercent</code> are applied through the Windows job object the agent already runs in, so they cover every build process it starts. Build steps that break away from the job (allowed, so tools that need their own job still work) escape them. If Windows refuses a limit, the agent still starts and the service logs which limit was not applied.</p>
+    <h4>Remoting properties</h4>
+    <p><code>Remoting:SocketTimeoutMs</code>, <code>Remoting:FailOnSocketTimeout</code> and <code>Remoting:DisableNioChannelHub</code> become JVM system properties, passed only when they differ from remoting's defaults; a property already in <code>Agent:JvmArguments</code> wins, with a warning.</p>
+    <p>On the command line, direct TCP and WebSocket being separate transports: <code>update-secret --merge --ca-certificate FILE --windows-trust-store false --direct HOST:PORT --instance-identity KEY --basic-auth-user NAME --basic-auth-password-env VAR</code> for direct TCP, or <code>update-secret --merge --method WebSocket --websocket-headers-file FILE</code> for WebSocket; and for either, <code>update-secret --merge --remoting-log FILE --logging-config FILE --priority-class BelowNormal --job-memory-limit-mb 8192 --cpu-rate-percent 50 --socket-timeout-ms 600000 --fail-on-socket-timeout true --disable-nio-hub true</code>. <code>update-secret</code> refuses a CA certificate while <code>Agent:UseWindowsTrustStore</code> is on (the default for a new install), hence <code>--windows-trust-store false</code>. <code>default</code> clears a value (<code>none</code> for the headers). The installer has no wizard page for them; set the properties listed under <a href="installation.html#connection-properties">Installation</a> on the <code>msiexec</code> or bundle command line.</p>
 
     <h3 id="data-dir-split">Data directory split (binaries vs. runtime data)</h3>
     <p>The service keeps its <strong>read-only binary</strong> and its <strong>writable runtime data</strong> in two separate locations:</p>
@@ -789,6 +921,37 @@
   --home-dir &lt;folder&gt;    Agent:HomeDirectory (user.home)
                          Folders: relative = under the data directory; "default" clears any of these
 
+  Connection, logging and resource options (msiexec / bundle properties; no wizard page)
+  --ca-certificate &lt;file&gt;
+                         Connection:CaCertificate (-cert; trusted besides the JVM trust store)
+  --direct &lt;host:port&gt;   Connection:Direct (needs --instance-identity; not with WebSocket)
+  --instance-identity &lt;base64&gt;
+                         Connection:InstanceIdentity (the controller's X-Instance-Identity)
+  --jnlp-url &lt;url&gt;       Connection:JnlpUrl (legacy -jnlpUrl)
+  --websocket-headers-file &lt;file&gt;
+                         Connection:WebSocketHeaders, one NAME=VALUE per line ("none" clears them)
+  --websocket-headers-env &lt;var&gt;
+                         The same, read from the named environment variable
+  --basic-auth-user &lt;name&gt;
+                         Connection:HttpUsername (-credentials; not with --method WebSocket)
+  --basic-auth-password &lt;p&gt;
+                         Connection:HttpPassword, stored protected with the secret's mode
+  --basic-auth-password-env &lt;var&gt;
+                         Read the HTTP password from the named environment variable
+  --remoting-log &lt;file&gt;  Agent:RemotingLogFile (-agentLog)
+  --logging-config &lt;file&gt;
+                         Agent:LoggingConfig (-loggingConfig)
+  --priority-class &lt;v&gt;   Agent:PriorityClass - Normal | BelowNormal | Idle
+  --job-memory-limit-mb &lt;n&gt;
+                         Agent:JobMemoryLimitMb (0 = none, else 64 or more)
+  --cpu-rate-percent &lt;n&gt; Agent:CpuRatePercent (0 = none, 1-100)
+  --socket-timeout-ms &lt;n&gt;
+                         Remoting:SocketTimeoutMs (default 1800000)
+  --fail-on-socket-timeout &lt;bool&gt;
+                         Remoting:FailOnSocketTimeout
+  --disable-nio-hub &lt;bool&gt;
+                         Remoting:DisableNioChannelHub
+
   Modes
   --silent               Non-interactive (all values from flags)
   --impersonate          Run the write as a different user (Credential Manager / User-scope DPAPI)
@@ -802,7 +965,7 @@
   --defer-reachability   Installer use: skip only the URL's TCP check; a later --merge writing --proxy checks it through the proxy
   --help                 Show usage</code></pre>
     <p><strong>Errors name, never echo.</strong> A rejected option is reported by its name and what it accepts (<code>--mitigations: expected three characters, each 0 or 1</code>), and an unrecognised argument by its position. The offending value is never printed &mdash; it may be a secret, a secret-file path or the name of the variable holding one. <strong>One exemption:</strong> a failed <a href="#input-verification">verification</a> prints the URL or Java path it checked, because neither is a secret and the operator needs to see which value failed; the URL is shown <em>without</em> its userinfo (<code>https://user:pass@host:8443</code> is printed as <code>https://host:8443</code>), since credentials embedded in a URL are. A stray <code>@</code> outside a well-formed authority (<code>https://alice/pass@host:8443</code>) is treated the same way: everything up to it is hidden and shown as <code>***@</code>.</p>
-    <p><strong>Short forms.</strong> Every option except the three secret inputs (and the installer-only <code>--defer-reachability</code>) also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--max</code>&nbsp;max-heap &middot; <code>--e</code>&nbsp;exit-on-oom &middot; <code>--en</code>&nbsp;encoding &middot; <code>--st</code>&nbsp;stop-timeout &middot; <code>--del</code>&nbsp;delayed-auto-start &middot; <code>--dep</code>&nbsp;dependencies &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help &middot; <code>--w</code>&nbsp;windows-trust-store. The proxy options have chosen aliases instead: <code>--px</code>&nbsp;proxy &middot; <code>--pb</code>&nbsp;proxy-bypass &middot; <code>--pu</code>&nbsp;proxy-username &middot; <code>--ppc</code>&nbsp;pass-proxy-credentials &middot; <code>--ucp</code>&nbsp;use-connection-proxy. <code>--proxy-password</code> and <code>--proxy-password-env</code> are secret inputs like the <code>--secret*</code> family: full names only, with <code>--p</code>/<code>--pr</code>/<code>--pro</code> reserved. Two more options are exceptions to the prefix rule, with aliases chosen rather than allocated: <code>--skip-verification-steps</code> is <code>--svs</code>, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code>; <code>--heap-dump-on-oom</code> is <code>--hd</code>, because the allocated <code>--h</code> would have taken help's alias (neither moved any other alias). <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
+    <p><strong>Short forms.</strong> Every option except the three secret inputs (and the installer-only <code>--defer-reachability</code>) also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--m</code> is <code>--mitigations</code>, <code>--mo</code> is <code>--mode</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--m</code>&nbsp;mitigations &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--max</code>&nbsp;max-heap &middot; <code>--e</code>&nbsp;exit-on-oom &middot; <code>--en</code>&nbsp;encoding &middot; <code>--st</code>&nbsp;stop-timeout &middot; <code>--del</code>&nbsp;delayed-auto-start &middot; <code>--dep</code>&nbsp;dependencies &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help &middot; <code>--w</code>&nbsp;windows-trust-store. The proxy options have chosen aliases instead: <code>--px</code>&nbsp;proxy &middot; <code>--pb</code>&nbsp;proxy-bypass &middot; <code>--pu</code>&nbsp;proxy-username &middot; <code>--ppc</code>&nbsp;pass-proxy-credentials &middot; <code>--ucp</code>&nbsp;use-connection-proxy. <code>--proxy-password</code> and <code>--proxy-password-env</code> are secret inputs like the <code>--secret*</code> family: full names only, with <code>--p</code>/<code>--pr</code>/<code>--pro</code> reserved. Two more options are exceptions to the prefix rule, with aliases chosen rather than allocated: <code>--skip-verification-steps</code> is <code>--svs</code>, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code>; <code>--heap-dump-on-oom</code> is <code>--hd</code>, because the allocated <code>--h</code> would have taken help's alias (neither moved any other alias). The folder and remoting options are allocated too: <code>--f</code>&nbsp;fail-if-workdir-missing &middot; <code>--n</code>&nbsp;no-reconnect-after &middot; <code>--ja</code>&nbsp;jar-cache &middot; <code>--te</code>&nbsp;temp-dir &middot; <code>--tu</code>&nbsp;tunnel; with <code>--in</code>&nbsp;internal-dir and <code>--hom</code>&nbsp;home-dir chosen. So are the connection, logging and resource options: <code>--ca</code>&nbsp;ca-certificate &middot; <code>--di</code>&nbsp;direct &middot; <code>--jn</code>&nbsp;jnlp-url &middot; <code>--re</code>&nbsp;remoting-log &middot; <code>--l</code>&nbsp;logging-config &middot; <code>--jo</code>&nbsp;job-memory-limit-mb &middot; <code>--cp</code>&nbsp;cpu-rate-percent &middot; <code>--so</code>&nbsp;socket-timeout-ms &middot; <code>--fa</code>&nbsp;fail-on-socket-timeout &middot; <code>--dis</code>&nbsp;disable-nio-hub; chosen: <code>--ii</code>&nbsp;instance-identity and <code>--pc</code>&nbsp;priority-class (allocated, they would take <code>--i</code> from impersonate and fall in the reserved <code>--p*</code>), <code>--whf</code>/<code>--whe</code> for the two websocket-headers options, and <code>--bau</code>&nbsp;basic-auth-user. <code>--basic-auth-password</code> and <code>--basic-auth-password-env</code> are secret inputs: full names only, with <code>--b</code>/<code>--ba</code>/<code>--bas</code> reserved. <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
     <p><code>--merge</code>, <code>--set-data-dir</code> and <code>--upgrade</code> exist because an MSI custom-action command line is capped at 255 characters &mdash; the installer splits the work across several calls. They are equally usable in a hand-rolled deployment script.</p>
 
     <h3 id="input-verification">Input verification</h3>

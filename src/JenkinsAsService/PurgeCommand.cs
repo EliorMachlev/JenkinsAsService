@@ -56,11 +56,18 @@ internal static class PurgeCommand
 
         var outcome = SecretPurger.Purge(settings.Mode, settings.SecretValue, Console.WriteLine);
 
-        // The proxy password follows the secret's mode; only the pointer modes keep it outside the config.
-        if (settings.Mode is SecretMode.EnvironmentVariable or SecretMode.CredentialManager
-            && SecretPurger.PurgeProxyPassword(settings.Mode, settings.ProxyPassword, Console.WriteLine) == SecretStoreOutcome.Failed)
+        // The protected Connection settings (proxy password, WebSocket headers, HTTP Basic password) follow the
+        // secret's mode; only the pointer modes keep them outside the config.
+        if (settings.Mode is SecretMode.EnvironmentVariable or SecretMode.CredentialManager)
         {
-            outcome = SecretStoreOutcome.Failed;
+            foreach (var setting in ProtectedSetting.All)
+            {
+                if (SecretPurger.PurgeProtected(setting, settings.Mode, settings.Protected?.GetValueOrDefault(setting.Key),
+                        Console.WriteLine) == SecretStoreOutcome.Failed)
+                {
+                    outcome = SecretStoreOutcome.Failed;
+                }
+            }
         }
 
         UninstallCleanup.Purge(basePath, DataPaths.ComputeDataDirectory(settings.DataDirectory), Console.WriteLine);
@@ -85,7 +92,9 @@ internal static class PurgeCommand
     internal const int SecretPurgeIncompleteExitCode = 2;
 
     /// <summary>What the purge needs out of the config before it deletes it.</summary>
-    private readonly record struct PurgeSettings(SecretMode Mode, string? SecretValue, string? DataDirectory, string? ProxyPassword);
+    // Protected: each ProtectedSetting's stored value (the pointer, under the pointer modes), by key.
+    private readonly record struct PurgeSettings(SecretMode Mode, string? SecretValue, string? DataDirectory,
+        IReadOnlyDictionary<string, string?>? Protected);
 
     /// <summary>
     /// Reads the data directory and the secret's storage details. An operator who moved
@@ -111,6 +120,6 @@ internal static class PurgeCommand
             mode,
             jenkins[ConfigKeys.Secret.ValuePath],
             jenkins[ConfigKeys.Agent.DataDirectoryPath],
-            jenkins[ConfigKeys.Connection.ProxyPasswordPath]);
+            ProtectedSetting.All.ToDictionary(setting => setting.Key, setting => jenkins[setting.Path]));
     }
 }

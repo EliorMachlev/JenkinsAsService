@@ -962,6 +962,171 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_temp_folder_holding_the_remoting_log_is_never_emptied()
+    {
+        var temp = Path.Combine(_dataDir, "temp");
+        Directory.CreateDirectory(temp);
+        var backup = Path.Combine(temp, "remoting.1.log");
+        File.WriteAllText(backup, "previous run");
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Agent.TempDirectory = "temp";
+            s.Agent.RemotingLogFile = "temp/remoting.log";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.Exists(backup).Should().BeTrue("the log's backups sit beside it");
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData(ConfigKeys.Agent.LoggingConfigPath, AgentSecretFile.WebSocketHeadersFileName)]
+    [InlineData(ConfigKeys.Connection.CaCertificatePath, AgentSecretFile.CertificateArgsFileName)]
+    public async Task An_input_naming_a_launch_file_stops_the_service_before_it_is_deleted(string setting, string launchFile)
+    {
+        var path = Path.Combine(_dataDir, launchFile);
+        WriteCertificate(path);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            if (setting == ConfigKeys.Agent.LoggingConfigPath)
+            {
+                s.Agent.LoggingConfig = launchFile;
+            }
+            else
+            {
+                s.Connection.CaCertificate = launchFile;
+            }
+        });
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        File.Exists(path).Should().BeTrue("the launch-file clean-up must not run over a configured input");
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(setting, StringComparison.Ordinal) && e.Message.Contains(launchFile, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Debug_mode_never_overwrites_a_ca_certificate_at_the_generated_config_path()
+    {
+        var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
+        WriteCertificate(path);
+        var before = File.ReadAllText(path);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Logging.DebugMode = true;
+            s.Connection.CaCertificate = RemotingLog.DebugConfigFileName;
+        });
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        File.ReadAllText(path).Should().Be(before);
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Logging.DebugModePath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData("direct", "agents.corp", 50000)]
+    [InlineData("jnlp", "legacy.corp", 9443)]
+    public async Task Bring_up_also_probes_the_agents_own_endpoint(string endpoint, string host, int port)
+    {
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            if (endpoint == "direct")
+            {
+                s.Connection.Direct = host + ":" + port;
+                s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+            }
+            else
+            {
+                s.Connection.JnlpUrl = $"https://{host}:{port}/computer/a/jenkins-agent.jnlp";
+            }
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await _connectivity.Received().Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _connectivity.Received().Check(host, port, Arg.Any<int>(), Arg.Any<CancellationToken>());
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Debug_mode_never_overwrites_a_remoting_log_at_the_generated_config_path()
+    {
+        var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
+        File.WriteAllText(path, "previous run's log");
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Logging.DebugMode = true;
+            s.Agent.RemotingLogFile = RemotingLog.DebugConfigFileName;
+        });
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        File.ReadAllText(path).Should().Be("previous run's log");
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Agent.RemotingLogFilePath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData("caf\u00e9.pem", "", false)]
+    [InlineData("caf\u00e9.pem", "UTF-8", true)]
+    [InlineData("ca.pem", "", true)]
+    public async Task A_ca_certificate_path_goes_through_the_argument_file_charset_check(string name, string encoding, bool starts)
+    {
+        File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
+        WriteCertificate(Path.Combine(_dataDir, name));
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Connection.CaCertificate = name;
+            s.Agent.Encoding = encoding;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        if (starts)
+        {
+            await WaitUntil(() => _launcher.StartCount == 1);
+        }
+        else
+        {
+            await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+            _launcher.StartCount.Should().Be(0);
+            logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Connection.CaCertificatePath, StringComparison.Ordinal));
+        }
+
+        await StopQuietly(worker);
+    }
+
+    private static void WriteCertificate(string path)
+    {
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        using var certificate = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=Test CA", key,
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        File.WriteAllText(path, certificate.ExportCertificatePem());
+    }
+
+    [Fact]
     public async Task A_temp_folder_shared_with_the_work_directory_is_never_emptied()
     {
         var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);

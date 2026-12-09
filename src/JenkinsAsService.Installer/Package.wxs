@@ -92,6 +92,29 @@
     <Property Id="JENKINS_JAR_CACHE" Secure="yes" />
     <Property Id="JENKINS_TEMP_DIR" Secure="yes" />
     <Property Id="JENKINS_HOME_DIR" Secure="yes" />
+    <!-- Connection endpoint, agent logging, resource limits and remoting properties (WriteAdvanced8-11; no wizard
+         page: set them on the msiexec or bundle command line). Connection:CaCertificate, Direct, InstanceIdentity,
+         JnlpUrl; Agent:RemotingLogFile, LoggingConfig, PriorityClass, JobMemoryLimitMb, CpuRatePercent;
+         Remoting:SocketTimeoutMs, FailOnSocketTimeout, DisableNioChannelHub. Empty means "not specified" (an
+         empty switch writes false, its default), so like the settings above none has a value or a restore.
+         Connection:WebSocketHeaders has no property: it is a multi-line secret, set with the update-secret
+         websocket-headers-file or websocket-headers-env option. -->
+    <Property Id="JENKINS_CA_CERTIFICATE" Secure="yes" />
+    <Property Id="JENKINS_DIRECT" Secure="yes" />
+    <Property Id="JENKINS_INSTANCE_IDENTITY" Secure="yes" />
+    <Property Id="JENKINS_JNLP_URL" Secure="yes" />
+    <Property Id="JENKINS_REMOTING_LOG" Secure="yes" />
+    <Property Id="JENKINS_LOGGING_CONFIG" Secure="yes" />
+    <Property Id="JENKINS_PRIORITY_CLASS" Secure="yes" />
+    <Property Id="JENKINS_JOB_MEMORY_LIMIT_MB" Secure="yes" />
+    <Property Id="JENKINS_CPU_RATE_PERCENT" Secure="yes" />
+    <Property Id="JENKINS_SOCKET_TIMEOUT_MS" Secure="yes" />
+    <Property Id="JENKINS_FAIL_ON_SOCKET_TIMEOUT" Secure="yes" />
+    <Property Id="JENKINS_DISABLE_NIO_HUB" Secure="yes" />
+    <!-- Connection:HttpUsername / HttpPassword (HTTP Basic to the controller, WriteNetwork3). The password is Hidden
+         and carried like JENKINS_PROXY_PASSWORD, with the same launch condition below. -->
+    <Property Id="JENKINS_BASIC_AUTH_USER" Secure="yes" />
+    <Property Id="JENKINS_BASIC_AUTH_PASSWORD" Secure="yes" Hidden="yes" />
 
     <!-- ─── Service identity (least privilege). Default: virtual service account 'NT SERVICE\Jenkins'.
          For a password-based or gMSA account override SERVICE_ACCOUNT='DOMAIN\svc' (+ '$' for gMSA) and
@@ -144,6 +167,12 @@
          path. A folder needs neither (update-secret drops a trailing separator anyway), so refuse both up front. -->
     <Launch Condition="Installed OR NOT (JENKINS_JAR_CACHE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_JAR_CACHE &gt;&gt; &quot;\&quot; OR JENKINS_TEMP_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_TEMP_DIR &gt;&gt; &quot;\&quot; OR JENKINS_HOME_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_HOME_DIR &gt;&gt; &quot;\&quot;)"
             Message="The jar cache, temp and home folders cannot contain a double quote or end with a backslash. Remove the trailing backslash (C:\agent\temp, not C:\agent\temp\)." />
+    <!-- The typed paths and the Basic-auth pair travel quoted on WriteAdvanced8/9 and WriteNetwork3, so refuse the
+         same two characters. -->
+    <Launch Condition="Installed OR NOT (JENKINS_CA_CERTIFICATE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_CA_CERTIFICATE &gt;&gt; &quot;\&quot; OR JENKINS_REMOTING_LOG &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_REMOTING_LOG &gt;&gt; &quot;\&quot; OR JENKINS_LOGGING_CONFIG &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_LOGGING_CONFIG &gt;&gt; &quot;\&quot;)"
+            Message="The CA certificate, remoting log and logging config paths cannot contain a double quote or end with a backslash." />
+    <Launch Condition="Installed OR NOT (JENKINS_BASIC_AUTH_USER &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_BASIC_AUTH_USER &gt;&gt; &quot;\&quot; OR JENKINS_BASIC_AUTH_PASSWORD &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_BASIC_AUTH_PASSWORD &gt;&gt; &quot;\&quot;)"
+            Message="The HTTP Basic user name and password cannot contain a double quote or end with a backslash when set through the installer. Set them afterwards with: JenkinsAsService.exe update-secret --merge --basic-auth-user NAME --basic-auth-password-env VAR." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
     <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property
@@ -360,6 +389,27 @@
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --jar-cache "[JENKINS_JAR_CACHE]" --temp-dir "[JENKINS_TEMP_DIR]" --home-dir "[JENKINS_HOME_DIR]"'
                   Execute="deferred" Impersonate="no" />
+    <!-- The connection endpoint, agent logging, resource limits and remoting properties: four more merges, for the
+         same 255-character reason. Direct and InstanceIdentity share WriteAdvanced8 because update-secret refuses
+         one without the other; the endpoint is checked there against the Connection:Method WriteAdvanced1 wrote.
+         WriteAdvanced8 also carries JENKINS_WINDOWS_TRUST_STORE (WriteNetwork1 writes it again, later): update-secret
+         refuses a CA certificate while the Windows trust store is on, so the override must be in the same write. -->
+    <CustomAction Id="WriteAdvanced8"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --ca-certificate "[JENKINS_CA_CERTIFICATE]" --direct "[JENKINS_DIRECT]" --instance-identity "[JENKINS_INSTANCE_IDENTITY]" --jnlp-url "[JENKINS_JNLP_URL]" --windows-trust-store "[JENKINS_WINDOWS_TRUST_STORE]"'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="WriteAdvanced9"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --remoting-log "[JENKINS_REMOTING_LOG]" --logging-config "[JENKINS_LOGGING_CONFIG]" --priority-class "[JENKINS_PRIORITY_CLASS]"'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="WriteAdvanced10"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --job-memory-limit-mb "[JENKINS_JOB_MEMORY_LIMIT_MB]" --cpu-rate-percent "[JENKINS_CPU_RATE_PERCENT]"'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="WriteAdvanced11"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --socket-timeout-ms "[JENKINS_SOCKET_TIMEOUT_MS]" --fail-on-socket-timeout "[JENKINS_FAIL_ON_SOCKET_TIMEOUT]" --disable-nio-hub "[JENKINS_DISABLE_NIO_HUB]"'
+                  Execute="deferred" Impersonate="no" />
 
     <!-- Agent network settings (Network Options page), merged like the advanced fields and split for the same
          255-character reason. WriteNetwork1 runs first so the proxy is in the file before WriteNetwork2 adds
@@ -375,6 +425,11 @@
     <CustomAction Id="WriteNetwork2"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --proxy-username "[JENKINS_PROXY_USERNAME]" --proxy-password "[JENKINS_PROXY_PASSWORD]" --pass-proxy-credentials "[JENKINS_PASS_PROXY_CREDENTIALS]"'
+                  Execute="deferred" Impersonate="no" HideTarget="yes" />
+    <!-- HTTP Basic credentials for the controller, hidden like WriteNetwork2's proxy password. -->
+    <CustomAction Id="WriteNetwork3"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --merge --basic-auth-user "[JENKINS_BASIC_AUTH_USER]" --basic-auth-password "[JENKINS_BASIC_AUTH_PASSWORD]"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
 
     <!-- Upgrade-only CA: on a major upgrade the existing appsettings.json is left in place (it is CA-generated,
@@ -417,10 +472,10 @@
          the standard StartServices action. If appsettings.json / the data dir aren't written yet, the service
          fails its pre-flight config validation, StartServices reports failure, and the install rolls back.
          Writing config before StartServices is the fix — do not move these back to Before=InstallFinalize.
-         WriteConfig/WriteAdvanced1-7/SetDataDir run on fresh install only (Condition NOT Installed AND NOT
+         WriteConfig/WriteAdvanced1-11/SetDataDir run on fresh install only (Condition NOT Installed AND NOT
          WIX_UPGRADE_DETECTED) — NOT Installed excludes repair (msiexec /f, ARP Repair, component self-heal),
          where Installed is true and WIX_UPGRADE_DETECTED is unset, so these CAs must not re-run and blow away
-         the existing secret with an empty write. WriteAdvanced1-7 apply the optional fields via the
+         the existing secret with an empty write. WriteAdvanced1-11 apply the optional fields via the
          update-secret merge flag between WriteConfig (required fields) and SetDataDir (data directory),
          preserving that ordering guarantee. UpgradeConfig runs on upgrade only (Condition WIX_UPGRADE_DETECTED)
          and performs the non-destructive reconcile instead of rewriting the full config. -->
@@ -433,9 +488,14 @@
       <Custom Action="WriteAdvanced5" After="WriteAdvanced4" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced6" After="WriteAdvanced5" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced7" After="WriteAdvanced6" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="SetDataDir" After="WriteAdvanced7" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced8" After="WriteAdvanced7" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced9" After="WriteAdvanced8" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced10" After="WriteAdvanced9" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteAdvanced11" After="WriteAdvanced10" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="SetDataDir" After="WriteAdvanced11" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteNetwork3" After="WriteNetwork2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on
            disk) and Before StartServices (so the full config exists before SCM launches the service). -->
       <Custom Action="UpgradeConfig" After="SetDataDir" Condition="WIX_UPGRADE_DETECTED" />

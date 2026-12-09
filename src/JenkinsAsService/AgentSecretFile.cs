@@ -25,6 +25,42 @@ internal static class AgentSecretFile
     internal const string ProxyCredentialsFileName = ".agent-proxy.args";
 
     /// <summary>
+    /// The remoting argument file (<c>agent.jar @file</c>, expanded by its args4j parser) holding
+    /// <c>-webSocketHeader NAME=VALUE</c> pairs, one token per line: the header values are secrets (#120).
+    /// </summary>
+    internal const string WebSocketHeadersFileName = ".agent-websocket.args";
+
+    /// <summary>The remoting argument file holding <c>-credentials USER:PASSWORD</c> (#127).</summary>
+    internal const string HttpCredentialsFileName = ".agent-credentials.args";
+
+    /// <summary>
+    /// The remoting argument file holding <c>@&lt;certificate file&gt;</c> for <c>-cert</c> (#121). Not a secret,
+    /// but needed: args4j expands every <c>@</c> argument on the command line (not recursively), so a bare
+    /// <c>-cert @path</c> would reach remoting as the certificate's PEM lines, while a file holding that one line
+    /// reaches it as <c>@path</c>, which remoting's own <c>-cert</c> handler reads as a file.
+    /// </summary>
+    internal const string CertificateArgsFileName = ".agent-cert.args";
+
+    /// <summary>Every file the service writes next to the data folder for one agent launch, for the clean-up at
+    /// start and stop (a crash or power loss skips the delete at stop).</summary>
+    internal static readonly string[] LaunchFileNames =
+        [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName];
+
+    /// <summary>The launch file <paramref name="path"/> names in <paramref name="directory"/>, or null. A configured
+    /// input that is one would be deleted (or overwritten) by the clean-up around each launch.</summary>
+    internal static string? LaunchFileAt(string directory, string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+
+        var full = Path.GetFullPath(path);
+        return LaunchFileNames.FirstOrDefault(name =>
+            string.Equals(full, Path.GetFullPath(Path.Join(directory, name)), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// Writes <paramref name="secret"/> (no BOM, no trailing newline) to <see cref="FileName"/> in
     /// <paramref name="directory"/>, replacing any existing file, restricted to SYSTEM / Administrators / the
     /// writing identity. Returns the full path written.

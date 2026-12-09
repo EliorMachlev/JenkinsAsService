@@ -62,6 +62,31 @@ public static class UpdateSecretCommand
         ("--temp-dir", (s, o, v) => s.TempDirectory = ParseFolderSetting(s, o, v)),
         ("--home-dir", (s, o, v) => s.HomeDirectory = ParseFolderSetting(s, o, v)),
         ("--tunnel", (s, o, v) => s.Tunnel = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidTunnel, TunnelExpected)),
+        // Connection options (#114/#115/#120/#121/#127). The WebSocket headers are read from a file or a variable,
+        // never from this command line; the HTTP Basic password, a secret, keeps its full name like the others.
+        ("--ca-certificate", (s, o, v) => s.CaCertificate = ParseFileSetting(s, o, v)),
+        ("--direct", (s, o, v) => s.Direct = ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidDirect, DirectExpected)),
+        ("--instance-identity", (s, o, v) => s.InstanceIdentity =
+            ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidInstanceIdentity, InstanceIdentityExpected)),
+        ("--jnlp-url", (s, o, v) => s.JnlpUrl = ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidJnlpUrl, JnlpUrlExpected)),
+        ("--websocket-headers-file", (s, _, v) => s.WebSocketHeadersFile = SanitizePathArgument(v)),
+        ("--websocket-headers-env", (s, _, v) => s.WebSocketHeadersEnv = NullIfBlank(v)),
+        ("--basic-auth-user", (s, o, v) => s.HttpUsername =
+            ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidHttpUsername, HttpUsernameExpected)),
+        ("--basic-auth-password", (s, _, v) => s.HttpPasswordArg = NullIfBlank(v)),
+        ("--basic-auth-password-env", (s, _, v) => s.HttpPasswordEnv = NullIfBlank(v)),
+        // Agent logging and resource controls (#125/#136), and the Remoting section (#119).
+        ("--remoting-log", (s, o, v) => s.RemotingLogFile = ParseFileSetting(s, o, v)),
+        ("--logging-config", (s, o, v) => s.LoggingConfig = ParseFileSetting(s, o, v)),
+        ("--priority-class", (s, o, v) => s.PriorityClass = ParseOrFail(s, o, v, ParsePriority)),
+        ("--job-memory-limit-mb", (s, o, v) => s.JobMemoryLimitMb =
+            ParseOrFail(s, o, v, ParseMemoryLimit, MemoryLimitExpected)),
+        ("--cpu-rate-percent", (s, o, v) => s.CpuRatePercent =
+            ParseOrFail(s, o, v, ParseCpuRate, CpuRateExpected)),
+        ("--socket-timeout-ms", (s, o, v) => s.SocketTimeoutMs =
+            ParseOrFail(s, o, v, ParseSocketTimeout, SocketTimeoutExpected)),
+        ("--fail-on-socket-timeout", (s, o, v) => s.FailOnSocketTimeout = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
+        ("--disable-nio-hub", (s, o, v) => s.DisableNioChannelHub = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
     ];
 
     private static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -83,7 +108,7 @@ public static class UpdateSecretCommand
     // initials too, rather than an allocated --pa that reads like the start of "password". --use-connection-proxy
     // would be allocated --use, one letter from --us (username), so it is --ucp.
     // --heap-dump-on-oom is chosen too: allocated, it would take --h from --help, which is allocated last.
-    // --home-dir likewise (--hom). --internal-dir would be allocated --i, which --impersonate (a flag, allocated after
+    // --home-dir likewise (--hom). The #114-#136 options with a chosen alias are explained at their entries. --internal-dir would be allocated --i, which --impersonate (a flag, allocated after
     // the value options) has always had, so it is --in.
     private static readonly Dictionary<string, string> ExplicitAliases =
         new(StringComparer.Ordinal)
@@ -97,6 +122,13 @@ public static class UpdateSecretCommand
             ["--proxy-username"] = "--pu",
             ["--pass-proxy-credentials"] = "--ppc",
             ["--use-connection-proxy"] = "--ucp",
+            // Allocated, these would take --i from --impersonate and --p* is reserved by --proxy-password.
+            ["--instance-identity"] = "--ii",
+            ["--priority-class"] = "--pc",
+            // --b/--ba/--bas are reserved by the --basic-auth-password pair; the user name gets its initials.
+            ["--basic-auth-user"] = "--bau",
+            ["--websocket-headers-file"] = "--whf",
+            ["--websocket-headers-env"] = "--whe",
         };
 
     // The installer's hand-off from WriteConfig to WriteNetwork1 (#112). Full name only: it is not an operator
@@ -107,7 +139,7 @@ public static class UpdateSecretCommand
     // option a help token in the value position is not a value (a URL, a mode, a path is never "--help"), so
     // `--url --help` still prints usage instead of writing "--help" as the URL and reporting success.
     private static readonly HashSet<string> FreeFormValueOptions =
-        new(["--custom-args", "--secret", "--proxy-password"], StringComparer.Ordinal);
+        new(["--custom-args", "--secret", "--proxy-password", "--basic-auth-password"], StringComparer.Ordinal);
 
     private static readonly Dictionary<string, ValueHandler> ValueHandlers =
         ValueOptions.ToDictionary(o => o.Name, o => o.Apply, StringComparer.Ordinal);
@@ -117,9 +149,10 @@ public static class UpdateSecretCommand
 
     // The secret inputs keep their full names only. Three options sharing one prefix made the short forms
     // (--s / --se / --sec) easy to swap, and the one carrying a plaintext secret is the last place to guess.
-    // The proxy password is a secret by the same reasoning.
+    // The proxy and HTTP Basic passwords are secrets by the same reasoning.
     private static bool IsSecretOption(string name) =>
-        name.StartsWith("--secret", StringComparison.Ordinal) || name.StartsWith("--proxy-password", StringComparison.Ordinal);
+        name.StartsWith("--secret", StringComparison.Ordinal) || name.StartsWith("--proxy-password", StringComparison.Ordinal)
+        || name.StartsWith("--basic-auth-password", StringComparison.Ordinal);
 
     // Long option -> short alias (--m for --mitigations), allocated in table order. The --secret* options
     // are reserved but get no alias - see CliAliases.
@@ -241,6 +274,42 @@ public static class UpdateSecretCommand
           --tu, --tunnel <host:port>              Connection:Tunnel - route direct-TCP connections through HOST:PORT
                                                   (also HOST: or :PORT); not with --method WebSocket; "default"
                                                   clears it.
+          --ca, --ca-certificate <file>           Connection:CaCertificate - one PEM or DER X.509 certificate the agent
+                                                  trusts for the controller (-cert), besides the JVM trust store, and
+                                                  that the agent.jar download trusts too. Under 64 KB; not with
+                                                  --jnlp-url.
+          --di, --direct <host:port>              Connection:Direct - connect straight to the controller's TCP agent
+                                                  port (-direct) instead of resolving it from --url, which then serves
+                                                  the agent.jar download only. Needs --instance-identity; direct TCP,
+                                                  so not with --method WebSocket or --tunnel.
+          --ii, --instance-identity <base64>      Connection:InstanceIdentity - the controller's RSA public key, as its
+                                                  X-Instance-Identity header shows it; required with --direct.
+          --jn, --jnlp-url <url>                  Connection:JnlpUrl - legacy: read the connection from the agent's
+                                                  .jnlp file (-jnlpUrl). Deprecated by remoting; prefer --url.
+          --whf, --websocket-headers-file <file>  Connection:WebSocketHeaders - extra headers on the WebSocket handshake
+                                                  (-webSocketHeader), one NAME=VALUE per line, read from the file and
+                                                  stored protected with the --mode in force; "none" clears them.
+                                                  WebSocket only (--method Auto or WebSocket, no --direct/--jnlp-url).
+          --whe, --websocket-headers-env <var>    The same, read from the named environment variable.
+          --bau, --basic-auth-user <name>         Connection:HttpUsername - HTTP Basic user for the controller
+                                                  (-credentials, and the agent.jar download); "default" clears it and
+                                                  the password. Direct TCP only: not with --method WebSocket.
+          --basic-auth-password <value>           Connection:HttpPassword (plaintext), stored protected like the secret.
+          --basic-auth-password-env <var>         Read it from the named environment variable. No short alias.
+          --re, --remoting-log <file>             Agent:RemotingLogFile - remoting's own log (-agentLog); the previous
+                                                  runs' files are kept per Logging:RetainedLogs. "default" clears it.
+          --l, --logging-config <file>            Agent:LoggingConfig - a java.util.logging properties file for the
+                                                  agent (-loggingConfig). Without it, --debug true logs remoting at FINE.
+          --pc, --priority-class <value>          Agent:PriorityClass - Normal, BelowNormal or Idle, for the agent and
+                                                  every build process it starts.
+          --jo, --job-memory-limit-mb <n>         Agent:JobMemoryLimitMb - memory cap for the agent and all its build
+                                                  processes together (0 = none, else 64 or more). An allocation over it
+                                                  fails, which can end a build or the agent.
+          --cp, --cpu-rate-percent <n>            Agent:CpuRatePercent - hard CPU cap for the same tree (0 = none, 1-100)
+          --so, --socket-timeout-ms <n>           Remoting:SocketTimeoutMs - the agent's socket read timeout (default
+                                                  1800000, 30 minutes)
+          --fa, --fail-on-socket-timeout <bool>   Remoting:FailOnSocketTimeout - end the connection on that timeout
+          --dis, --disable-nio-hub <bool>         Remoting:DisableNioChannelHub - one thread per channel instead of NIO
           --h, --help                            Show this help
         """;
 
@@ -258,6 +327,17 @@ public static class UpdateSecretCommand
     private const string FolderExpected =
         "a folder under the data directory (e.g. temp) or a fully qualified path, without \" < > | * ? or a .. climbing out, or default";
     private const string TunnelExpected = "HOST:PORT, HOST: or :PORT (port 1-65535), or default";
+    private const string FileExpected =
+        "a file under the data directory (e.g. ca.pem) or a fully qualified path, without \" < > | * ? or a .. climbing out, or default";
+    private const string DirectExpected = "HOST:PORT or [IPv6]:PORT (port 1-65535), or default";
+    private const string InstanceIdentityExpected =
+        "the controller's instance identity: the base64 RSA public key from its X-Instance-Identity header, or default";
+    private const string JnlpUrlExpected = "an absolute http(s) URL without credentials (the agent's jenkins-agent.jnlp), or default";
+    private const string HttpUsernameExpected = "a user name without ':' or control characters, or default";
+    private static readonly string MemoryLimitExpected =
+        $"0 (no cap) or a whole number of MB from {AgentJobLimits.MinMemoryLimitMb} to {AgentJobLimits.MaxMemoryLimitMb}";
+    private const string CpuRateExpected = "0 (no cap) or a whole number from 1 to 100";
+    private const string SocketTimeoutExpected = "a whole number of milliseconds greater than 0";
     private static readonly string StopTimeoutRange = $"a whole number from 0 to {ServiceLifecycle.MaxStopTimeoutSeconds}";
 
     private const string ConfigFileName = ConfigKeys.FileName;
@@ -332,6 +412,34 @@ public static class UpdateSecretCommand
         public string? TempDirectory;
         public string? HomeDirectory;
         public string? Tunnel;
+        public string? CaCertificate;
+        public string? Direct;
+        public string? InstanceIdentity;
+        public string? JnlpUrl;
+        public string? WebSocketHeadersFile;
+        public string? WebSocketHeadersEnv;
+
+        /// <summary>
+        /// PLAINTEXT <c>Connection:WebSocketHeaders</c> from --websocket-headers-file or --websocket-headers-env,
+        /// checked and resolved once by <see cref="TryResolveConnectionSecrets"/>; "" clears; null leaves it.
+        /// </summary>
+        public string? WebSocketHeaders;
+
+        public string? HttpUsername;
+        public string? HttpPasswordArg;
+        public string? HttpPasswordEnv;
+
+        /// <summary>PLAINTEXT <c>Connection:HttpPassword</c>, resolved like <see cref="WebSocketHeaders"/>.</summary>
+        public string? HttpPassword;
+
+        public string? RemotingLogFile;
+        public string? LoggingConfig;
+        public AgentPriority? PriorityClass;
+        public int? JobMemoryLimitMb;
+        public int? CpuRatePercent;
+        public int? SocketTimeoutMs;
+        public bool? FailOnSocketTimeout;
+        public bool? DisableNioChannelHub;
 
         /// <summary>
         /// Set when an option was supplied with a value that could not be used. Parsing continues so the
@@ -368,7 +476,7 @@ public static class UpdateSecretCommand
         }
 
         var parsed = ParseArgs(args);
-        if (parsed is null || !TryResolveProxyPassword(parsed))
+        if (parsed is null || !TryResolveProxyPassword(parsed) || !TryResolveConnectionSecrets(parsed))
         {
             return 1;
         }
@@ -601,7 +709,22 @@ public static class UpdateSecretCommand
         JarCacheDirectory = s.JarCacheDirectory,
         TempDirectory = s.TempDirectory,
         HomeDirectory = s.HomeDirectory,
-        Tunnel = s.Tunnel
+        Tunnel = s.Tunnel,
+        CaCertificate = s.CaCertificate,
+        Direct = s.Direct,
+        InstanceIdentity = s.InstanceIdentity,
+        JnlpUrl = s.JnlpUrl,
+        WebSocketHeaders = s.WebSocketHeaders,
+        HttpUsername = s.HttpUsername,
+        HttpPassword = s.HttpPassword,
+        RemotingLogFile = s.RemotingLogFile,
+        LoggingConfig = s.LoggingConfig,
+        PriorityClass = s.PriorityClass,
+        JobMemoryLimitMb = s.JobMemoryLimitMb,
+        CpuRatePercent = s.CpuRatePercent,
+        SocketTimeoutMs = s.SocketTimeoutMs,
+        FailOnSocketTimeout = s.FailOnSocketTimeout,
+        DisableNioChannelHub = s.DisableNioChannelHub
     };
 
     // ─── Argument parsing ────────────────────────────────────────────────────
@@ -1106,7 +1229,8 @@ public static class UpdateSecretCommand
             return null;
         }
 
-        if (Enum.TryParse<T>(value, ignoreCase: true, out var parsed))
+        // A bare number parses to any value of T; only named members are valid.
+        if (Enum.TryParse<T>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
         {
             return parsed;
         }
@@ -1186,6 +1310,16 @@ public static class UpdateSecretCommand
     private static string? ParseFolderSetting(ParseState state, string option, string? raw) =>
         ParseJvmSetting(state, option, raw is null ? null : SanitizePathArgument(raw) ?? "", AgentDirectories.IsValid, FolderExpected);
 
+    /// <summary>
+    /// <c>--ca-certificate</c>, <c>--remoting-log</c>, <c>--logging-config</c>: a file, with the same path rules as
+    /// <see cref="ParseFolderSetting"/> (relative = under the data directory).
+    /// </summary>
+    private static string? ParseFileSetting(ParseState state, string option, string? raw) =>
+        ParseJvmSetting(state, option, raw is null ? null : SanitizePathArgument(raw) ?? "", AgentDirectories.IsValid, FileExpected);
+
+    internal static AgentPriority? ParsePriority(string? value) =>
+        ParseEnumOption<AgentPriority>(value, "priority-class", "Normal, BelowNormal, Idle");
+
     internal static ConnectionMethod? ParseMethod(string? value) =>
         ParseEnumOption<ConnectionMethod>(value, "method", "Auto, WebSocket, Https");
 
@@ -1205,6 +1339,15 @@ public static class UpdateSecretCommand
 
     // Unlike Service:StopTimeoutSeconds read at service start (clamped with a warning, so a bad value cannot
     // stop the service starting), an out-of-range value here is refused: it is being written, not read.
+    internal static int? ParseMemoryLimit(string? value) =>
+        ParseInt(value) is { } n && AgentJobLimits.IsValidMemoryLimit(n) ? n : null;
+
+    internal static int? ParseCpuRate(string? value) =>
+        ParseInt(value) is { } n && AgentJobLimits.IsValidCpuRate(n) ? n : null;
+
+    internal static int? ParseSocketTimeout(string? value) =>
+        ParseInt(value) is { } n && AgentRemotingProperties.IsValidSocketTimeout(n) ? n : null;
+
     internal static int? ParseStopTimeout(string? value) =>
         ParseInt(value) is { } n and >= 0 and <= ServiceLifecycle.MaxStopTimeoutSeconds ? n : null;
 
@@ -1344,9 +1487,152 @@ public static class UpdateSecretCommand
         return true;
     }
 
+    /// <summary>
+    /// Resolves <c>Connection:WebSocketHeaders</c> (#120) and <c>Connection:HttpPassword</c> (#127) into plaintext on
+    /// <paramref name="state"/>, checked as the service will check them. False (already reported) on a conflict,
+    /// an unreadable source or a value the rules refuse. Neither a value nor a variable's name is printed.
+    /// <c>--websocket-headers-file none</c> clears the headers; <c>--basic-auth-user default</c> clears the user
+    /// and, unless a new one is supplied, the password with it.
+    /// </summary>
+    internal static bool TryResolveConnectionSecrets(ParseState state)
+    {
+        if (state.WebSocketHeadersFile is not null && state.WebSocketHeadersEnv is not null)
+        {
+            Console.Error.WriteLine("Error: --websocket-headers-file and --websocket-headers-env are mutually exclusive.");
+            return false;
+        }
+
+        string? headers = null;
+        if (state.WebSocketHeadersFile is { } file)
+        {
+            if (file.Equals(NoneKeyword, StringComparison.OrdinalIgnoreCase))
+            {
+                headers = "";
+            }
+            else
+            {
+                try
+                {
+                    headers = File.ReadAllText(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                               or NotSupportedException)
+                {
+                    Console.Error.WriteLine($"Error: --websocket-headers-file: the file could not be read ({ex.GetType().Name}).");
+                    return false;
+                }
+            }
+        }
+        else if (state.WebSocketHeadersEnv is { } headersVariable)
+        {
+            headers = Environment.GetEnvironmentVariable(headersVariable);
+            if (string.IsNullOrWhiteSpace(headers))
+            {
+                Console.Error.WriteLine("Error: --websocket-headers-env: the named environment variable is not set or empty.");
+                return false;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(headers))
+        {
+            if (AgentConnectionOptions.ParseWebSocketHeaders(headers, out var problem) is null)
+            {
+                Console.Error.WriteLine($"Error: {problem}");
+                return false;
+            }
+
+            // Stored one header per line, whatever line endings the source had.
+            headers = headers.ReplaceLineEndings("\n").Trim();
+        }
+
+        state.WebSocketHeaders = headers;
+
+        if (state.HttpPasswordArg is not null && state.HttpPasswordEnv is not null)
+        {
+            Console.Error.WriteLine("Error: --basic-auth-password and --basic-auth-password-env are mutually exclusive.");
+            return false;
+        }
+
+        var password = state.HttpPasswordArg;
+        if (state.HttpPasswordEnv is { } passwordVariable)
+        {
+            password = Environment.GetEnvironmentVariable(passwordVariable);
+            if (string.IsNullOrEmpty(password))
+            {
+                Console.Error.WriteLine("Error: --basic-auth-password-env: the named environment variable is not set or empty.");
+                return false;
+            }
+        }
+
+        if (password is not null && AgentConnectionOptions.CheckHttpPassword(password) is { } passwordProblem)
+        {
+            Console.Error.WriteLine($"Error: {(state.HttpPasswordEnv is null ? "--basic-auth-password" : "--basic-auth-password-env")}: {passwordProblem}");
+            return false;
+        }
+
+        state.HttpPassword = password ?? (state.HttpUsername is "" ? "" : null);
+        return true;
+    }
+
+    // --websocket-headers-file's keyword for "clear the headers" (a file named none would need .\none).
+    private const string NoneKeyword = "none";
+
     // The cross-field rules a write can break, checked against the config as it will be after the write.
     private static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier) =>
-        CheckProxyBeforeWrite(basePath, args, verifier) && CheckTunnelBeforeWrite(basePath, args, verifier);
+        CheckProxyBeforeWrite(basePath, args, verifier) && CheckTunnelBeforeWrite(basePath, args, verifier)
+        && CheckConnectionBeforeWrite(basePath, args, verifier);
+
+    /// <summary>
+    /// <see cref="AgentConnectionOptions.Conflict"/> against the connection the config will hold after this write
+    /// (each supplied value, else the file's), so a combination remoting refuses fails here, before anything is
+    /// written, rather than at service start. Runs only when one of the settings it judges is being written.
+    /// </summary>
+    private static bool CheckConnectionBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    {
+        if (args.Method is null && args.Tunnel is null && args.CaCertificate is null && args.Direct is null
+            && args.InstanceIdentity is null && args.JnlpUrl is null && args.WebSocketHeaders is null
+            && args.HttpUsername is null && args.HttpPassword is null && args.UseWindowsTrustStore is null)
+        {
+            return true;
+        }
+
+        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
+        string Value(string? supplied, string path) => supplied ?? existing?[path] ?? "";
+        var connection = new ConnectionSettings
+        {
+            Method = args.Method
+                     ?? (Enum.TryParse<ConnectionMethod>(existing?[ConfigKeys.Connection.MethodPath], ignoreCase: true, out var stored)
+                         ? stored
+                         : ConnectionMethod.Auto),
+            Tunnel = Value(args.Tunnel, ConfigKeys.Connection.TunnelPath),
+            CaCertificate = Value(args.CaCertificate, ConfigKeys.Connection.CaCertificatePath),
+            Direct = Value(args.Direct, ConfigKeys.Connection.DirectPath),
+            InstanceIdentity = Value(args.InstanceIdentity, ConfigKeys.Connection.InstanceIdentityPath),
+            JnlpUrl = Value(args.JnlpUrl, ConfigKeys.Connection.JnlpUrlPath),
+            // Presence only: the stored forms are protected, and Conflict judges presence alone.
+            WebSocketHeaders = Value(args.WebSocketHeaders, ConfigKeys.Connection.WebSocketHeadersPath),
+            HttpUsername = Value(args.HttpUsername, ConfigKeys.Connection.HttpUsernamePath),
+            HttpPassword = Value(args.HttpPassword, ConfigKeys.Connection.HttpPasswordPath),
+        };
+        // The trust-store setting the file will hold: the supplied one, else the stored one, else the default the
+        // write applies (on for a brand-new config, the POCO default when the file exists without the key).
+        var useWindowsTrustStore = args.UseWindowsTrustStore
+                                   ?? (bool.TryParse(existing?[ConfigKeys.Agent.UseWindowsTrustStorePath], out var storedTrust)
+                                       ? storedTrust
+                                       : existing is null
+                                           ? SecretWriter.FreshInstallUseWindowsTrustStore
+                                           : new AgentSettings().UseWindowsTrustStore);
+        if ((AgentConnectionOptions.Conflict(connection)
+             ?? ServiceSettingsValidator.CaCertificateTrustConflict(connection.CaCertificate, useWindowsTrustStore)) is not { } problem)
+        {
+            return true;
+        }
+
+        EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
+        Console.Error.WriteLine($"Error: {problem} Nothing was written.");
+        verifier.Record(problem);
+        return false;
+    }
 
     /// <summary>
     /// <see cref="AgentRemotingOptions.TunnelConflict"/> against the values the config will hold after this write

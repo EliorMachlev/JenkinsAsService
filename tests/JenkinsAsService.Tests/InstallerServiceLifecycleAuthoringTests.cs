@@ -62,10 +62,10 @@ public class InstallerServiceLifecycleAuthoringTests
         var row = rows.Single(c => (string?)c.Attribute("Action") == "WriteAdvanced5");
 
         ((string?)row.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED",
-            "like WriteAdvanced1-7: an upgrade keeps the config, and ConfigureRecovery re-applies it");
+            "like WriteAdvanced1-11: an upgrade keeps the config, and ConfigureRecovery re-applies it");
         ((string?)row.Attribute("After")).Should().Be("WriteAdvanced4");
         ((string?)rows.Single(c => (string?)c.Attribute("Action") == "SetDataDir").Attribute("After"))
-            .Should().Be("WriteAdvanced7", "the write chain stays a single ordered line: WriteAdvanced6/7 follow, then SetDataDir");
+            .Should().Be("WriteAdvanced11", "the write chain stays a single ordered line: WriteAdvanced6-11 follow, then SetDataDir");
     }
 
     [Fact]

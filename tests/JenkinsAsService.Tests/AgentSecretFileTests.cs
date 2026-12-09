@@ -117,4 +117,16 @@ public class AgentSecretFileTests : IDisposable
         (rule.FileSystemRights & required).Should().Be(required,
             "the writing identity must be able to overwrite and delete its own secret file");
     }
+
+    [Fact]
+    public void LaunchFileAt_names_only_the_launch_files_of_that_directory()
+    {
+        AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, AgentSecretFile.CertificateArgsFileName))
+            .Should().Be(AgentSecretFile.CertificateArgsFileName);
+        AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, AgentSecretFile.FileName.ToUpperInvariant()))
+            .Should().Be(AgentSecretFile.FileName, "Windows paths are case-insensitive");
+        AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "sub", AgentSecretFile.FileName)).Should().BeNull();
+        AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "logging.properties")).Should().BeNull();
+        AgentSecretFile.LaunchFileAt(_tempDir, null).Should().BeNull();
+    }
 }

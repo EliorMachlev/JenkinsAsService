@@ -12,8 +12,9 @@ namespace JenkinsAsService;
 public interface IAgentProcessLauncher
 {
     /// <summary>Starts the process described by <paramref name="startInfo"/>, forwarding every stdout/stderr
-    /// line to <paramref name="onOutputLine"/>. The returned handle signals exit via <see cref="IAgentProcess.Exited"/>.</summary>
-    IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine);
+    /// line to <paramref name="onOutputLine"/>, under <paramref name="limits"/> (none when null). The returned handle
+    /// signals exit via <see cref="IAgentProcess.Exited"/>.</summary>
+    IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null);
 }
 
 /// <summary>A running agent process the watchdog can observe and kill.</summary>
@@ -25,6 +26,12 @@ public interface IAgentProcess : IDisposable
 
     /// <summary>Completes when the process exits (from natural death or <see cref="Kill"/>).</summary>
     Task Exited { get; }
+
+    /// <summary>Why a requested resource limit (<see cref="AgentJobLimits"/>) is not in force, or null when all are.</summary>
+    string? JobLimitError => null;
+
+    /// <summary>The most memory the agent's tree ever had committed, in bytes; null when unknown.</summary>
+    long? PeakJobMemoryUsed => null;
 
     /// <summary>Kills the whole process tree. Never throws — an already-exited or unkillable process is logged upstream.</summary>
     void Kill();
@@ -54,9 +61,9 @@ public interface IAgentProcess : IDisposable
 /// <summary>Production launcher backed by <see cref="System.Diagnostics.Process"/>.</summary>
 internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 {
-    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine)
+    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null)
     {
-        var handle = new SystemAgentProcess(startInfo, onOutputLine);
+        var handle = new SystemAgentProcess(startInfo, onOutputLine, limits ?? AgentJobLimits.None);
         try
         {
             handle.Start();
@@ -78,6 +85,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         private readonly TaskCompletionSource _exitTcs =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Process _process;
+        private readonly AgentJobLimits _limits;
 
         // How often a stop re-checks the job while it waits for the tree to drain.
         private static readonly TimeSpan TreePollInterval = TimeSpan.FromMilliseconds(250);
@@ -86,8 +94,9 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         private AgentJobObject? _job;
         private volatile bool _disposed;
 
-        public SystemAgentProcess(ProcessStartInfo startInfo, Action<string> onOutputLine)
+        public SystemAgentProcess(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits limits)
         {
+            _limits = limits;
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
 
             void OnDataReceived(object _, DataReceivedEventArgs e)
@@ -109,8 +118,9 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             // So java.exe inherits "process CTRL+C" rather than "ignore it"; see ConsoleCtrlSignal.
             ConsoleCtrlSignal.StartChild(_process.Start);
             // As early as possible, so the build processes the agent starts are inherited into the job. A
-            // failure only costs the graceful stop its view of orphans; see AgentJobObject.
-            _job = AgentJobObject.TryCreateFor(_process, out _);
+            // failure only costs the graceful stop its view of orphans (and the limits); see AgentJobObject.
+            _job = AgentJobObject.TryCreateFor(_process, _limits, out var jobError, out var limitError);
+            JobLimitError = _job is null && _limits.Any ? $"no job object for the resource limits: {jobError}" : limitError;
             // Defensive: if the process already exited between Start() and the subscription above
             // (extremely rare), fire the signal now so the watchdog doesn't wait.
             if (_process.HasExited)
@@ -126,6 +136,8 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         public bool HasExited => _process.HasExited;
         public int ExitCode => _process.ExitCode;
         public Task Exited => _exitTcs.Task;
+        public string? JobLimitError { get; private set; }
+        public long? PeakJobMemoryUsed => _job?.PeakJobMemoryUsed;
 
         public void Kill()
         {

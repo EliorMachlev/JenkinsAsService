@@ -55,7 +55,7 @@ public class InstallerAgentFoldersAuthoringTests
 
         After("WriteAdvanced6").Should().Be("WriteAdvanced5");
         After("WriteAdvanced7").Should().Be("WriteAdvanced6");
-        After("SetDataDir").Should().Be("WriteAdvanced7");
+        After("WriteAdvanced8").Should().Be("WriteAdvanced7", "the connection and resource merges continue the chain");
         foreach (var action in new[] { "WriteAdvanced6", "WriteAdvanced7" })
         {
             ((string?)rows.Single(c => (string?)c.Attribute("Action") == action).Attribute("Condition"))

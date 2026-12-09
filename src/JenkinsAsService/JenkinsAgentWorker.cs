@@ -76,6 +76,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private string _proxyPassword = "";
     private string? _proxyCredentialsFilePath;
     private AgentJvmPlan _jvmPlan = new([], false, []);
+    private IReadOnlyList<KeyValuePair<string, string>> _webSocketHeaders = [];
+    private string _httpPassword = "";
+    private string? _caCertificatePath;
+    private string? _remotingLogFile;
+    private string? _loggingConfigFile;
+    private AgentJobLimits _jobLimits = AgentJobLimits.None;
+    private AgentEndpoint _endpoint;
+    // Connection:Method as the transport logic sees it: -direct and -jnlpUrl are always direct TCP.
+    private ConnectionMethod _transportMethod;
     private ConnectionMethod _effectiveMethod;
     private bool _currentRunReachedStability;
     private bool _hasStartedOnce;
@@ -154,11 +163,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             ValidateSettings(stoppingToken);
             ResolveJavaPath();
+            CheckArgumentFileCharset();
 
             // A crash, kill or power loss skips the delete in StopAsync and leaves the files below on disk -
             // possibly holding a credential from before the operator changed how it is stored. Start clean.
-            AgentSecretFile.Delete(Path.Join(_dataDir, AgentSecretFile.FileName));
-            AgentSecretFile.Delete(Path.Join(_dataDir, AgentSecretFile.ProxyCredentialsFileName));
+            DeleteLaunchFiles();
 
             // Connect, download and start are all handled inside the supervision loop's bring-up path, so a
             // transient outage at boot (DNS/network not up yet, Jenkins mid-restart) retries with backoff
@@ -189,6 +198,22 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // nothing can write either file any more.
             AgentSecretFile.Delete(_secretFilePath);
             AgentSecretFile.Delete(_proxyCredentialsFilePath);
+            DeleteLaunchFiles();
+        }
+    }
+
+    // Every file written for an agent launch (the secret, proxy credentials, WebSocket headers, HTTP credentials
+    // and the -cert argument file), by name: the data folder is known once the settings are validated.
+    private void DeleteLaunchFiles()
+    {
+        if (_dataDir.Length == 0)
+        {
+            return;
+        }
+
+        foreach (var name in AgentSecretFile.LaunchFileNames)
+        {
+            AgentSecretFile.Delete(Path.Join(_dataDir, name));
         }
     }
 
@@ -253,6 +278,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         KillAgent(deliberateStop: true);
         AgentSecretFile.Delete(_secretFilePath);
         AgentSecretFile.Delete(_proxyCredentialsFilePath);
+        DeleteLaunchFiles();
         _logger.LogWarning("Jenkins Agent stopped");
         OnStopKilledForTests?.Invoke();
         await base.StopAsync(cancellationToken);
@@ -345,7 +371,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         var uri = new Uri(_settings.Connection.Url);
         if (uri.Scheme != Uri.UriSchemeHttps)
         {
-            _logger.LogWarning("Connection:Url uses {Scheme} — agent secret will be sent unencrypted. Consider HTTPS.", uri.Scheme);
+            // The agent.jar download pre-authenticates, so HTTP Basic credentials go out on its first request too.
+            var sent = string.IsNullOrWhiteSpace(_settings.Connection.HttpUsername)
+                ? "agent secret"
+                : "agent secret and the HTTP Basic credentials (Connection:HttpUsername/HttpPassword)";
+            _logger.LogWarning("Connection:Url uses {Scheme} — {Sent} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
         }
 
         if (string.IsNullOrWhiteSpace(_settings.Connection.AgentName))
@@ -360,13 +390,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         _resolvedSecret = _secretResolver.Resolve(_settings);
         ResolveProxyPassword();
+        ResolveConnectionSecrets();
         // Every encoded form of every secret, computed once — the redaction runs on every output line. The
-        // user:password pair is included because its Base64 is exactly what a Proxy-Authorization header carries.
+        // user:password pairs are included because their Base64 is exactly what a (Proxy-)Authorization header
+        // carries; each WebSocket header value on its own, as a server may echo one back.
         _secretPatterns = SecretRedactor.BuildPatternsForAll(
-            _resolvedSecret, _proxyPassword, HasProxyCredentials ? ProxyCredentialPair : null);
+            [_resolvedSecret, _proxyPassword, HasProxyCredentials ? ProxyCredentialPair : null,
+             _httpPassword, HasHttpCredentials ? HttpCredentialPair : null,
+             .. _webSocketHeaders.Select(h => h.Value)]);
         _logger.LogInformation("Secret resolved via {Mode} mode", _settings.Secret.Mode);
 
-        _dataDir = DataPaths.ResolveDataDirectory(_settings.Agent.DataDirectory);
+        var dataDir = DataPaths.ResolveDataDirectory(_settings.Agent.DataDirectory);
+        // Before _dataDir is set: the launch-file clean-up on the way out deletes by name in it, and must not take
+        // a configured input with it.
+        RefuseLaunchFileInputs(dataDir);
+        _dataDir = dataDir;
         _agentDir = DataPaths.ResolveAgentDirectory(_dataDir);
         // With FailIfWorkDirIsMissing a missing work folder is what the operator asked to be told about, so it is
         // not created here; EnsureWorkDirectoryPresent checks it before every start.
@@ -380,10 +418,16 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // missing work folder and hide exactly what FailIfWorkDirIsMissing is meant to report.
         EnsureWorkDirectoryPresent();
         ResolveAgentFolders(cancellationToken);
+        ResolveConnectionFiles();
+        ResolveRemotingLogging();
+        ResolveJobLimits();
 
-        _effectiveMethod = AgentTransport.InitialMethod(_settings.Connection.Method);
+        _endpoint = AgentConnectionOptions.EndpointOf(_settings.Connection);
+        _transportMethod = AgentConnectionOptions.TransportMethod(_settings.Connection);
+        _effectiveMethod = AgentTransport.InitialMethod(_transportMethod);
         _logger.LogInformation("Connection method: {Configured} (starting transport: {Effective})",
             _settings.Connection.Method, _effectiveMethod);
+        LogEndpoint();
         LogRemotingOptions();
 
         PlanJvmOptions();
@@ -424,7 +468,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
             DataPaths.HeapDumpFolderPath(_dataDir), EffectiveInternalDirectory(),
             FullPathOrNull(_customOverrides.JarCache, _workDir),
         ];
-        string?[] inUse = [_workDir, effectiveWorkDir, .. owned];
+        // The files the agent reads or keeps (#121, #125) must not be inside it either: cleanup runs before they
+        // are resolved, and the remoting log's backups sit beside the log.
+        string?[] inUse =
+        [
+            _workDir, effectiveWorkDir, .. owned,
+            AgentDirectories.Resolve(_dataDir, _settings.Connection.CaCertificate),
+            AgentDirectories.Resolve(_dataDir, agent.LoggingConfig),
+            AgentDirectories.Resolve(_dataDir, agent.RemotingLogFile),
+        ];
         if (AgentDirectories.MayClean(_tempDir, _dataDir, inUse, owned))
         {
             AgentDirectories.Clean(_tempDir, msg => _logger.LogWarning("{Warning}", msg), cancellationToken);
@@ -499,7 +551,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void LogRemotingOptions()
     {
         if (!string.IsNullOrWhiteSpace(_settings.Agent.NoReconnectAfter)
-            && AgentTransport.UsesWatchdogReconnect(_settings.Connection.Method))
+            && AgentTransport.UsesWatchdogReconnect(_transportMethod))
         {
             _logger.LogWarning(
                 "{Setting} is ignored with {Method} = Auto: the service starts the agent with {NoReconnect} and " +
@@ -508,12 +560,204 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 ArgNoReconnect);
         }
 
-        if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel)
-            && _settings.Connection.Method == ConnectionMethod.Auto)
+        if (_transportMethod != ConnectionMethod.Auto)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel))
         {
             _logger.LogInformation(
                 "{Setting} is passed only on direct-TCP attempts; WebSocket attempts connect to the controller URL",
                 ConfigKeys.Connection.TunnelPath);
+        }
+
+        if (HasHttpCredentials)
+        {
+            _logger.LogInformation(
+                "{Setting} is passed only on direct-TCP attempts: remoting refuses -credentials with -webSocket",
+                ConfigKeys.Connection.HttpUsernamePath);
+        }
+
+        if (_webSocketHeaders.Count > 0)
+        {
+            _logger.LogInformation("{Setting} is passed only on WebSocket attempts",
+                ConfigKeys.Connection.WebSocketHeadersPath);
+        }
+    }
+
+    // How the agent reaches the controller, when it is not the usual Connection:Url.
+    private void LogEndpoint()
+    {
+        switch (_endpoint)
+        {
+            case AgentEndpoint.Direct:
+                _logger.LogInformation(
+                    "Connecting directly to the TCP agent port {Direct} ({Setting}); {Url} is used for the agent.jar download only",
+                    _settings.Connection.Direct.Trim(), ConfigKeys.Connection.DirectPath, ConfigKeys.Connection.UrlPath);
+                break;
+            case AgentEndpoint.JnlpUrl:
+                _logger.LogWarning(
+                    "Connecting through {Setting}, a legacy endpoint remoting deprecates; {Url} is used for the " +
+                    "agent.jar download only. Prefer {Url} alone.",
+                    ConfigKeys.Connection.JnlpUrlPath, ConfigKeys.Connection.UrlPath, ConfigKeys.Connection.UrlPath);
+                break;
+        }
+    }
+
+    private bool HasHttpCredentials => _httpPassword.Length > 0;
+
+    private string HttpCredentialPair => $"{_settings.Connection.HttpUsername}:{_httpPassword}";
+
+    // Connection:WebSocketHeaders and HttpPassword (#120, #127): protected like the proxy password, checked once
+    // decrypted. The validator has already enforced which combinations remoting accepts.
+    private void ResolveConnectionSecrets()
+    {
+        if (!string.IsNullOrWhiteSpace(_settings.Connection.WebSocketHeaders))
+        {
+            _webSocketHeaders = AgentConnectionOptions.ParseWebSocketHeaders(
+                _secretResolver.ResolveWebSocketHeaders(_settings), out var problem)
+                ?? throw new InvalidOperationException(problem);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.Connection.HttpUsername))
+        {
+            _httpPassword = _secretResolver.ResolveHttpPassword(_settings);
+            if (AgentConnectionOptions.CheckHttpPassword(_httpPassword) is { } problem)
+            {
+                throw new InvalidOperationException(problem);
+            }
+        }
+    }
+
+    // The HTTP Basic pair and the WebSocket headers reach remoting in UTF-8 argument files; refuse what an older
+    // JVM would read back differently. Needs the Java version, so it runs after ResolveJavaPath.
+    private void CheckArgumentFileCharset()
+    {
+        if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
+            AgentArgumentParser.Parse(_settings.Agent.JvmArguments), _settings.Agent.Encoding,
+            [
+                (ConfigKeys.Connection.HttpUsernamePath, HasHttpCredentials ? _settings.Connection.HttpUsername : null),
+                (ConfigKeys.Connection.HttpPasswordPath, _httpPassword),
+                .. _webSocketHeaders.Select(h => (ConfigKeys.Connection.WebSocketHeadersPath, (string?)(h.Key + h.Value))),
+                // -cert @<.agent-cert.args> holds the certificate's path, read back with the same charset.
+                (ConfigKeys.Connection.CaCertificatePath, _caCertificatePath),
+            ]) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+    }
+
+    // Connection:CaCertificate (#121): read once here as remoting will, so a bad file stops the service now.
+    private void ResolveConnectionFiles()
+    {
+        var path = AgentDirectories.Resolve(_dataDir, _settings.Connection.CaCertificate);
+        if (path is null)
+        {
+            return;
+        }
+
+        using var certificate = CaCertificateFile.Load(path, out var extra);
+        _caCertificatePath = path;
+        _logger.LogInformation(
+            "{Setting}: the agent also trusts {Subject} (expires {Expiry:yyyy-MM-dd}) for the controller connection, besides the JVM trust store",
+            ConfigKeys.Connection.CaCertificatePath, certificate.Subject, certificate.NotAfter);
+        if (extra)
+        {
+            _logger.LogWarning("{Setting} holds more than one certificate; remoting uses only the first",
+                ConfigKeys.Connection.CaCertificatePath);
+        }
+    }
+
+    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames).
+    private void RefuseLaunchFileInputs(string dataDir)
+    {
+        foreach (var (setting, value) in new[]
+                 {
+                     (ConfigKeys.Agent.LoggingConfigPath, _settings.Agent.LoggingConfig),
+                     (ConfigKeys.Connection.CaCertificatePath, _settings.Connection.CaCertificate),
+                 })
+        {
+            if (AgentSecretFile.LaunchFileAt(dataDir, AgentDirectories.Resolve(dataDir, value)) is { } name)
+            {
+                throw new InvalidOperationException(
+                    $"'{setting}' names {name}, a file the service writes for each agent launch and deletes; " +
+                    "choose another file.");
+            }
+        }
+    }
+
+    // Agent:RemotingLogFile and Agent:LoggingConfig (#125); with Logging:DebugMode and no LoggingConfig, a
+    // generated configuration that logs remoting at FINE.
+    private void ResolveRemotingLogging()
+    {
+        var agent = _settings.Agent;
+        _remotingLogFile = AgentDirectories.Resolve(_dataDir, agent.RemotingLogFile);
+        if (_remotingLogFile is not null && Path.GetDirectoryName(_remotingLogFile) is { Length: > 0 } logFolder)
+        {
+            DataPaths.EnsureFolder(logFolder);
+        }
+
+        // Before anything below writes: the generated debug configuration would otherwise replace the log first.
+        if (_remotingLogFile is not null)
+        {
+            var inputs = AgentSecretFile.LaunchFileNames
+                .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
+                .Append((ConfigKeys.Agent.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, agent.LoggingConfig)))
+                .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
+                .Append((ConfigKeys.Connection.CaCertificatePath, AgentDirectories.Resolve(_dataDir, _settings.Connection.CaCertificate)));
+            if (RemotingLog.InputClash(_remotingLogFile, inputs) is { } clash)
+            {
+                throw new InvalidOperationException(
+                    $"'{ConfigKeys.Agent.RemotingLogFilePath}' names the same file as {clash}; the log is rotated before " +
+                    "each start, which would move or delete it. Choose another log file.");
+            }
+        }
+
+        _loggingConfigFile = AgentDirectories.Resolve(_dataDir, agent.LoggingConfig);
+        if (_loggingConfigFile is not null)
+        {
+            if (!File.Exists(_loggingConfigFile))
+            {
+                throw new InvalidOperationException(
+                    $"'{ConfigKeys.Agent.LoggingConfigPath}': the file {_loggingConfigFile} does not exist.");
+            }
+        }
+        else if (_settings.Logging.DebugMode)
+        {
+            _loggingConfigFile = Path.Join(_dataDir, RemotingLog.DebugConfigFileName);
+            if (_caCertificatePath is not null
+                && string.Equals(Path.GetFullPath(_caCertificatePath), Path.GetFullPath(_loggingConfigFile), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"'{ConfigKeys.Connection.CaCertificatePath}' names {RemotingLog.DebugConfigFileName}, which " +
+                    $"'{ConfigKeys.Logging.DebugModePath}' overwrites with the generated remoting logging configuration. " +
+                    "Move the certificate to another file.");
+            }
+
+            File.WriteAllText(_loggingConfigFile, RemotingLog.DebugConfig);
+            _logger.LogInformation("Debug mode: remoting logs at FINE through {File}", _loggingConfigFile);
+        }
+
+        if (_remotingLogFile is not null || _loggingConfigFile is not null)
+        {
+            _logger.LogInformation("Remoting log file {Log}, logging configuration {Config}",
+                _remotingLogFile ?? "(remoting default)", _loggingConfigFile ?? "(remoting default)");
+        }
+    }
+
+    // Agent:PriorityClass, JobMemoryLimitMb and CpuRatePercent (#136): applied to the job holding the whole tree.
+    private void ResolveJobLimits()
+    {
+        _jobLimits = AgentJobLimits.From(_settings.Agent);
+        if (_jobLimits.Any)
+        {
+            _logger.LogInformation(
+                "Agent resource limits (the agent and every build process under it): priority {Priority}, " +
+                "memory {Memory}, CPU {Cpu}",
+                _jobLimits.Priority,
+                _jobLimits.MemoryLimitMb > 0 ? $"{_jobLimits.MemoryLimitMb} MB" : "no cap",
+                _jobLimits.CpuRatePercent > 0 ? $"{_jobLimits.CpuRatePercent}%" : "no cap");
         }
     }
 
@@ -649,6 +893,31 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         await _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct);
+
+        // The agent's own endpoint, when it is not the controller URL the download uses. Probed directly, or
+        // through the proxy only when the agent JVM is given it (Agent:UseConnectionProxy).
+        var agentProxy = _settings.Agent.UseConnectionProxy ? proxy : null;
+        (string Host, int Port)? endpoint = _endpoint switch
+        {
+            AgentEndpoint.Direct when !_settings.Agent.UseConnectionProxy => DirectTarget(_settings.Connection.Direct),
+            AgentEndpoint.JnlpUrl => Target(ProxyResolver.ReachabilityTarget(new Uri(_settings.Connection.JnlpUrl.Trim()), agentProxy)),
+            _ => null,
+        };
+        if (endpoint is { } target && (target.Host, target.Port) != (host, port))
+        {
+            await _connectivityChecker.Check(target.Host, target.Port, ConnectivityTimeoutMs, ct);
+        }
+
+        static (string, int) Target((string Host, int Port, bool ViaProxy) t) => (t.Host, t.Port);
+    }
+
+    // Connection:Direct as host and port (validated: HOST:PORT or [IPv6]:PORT).
+    internal static (string Host, int Port) DirectTarget(string direct)
+    {
+        var text = direct.Trim();
+        var colon = text.LastIndexOf(':');
+        var host = text[..colon].Trim('[', ']');
+        return (host, int.Parse(text[(colon + 1)..], System.Globalization.CultureInfo.InvariantCulture));
     }
 
     // ─── Agent Process ──────────────────────────────────────────────────────
@@ -657,7 +926,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         var psi = BuildProcessStartInfo();
         _currentRunReachedStability = false;
-        return _launcher.Start(psi, ParseAgentOutput);
+        if (_remotingLogFile is not null)
+        {
+            // Remoting truncates its -agentLog file at start: keep the previous run's, which explains a crash.
+            RemotingLog.Rotate(_remotingLogFile, _settings.Logging.RetainedLogs, msg => _logger.LogWarning("{Warning}", msg));
+        }
+
+        var agent = _launcher.Start(psi, ParseAgentOutput, _jobLimits);
+        if (agent.JobLimitError is { } limitError)
+        {
+            _logger.LogWarning("Agent resource limits: {Reason}", limitError);
+        }
+
+        return agent;
     }
 
     private ProcessStartInfo BuildProcessStartInfo()
@@ -733,25 +1014,44 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         psi.ArgumentList.Add(ArgJar);
         psi.ArgumentList.Add(jarPath);
-        psi.ArgumentList.Add(ArgUrl);
-        psi.ArgumentList.Add(normalizedUrl);
-        psi.ArgumentList.Add(ArgSecret);
-        psi.ArgumentList.Add(ResolveSecretArgument());
-        psi.ArgumentList.Add(ArgName);
-        psi.ArgumentList.Add(_agentName);
+        AddEndpointArguments(psi, normalizedUrl);
         psi.ArgumentList.Add(ArgWorkDir);
         psi.ArgumentList.Add(_workDir);
         AddRemotingArguments(psi);
+        AddLoggingArguments(psi);
+
+        if (_caCertificatePath is not null)
+        {
+            psi.ArgumentList.Add(AgentConnectionOptions.CertOption);
+            psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.CertificateArgsFileName,
+                AgentConnectionOptions.CertificateArgumentFile(_caCertificatePath)));
+        }
 
         if (_effectiveMethod == ConnectionMethod.WebSocket)
         {
             psi.ArgumentList.Add(ArgWebSocket);
+            if (_webSocketHeaders.Count > 0)
+            {
+                // Secrets: an access-restricted argument file the agent's parser expands, never argv.
+                psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.WebSocketHeadersFileName,
+                    AgentConnectionOptions.WebSocketHeadersArgumentFile(_webSocketHeaders)));
+            }
         }
-        else if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel))
+        else
         {
-            // Direct TCP only: remoting refuses -tunnel together with -webSocket (Auto alternates the two).
-            psi.ArgumentList.Add(AgentRemotingOptions.TunnelOption);
-            psi.ArgumentList.Add(_settings.Connection.Tunnel.Trim());
+            if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel))
+            {
+                // Direct TCP only: remoting refuses -tunnel together with -webSocket (Auto alternates the two).
+                psi.ArgumentList.Add(AgentRemotingOptions.TunnelOption);
+                psi.ArgumentList.Add(_settings.Connection.Tunnel.Trim());
+            }
+
+            if (HasHttpCredentials)
+            {
+                // Direct TCP only as well: remoting refuses -credentials together with -webSocket.
+                psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.HttpCredentialsFileName,
+                    AgentConnectionOptions.CredentialsArgumentFile(_settings.Connection.HttpUsername, _httpPassword)));
+            }
         }
 
         // In Auto mode the watchdog owns reconnection. Without -noReconnect the Java agent retries a failed
@@ -759,7 +1059,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // fires only on a real exit) can never flip WebSocket ↔ direct-TCP, pinning a broken transport. With
         // it, a fast handshake failure exits the process, is counted as a crash, and triggers the fallback.
         // Fixed transports keep the agent's own faster internal reconnect (no alternate transport to try).
-        if (AgentTransport.UsesWatchdogReconnect(_settings.Connection.Method))
+        if (AgentTransport.UsesWatchdogReconnect(_transportMethod))
         {
             psi.ArgumentList.Add(ArgNoReconnect);
         }
@@ -776,6 +1076,58 @@ public sealed class JenkinsAgentWorker : BackgroundService
             psi.ArgumentList.Add(arg);
         }
     }
+
+    // Where the agent connects (#114, #115): -url (the default), -direct with -instanceIdentity, or the legacy
+    // -jnlpUrl, which forbids -name (the JNLP file names the agent) and takes its URL from the controller instead.
+    private void AddEndpointArguments(ProcessStartInfo psi, string normalizedUrl)
+    {
+        var connection = _settings.Connection;
+        switch (_endpoint)
+        {
+            case AgentEndpoint.Direct:
+                psi.ArgumentList.Add(AgentConnectionOptions.DirectOption);
+                psi.ArgumentList.Add(connection.Direct.Trim());
+                psi.ArgumentList.Add(AgentConnectionOptions.InstanceIdentityOption);
+                psi.ArgumentList.Add(connection.InstanceIdentity.Trim());
+                break;
+            case AgentEndpoint.JnlpUrl:
+                psi.ArgumentList.Add(AgentConnectionOptions.JnlpUrlOption);
+                psi.ArgumentList.Add(connection.JnlpUrl.Trim());
+                break;
+            default:
+                psi.ArgumentList.Add(ArgUrl);
+                psi.ArgumentList.Add(normalizedUrl);
+                break;
+        }
+
+        psi.ArgumentList.Add(ArgSecret);
+        psi.ArgumentList.Add(ResolveSecretArgument());
+        if (_endpoint != AgentEndpoint.JnlpUrl)
+        {
+            psi.ArgumentList.Add(ArgName);
+            psi.ArgumentList.Add(_agentName);
+        }
+    }
+
+    // -agentLog and -loggingConfig (#125).
+    private void AddLoggingArguments(ProcessStartInfo psi)
+    {
+        if (_remotingLogFile is not null)
+        {
+            psi.ArgumentList.Add(RemotingLog.AgentLogOption);
+            psi.ArgumentList.Add(_remotingLogFile);
+        }
+
+        if (_loggingConfigFile is not null)
+        {
+            psi.ArgumentList.Add(RemotingLog.LoggingConfigOption);
+            psi.ArgumentList.Add(_loggingConfigFile);
+        }
+    }
+
+    // Writes one of the launch argument files (ACL-restricted like the secret file) and returns its @argument.
+    private string WriteLaunchFile(string fileName, string content) =>
+        SecretFileArgPrefix + AgentSecretFile.Write(_dataDir, fileName, content);
 
     // The work-directory options of agent.jar: -internalDir, -failIfWorkDirIsMissing and -jar-cache.
     private void AddRemotingArguments(ProcessStartInfo psi)
@@ -812,7 +1164,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             HeapDumpDirectory.Clear(_dataDir, msg => _logger.LogWarning("{Warning}", msg));
         }
 
-        var jvm = AgentJvmOptions.Build(_settings.Agent, _javaMajor, heapDumpDirectory, userJvmArguments, _tempDir, _homeDir);
+        var jvm = AgentJvmOptions.Build(
+            _settings.Agent, _javaMajor, heapDumpDirectory, userJvmArguments, _tempDir, _homeDir, _settings.Remoting);
 
         // Once per service run: the settings are startup-only, so every restart would repeat the same lines.
         if (!_jvmOptionConflictsLogged)
@@ -995,6 +1348,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             var exitCode = agent.HasExited ? agent.ExitCode : UnknownExitCode;
+            ReportMemoryLimit(agent);
             KillAgent(deliberateStop: false);
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
@@ -1063,7 +1417,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// </summary>
     private void ApplyAutoTransportFallback(bool agentActuallyExited)
     {
-        if (!AgentTransport.ShouldFallback(_settings.Connection.Method, _currentRunReachedStability, agentActuallyExited))
+        if (!AgentTransport.ShouldFallback(_transportMethod, _currentRunReachedStability, agentActuallyExited))
         {
             return;
         }
@@ -1072,6 +1426,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _effectiveMethod = AgentTransport.Toggle(_effectiveMethod);
         _logger.LogWarning("Watchdog: {Previous} transport failed to stabilise — falling back to {Next}.",
             previous, _effectiveMethod);
+    }
+
+    // Agent:JobMemoryLimitMb (#136): a commit over the cap fails, so a JVM that hit it dies of an allocation failure
+    // that names nothing; say so. Read before the kill disposes the job.
+    private void ReportMemoryLimit(IAgentProcess agent)
+    {
+        if (agent.PeakJobMemoryUsed is { } peak && _jobLimits.ReachedMemoryLimit(peak))
+        {
+            _logger.LogWarning(
+                "Watchdog: the agent's processes reached {Setting} ({Limit} MB, peak {Peak} MB); an allocation over it " +
+                "fails, which can end the agent or a build. Raise the limit if this is expected.",
+                ConfigKeys.Agent.JobMemoryLimitMbPath, _jobLimits.MemoryLimitMb, peak / (1024 * 1024));
+        }
     }
 
     internal static bool HasExceededMaxRetries(int crashCount, int maxRetries) =>

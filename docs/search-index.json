@@ -63,6 +63,11 @@
         "keywords": ["internaldir", "internal dir", "failifworkdirismissing", "work directory missing", "noreconnectafter", "reconnect", "tunnel", "jar cache", "jar-cache", "temp", "tmpdir", "java.io.tmpdir", "user.home", "home directory", "remoting options"]
       },
       {
+        "title": "Connection, logging and resource options",
+        "url": "configuration.html#connection-options",
+        "keywords": ["cacertificate", "ca certificate", "cert", "private ca", "direct", "instanceidentity", "instance identity", "jnlpurl", "jnlp", "websocket headers", "webSocketHeader", "basic auth", "credentials", "httpusername", "httppassword", "reverse proxy", "agentlog", "remoting log", "loggingconfig", "logging.properties", "priority", "belownormal", "idle", "memory limit", "cpu limit", "job object", "socket timeout", "nio", "NioChannelHub"]
+      },
+      {
         "title": "Input verification (update-secret and install)",
         "url": "configuration.html#input-verification",
         "keywords": ["verification", "verify", "skip-verification-steps", "svs", "JENKINS_SKIP_VERIFICATION", "unreachable", "java.exe", "install fails", "breaking"]
