@@ -410,9 +410,16 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         // The remoting internal folder (work\remoting by default) is listed on its own: it sits inside the work
         // directory, so a temp folder pointed at it would pass the "holds none of these" test on work\ alone.
+        // Every folder but work\ also owns its whole tree: a temp folder inside one would empty part of it. The home
+        // folder is the one the JVM really gets, so a -Duser.home in Agent:JvmArguments (which wins) counts.
         var internalDir = Path.Join(_workDir, AgentRemotingOptions.EffectiveInternalDir(agent.InternalDir));
-        string?[] inUse = [_agentDir, _workDir, internalDir, _jarCacheDir, _homeDir, DataPaths.HeapDumpFolderPath(_dataDir)];
-        if (AgentDirectories.MayClean(_tempDir, _dataDir, inUse))
+        string?[] owned =
+        [
+            _agentDir, internalDir, _jarCacheDir, _homeDir, EffectiveUserHome(_workDir, agent.JvmArguments),
+            DataPaths.HeapDumpFolderPath(_dataDir),
+        ];
+        string?[] inUse = [_workDir, .. owned];
+        if (AgentDirectories.MayClean(_tempDir, _dataDir, inUse, owned))
         {
             AgentDirectories.Clean(_tempDir, msg => _logger.LogWarning("{Warning}", msg));
         }
@@ -449,6 +456,32 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.LogInformation(
                 "{Setting} is passed only on direct-TCP attempts; WebSocket attempts connect to the controller URL",
                 ConfigKeys.Connection.TunnelPath);
+        }
+    }
+
+    /// <summary>
+    /// The full path of the last <c>-Duser.home=</c> in <paramref name="jvmArguments"/> (<c>Agent:JvmArguments</c>,
+    /// which overrides <c>Agent:HomeDirectory</c>), resolved like the JVM does against its working directory
+    /// <paramref name="workDir"/>; null when there is none or it is unusable.
+    /// </summary>
+    internal static string? EffectiveUserHome(string workDir, string? jvmArguments)
+    {
+        const string key = "-D" + AgentJvmOptions.HomeDirectoryProperty;
+        var option = AgentArgumentParser.Parse(jvmArguments)
+            .LastOrDefault(a => string.Equals(AgentJvmOptions.OptionKey(a), key, StringComparison.Ordinal));
+        var value = option is not null && option.Length > key.Length + 1 ? option[(key.Length + 1)..] : null;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Path.GetFullPath(value, workDir);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
         }
     }
 
