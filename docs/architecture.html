@@ -242,7 +242,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
 
     <h2 id="http-resilience">HTTP Resilience</h2>
 
-    <p>The <code>HttpClient</code> used by <code>HttpJarDownloader</code> is registered as a named client (<code>"JarDownloader"</code>) with <code>AddStandardResilienceHandler()</code> from <code>Microsoft.Extensions.Http.Resilience</code>. This provides automatic retry, circuit breaker, and timeout. Separate from the watchdog's recovery loop.</p>
+    <p>The <code>HttpClient</code> used by <code>HttpJarDownloader</code> is registered as a named client (<code>"JarDownloader"</code>) with <code>AddStandardResilienceHandler()</code> from <code>Microsoft.Extensions.Http.Resilience</code>. This provides automatic retry, circuit breaker, and timeout. Those end with the response headers (the body is streamed with <code>ResponseHeadersRead</code>), so <code>HttpJarDownloader.CopyBody</code> reads the body under its own linked-token limits: 60&nbsp;s without data, 10 minutes in all; either is a <code>TimeoutException</code> the bring-up retries. Separate from the watchdog's recovery loop.</p>
 
     <h2 id="constants">Constants</h2>
 
