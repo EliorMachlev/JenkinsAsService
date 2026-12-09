@@ -743,6 +743,247 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    // ─── Native remoting settings (#116/#117/#118/#123/#124/#132) ─────────────
+
+    [Fact]
+    public async Task Remoting_settings_reach_the_agent_command_line_and_environment()
+    {
+        var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Https, configure: s =>
+        {
+            s.Connection.Tunnel = " tunnel:50000 ";
+            s.Agent.InternalDir = "meta";
+            s.Agent.FailIfWorkDirIsMissing = true;
+            s.Agent.NoReconnectAfter = "10m";
+            s.Agent.JarCacheDirectory = "jar-cache";
+            s.Agent.TempDirectory = "temp";
+            s.Agent.HomeDirectory = "home";
+        });
+        Directory.CreateDirectory(Path.Combine(_dataDir, DataPaths.WorkFolderName, "meta"));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var psi = _launcher.LastStartInfo!;
+        var args = psi.ArgumentList.ToList();
+        var temp = Path.GetFullPath(Path.Join(_dataDir, "temp"));
+        var jarCache = Path.GetFullPath(Path.Join(_dataDir, "jar-cache"));
+        var home = Path.GetFullPath(Path.Join(_dataDir, "home"));
+        HasPair(args, "-internalDir", "meta").Should().BeTrue();
+        args.Should().Contain("-failIfWorkDirIsMissing");
+        HasPair(args, "-noReconnectAfter", "10m").Should().BeTrue("a fixed transport keeps remoting's reconnect loop");
+        HasPair(args, "-jar-cache", jarCache).Should().BeTrue();
+        HasPair(args, "-tunnel", "tunnel:50000").Should().BeTrue("trimmed, as remoting itself does");
+        args.Should().NotContain("-noReconnect");
+        args.Should().Contain($"-Djava.io.tmpdir={temp}").And.Contain($"-Duser.home={home}");
+        args.IndexOf($"-Djava.io.tmpdir={temp}").Should().BeLessThan(args.IndexOf("-jar"), "a JVM option");
+        psi.Environment["TEMP"].Should().Be(temp);
+        psi.Environment["TMP"].Should().Be(temp);
+        Directory.Exists(temp).Should().BeTrue();
+        Directory.Exists(jarCache).Should().BeTrue();
+        Directory.Exists(home).Should().BeTrue();
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Auto_mode_keeps_the_tunnel_off_websocket_attempts_and_ignores_no_reconnect_after()
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Auto, logger: logger, configure: s =>
+        {
+            s.Connection.Tunnel = "tunnel:50000";
+            s.Agent.NoReconnectAfter = "10m";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var args = _launcher.LastStartInfo!.ArgumentList.ToList();
+        args.Should().Contain("-webSocket", "Auto starts on WebSocket").And.Contain("-noReconnect");
+        args.Should().NotContain("-tunnel", "remoting refuses -tunnel with -webSocket");
+        args.Should().NotContain("-noReconnectAfter", "remoting refuses it with -noReconnect");
+        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Agent.NoReconnectAfterPath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Auto_mode_passes_the_tunnel_on_a_direct_tcp_attempt()
+    {
+        _launcher.Enqueue(ExitedProcess()); // A fast WebSocket crash: Auto falls back to direct TCP.
+        var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Auto,
+            configure: s => s.Connection.Tunnel = "tunnel:50000");
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        var args = _launcher.LastStartInfo!.ArgumentList.ToList();
+        args.Should().NotContain("-webSocket");
+        HasPair(args, "-tunnel", "tunnel:50000").Should().BeTrue();
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_missing_work_directory_with_FailIfWorkDirIsMissing_stops_the_service_without_starting_the_agent()
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.FailIfWorkDirIsMissing = true);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0, "retrying cannot bring a missing volume back");
+        Directory.Exists(Path.Combine(_dataDir, DataPaths.WorkFolderName)).Should().BeFalse("the service must not paper over it");
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_temp_folder_inside_a_missing_work_directory_does_not_re_create_it()
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Agent.FailIfWorkDirIsMissing = true;
+            s.Agent.TempDirectory = DataPaths.WorkFolderName + "/temp";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        Directory.Exists(Path.Combine(_dataDir, DataPaths.WorkFolderName))
+            .Should().BeFalse("preparing the temp folder must not create the missing work folder");
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_lost_internal_folder_with_FailIfWorkDirIsMissing_stops_the_service_naming_it()
+    {
+        Directory.CreateDirectory(Path.Combine(_dataDir, DataPaths.WorkFolderName));
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Agent.FailIfWorkDirIsMissing = true;
+            s.Agent.InternalDir = "meta";
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0, "remoting would fail on the missing internal folder at every relaunch");
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.InternalDirPath, StringComparison.Ordinal)
+            && m.Contains(Path.Join(DataPaths.WorkFolderName, "meta"), StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_work_directory_lost_while_the_controller_is_unreachable_still_stops_the_service()
+    {
+        var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);
+        Directory.CreateDirectory(Path.Join(work, AgentRemotingOptions.DefaultInternalDir));
+        var attempts = 0;
+        _connectivity
+            .When(c => c.Check(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()))
+            .Do(_ =>
+            {
+                if (Interlocked.Increment(ref attempts) == 2)
+                {
+                    Directory.Delete(work, recursive: true);
+                }
+
+                throw new InvalidOperationException("controller unreachable");
+            });
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.FailIfWorkDirIsMissing = true);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        attempts.Should().Be(2, "the next bring-up reports the missing folder before trying the network again");
+        _launcher.StartCount.Should().Be(0);
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("meta")]
+    public async Task A_temp_folder_set_to_the_remoting_internal_folder_is_never_emptied(string internalDir)
+    {
+        var effective = internalDir.Length == 0 ? AgentRemotingOptions.DefaultInternalDir : internalDir;
+        var remoting = Path.Combine(_dataDir, DataPaths.WorkFolderName, effective);
+        Directory.CreateDirectory(Path.Combine(remoting, "logs"));
+        File.WriteAllText(Path.Combine(remoting, "logs", "remoting.log"), "x");
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Agent.InternalDir = internalDir;
+            s.Agent.TempDirectory = DataPaths.WorkFolderName + "/" + effective;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.Exists(Path.Combine(remoting, "logs", "remoting.log")).Should().BeTrue("remoting's own logs and cache live there");
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task The_temp_folder_is_emptied_at_service_start()
+    {
+        var temp = Path.Combine(_dataDir, "temp");
+        Directory.CreateDirectory(Path.Combine(temp, "old-build"));
+        File.WriteAllText(Path.Combine(temp, "old-build", "left.tmp"), "x");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.TempDirectory = "temp");
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        Directory.Exists(temp).Should().BeTrue();
+        Directory.EnumerateFileSystemEntries(temp).Should().BeEmpty();
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_temp_folder_shared_with_the_work_directory_is_never_emptied()
+    {
+        var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);
+        Directory.CreateDirectory(work);
+        File.WriteAllText(Path.Combine(work, "workspace.txt"), "x");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.TempDirectory = DataPaths.WorkFolderName);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.Exists(Path.Combine(work, "workspace.txt")).Should().BeTrue();
+
+        await StopQuietly(worker);
+    }
+
+    private static bool HasPair(List<string> args, string option, string value)
+    {
+        var at = args.IndexOf(option);
+        return at >= 0 && at + 1 < args.Count && args[at + 1] == value;
+    }
+
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
         string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,
         int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<ServiceSettings>? configure = null)

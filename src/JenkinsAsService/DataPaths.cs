@@ -48,7 +48,16 @@ internal static class DataPaths
 
     /// <summary>Returns (creating best-effort) the agent work subfolder under the data directory.</summary>
     internal static string ResolveWorkDirectory(string dataDirectory) =>
-        EnsureDirectory(Path.Combine(dataDirectory, WorkFolderName));
+        EnsureDirectory(ComputeWorkDirectory(dataDirectory));
+
+    /// <summary>
+    /// The agent work subfolder, <em>without</em> creating it: with <c>Agent:FailIfWorkDirIsMissing</c> a missing
+    /// folder is the error to report, not something to paper over.
+    /// </summary>
+    internal static string ComputeWorkDirectory(string dataDirectory) => Path.Combine(dataDirectory, WorkFolderName);
+
+    /// <summary>Returns <paramref name="dir"/>, creating it best-effort (see <see cref="EnsureDirectory"/>).</summary>
+    internal static string EnsureFolder(string dir) => EnsureDirectory(dir);
 
     /// <summary>Subfolder the agent JVM writes heap dumps into when <c>Agent:HeapDumpOnOutOfMemory</c> is on.
     /// Inside the data directory, so uninstall's purge removes it with the rest of the tree.</summary>
@@ -56,7 +65,10 @@ internal static class DataPaths
 
     /// <summary>Returns (creating best-effort) the heap-dump subfolder under the data directory.</summary>
     internal static string ResolveHeapDumpDirectory(string dataDirectory) =>
-        EnsureDirectory(Path.Combine(dataDirectory, HeapDumpFolderName));
+        EnsureDirectory(HeapDumpFolderPath(dataDirectory));
+
+    /// <summary>The heap-dump subfolder, without creating it.</summary>
+    internal static string HeapDumpFolderPath(string dataDirectory) => Path.Combine(dataDirectory, HeapDumpFolderName);
 
     private static string EnsureDirectory(string dir)
     {

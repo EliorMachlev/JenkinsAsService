@@ -290,6 +290,20 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.HeapDumpOnOutOfMemory] = heapDump;
         if (fields.Encoding is { } encoding)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.Encoding] = encoding;
+        if (fields.InternalDir is { } internalDir)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.InternalDir] = internalDir;
+        if (fields.FailIfWorkDirIsMissing is { } failIfMissing)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.FailIfWorkDirIsMissing] = failIfMissing;
+        if (fields.NoReconnectAfter is { } noReconnectAfter)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.NoReconnectAfter] = noReconnectAfter;
+        if (fields.JarCacheDirectory is { } jarCache)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.JarCacheDirectory] = jarCache;
+        if (fields.TempDirectory is { } tempDirectory)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.TempDirectory] = tempDirectory;
+        if (fields.HomeDirectory is { } homeDirectory)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.HomeDirectory] = homeDirectory;
+        if (fields.Tunnel is { } tunnel)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Tunnel] = tunnel;
     }
 
     /// <summary>
@@ -467,7 +481,8 @@ public static class SecretWriter
                 [ConfigKeys.Connection.Proxy] = ExistingString(conn, ConfigKeys.Connection.Proxy),
                 [ConfigKeys.Connection.ProxyBypass] = ExistingString(conn, ConfigKeys.Connection.ProxyBypass),
                 [ConfigKeys.Connection.ProxyUsername] = ExistingString(conn, ConfigKeys.Connection.ProxyUsername),
-                [ConfigKeys.Connection.ProxyPassword] = ExistingString(conn, ConfigKeys.Connection.ProxyPassword)
+                [ConfigKeys.Connection.ProxyPassword] = ExistingString(conn, ConfigKeys.Connection.ProxyPassword),
+                [ConfigKeys.Connection.Tunnel] = ExistingString(conn, ConfigKeys.Connection.Tunnel)
             },
             [ConfigKeys.Secret.Name] = new JsonObject
             {
@@ -486,6 +501,12 @@ public static class SecretWriter
                 [ConfigKeys.Agent.ExitOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.ExitOnOutOfMemory, false),
                 [ConfigKeys.Agent.HeapDumpOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.HeapDumpOnOutOfMemory, false),
                 [ConfigKeys.Agent.Encoding] = ExistingEncoding(existingJenkins, agent),
+                [ConfigKeys.Agent.InternalDir] = ExistingString(agent, ConfigKeys.Agent.InternalDir),
+                [ConfigKeys.Agent.FailIfWorkDirIsMissing] = ExistingValue(agent, ConfigKeys.Agent.FailIfWorkDirIsMissing, false),
+                [ConfigKeys.Agent.NoReconnectAfter] = ExistingString(agent, ConfigKeys.Agent.NoReconnectAfter),
+                [ConfigKeys.Agent.JarCacheDirectory] = ExistingString(agent, ConfigKeys.Agent.JarCacheDirectory),
+                [ConfigKeys.Agent.TempDirectory] = ExistingString(agent, ConfigKeys.Agent.TempDirectory),
+                [ConfigKeys.Agent.HomeDirectory] = ExistingString(agent, ConfigKeys.Agent.HomeDirectory),
                 // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
                 // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
                 // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
@@ -691,4 +712,13 @@ public sealed record ConfigMergeFields
     public bool? ExitOnOutOfMemory { get; init; }
     public bool? HeapDumpOnOutOfMemory { get; init; }
     public string? Encoding { get; init; }
+
+    // Native remoting settings (#116/#117/#118/#123/#124/#132). Empty strings are real values (the default).
+    public string? InternalDir { get; init; }
+    public bool? FailIfWorkDirIsMissing { get; init; }
+    public string? NoReconnectAfter { get; init; }
+    public string? JarCacheDirectory { get; init; }
+    public string? TempDirectory { get; init; }
+    public string? HomeDirectory { get; init; }
+    public string? Tunnel { get; init; }
 }

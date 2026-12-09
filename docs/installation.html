@@ -249,8 +249,8 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
     </div>
 
     <h3 id="msi-dialog-flow">MSI Dialog Flow</h3>
-    <p><code>LicenseAgreementDlg</code> &rarr; <code>InstallDirDlg</code> &rarr; <code>JenkinsConfigDlg</code> &rarr; <code>SecurityOptionsDlg</code> &rarr; <code>AdvancedOptionsDlg</code> &rarr; <code>NetworkOptionsDlg</code> &rarr; <code>VerifyReadyDlg</code></p>
-    <p><code>RequiredFieldDlg</code> interrupts the flow when a mandatory field (URL, secret) is left empty. The Advanced Options page covers transport, certificate pin, <code>Secret:ViaFile</code>, environment sanitization, logging and recovery &mdash; applied after the main config write by three deferred <code>update-secret --merge</code> custom actions (split only to stay under the MSI 255-character command-line limit), which run before the service starts.</p>
+    <p><code>LicenseAgreementDlg</code> &rarr; <code>InstallDirDlg</code> &rarr; <code>JenkinsConfigDlg</code> &rarr; <code>SecurityOptionsDlg</code> &rarr; <code>AdvancedOptionsDlg</code> &rarr; <code>NetworkOptionsDlg</code> &rarr; <code>AgentFoldersDlg</code> &rarr; <code>VerifyReadyDlg</code></p>
+    <p><code>RequiredFieldDlg</code> interrupts the flow when a mandatory field (URL, secret) is left empty. The Advanced Options page covers transport, certificate pin, <code>Secret:ViaFile</code>, environment sanitization, logging and recovery &mdash; applied after the main config write by deferred <code>update-secret --merge</code> custom actions (split only to stay under the MSI 255-character command-line limit), which run before the service starts.</p>
 
     <h3 id="msi-structure">MSI Structure</h3>
     <div class="table-wrap">
@@ -280,7 +280,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           </tr>
           <tr>
             <td><code>ConfigDialog.wxs</code></td>
-            <td>Custom dialogs: <code>JenkinsConfigDlg</code> (URL/secret/name/Java), <code>SecurityOptionsDlg</code> (secret mode radio group), <code>AdvancedOptionsDlg</code> (optional settings), <code>NetworkOptionsDlg</code> (agent TLS trust, proxy, proxy credentials) and <code>RequiredFieldDlg</code> (empty-field guard), plus the deferred <code>update-secret</code> custom actions that apply them</td>
+            <td>Custom dialogs: <code>JenkinsConfigDlg</code> (URL/secret/name/Java), <code>SecurityOptionsDlg</code> (secret mode radio group), <code>AdvancedOptionsDlg</code> (optional settings), <code>NetworkOptionsDlg</code> (agent TLS trust, proxy, proxy credentials), <code>AgentFoldersDlg</code> (agent folders and remoting options) and <code>RequiredFieldDlg</code> (empty-field guard), plus the deferred <code>update-secret</code> custom actions that apply them</td>
           </tr>
           <tr>
             <td><code>License.rtf</code></td>
@@ -456,6 +456,29 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           <tr><td><code>JENKINS_WINDOWS_TRUST_STORE</code></td><td>&mdash; (on)</td><td><code>Agent:UseWindowsTrustStore</code>; <code>0</code> turns it off</td></tr>
           <tr><td><code>JENKINS_USE_CONNECTION_PROXY</code></td><td>&mdash; (on)</td><td><code>Agent:UseConnectionProxy</code>; <code>0</code> turns it off</td></tr>
           <tr><td><code>JENKINS_PASS_PROXY_CREDENTIALS</code></td><td>&mdash; (off)</td><td><code>Agent:PassProxyCredentials</code>; <code>1</code> opts in. See <a href="configuration.html#proxy-credentials">Proxy credentials</a> for what that exposes</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The <strong>Agent Folders &amp; Remoting</strong> page maps to these, applied by <code>WriteAdvanced6</code> and <code>WriteAdvanced7</code>. All are empty by default (remoting's or the JVM's own default). A folder containing <code>"</code> or ending in <code>\</code> is refused before the install starts; a value the service would refuse fails the install. See <a href="configuration.html#agent-folders-remoting">Agent folders and remoting options</a>.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>Default</th>
+            <th>Sets</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>JENKINS_INTERNAL_DIR</code></td><td>&mdash;</td><td><code>Agent:InternalDir</code> &mdash; remoting's metadata folder name</td></tr>
+          <tr><td><code>JENKINS_FAIL_IF_WORKDIR_MISSING</code></td><td>&mdash; (off)</td><td><code>Agent:FailIfWorkDirIsMissing</code>; <code>1</code> turns it on</td></tr>
+          <tr><td><code>JENKINS_NO_RECONNECT_AFTER</code></td><td>&mdash;</td><td><code>Agent:NoReconnectAfter</code> &mdash; e.g. <code>12h</code> (fixed method only)</td></tr>
+          <tr><td><code>JENKINS_TUNNEL</code></td><td>&mdash;</td><td><code>Connection:Tunnel</code> &mdash; <code>HOST:PORT</code>; fails the install with <code>JENKINS_METHOD=WebSocket</code></td></tr>
+          <tr><td><code>JENKINS_JAR_CACHE</code></td><td>&mdash;</td><td><code>Agent:JarCacheDirectory</code></td></tr>
+          <tr><td><code>JENKINS_TEMP_DIR</code></td><td>&mdash;</td><td><code>Agent:TempDirectory</code></td></tr>
+          <tr><td><code>JENKINS_HOME_DIR</code></td><td>&mdash;</td><td><code>Agent:HomeDirectory</code></td></tr>
         </tbody>
       </table>
     </div>

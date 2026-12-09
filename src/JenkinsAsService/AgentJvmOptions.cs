@@ -23,8 +23,9 @@ internal sealed record JvmOptions(
 
 /// <summary>
 /// Builds the JVM options behind the native settings <c>Agent:MaxHeap</c>, <c>Agent:ExitOnOutOfMemory</c>,
-/// <c>Agent:HeapDumpOnOutOfMemory</c> and <c>Agent:Encoding</c>, and states their validation rules once (the
-/// startup validator and <c>update-secret</c> both use them). Pure: no I/O, no logging.
+/// <c>Agent:HeapDumpOnOutOfMemory</c>, <c>Agent:TempDirectory</c>, <c>Agent:HomeDirectory</c> and
+/// <c>Agent:Encoding</c>, and states their validation rules once (the startup validator and <c>update-secret</c>
+/// both use them). Pure: no I/O, no logging.
 /// <para>
 /// <c>Agent:JvmArguments</c> stays the escape hatch. When it already sets an option a native setting would
 /// emit (same <c>-X</c>/<c>-XX</c>/<c>-D</c> key), the native one is skipped and reported as a
@@ -56,6 +57,9 @@ internal static partial class AgentJvmOptions
     internal const string StdoutEncodingProperty = "stdout.encoding";
     internal const string StderrEncodingProperty = "stderr.encoding";
 
+    internal const string TempDirectoryProperty = "java.io.tmpdir";
+    internal const string HomeDirectoryProperty = "user.home";
+
     /// <summary>First JDK that ignores <c>-Dsun.jnu.encoding</c> (the platform value overwrites it).</summary>
     internal const int FirstJdkIgnoringJnuEncoding = 11;
 
@@ -71,8 +75,14 @@ internal static partial class AgentJvmOptions
     /// <summary>The setting value that makes the CLI write an empty (JVM default) value; empty itself means "unset".</summary>
     internal const string DefaultKeyword = "default";
 
+    /// <param name="agent">The native settings.</param>
+    /// <param name="javaMajor">The detected JDK major version, or null when unknown.</param>
+    /// <param name="heapDumpDirectory">Where heap dumps go, when <c>Agent:HeapDumpOnOutOfMemory</c> is on.</param>
+    /// <param name="userJvmArguments">The parsed <c>Agent:JvmArguments</c>.</param>
+    /// <param name="tempDirectory">The resolved <c>Agent:TempDirectory</c>, or null to keep the JVM default.</param>
+    /// <param name="homeDirectory">The resolved <c>Agent:HomeDirectory</c>, or null to keep the JVM default.</param>
     internal static JvmOptions Build(AgentSettings agent, int? javaMajor, string? heapDumpDirectory,
-        IEnumerable<string> userJvmArguments)
+        IEnumerable<string> userJvmArguments, string? tempDirectory = null, string? homeDirectory = null)
     {
         var userKeys = new HashSet<string>(userJvmArguments.Select(OptionKey).OfType<string>(), StringComparer.Ordinal);
         var arguments = new List<string>();
@@ -108,6 +118,16 @@ internal static partial class AgentJvmOptions
             {
                 Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(tempDirectory))
+        {
+            Add(ConfigKeys.Agent.TempDirectoryPath, $"-D{TempDirectoryProperty}={tempDirectory}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(homeDirectory))
+        {
+            Add(ConfigKeys.Agent.HomeDirectoryPath, $"-D{HomeDirectoryProperty}={homeDirectory}");
         }
 
         string? outputEncoding = null;

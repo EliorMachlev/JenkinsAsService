@@ -58,6 +58,11 @@
         "keywords": ["jvm", "heap", "xmx", "maxheap", "out of memory", "oom", "heap dump", "hprof", "encoding", "utf-8", "file.encoding", "stdout.encoding", "sun.jnu.encoding", "garbled", "jdk version"]
       },
       {
+        "title": "Agent folders and remoting options",
+        "url": "configuration.html#agent-folders-remoting",
+        "keywords": ["internaldir", "internal dir", "failifworkdirismissing", "work directory missing", "noreconnectafter", "reconnect", "tunnel", "jar cache", "jar-cache", "temp", "tmpdir", "java.io.tmpdir", "user.home", "home directory", "remoting options"]
+      },
+      {
         "title": "Input verification (update-secret and install)",
         "url": "configuration.html#input-verification",
         "keywords": ["verification", "verify", "skip-verification-steps", "svs", "JENKINS_SKIP_VERIFICATION", "unreachable", "java.exe", "install fails", "breaking"]

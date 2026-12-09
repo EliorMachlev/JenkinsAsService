@@ -6,7 +6,8 @@ namespace JenkinsAsService;
 /// Validates the mandatory <see cref="ServiceSettings"/> required to start the agent: the controller URL
 /// (present, parseable, with an explicit non-default port) and a non-empty secret, plus the proxy settings
 /// (a parseable explicit <c>Connection:Proxy</c>, and proxy credentials only with one) and the format of the
-/// native JVM settings (<c>Agent:MaxHeap</c>, <c>Agent:Encoding</c>).
+/// native JVM settings (<c>Agent:MaxHeap</c>, <c>Agent:Encoding</c>) and the native remoting settings
+/// (<c>Agent:InternalDir</c>, <c>Agent:NoReconnectAfter</c>, the agent folders, <c>Connection:Tunnel</c>).
 /// </summary>
 internal static class ServiceSettingsValidator
 {
@@ -49,6 +50,60 @@ internal static class ServiceSettingsValidator
             throw new InvalidOperationException(
                 $"'{ConfigKeys.Agent.EncodingPath}' must be a charset name such as UTF-8 (letters, digits and . : _ + -, " +
                 "starting with a letter or digit). Leave it empty for the JVM default.");
+        }
+
+        ValidateRemoting(settings);
+    }
+
+    /// <summary>
+    /// The native remoting settings: each is checked against what <c>agent.jar</c> itself accepts (see
+    /// <see cref="AgentRemotingOptions"/>), so a bad value stops the service here instead of crash-looping the agent.
+    /// </summary>
+    private static void ValidateRemoting(ServiceSettings settings)
+    {
+        var agent = settings.Agent;
+        if (!AgentRemotingOptions.IsValidInternalDir(agent.InternalDir))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.InternalDirPath}' must be one folder name of letters, digits and . _ - (not . or ..), " +
+                "at most 64 characters. Leave it empty for remoting's default.");
+        }
+
+        if (!AgentRemotingOptions.IsValidNoReconnectAfter(agent.NoReconnectAfter))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.NoReconnectAfterPath}' must be a duration of at least one minute: a whole " +
+                "number with a unit (ns, ms, s, m, h or d, e.g. 10m) or ISO-8601 (e.g. PT10M). Leave it empty to " +
+                "reconnect for ever.");
+        }
+
+        foreach (var (path, value) in new[]
+                 {
+                     (ConfigKeys.Agent.JarCacheDirectoryPath, agent.JarCacheDirectory),
+                     (ConfigKeys.Agent.TempDirectoryPath, agent.TempDirectory),
+                     (ConfigKeys.Agent.HomeDirectoryPath, agent.HomeDirectory),
+                 })
+        {
+            if (!AgentDirectories.IsValid(value))
+            {
+                throw new InvalidOperationException(
+                    $"'{path}' must be a folder under the data directory (e.g. temp) or a fully qualified path " +
+                    "(e.g. D:\\agent\\temp), without \" < > | * ? and without .. climbing out of the data directory. " +
+                    "Leave it empty for the default.");
+            }
+        }
+
+        var tunnel = settings.Connection.Tunnel;
+        if (!AgentRemotingOptions.IsValidTunnel(tunnel))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.TunnelPath}' must be HOST:PORT, HOST: or :PORT (or [IPv6]:PORT), with a port " +
+                "of 1-65535. Leave it empty for no tunnel.");
+        }
+
+        if (AgentRemotingOptions.TunnelConflict(tunnel, settings.Connection.Method) is { } conflict)
+        {
+            throw new InvalidOperationException(conflict);
         }
     }
 

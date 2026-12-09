@@ -78,8 +78,9 @@
          The agent network settings (proxy, bypass, proxy user name, the trust-store / agent-proxy switches and the
          credentials opt-in) need no restore either: for each of them empty means "not specified" or "off".
          The three agent JVM settings (JENKINS_MAX_HEAP, JENKINS_EXIT_ON_OOM, JENKINS_HEAP_DUMP_ON_OOM) need
-         none either: empty is their default (JVM default heap, both boxes off). -->
-    <?define JasForwardedSettings = JENKINS_URL;JENKINS_SECRET_MODE;JENKINS_AGENT_NAME;JENKINS_METHOD;JENKINS_THUMBPRINT;JENKINS_JAVA_PATH;DATAFOLDER;SERVICE_ACCOUNT;JENKINS_SKIP_VERIFICATION;JENKINS_PROXY;JENKINS_PROXY_BYPASS;JENKINS_PROXY_USERNAME;JENKINS_WINDOWS_TRUST_STORE;JENKINS_USE_CONNECTION_PROXY;JENKINS_PASS_PROXY_CREDENTIALS;JENKINS_MAX_HEAP;JENKINS_EXIT_ON_OOM;JENKINS_HEAP_DUMP_ON_OOM;JENKINS_DELAYED_AUTO_START;JENKINS_SERVICE_DEPENDENCIES ?>
+         none either: empty is their default (JVM default heap, both boxes off). Nor do the agent folder and
+         remoting settings (JENKINS_INTERNAL_DIR ... JENKINS_HOME_DIR): empty is remoting's or the JVM's default. -->
+    <?define JasForwardedSettings = JENKINS_URL;JENKINS_SECRET_MODE;JENKINS_AGENT_NAME;JENKINS_METHOD;JENKINS_THUMBPRINT;JENKINS_JAVA_PATH;DATAFOLDER;SERVICE_ACCOUNT;JENKINS_SKIP_VERIFICATION;JENKINS_PROXY;JENKINS_PROXY_BYPASS;JENKINS_PROXY_USERNAME;JENKINS_WINDOWS_TRUST_STORE;JENKINS_USE_CONNECTION_PROXY;JENKINS_PASS_PROXY_CREDENTIALS;JENKINS_MAX_HEAP;JENKINS_EXIT_ON_OOM;JENKINS_HEAP_DUMP_ON_OOM;JENKINS_DELAYED_AUTO_START;JENKINS_SERVICE_DEPENDENCIES;JENKINS_INTERNAL_DIR;JENKINS_FAIL_IF_WORKDIR_MISSING;JENKINS_NO_RECONNECT_AFTER;JENKINS_TUNNEL;JENKINS_JAR_CACHE;JENKINS_TEMP_DIR;JENKINS_HOME_DIR ?>
     <!-- Hidden and Persisted="no": these must not be written into the bundle's registry-backed variable
          store, where they would outlive the install, and must not be echoed into the bundle log. -->
     <?define JasForwardedSecrets = JENKINS_SECRET;SERVICE_PASSWORD;JENKINS_PROXY_PASSWORD ?>

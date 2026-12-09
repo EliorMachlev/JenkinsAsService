@@ -226,18 +226,14 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void The_page_sits_between_Advanced_Options_and_the_confirm_page_on_a_fresh_install_only()
+    public void The_page_sits_between_Advanced_Options_and_the_Agent_Folders_page()
     {
-        var ui = Dialogs();
-        var advancedNext = ui.Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg")
+        string?[] NextTargets(string dialog) => Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == dialog)
             .Elements(Wix + "Control").Single(c => Id(c) == "Next").Elements(Wix + "Publish")
-            .Where(p => (string?)p.Attribute("Event") == "NewDialog").Select(p => (string?)p.Attribute("Value"));
-        advancedNext.Should().Equal("NetworkOptionsDlg");
+            .Where(p => (string?)p.Attribute("Event") == "NewDialog").Select(p => (string?)p.Attribute("Value")).ToArray();
 
-        var back = ui.Descendants(Wix + "Publish")
-            .Single(p => (string?)p.Attribute("Dialog") == "VerifyReadyDlg" && (string?)p.Attribute("Control") == "Back");
-        ((string?)back.Attribute("Value")).Should().Be("NetworkOptionsDlg");
-        ((string?)back.Attribute("Condition")).Should().Contain("NOT WIX_UPGRADE_DETECTED");
+        NextTargets("AdvancedOptionsDlg").Should().Equal("NetworkOptionsDlg");
+        NextTargets("NetworkOptionsDlg").Should().Equal("AgentFoldersDlg");
     }
 
     [Fact]

@@ -474,7 +474,80 @@
                credentials a later update-secret adds, without the operator opting in again. -->
           <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="{}" Order="7"
                    Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8" />
+          <Publish Event="NewDialog" Value="AgentFoldersDlg" Order="8" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+
+      </Dialog>
+
+      <!-- ════════════════════════════════════════════════════════════════════
+           Page 5: Agent Folders &amp; Remoting (#116, #117, #118, #123, #124, #132)
+           ════════════════════════════════════════════════════════════════════ -->
+      <!-- Every field defaults to empty = remoting's or the JVM's own default, and the box is opt-in, so nothing
+           here changes an agent unless the operator types or ticks it (WriteAdvanced6/7 skip an empty value).
+           The tunnel is direct-TCP only - remoting refuses -tunnel with -webSocket - so it greys out for the
+           WebSocket method and Next clears it then, as the network page does for proxy credentials. -->
+      <Dialog Id="AgentFoldersDlg" Width="370" Height="270" Title="[ProductName] Setup">
+
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Agent Folders &amp; Remoting" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="15"
+                 Transparent="yes" NoPrefix="yes"
+                 Text="Optional. Leave a field blank for the agent's own default." />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="InternalDirLabel" Type="Text" X="15" Y="56" Width="110" Height="13" NoPrefix="yes"
+                 Text="Internal folder name:" />
+        <Control Id="InternalDirEdit" Type="Edit" X="130" Y="54" Width="100" Height="16"
+                 Property="JENKINS_INTERNAL_DIR" />
+        <Control Id="InternalDirHint" Type="Text" X="235" Y="56" Width="125" Height="13" Transparent="yes"
+                 NoPrefix="yes" Text="Default: remoting" />
+
+        <Control Id="NoReconnectAfterLabel" Type="Text" X="15" Y="80" Width="110" Height="13" NoPrefix="yes"
+                 Text="Stop reconnecting after:" />
+        <Control Id="NoReconnectAfterEdit" Type="Edit" X="130" Y="78" Width="100" Height="16"
+                 Property="JENKINS_NO_RECONNECT_AFTER" />
+        <Control Id="NoReconnectAfterHint" Type="Text" X="235" Y="80" Width="125" Height="13" Transparent="yes"
+                 NoPrefix="yes" Text="e.g. 30m, 12h, 7d; blank = never" />
+
+        <Control Id="TunnelLabel" Type="Text" X="15" Y="104" Width="110" Height="13" NoPrefix="yes"
+                 Text="Tunnel (direct TCP):"
+                 DisableCondition="JENKINS_METHOD = &quot;WebSocket&quot;" EnableCondition="NOT JENKINS_METHOD = &quot;WebSocket&quot;" />
+        <Control Id="TunnelEdit" Type="Edit" X="130" Y="102" Width="100" Height="16" Property="JENKINS_TUNNEL"
+                 DisableCondition="JENKINS_METHOD = &quot;WebSocket&quot;" EnableCondition="NOT JENKINS_METHOD = &quot;WebSocket&quot;" />
+        <Control Id="TunnelHint" Type="Text" X="235" Y="104" Width="125" Height="13" Transparent="yes"
+                 NoPrefix="yes" Text="HOST:PORT, HOST: or :PORT" />
+
+        <Control Id="FailIfWorkDirMissingCheck" Type="CheckBox" X="15" Y="126" Width="340" Height="16"
+                 Property="JENKINS_FAIL_IF_WORKDIR_MISSING" CheckBoxValue="1"
+                 Text="Refuse to start if the work folder is missing (e.g. an unmounted drive)" />
+
+        <Control Id="JarCacheLabel" Type="Text" X="15" Y="152" Width="110" Height="13" NoPrefix="yes"
+                 Text="Remoting jar cache:" />
+        <Control Id="JarCacheEdit" Type="Edit" X="130" Y="150" Width="225" Height="16" Property="JENKINS_JAR_CACHE" />
+
+        <Control Id="TempDirLabel" Type="Text" X="15" Y="176" Width="110" Height="13" NoPrefix="yes"
+                 Text="Agent temp folder:" />
+        <Control Id="TempDirEdit" Type="Edit" X="130" Y="174" Width="225" Height="16" Property="JENKINS_TEMP_DIR" />
+
+        <Control Id="HomeDirLabel" Type="Text" X="15" Y="200" Width="110" Height="13" NoPrefix="yes"
+                 Text="Agent home folder:" />
+        <Control Id="HomeDirEdit" Type="Edit" X="130" Y="198" Width="225" Height="16" Property="JENKINS_HOME_DIR" />
+        <Control Id="FoldersHint" Type="Text" X="130" Y="216" Width="225" Height="13" Transparent="yes" NoPrefix="yes"
+                 Text="Relative folders sit under the data folder" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="NetworkOptionsDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Property="JENKINS_TUNNEL" Value="{}" Order="1" Condition="JENKINS_METHOD = &quot;WebSocket&quot;" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="2" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -490,7 +563,7 @@
            than skipping ahead. The previous Order 2 lost to the stock Order 4 publish, so every config page
            was skipped and WriteConfig ran with an empty URL and secret (installer error 1722). -->
       <!-- On an UPGRADE the config pages are skipped entirely and the wizard goes straight to the confirm
-           page. The execute-sequence CAs that consume these properties (WriteConfig / WriteAdvanced1-3 /
+           page. The execute-sequence CAs that consume these properties (WriteConfig / WriteAdvanced1-7 /
            SetDataDir) are gated NOT WIX_UPGRADE_DETECTED and do not run on an upgrade - UpgradeConfig
            reconciles the existing appsettings.json in place instead. Showing the pages anyway asked the
            operator to re-type the controller URL and re-paste the AGENT SECRET (RequiredFieldDlg blocks Next
@@ -507,9 +580,9 @@
       <!-- Return from the confirm page to the last config page on a fresh install; leave stock maintenance
            navigation (Order 2) untouched when the product is already Installed. On an upgrade the config
            pages were never shown, so this must stand down and let the stock Order 1 publish (NOT Installed ->
-           InstallDirDlg) take Back - otherwise Back walks into AdvancedOptionsDlg and the operator lands on
+           InstallDirDlg) take Back - otherwise Back walks into AgentFoldersDlg and the operator lands on
            JenkinsConfigDlg, blocked by RequiredFieldDlg on fields the upgrade will not use. -->
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="NetworkOptionsDlg" Order="5"
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="AgentFoldersDlg" Order="5"
                Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
 
     </UI>
