@@ -22,6 +22,7 @@ internal static partial class AgentRemotingOptions
     internal const string NoReconnectAfterOption = "-noReconnectAfter";
     internal const string JarCacheOption = "-jar-cache";
     internal const string TunnelOption = "-tunnel";
+    internal const string WorkDirOption = "-workDir";
 
     /// <summary>Longest accepted <c>Agent:InternalDir</c>: a folder name, not a path.</summary>
     private const int MaxInternalDirLength = 64;
@@ -64,6 +65,11 @@ internal static partial class AgentRemotingOptions
     /// it: it means milliseconds there, so <c>600</c> would bail out after 0.6 s, not ten minutes. There is no
     /// microsecond unit: remoting names it <c>µs</c>, which its own <c>[a-zA-Z]{0,2}</c> suffix pattern never
     /// matches, and it knows no <c>us</c>.
+    /// <para>
+    /// At least <see cref="MinNoReconnectAfter"/>: the watchdog counts an agent exit within its 60-second
+    /// stability window as a crash, so a shorter value would turn every give-up during a controller restart into
+    /// one and, with <c>Recovery:MaxRetries</c> set, stop the service.
+    /// </para>
     /// </summary>
     internal static bool IsValidNoReconnectAfter(string? value)
     {
@@ -72,16 +78,76 @@ internal static partial class AgentRemotingOptions
             return true;
         }
 
-        var text = value.Trim();
+        return DurationSeconds(value.Trim()) is { } seconds && seconds >= MinNoReconnectAfter.TotalSeconds;
+    }
+
+    /// <summary>The shortest accepted <c>Agent:NoReconnectAfter</c>; matches the watchdog's stability window.</summary>
+    internal static readonly TimeSpan MinNoReconnectAfter = TimeSpan.FromMinutes(1);
+
+    // The length of a duration in remoting's syntax, in seconds; null when it is not one. Double, because a
+    // valid amount (up to 18 digits of days) overflows every integer type in nanoseconds.
+    private static double? DurationSeconds(string text)
+    {
         var simple = SimpleDurationPattern().Match(text);
         if (simple.Success)
         {
-            return long.TryParse(simple.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var amount)
-                   && amount > 0;
+            var amount = double.Parse(simple.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture);
+            return amount * simple.Groups[2].Value.ToLowerInvariant() switch
+            {
+                "ns" => 1e-9,
+                "ms" => 1e-3,
+                "s" => 1,
+                "m" => 60,
+                "h" => 3600,
+                _ => 86400, // d
+            };
         }
 
         var iso = IsoDurationPattern().Match(text);
-        return iso.Success && iso.Groups.Values.Skip(1).Any(g => g.Success && g.Value.Any(c => c is >= '1' and <= '9'));
+        if (!iso.Success)
+        {
+            return null;
+        }
+
+        double Part(int group, double unit) => iso.Groups[group].Success
+            ? double.Parse(iso.Groups[group].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) * unit
+            : 0;
+
+        return Part(1, 86400) + Part(2, 3600) + Part(3, 60) + Part(4, 1);
+    }
+
+    /// <summary>
+    /// What <c>Agent:CustomArguments</c> sets among the work-directory options the service also derives from its
+    /// own settings. Remoting's parser takes the last occurrence, and custom arguments go last, so these win over
+    /// <c>Agent:InternalDir</c>, <c>Agent:JarCacheDirectory</c> and the data directory's <c>work</c> folder; the
+    /// service must check and protect the folders the agent really uses. Values are as written (relative ones
+    /// resolve against the agent's working directory, the work folder).
+    /// </summary>
+    internal sealed record CustomOverrides(string? WorkDir, string? InternalDir, string? JarCache, bool FailIfWorkDirIsMissing);
+
+    internal static CustomOverrides OverridesIn(IReadOnlyList<string> customArguments) => new(
+        LastValue(customArguments, WorkDirOption),
+        LastValue(customArguments, InternalDirOption),
+        LastValue(customArguments, JarCacheOption),
+        customArguments.Any(a => string.Equals(a, FailIfWorkDirIsMissingOption, StringComparison.Ordinal)));
+
+    // "-option value", or "-option=value" (taken too, to err on the side of protecting a folder).
+    private static string? LastValue(IReadOnlyList<string> args, string option)
+    {
+        string? value = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (string.Equals(args[i], option, StringComparison.Ordinal) && i + 1 < args.Count)
+            {
+                value = args[++i];
+            }
+            else if (args[i].StartsWith(option + "=", StringComparison.Ordinal))
+            {
+                value = args[i][(option.Length + 1)..];
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
     /// <summary>

@@ -46,15 +46,20 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("+10m")]
     [InlineData("2h")]
     [InlineData("1d")]
-    [InlineData("30s")]
-    [InlineData("500ms")]
-    [InlineData("1000000ns")]
+    [InlineData("1m")]
+    [InlineData("60s")]
+    [InlineData("60000ms")]
+    [InlineData("60000000000ns")]
     [InlineData("10M")]
     [InlineData("PT10M")]
     [InlineData("pt10m")]
+    [InlineData("PT1M")]
+    [InlineData("PT60S")]
+    [InlineData("PT1M0.5S")]
     [InlineData("P1D")]
     [InlineData("P1DT2H")]
-    [InlineData("PT0.5S")]
+    [InlineData("PT0H1M")]
+    [InlineData("999999999999999999d")]
     public void Valid_durations(string? value) =>
         AgentRemotingOptions.IsValidNoReconnectAfter(value).Should().BeTrue();
 
@@ -69,6 +74,13 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("P", "ISO with no amount")]
     [InlineData("PT", "ISO with no amount")]
     [InlineData("PT0S", "zero")]
+    [InlineData("30s", "under a minute: the watchdog would count the give-up as a crash")]
+    [InlineData("59s", "under a minute")]
+    [InlineData("500ms", "under a minute")]
+    [InlineData("59999ms", "under a minute")]
+    [InlineData("1000000ns", "under a minute")]
+    [InlineData("PT0.5S", "under a minute")]
+    [InlineData("PT59S", "under a minute")]
     [InlineData("-PT10M", "negative")]
     [InlineData("soon", "not a duration")]
     public void Invalid_durations(string value, string because) =>
@@ -101,4 +113,24 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("bad host:1", "space in host")]
     public void Invalid_tunnels(string value, string because) =>
         AgentRemotingOptions.IsValidTunnel(value).Should().BeFalse(because);
+
+    [Fact]
+    public void Custom_arguments_override_the_work_directory_options_last_one_winning()
+    {
+        var overrides = AgentRemotingOptions.OverridesIn(
+        [
+            "-workDir", "first", "-internalDir", "meta", "-jar-cache=cache", "-workDir", "second",
+            "-failIfWorkDirIsMissing",
+        ]);
+
+        overrides.Should().Be(new AgentRemotingOptions.CustomOverrides("second", "meta", "cache", true));
+    }
+
+    [Fact]
+    public void Custom_arguments_without_the_options_override_nothing()
+    {
+        AgentRemotingOptions.OverridesIn(["-disableHttpsCertValidation", "-workDir"])
+            .Should().Be(new AgentRemotingOptions.CustomOverrides(null, null, null, false),
+                "a trailing option with no value sets nothing");
+    }
 }

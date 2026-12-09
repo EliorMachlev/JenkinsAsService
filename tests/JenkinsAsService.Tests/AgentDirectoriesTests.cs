@@ -278,4 +278,54 @@ public sealed class AgentDirectoriesTests : IDisposable
         Directory.EnumerateFileSystemEntries(temp).Should().BeEmpty();
         File.Exists(Path.Join(outside, "keep.txt")).Should().BeTrue("the link's target is not ours to delete");
     }
+
+    [Fact]
+    public void Cleaning_deletes_read_only_files_and_folders()
+    {
+        var temp = Path.Join(_data, "temp");
+        var sub = Directory.CreateDirectory(Path.Join(temp, "sub"));
+        var file = Path.Join(sub.FullName, "locked.tmp");
+        File.WriteAllText(file, "x");
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        sub.Attributes |= FileAttributes.ReadOnly;
+
+        AgentDirectories.Clean(temp).Should().Be(0, "build tools leave read-only files behind");
+
+        Directory.EnumerateFileSystemEntries(temp).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Cleaning_stops_when_cancelled()
+    {
+        var temp = Path.Join(_data, "temp");
+        Directory.CreateDirectory(temp);
+        File.WriteAllText(Path.Join(temp, "a.tmp"), "x");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        var clean = () => AgentDirectories.Clean(temp, cancellationToken: cancelled.Token);
+
+        clean.Should().Throw<OperationCanceledException>("a stop request must not wait for a large temp tree");
+        File.Exists(Path.Join(temp, "a.tmp")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void File_identity_matches_a_folder_and_its_subfolders_only()
+    {
+        var folder = Directory.CreateDirectory(Path.Join(_data, "same")).FullName;
+        var below = Directory.CreateDirectory(Path.Join(folder, "below")).FullName;
+        var sibling = Directory.CreateDirectory(Path.Join(_data, "other")).FullName;
+        if (!OperatingSystem.IsWindows())
+        {
+            FileIdentity.IsAtOrBelow(below, folder).Should().BeFalse("only Windows exposes a file identity here");
+            return;
+        }
+
+        FileIdentity.IsAtOrBelow(folder, folder).Should().BeTrue();
+        FileIdentity.IsAtOrBelow(below, folder).Should().BeTrue();
+        FileIdentity.IsAtOrBelow(@"\\?\" + below, folder.ToUpperInvariant()).Should().BeTrue("an alias names the same folder");
+        FileIdentity.IsAtOrBelow(sibling, folder).Should().BeFalse();
+        FileIdentity.IsAtOrBelow(folder, below).Should().BeFalse("a parent is not below its child");
+        FileIdentity.IsAtOrBelow(folder, Path.Join(_data, "absent")).Should().BeFalse();
+    }
 }

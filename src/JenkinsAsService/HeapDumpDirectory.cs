@@ -1,8 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 
 namespace JenkinsAsService;
 
@@ -98,37 +96,10 @@ internal static class HeapDumpDirectory
     [SupportedOSPlatform("windows")]
     private static void TryRestrict(string directory, Action<string>? warn)
     {
-        try
+        // Defense in depth on top of the data folder's own ACL; the dump is still written if this fails.
+        if (ServiceFolderAcl.Restrict(directory) is { } error)
         {
-            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-
-            var security = new DirectorySecurity();
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            security.AddAccessRule(new FileSystemAccessRule(
-                system, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-            security.AddAccessRule(new FileSystemAccessRule(
-                admins, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-
-            // The service identity runs the JVM that writes the dumps and prunes them here, so it needs Modify.
-            // The owner is not reassigned, for the reason given in AgentSecretFile: the low-privilege account
-            // cannot hand ownership to a group, and the failed call would lose the whole DACL.
-            using var current = WindowsIdentity.GetCurrent();
-            if (current.User is not null && current.User != system && current.User != admins)
-            {
-                security.AddAccessRule(new FileSystemAccessRule(
-                    current.User, FileSystemRights.Modify, inherit, PropagationFlags.None, AccessControlType.Allow));
-            }
-
-            new DirectoryInfo(directory).SetAccessControl(security);
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IdentityNotMappedException
-                                       or System.Security.SecurityException or InvalidOperationException
-                                       or IOException)
-        {
-            // Defense in depth on top of the data folder's own ACL; the dump is still written if this fails.
-            warn?.Invoke($"Could not restrict the ACL on heap-dump folder '{directory}': {ex.Message}");
+            warn?.Invoke($"Could not restrict the ACL on heap-dump folder '{directory}': {error}");
         }
     }
 }

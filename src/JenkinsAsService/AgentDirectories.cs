@@ -113,6 +113,7 @@ internal static class AgentDirectories
 
         // Compared by where each folder really is, so a junction cannot hide an in-use folder inside the temp folder
         // (Agent:HomeDirectory = home, with data\home a junction to data\temp). An unresolvable link: skip cleanup.
+        // On Windows also by file identity, which catches the aliases with no link on them (FileIdentity).
         var realTemp = FinalPath(tempDirectory);
         if (realTemp is null)
         {
@@ -123,7 +124,7 @@ internal static class AgentDirectories
         {
             var lexical = Normalize(other);
             var real = FinalPath(other);
-            if (real is null || Overlaps(lexical, temp) || Overlaps(real, realTemp))
+            if (real is null || Overlaps(lexical, temp) || Overlaps(real, realTemp) || FileIdentity.IsAtOrBelow(real, realTemp))
             {
                 return false;
             }
@@ -135,7 +136,7 @@ internal static class AgentDirectories
         {
             var lexical = Normalize(other);
             var real = FinalPath(other);
-            if (real is null || Overlaps(temp, lexical) || Overlaps(realTemp, real))
+            if (real is null || Overlaps(temp, lexical) || Overlaps(realTemp, real) || FileIdentity.IsAtOrBelow(realTemp, real))
             {
                 return false;
             }
@@ -236,8 +237,16 @@ internal static class AgentDirectories
     /// Best-effort: a file still held open (a build step that outlived the last agent) is skipped and reported,
     /// and a folder that cannot be listed is left as it is - an optional cleanup must never stop the agent
     /// starting. Returns the number of entries that could not be deleted (an unlisted remainder counts as one).
+    /// <para>
+    /// On Windows the folder is first given the service-only DACL (<see cref="ServiceFolderAcl"/>): the data folder
+    /// inherits ProgramData's "Users may create" entry, so another local user could otherwise plant a tree here
+    /// and swap a folder in it for a junction while the service deletes it. A temp folder that user owns is not
+    /// touched at all, and inside it only folders owned by SYSTEM, Administrators or the service identity are
+    /// entered - nobody else can rearrange those - so a folder planted before the DACL changed is left in place.
+    /// Links are removed, never followed; read-only files are deleted too (build tools leave plenty).
+    /// </para>
     /// </summary>
-    internal static int Clean(string tempDirectory, Action<string>? warn = null)
+    internal static int Clean(string tempDirectory, Action<string>? warn = null, CancellationToken cancellationToken = default)
     {
         var info = new DirectoryInfo(tempDirectory);
         if (!info.Exists)
@@ -245,25 +254,33 @@ internal static class AgentDirectories
             return 0;
         }
 
+        if (OperatingSystem.IsWindows())
+        {
+            if (!ServiceFolderAcl.IsOwnedByService(info))
+            {
+                warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder is not owned by SYSTEM, Administrators or " +
+                    "the service account, so it is not emptied. Delete it and let the service re-create it.");
+                return 1;
+            }
+
+            if (ServiceFolderAcl.Restrict(tempDirectory) is { } aclError)
+            {
+                warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder's access could not be restricted to the " +
+                    $"service ({aclError}), so it is not emptied.");
+                return 1;
+            }
+        }
+
         var skipped = 0;
         string? listingError = null;
-        IEnumerator<FileSystemInfo>? entries = null;
         try
         {
-            entries = info.EnumerateFileSystemInfos().GetEnumerator();
-            while (entries.MoveNext())
-            {
-                skipped += TryDelete(entries.Current) ? 0 : 1;
-            }
+            skipped = DeleteContents(info, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             listingError = ex.Message;
             skipped++;
-        }
-        finally
-        {
-            entries?.Dispose();
         }
 
         if (listingError is not null)
@@ -273,26 +290,53 @@ internal static class AgentDirectories
         }
         else if (skipped > 0)
         {
-            warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: {skipped} item(s) from an earlier run are in use and were left in place.");
+            warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: {skipped} item(s) from an earlier run could not be " +
+                "deleted (in use, or not owned by the service) and were left in place.");
         }
 
         return skipped;
     }
 
-    private static bool TryDelete(FileSystemInfo entry)
+    // The entries of the top folder; a listing failure there propagates (reported as "could not be listed").
+    private static int DeleteContents(DirectoryInfo directory, CancellationToken cancellationToken)
+    {
+        var skipped = 0;
+        foreach (var entry in directory.EnumerateFileSystemInfos())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            skipped += TryDelete(entry, cancellationToken) ? 0 : 1;
+        }
+
+        return skipped;
+    }
+
+    private static bool TryDelete(FileSystemInfo entry, CancellationToken cancellationToken)
     {
         try
         {
-            // A link (junction or symlink) is removed itself, never followed: its target is not ours.
-            if (entry is DirectoryInfo directory && entry.LinkTarget is null)
+            // A link (junction or symlink) is removed itself, never followed: its target is not ours. So is any
+            // other reparse point; a non-empty one fails the delete below and is left.
+            var isLink = entry.LinkTarget is not null || entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+            if (entry is DirectoryInfo directory && !isLink
+                && OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(directory))
             {
-                directory.Delete(recursive: true);
-            }
-            else
-            {
-                entry.Delete();
+                return false;
             }
 
+            // Read-only files and folders refuse a plain delete (and off Windows a read-only folder refuses the
+            // delete of its contents), so the flag goes first. A link's own attributes are left: they are its
+            // target's on some systems.
+            if (!isLink && entry.Attributes.HasFlag(FileAttributes.ReadOnly))
+            {
+                entry.Attributes &= ~FileAttributes.ReadOnly;
+            }
+
+            if (entry is DirectoryInfo folder && !isLink && DeleteContents(folder, cancellationToken) > 0)
+            {
+                return false;
+            }
+
+            entry.Delete();
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

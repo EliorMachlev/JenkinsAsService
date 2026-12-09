@@ -1,0 +1,90 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// A folder only the service may touch: inheritance off, SYSTEM and Administrators full control, the service
+/// identity Modify - the shape of the secret file (<see cref="AgentSecretFile"/>). Used for the heap-dump folder
+/// (a dump holds the agent's memory) and for the agent temp folder that is emptied at start (the data folder
+/// inherits ProgramData's "Users may create" entry, and the service must not delete a tree another user can
+/// still rearrange under it).
+/// </summary>
+[SupportedOSPlatform("windows")]
+internal static class ServiceFolderAcl
+{
+    /// <summary>Replaces the DACL of <paramref name="directory"/>. Returns the error message, or null on success.</summary>
+    internal static string? Restrict(string directory)
+    {
+        try
+        {
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new FileSystemAccessRule(
+                system, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(
+                admins, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+
+            // The service identity runs the JVM that writes here and cleans up after it, so it needs Modify.
+            // The owner is not reassigned, for the reason given in AgentSecretFile: the low-privilege account
+            // cannot hand ownership to a group, and the failed call would lose the whole DACL.
+            using var current = WindowsIdentity.GetCurrent();
+            if (current.User is not null && current.User != system && current.User != admins)
+            {
+                security.AddAccessRule(new FileSystemAccessRule(
+                    current.User, FileSystemRights.Modify, inherit, PropagationFlags.None, AccessControlType.Allow));
+            }
+
+            new DirectoryInfo(directory).SetAccessControl(security);
+            return null;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IdentityNotMappedException
+                                       or System.Security.SecurityException or InvalidOperationException
+                                       or IOException)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="entry"/> is owned by SYSTEM, Administrators or the service identity - a principal
+    /// that already has the service's rights, so nothing it planted can widen what the service deletes. False
+    /// when the owner cannot be read.
+    /// </summary>
+    internal static bool IsOwnedByService(FileSystemInfo entry)
+    {
+        try
+        {
+            var security = entry switch
+            {
+                DirectoryInfo directory => (FileSystemSecurity)directory.GetAccessControl(AccessControlSections.Owner),
+                FileInfo file => file.GetAccessControl(AccessControlSections.Owner),
+                _ => null,
+            };
+            if (security?.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner)
+            {
+                return false;
+            }
+
+            if (owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
+            {
+                return true;
+            }
+
+            using var current = WindowsIdentity.GetCurrent();
+            return owner == current.User;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException
+                                       or InvalidOperationException or IOException or IdentityNotMappedException)
+        {
+            return false;
+        }
+    }
+}
