@@ -229,8 +229,8 @@ public static class UpdateSecretCommand
           --f, --fail-if-workdir-missing <bool>   Agent:FailIfWorkDirIsMissing - stop instead of starting the agent
                                                   in a fresh work\ when it is missing, e.g. an unmounted volume
           --n, --no-reconnect-after <duration>    Agent:NoReconnectAfter - stop retrying after this long without a
-                                                  connection, e.g. 10m or PT10M (fixed --method only; Auto ignores
-                                                  it); "default" clears it (retry for ever).
+                                                  connection, at least 1m, e.g. 10m or PT10M (fixed --method only;
+                                                  Auto ignores it); "default" clears it (retry for ever).
           --ja, --jar-cache <folder>              Agent:JarCacheDirectory - folder for the jars the controller sends
           --te, --temp-dir <folder>               Agent:TempDirectory - temp folder for the agent JVM and its build
                                                   steps (TEMP/TMP), emptied at each service start when it is a
@@ -254,7 +254,7 @@ public static class UpdateSecretCommand
     private const string MaxHeapExpected = "a size such as 512m or 1g (a whole number and k, m, g or t; at least 2m), or default";
     private const string EncodingExpected = "a charset name such as UTF-8, or default";
     private const string InternalDirExpected = "one folder name of letters, digits and . _ - (not . or ..), or default";
-    private const string DurationExpected = "a positive duration such as 10m, 2h or PT10M, or default";
+    private const string DurationExpected = "a duration of at least one minute such as 10m, 2h or PT10M, or default";
     private const string FolderExpected =
         "a folder under the data directory (e.g. temp) or a fully qualified path, without \" < > | * ? or a .. climbing out, or default";
     private const string TunnelExpected = "HOST:PORT, HOST: or :PORT (port 1-65535), or default";

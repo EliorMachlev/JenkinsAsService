@@ -151,7 +151,7 @@
           <tr>
             <td><code>AgentRemotingOptions</code></td>
             <td><code>IsValidInternalDir</code>, <code>IsValidNoReconnectAfter</code>, <code>IsValidTunnel</code>, <code>TunnelConflict(tunnel, method)</code></td>
-            <td>The remoting flag names and the rules for <code>Agent:InternalDir</code> (remoting's <code>[a-zA-Z0-9._-]</code>, 64 chars), <code>Agent:NoReconnectAfter</code> (a unit-suffixed duration or ISO-8601; a bare number is refused) and <code>Connection:Tunnel</code> (<code>HOST:PORT</code>, either side may be empty; not with WebSocket). Pure; shared by the validator and <code>update-secret</code>.</td>
+            <td>The remoting flag names and the rules for <code>Agent:InternalDir</code> (remoting's <code>[a-zA-Z0-9._-]</code>, 64 chars), <code>Agent:NoReconnectAfter</code> (a unit-suffixed duration or ISO-8601, at least one minute; a bare number is refused) and <code>Connection:Tunnel</code> (<code>HOST:PORT</code>, either side may be empty; not with WebSocket). Pure; shared by the validator and <code>update-secret</code>.</td>
           </tr>
           <tr>
             <td><code>AgentDirectories</code></td>

@@ -72,8 +72,9 @@ internal static class ServiceSettingsValidator
         if (!AgentRemotingOptions.IsValidNoReconnectAfter(agent.NoReconnectAfter))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.NoReconnectAfterPath}' must be a positive duration: a whole number with a unit " +
-                "(ns, ms, s, m, h or d, e.g. 10m) or ISO-8601 (e.g. PT10M). Leave it empty to reconnect for ever.");
+                $"'{ConfigKeys.Agent.NoReconnectAfterPath}' must be a duration of at least one minute: a whole " +
+                "number with a unit (ns, ms, s, m, h or d, e.g. 10m) or ISO-8601 (e.g. PT10M). Leave it empty to " +
+                "reconnect for ever.");
         }
 
         foreach (var (path, value) in new[]
