@@ -108,8 +108,92 @@ internal static class AgentDirectories
             return false;
         }
 
-        return inUse.OfType<string>().Select(Normalize)
-            .All(other => !string.Equals(other, temp, StringComparison.OrdinalIgnoreCase) && !IsStrictlyInside(other, temp));
+        // Compared by where each folder really is, so a junction cannot hide an in-use folder inside the temp folder
+        // (Agent:HomeDirectory = home, with data\home a junction to data\temp). An unresolvable link: skip cleanup.
+        var realTemp = FinalPath(tempDirectory);
+        if (realTemp is null)
+        {
+            return false;
+        }
+
+        foreach (var other in inUse.OfType<string>())
+        {
+            var lexical = Normalize(other);
+            var real = FinalPath(other);
+            if (real is null || Overlaps(lexical, temp) || Overlaps(real, realTemp))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // An in-use folder at or below the temp folder would lose its contents. The reverse is fine: a temp folder
+    // inside the work directory empties only itself.
+    private static bool Overlaps(string other, string temp) =>
+        string.Equals(other, temp, StringComparison.OrdinalIgnoreCase) || IsStrictlyInside(other, temp);
+
+    /// <summary>
+    /// <paramref name="path"/> with every junction or symbolic link on it, at any level, replaced by its final
+    /// target (normalized like <see cref="Normalize"/>), or null when a link cannot be resolved. The part from the
+    /// first missing folder on is kept as written: nothing exists there for a link to redirect.
+    /// </summary>
+    internal static string? FinalPath(string path) => Resolved(path, 0) is { } resolved ? Normalize(resolved) : null;
+
+    // Windows gives up after 63 reparse points; a deeper chain is a loop (a link into a folder below itself).
+    private const int MaxLinkDepth = 63;
+
+    private static string? Resolved(string path, int depth)
+    {
+        if (depth > MaxLinkDepth)
+        {
+            return null;
+        }
+
+        try
+        {
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            var root = Path.GetPathRoot(full) ?? "";
+            var current = root;
+            var parts = full[root.Length..].Split(SeparatorChars, StringSplitOptions.RemoveEmptyEntries);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var next = Path.Join(current, parts[i]);
+                // The link test comes first: a dangling link (or a loop) does not "exist", but it is not a missing
+                // folder either, and where it leads cannot be told, so it fails the whole check.
+                var info = new DirectoryInfo(next);
+                if (info.LinkTarget is not null)
+                {
+                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                    if (target is null || !target.Exists)
+                    {
+                        return null;
+                    }
+
+                    // The target's own ancestors may be links too: resolve it from the top again.
+                    var resolved = Resolved(target.FullName, depth + 1);
+                    if (resolved is null)
+                    {
+                        return null;
+                    }
+
+                    next = resolved;
+                }
+                else if (!info.Exists)
+                {
+                    return Path.Join([next, .. parts[(i + 1)..]]);
+                }
+
+                current = next;
+            }
+
+            return current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     // Containment above is lexical. A junction or symlink at the temp folder, or at any folder between it and the
