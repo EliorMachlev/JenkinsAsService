@@ -1086,6 +1086,75 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Fact]
+    public async Task Debug_mode_creates_its_logging_config_afresh_rather_than_writing_into_a_planted_one()
+    {
+        // A file someone else left at the name keeps their ownership and DACL when written in place, and they could
+        // then point a java.util.logging FileHandler anywhere the service account can write.
+        var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
+        File.WriteAllText(path, "handlers=java.util.logging.FileHandler\n");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.DebugMode = true);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.ReadAllText(path).Should().Be(RemotingLog.DebugConfig);
+        _launcher.LastStartInfo!.ArgumentList.Should().ContainInOrder(RemotingLog.LoggingConfigOption, path);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.GetUnixFileMode(path).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Debug_mode_replaces_a_link_at_the_generated_config_path_without_writing_through_it()
+    {
+        var target = Path.Combine(_dataDir, "elsewhere.properties");
+        File.WriteAllText(target, "untouched");
+        var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
+        try
+        {
+            File.CreateSymbolicLink(path, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.DebugMode = true);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.ReadAllText(target).Should().Be("untouched");
+        new FileInfo(path).LinkTarget.Should().BeNull();
+        File.ReadAllText(path).Should().Be(RemotingLog.DebugConfig);
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_logging_config_the_service_identity_owns_is_accepted()
+    {
+        // The refusal side (a file another user owns) needs a second account; ServiceFolderAcl.UntrustedOwnerProblem
+        // is what decides it, and on Windows this pins that the operator's own file is not caught by it.
+        File.WriteAllText(Path.Combine(_dataDir, "logging.properties"), ".level=INFO\n");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.LoggingConfig = "logging.properties");
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        _launcher.LastStartInfo!.ArgumentList.Should()
+            .ContainInOrder(RemotingLog.LoggingConfigOption, Path.Combine(_dataDir, "logging.properties"));
+
+        await StopQuietly(worker);
+    }
+
     [Theory]
     [InlineData("caf\u00e9.pem", "", false)]
     [InlineData("caf\u00e9.pem", "UTF-8", true)]

@@ -1,0 +1,40 @@
+// Copyright (c) 2024 All rights reserved
+using FluentAssertions;
+
+namespace JenkinsAsService.Tests;
+
+public sealed class ServiceFolderAclTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateDirectory(
+        Path.Join(Path.GetTempPath(), "JAS_Acl_" + Guid.NewGuid().ToString("N")[..8])).FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    [Fact]
+    public void A_file_the_service_identity_owns_is_a_trusted_input()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // file owners are a Windows check here
+        }
+
+        var path = Path.Join(_dir, "logging.properties");
+        File.WriteAllText(path, ".level=INFO\n");
+
+        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Agent.LoggingConfigPath, path).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_file_whose_owner_cannot_be_read_is_refused_by_setting_and_path()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // file owners are a Windows check here
+        }
+
+        var path = Path.Join(_dir, "missing.pem");
+
+        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Connection.CaCertificatePath, path).Should()
+            .Contain(ConfigKeys.Connection.CaCertificatePath).And.Contain(path).And.Contain("owner");
+    }
+}

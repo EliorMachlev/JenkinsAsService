@@ -69,8 +69,9 @@ internal static class AgentSecretFile
     internal static string Write(string directory, string secret) => Write(directory, FileName, secret);
 
     /// <summary>
-    /// The same ACL-restricted write under another name - used for the java argument file that carries the proxy
-    /// credentials (<see cref="ProxyCredentialsFileName"/>), which needs exactly the secret file's protection.
+    /// The same ACL-restricted write under another name - used for the other launch argument files, which carry
+    /// credentials and need exactly the secret file's protection, and for the generated remoting logging
+    /// configuration (<see cref="RemotingLog.DebugConfigFileName"/>), which nobody else may be able to edit.
     /// <para>
     /// On Windows the file is <em>created</em> with its protected DACL, before a byte is written: a file created
     /// first and restricted afterwards inherits the data folder's ACEs in between (that folder keeps inheritance
@@ -114,7 +115,7 @@ internal static class AgentSecretFile
             Delete(path);
             // The path is not a secret, and the operator needs it to find what is in the way.
             throw new InvalidOperationException(
-                $"Could not create the ACL-restricted agent secret file '{path}': {ex.Message}", ex);
+                $"Could not create the ACL-restricted launch file '{path}': {ex.Message}", ex);
         }
     }
 

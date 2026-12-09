@@ -55,6 +55,19 @@ internal static class ServiceFolderAcl
     }
 
     /// <summary>
+    /// The refusal for a configured input the agent loads (<paramref name="setting"/> names it) when the file at
+    /// <paramref name="path"/> is not owned by SYSTEM, Administrators or the service identity, or null when it is.
+    /// The owner of a file can always rewrite its DACL, and so its content: a logging configuration chooses where
+    /// the agent writes files and a CA certificate what the agent trusts, both as the service account.
+    /// </summary>
+    internal static string? UntrustedOwnerProblem(string setting, string path) =>
+        IsOwnedByService(new FileInfo(path))
+            ? null
+            : $"'{setting}': the file {path} is not owned by SYSTEM, Administrators or the service account, so " +
+              "another user could change what the agent loads from it. Make Administrators its owner " +
+              $"(icacls \"{path}\" /setowner *S-1-5-32-544) and keep it in a folder only administrators can write to.";
+
+    /// <summary>
     /// Whether <paramref name="entry"/> is owned by SYSTEM, Administrators or the service identity - a principal
     /// that already has the service's rights, so nothing it planted can widen what the service deletes. False
     /// when the owner cannot be read.

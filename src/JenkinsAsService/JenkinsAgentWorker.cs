@@ -727,6 +727,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 throw new InvalidOperationException(
                     $"'{ConfigKeys.Agent.LoggingConfigPath}': the file {_loggingConfigFile} does not exist.");
             }
+
+            // A java.util.logging configuration picks the handlers and the files they write, as the service account.
+            if (OperatingSystem.IsWindows()
+                && ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Agent.LoggingConfigPath, _loggingConfigFile) is { } owner)
+            {
+                throw new InvalidOperationException(owner);
+            }
         }
         else if (_settings.Logging.DebugMode)
         {
@@ -740,7 +747,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     "Move the certificate to another file.");
             }
 
-            File.WriteAllText(_loggingConfigFile, RemotingLog.DebugConfig);
+            // Created new with the secret file's DACL, never written into what is at the name: a file another user
+            // left there would keep its owner and DACL, and they could then point a FileHandler anywhere.
+            AgentSecretFile.Write(_dataDir, RemotingLog.DebugConfigFileName, RemotingLog.DebugConfig);
             _logger.LogInformation("Debug mode: remoting logs at FINE through {File}", _loggingConfigFile);
         }
 
