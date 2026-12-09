@@ -31,6 +31,19 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     // ─── Binding and defaults ────────────────────────────────────────────────
 
     [Fact]
+    public void The_home_folder_set_in_JvmArguments_is_the_last_one_resolved_against_the_work_directory()
+    {
+        var work = Path.Join(_tempDir, "work");
+
+        JenkinsAgentWorker.EffectiveUserHome(work, null).Should().BeNull();
+        JenkinsAgentWorker.EffectiveUserHome(work, "-Xmx1g -Duser.homeX=a -Duser.home=").Should().BeNull();
+        JenkinsAgentWorker.EffectiveUserHome(work, "-Duser.home=a -Duser.home=../home")
+            .Should().Be(Path.GetFullPath(Path.Join(_tempDir, "home")));
+        var absolute = Path.Join(_tempDir, "abs home");
+        JenkinsAgentWorker.EffectiveUserHome(work, $"\"-Duser.home={absolute}\"").Should().Be(absolute);
+    }
+
+    [Fact]
     public void FailIfWorkDirIsMissing_names_the_missing_work_or_internal_folder()
     {
         var work = Path.Join(_tempDir, "work");

@@ -94,6 +94,21 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
+    public void A_temp_folder_inside_an_owned_folder_is_never_emptied()
+    {
+        var work = Path.Join(_data, "work");
+        var meta = Path.Join(work, "remoting");
+        var home = Path.Join(_data, "home");
+        string?[] owned = [meta, home, null];
+        string?[] inUse = [work, .. owned];
+
+        AgentDirectories.MayClean(Path.Join(meta, "logs"), _data, inUse, owned).Should().BeFalse("remoting's logs live there");
+        AgentDirectories.MayClean(Path.Join(home, "tmp"), _data, inUse, owned).Should().BeFalse("inside the home folder");
+        AgentDirectories.MayClean(Path.Join(work, "tmp"), _data, inUse, owned).Should().BeTrue("work itself is not owned");
+        AgentDirectories.MayClean(Path.Join(_data, "temp"), _data, inUse, owned).Should().BeTrue();
+    }
+
+    [Fact]
     public void A_temp_folder_reached_through_a_link_is_never_emptied()
     {
         var shared = Path.Join(_root, "shared");

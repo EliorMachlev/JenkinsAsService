@@ -97,9 +97,12 @@ internal static class AgentDirectories
     /// Whether the temp folder may be emptied at service start: only when it is a folder of its own strictly
     /// inside the data directory, holding none of the folders in <paramref name="inUse"/> (the work directory,
     /// the agent cache, the home folder, ...). A temp folder set to the data directory, to a shared location
-    /// such as <c>C:\Windows\Temp</c>, or to a parent of the work directory is never emptied.
+    /// such as <c>C:\Windows\Temp</c>, or to a parent of the work directory is never emptied. Nor is one at or
+    /// inside a folder of <paramref name="owned"/> (a temp folder inside the work directory stays eligible; one
+    /// inside the remoting internal folder or the home folder does not).
     /// </summary>
-    internal static bool MayClean(string tempDirectory, string dataDirectory, IEnumerable<string?> inUse)
+    internal static bool MayClean(string tempDirectory, string dataDirectory, IEnumerable<string?> inUse,
+        IEnumerable<string?>? owned = null)
     {
         var temp = Normalize(tempDirectory);
         var data = Normalize(dataDirectory);
@@ -121,6 +124,18 @@ internal static class AgentDirectories
             var lexical = Normalize(other);
             var real = FinalPath(other);
             if (real is null || Overlaps(lexical, temp) || Overlaps(real, realTemp))
+            {
+                return false;
+            }
+        }
+
+        // A folder whose whole tree belongs to something else (remoting's internal folder with its logs, the home
+        // folder with .m2): a temp folder inside it would empty part of that tree.
+        foreach (var other in (owned ?? []).OfType<string>())
+        {
+            var lexical = Normalize(other);
+            var real = FinalPath(other);
+            if (real is null || Overlaps(temp, lexical) || Overlaps(realTemp, real))
             {
                 return false;
             }
