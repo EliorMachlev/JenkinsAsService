@@ -134,6 +134,54 @@ internal static partial class AgentRemotingOptions
         LastValue(customArguments, JarCacheOption),
         customArguments.Any(a => string.Equals(a, FailIfWorkDirIsMissingOption, StringComparison.Ordinal)));
 
+    /// <summary>
+    /// Why the work-directory options of <c>Agent:CustomArguments</c> cannot be used, naming the setting and the
+    /// option, or null when they can. The service resolves them itself (<see cref="OverridesIn"/>) to check and
+    /// protect the folders the agent really uses, so a malformed one used to surface as a path error naming no
+    /// setting. An <c>-internalDir</c> must pass remoting's own mask, which the agent would otherwise refuse on
+    /// every launch (it is looser than <c>Agent:InternalDir</c>, so values remoting accepts are not refused here);
+    /// a <c>-workDir</c> or <c>-jar-cache</c> must be a path that can be resolved. The value is not echoed.
+    /// </summary>
+    internal static string? OverridesProblem(CustomOverrides overrides)
+    {
+        if (overrides.InternalDir is { } internalDir && !InternalDirPattern().IsMatch(internalDir))
+        {
+            return $"'{ConfigKeys.Agent.CustomArgumentsPath}' sets {InternalDirOption} to a value remoting refuses: it " +
+                   "must be one folder name of letters, digits and . _ - only. Correct or remove it.";
+        }
+
+        foreach (var (option, value) in new[] { (WorkDirOption, overrides.WorkDir), (JarCacheOption, overrides.JarCache) })
+        {
+            if (value is not null && !IsResolvablePath(value))
+            {
+                return $"'{ConfigKeys.Agent.CustomArgumentsPath}' sets {option} to a path that cannot be resolved (it " +
+                       "holds a control character, or is not a path at all). Correct or remove it.";
+            }
+        }
+
+        return null;
+    }
+
+    // Control characters cannot be in a Windows file name; GetFullPath refuses what else no path can hold. Only the
+    // string is examined: the base is any fully qualified folder, and nothing is touched on disk.
+    private static bool IsResolvablePath(string value)
+    {
+        if (value.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        try
+        {
+            Path.GetFullPath(value, AppContext.BaseDirectory);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
     // "-option value", or "-option=value" (taken too, to err on the side of protecting a folder).
     private static string? LastValue(IReadOnlyList<string> args, string option)
     {

@@ -245,6 +245,14 @@ internal static class ServiceSettingsValidator
             }
         }
 
+        // The service resolves these itself before every start (the folders it checks and protects), so a malformed
+        // one is refused here by name rather than failing later as a path error.
+        if (AgentRemotingOptions.OverridesProblem(
+                AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(agent.CustomArguments))) is { } overrideProblem)
+        {
+            throw new InvalidOperationException(overrideProblem);
+        }
+
         var tunnel = settings.Connection.Tunnel;
         if (!AgentRemotingOptions.IsValidTunnel(tunnel))
         {

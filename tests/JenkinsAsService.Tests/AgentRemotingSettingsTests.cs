@@ -141,6 +141,32 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         message.Should().Contain(setting).And.NotContain(value);
     }
 
+    [Theory]
+    [InlineData("-internalDir a/b")]
+    [InlineData("-jar-cache=\"ca\tche\"")]
+    [InlineData("-workDir \"wo\0rk\"")]
+    public void A_malformed_work_directory_option_in_CustomArguments_fails_startup_naming_the_setting(string custom)
+    {
+        // The worker resolves these itself to check and protect the folders the agent uses; a malformed one used to
+        // fail there with a bare path error naming no setting.
+        var settings = ValidSettings();
+        settings.Agent.CustomArguments = custom;
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message
+            .Should().Contain(ConfigKeys.Agent.CustomArgumentsPath);
+    }
+
+    [Fact]
+    public void Usable_work_directory_options_in_CustomArguments_pass_startup_validation()
+    {
+        var settings = ValidSettings();
+        settings.Agent.CustomArguments = @"-workDir ""D:\agent work"" -internalDir meta -jar-cache=..\cache";
+
+        ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
+    }
+
     [Fact]
     public void A_tunnel_is_refused_with_the_websocket_method()
     {

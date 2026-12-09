@@ -126,6 +126,32 @@ public sealed class AgentRemotingOptionsTests
         overrides.Should().Be(new AgentRemotingOptions.CustomOverrides("second", "meta", "cache", true));
     }
 
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("D:/agent/work", "meta", "../cache")]
+    [InlineData("work", ".", null)]
+    [InlineData(null, "a-very-long-internal-folder-name-that-remoting-accepts-though-the-service-setting-does-not", null)]
+    public void Usable_custom_work_directory_options_pass(string? workDir, string? internalDir, string? jarCache) =>
+        AgentRemotingOptions.OverridesProblem(new AgentRemotingOptions.CustomOverrides(workDir, internalDir, jarCache, false))
+            .Should().BeNull("remoting accepts them, so the service must too");
+
+    [Theory]
+    [InlineData(null, "a/b", null, "-internalDir")]
+    [InlineData(null, @"C:\meta", null, "-internalDir")]
+    [InlineData(null, "me\0ta", null, "-internalDir")]
+    [InlineData("wo\0rk", null, null, "-workDir")]
+    [InlineData("wo\trk", null, null, "-workDir")]
+    [InlineData(null, null, "ca\0che", "-jar-cache")]
+    public void A_malformed_custom_work_directory_option_is_refused_naming_the_setting_and_option(
+        string? workDir, string? internalDir, string? jarCache, string option)
+    {
+        var problem = AgentRemotingOptions.OverridesProblem(
+            new AgentRemotingOptions.CustomOverrides(workDir, internalDir, jarCache, false));
+
+        problem.Should().NotBeNull().And.Contain(ConfigKeys.Agent.CustomArgumentsPath).And.Contain(option);
+        problem.Should().NotContain("\0").And.NotContain("\t", "the value is not echoed");
+    }
+
     [Fact]
     public void Custom_arguments_without_the_options_override_nothing()
     {
