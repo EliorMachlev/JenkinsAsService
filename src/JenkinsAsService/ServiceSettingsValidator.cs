@@ -7,7 +7,9 @@ namespace JenkinsAsService;
 /// (present, parseable, with an explicit non-default port) and a non-empty secret, plus the proxy settings
 /// (a parseable explicit <c>Connection:Proxy</c>, and proxy credentials only with one) and the format of the
 /// native JVM settings (<c>Agent:MaxHeap</c>, <c>Agent:Encoding</c>) and the native remoting settings
-/// (<c>Agent:InternalDir</c>, <c>Agent:NoReconnectAfter</c>, the agent folders, <c>Connection:Tunnel</c>).
+/// (<c>Agent:InternalDir</c>, <c>Agent:NoReconnectAfter</c>, the agent folders, <c>Connection:Tunnel</c>), the
+/// connection endpoint and trust settings (<see cref="AgentConnectionOptions"/>), the remoting log files, the
+/// agent's resource limits and <c>Jenkins:Remoting</c>.
 /// </summary>
 internal static class ServiceSettingsValidator
 {
@@ -53,7 +55,117 @@ internal static class ServiceSettingsValidator
         }
 
         ValidateRemoting(settings);
+        ValidateConnectionOptions(settings.Connection, settings.Agent.UseWindowsTrustStore);
+        ValidateAgentLogging(settings.Agent);
+        ValidateResourceLimits(settings.Agent);
+        ValidateRemotingProperties(settings.Remoting);
     }
+
+    /// <summary>
+    /// The connection settings of #114, #115, #120, #121 and #127: each value's own format, then the combinations
+    /// remoting refuses (<see cref="AgentConnectionOptions.Conflict"/>). The protected values (WebSocket headers,
+    /// HTTP password) are checked by the worker once resolved.
+    /// </summary>
+    private static void ValidateConnectionOptions(ConnectionSettings connection, bool useWindowsTrustStore)
+    {
+        if (!AgentConnectionOptions.IsValidDirect(connection.Direct))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.DirectPath}' must be HOST:PORT (or [IPv6]:PORT) with a port of 1-65535. " +
+                "Leave it empty to connect through Connection:Url.");
+        }
+
+        if (!AgentConnectionOptions.IsValidInstanceIdentity(connection.InstanceIdentity))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.InstanceIdentityPath}' must be the controller's instance identity: the base64 " +
+                "RSA public key shown at /instance-identity/ (one line, no spaces).");
+        }
+
+        if (!AgentConnectionOptions.IsValidJnlpUrl(connection.JnlpUrl))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.JnlpUrlPath}' must be an absolute http(s) URL without credentials, e.g. " +
+                "https://ci.example.com:8443/computer/NAME/jenkins-agent.jnlp. Leave it empty for the modern connection.");
+        }
+
+        if (!AgentConnectionOptions.IsValidHttpUsername(connection.HttpUsername))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.HttpUsernamePath}' must not contain a colon or control characters.");
+        }
+
+        if (!AgentDirectories.IsValid(connection.CaCertificate))
+        {
+            throw new InvalidOperationException(FileRule(ConfigKeys.Connection.CaCertificatePath, @"ca\controller-ca.pem"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(connection.CaCertificate) && useWindowsTrustStore)
+        {
+            // Remoting adds the -cert certificate to a keystore of the JVM's trust store type; for Windows-ROOT that
+            // is a write into the Windows certificate store, not a private copy.
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.CaCertificatePath}' cannot be used with '{ConfigKeys.Agent.UseWindowsTrustStorePath}': " +
+                "import the CA into the Windows trust store and clear the certificate, or turn the Windows trust store off.");
+        }
+
+        if (AgentConnectionOptions.Conflict(connection) is { } conflict)
+        {
+            throw new InvalidOperationException(conflict);
+        }
+    }
+
+    // Agent:RemotingLogFile and Agent:LoggingConfig (#125): file paths, with the agent folders' path rule.
+    private static void ValidateAgentLogging(AgentSettings agent)
+    {
+        if (!AgentDirectories.IsValid(agent.RemotingLogFile))
+        {
+            throw new InvalidOperationException(FileRule(ConfigKeys.Agent.RemotingLogFilePath, @"logs\remoting.log"));
+        }
+
+        if (!AgentDirectories.IsValid(agent.LoggingConfig))
+        {
+            throw new InvalidOperationException(FileRule(ConfigKeys.Agent.LoggingConfigPath, "remoting-logging.properties"));
+        }
+    }
+
+    // Agent:PriorityClass, JobMemoryLimitMb and CpuRatePercent (#136).
+    private static void ValidateResourceLimits(AgentSettings agent)
+    {
+        if (!Enum.IsDefined(agent.PriorityClass))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.PriorityClassPath}' must be Normal, BelowNormal or Idle.");
+        }
+
+        if (!AgentJobLimits.IsValidMemoryLimit(agent.JobMemoryLimitMb))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.JobMemoryLimitMbPath}' must be 0 (no cap) or {AgentJobLimits.MinMemoryLimitMb}-" +
+                $"{AgentJobLimits.MaxMemoryLimitMb} (MB).");
+        }
+
+        if (!AgentJobLimits.IsValidCpuRate(agent.CpuRatePercent))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.CpuRatePercentPath}' must be 0 (no cap) or 1-100 (percent of the machine).");
+        }
+    }
+
+    // Jenkins:Remoting (#119).
+    private static void ValidateRemotingProperties(RemotingSettings remoting)
+    {
+        if (!AgentRemotingProperties.IsValidSocketTimeout(remoting.SocketTimeoutMs))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Remoting.SocketTimeoutMsPath}' must be a positive number of milliseconds " +
+                $"(default {AgentRemotingProperties.DefaultSocketTimeoutMs}).");
+        }
+    }
+
+    private static string FileRule(string path, string example) =>
+        $"'{path}' must be a file under the data directory (e.g. {example}) or a fully qualified path, without " +
+        "\" < > | * ? and without .. climbing out of the data directory. Leave it empty for the default.";
 
     /// <summary>
     /// The native remoting settings: each is checked against what <c>agent.jar</c> itself accepts (see

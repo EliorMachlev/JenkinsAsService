@@ -23,8 +23,8 @@ internal sealed record JvmOptions(
 
 /// <summary>
 /// Builds the JVM options behind the native settings <c>Agent:MaxHeap</c>, <c>Agent:ExitOnOutOfMemory</c>,
-/// <c>Agent:HeapDumpOnOutOfMemory</c>, <c>Agent:TempDirectory</c>, <c>Agent:HomeDirectory</c> and
-/// <c>Agent:Encoding</c>, and states their validation rules once (the startup validator and <c>update-secret</c>
+/// <c>Agent:HeapDumpOnOutOfMemory</c>, <c>Agent:TempDirectory</c>, <c>Agent:HomeDirectory</c>,
+/// <c>Agent:Encoding</c> and the <c>Jenkins:Remoting</c> properties, and states their validation rules once (the startup validator and <c>update-secret</c>
 /// both use them). Pure: no I/O, no logging.
 /// <para>
 /// <c>Agent:JvmArguments</c> stays the escape hatch. When it already sets an option a native setting would
@@ -81,8 +81,10 @@ internal static partial class AgentJvmOptions
     /// <param name="userJvmArguments">The parsed <c>Agent:JvmArguments</c>.</param>
     /// <param name="tempDirectory">The resolved <c>Agent:TempDirectory</c>, or null to keep the JVM default.</param>
     /// <param name="homeDirectory">The resolved <c>Agent:HomeDirectory</c>, or null to keep the JVM default.</param>
+    /// <param name="remoting">The <c>Jenkins:Remoting</c> properties, or null for none.</param>
     internal static JvmOptions Build(AgentSettings agent, int? javaMajor, string? heapDumpDirectory,
-        IEnumerable<string> userJvmArguments, string? tempDirectory = null, string? homeDirectory = null)
+        IEnumerable<string> userJvmArguments, string? tempDirectory = null, string? homeDirectory = null,
+        RemotingSettings? remoting = null)
     {
         var userKeys = new HashSet<string>(userJvmArguments.Select(OptionKey).OfType<string>(), StringComparer.Ordinal);
         var arguments = new List<string>();
@@ -128,6 +130,14 @@ internal static partial class AgentJvmOptions
         if (!string.IsNullOrWhiteSpace(homeDirectory))
         {
             Add(ConfigKeys.Agent.HomeDirectoryPath, $"-D{HomeDirectoryProperty}={homeDirectory}");
+        }
+
+        if (remoting is not null)
+        {
+            foreach (var (setting, option) in AgentRemotingProperties.Options(remoting))
+            {
+                Add(setting, option);
+            }
         }
 
         string? outputEncoding = null;

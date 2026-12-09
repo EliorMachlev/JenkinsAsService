@@ -1,0 +1,394 @@
+// Copyright (c) 2024 All rights reserved
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using FluentAssertions;
+
+namespace JenkinsAsService.Tests;
+
+/// <summary>
+/// The pure rules behind #114, #115, #119, #120, #121, #125, #127 and #136: value formats, the combinations
+/// remoting refuses, the argument files, the certificate file, remoting-log rotation, the job limits and the
+/// remoting system properties.
+/// </summary>
+public sealed class AgentConnectionOptionsTests : IDisposable
+{
+    private readonly string _tempDir =
+        Path.Combine(Path.GetTempPath(), "JAS_Conn_" + Guid.NewGuid().ToString("N")[..8]);
+
+    public AgentConnectionOptionsTests() => Directory.CreateDirectory(_tempDir);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempDir))
+        {
+            Directory.Delete(_tempDir, recursive: true);
+        }
+    }
+
+    internal static string RsaIdentity()
+    {
+        using var rsa = RSA.Create(2048);
+        return Convert.ToBase64String(rsa.ExportSubjectPublicKeyInfo());
+    }
+
+    // ─── Endpoint ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void The_endpoint_is_direct_then_jnlp_then_url()
+    {
+        AgentConnectionOptions.EndpointOf(new ConnectionSettings()).Should().Be(AgentEndpoint.Url);
+        AgentConnectionOptions.EndpointOf(new ConnectionSettings { JnlpUrl = "https://j:8443/x.jnlp" })
+            .Should().Be(AgentEndpoint.JnlpUrl);
+        AgentConnectionOptions.EndpointOf(new ConnectionSettings { Direct = "j:50000", JnlpUrl = "https://j:8443/x.jnlp" })
+            .Should().Be(AgentEndpoint.Direct);
+    }
+
+    [Theory]
+    [InlineData(ConnectionMethod.Auto)]
+    [InlineData(ConnectionMethod.WebSocket)]
+    [InlineData(ConnectionMethod.Https)]
+    public void Only_the_url_endpoint_keeps_the_configured_method(ConnectionMethod method)
+    {
+        AgentConnectionOptions.TransportMethod(new ConnectionSettings { Method = method }).Should().Be(method);
+        AgentConnectionOptions.TransportMethod(new ConnectionSettings { Method = method, Direct = "j:1" })
+            .Should().Be(ConnectionMethod.Https);
+        AgentConnectionOptions.TransportMethod(new ConnectionSettings { Method = method, JnlpUrl = "https://j:1/" })
+            .Should().Be(ConnectionMethod.Https);
+    }
+
+    // ─── Value formats ───────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("jenkins:50000", true)]
+    [InlineData(" jenkins:50000 ", true)]
+    [InlineData("[::1]:50000", true)]
+    [InlineData("jenkins", false)]
+    [InlineData("jenkins:", false)]
+    [InlineData(":50000", false)]
+    [InlineData("jenkins:0", false)]
+    [InlineData("jenkins:65536", false)]
+    public void Direct_needs_a_host_and_a_port(string value, bool valid) =>
+        AgentConnectionOptions.IsValidDirect(value).Should().Be(valid);
+
+    [Fact]
+    public void An_rsa_public_key_is_a_valid_instance_identity()
+    {
+        AgentConnectionOptions.IsValidInstanceIdentity(RsaIdentity()).Should().BeTrue();
+        AgentConnectionOptions.IsValidInstanceIdentity("").Should().BeTrue();
+    }
+
+    [Fact]
+    public void Anything_else_is_not_an_instance_identity()
+    {
+        var key = RsaIdentity();
+        using var ec = ECDsa.Create();
+
+        AgentConnectionOptions.IsValidInstanceIdentity("not base64!").Should().BeFalse();
+        AgentConnectionOptions.IsValidInstanceIdentity(key[..40] + "\n" + key[40..]).Should().BeFalse("strict base64");
+        AgentConnectionOptions.IsValidInstanceIdentity(Convert.ToBase64String(ec.ExportSubjectPublicKeyInfo()))
+            .Should().BeFalse("remoting needs an RSA key");
+        AgentConnectionOptions.IsValidInstanceIdentity(
+            Convert.ToBase64String([.. Convert.FromBase64String(key), 0])).Should().BeFalse("trailing bytes");
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("https://jenkins:8443/computer/a/jenkins-agent.jnlp", true)]
+    [InlineData("http://jenkins:8080/computer/a/jenkins-agent.jnlp", true)]
+    [InlineData("https://u:p@jenkins:8443/x.jnlp", false)]
+    [InlineData("ftp://jenkins/x.jnlp", false)]
+    [InlineData("/computer/a/jenkins-agent.jnlp", false)]
+    public void A_jnlp_url_is_an_absolute_http_url_without_credentials(string value, bool valid) =>
+        AgentConnectionOptions.IsValidJnlpUrl(value).Should().Be(valid);
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("agent-user", true)]
+    [InlineData("domain\\user", true)]
+    [InlineData("a:b", false)]
+    [InlineData("a\nb", false)]
+    public void An_http_user_has_no_colon_or_control_characters(string value, bool valid) =>
+        AgentConnectionOptions.IsValidHttpUsername(value).Should().Be(valid);
+
+    [Theory]
+    [InlineData("pa:ss word", true)]
+    [InlineData("", false)]
+    [InlineData("pa\nss", false)]
+    [InlineData("pa\tss", false)]
+    public void An_http_password_is_one_non_empty_line(string value, bool valid)
+    {
+        var problem = AgentConnectionOptions.CheckHttpPassword(value);
+        (problem is null).Should().Be(valid);
+        if (problem is not null && value.Length > 0)
+        {
+            problem.Should().Contain(ConfigKeys.Connection.HttpPasswordPath).And.NotContain(value);
+        }
+    }
+
+    // ─── WebSocket headers ───────────────────────────────────────────────────
+
+    [Fact]
+    public void Headers_parse_one_per_line_ignoring_blank_lines()
+    {
+        var headers = AgentConnectionOptions.ParseWebSocketHeaders(
+            "X-Auth = token=with=equals\r\n\r\n  CF-Access-Client-Id=abc  \n", out var problem);
+
+        problem.Should().BeNull();
+        headers.Should().Equal(new KeyValuePair<string, string>("X-Auth", "token=with=equals"),
+            new KeyValuePair<string, string>("CF-Access-Client-Id", "abc"));
+    }
+
+    [Theory]
+    [InlineData("no-separator", 1)]
+    [InlineData("ok=1\nbad name=2", 2)]
+    [InlineData("=value", 1)]
+    [InlineData("X-A=v\u0001", 1)]
+    public void A_line_that_is_not_a_header_is_reported_by_number_without_its_value(string text, int line)
+    {
+        AgentConnectionOptions.ParseWebSocketHeaders(text, out var problem).Should().BeNull();
+        problem.Should().Contain(ConfigKeys.Connection.WebSocketHeadersPath).And.Contain($"line {line} ")
+            .And.NotContain("value").And.NotContain("separator");
+    }
+
+    [Fact]
+    public void No_header_at_all_is_a_problem() =>
+        AgentConnectionOptions.ParseWebSocketHeaders("\n \n", out _).Should().BeNull();
+
+    // ─── Combinations ────────────────────────────────────────────────────────
+
+    public static TheoryData<string, string> Conflicts() => new()
+    {
+        { "direct-without-identity", ConfigKeys.Connection.InstanceIdentityPath },
+        { "identity-without-direct", ConfigKeys.Connection.DirectPath },
+        { "direct-and-jnlp", ConfigKeys.Connection.JnlpUrlPath },
+        { "direct-websocket", "WebSocket" },
+        { "jnlp-tunnel", ConfigKeys.Connection.TunnelPath },
+        { "headers-https", ConfigKeys.Connection.WebSocketHeadersPath },
+        { "headers-direct", ConfigKeys.Connection.WebSocketHeadersPath },
+        { "user-without-password", ConfigKeys.Connection.HttpPasswordPath },
+        { "credentials-websocket", ConfigKeys.Connection.HttpUsernamePath },
+        { "credentials-jnlp", ConfigKeys.Connection.JnlpUrlPath },
+        { "ca-jnlp", ConfigKeys.Connection.CaCertificatePath },
+    };
+
+    [Theory]
+    [MemberData(nameof(Conflicts))]
+    public void Combinations_remoting_refuses_are_named(string scenario, string named) =>
+        AgentConnectionOptions.Conflict(Scenario(scenario)).Should().NotBeNull().And.Contain(named);
+
+    [Theory]
+    [InlineData("headers-auto")]
+    [InlineData("headers-websocket")]
+    [InlineData("credentials-auto")]
+    [InlineData("credentials-direct")]
+    [InlineData("ca-direct")]
+    [InlineData("direct-tunnel-free")]
+    public void Combinations_remoting_accepts_pass(string scenario) =>
+        AgentConnectionOptions.Conflict(Scenario(scenario)).Should().BeNull();
+
+    private static ConnectionSettings Scenario(string name)
+    {
+        var identity = RsaIdentity();
+        return name switch
+        {
+            "direct-without-identity" => new() { Direct = "j:50000" },
+            "identity-without-direct" => new() { InstanceIdentity = identity },
+            "direct-and-jnlp" => new() { Direct = "j:50000", InstanceIdentity = identity, JnlpUrl = "https://j:8443/a.jnlp" },
+            "direct-websocket" => new() { Direct = "j:50000", InstanceIdentity = identity, Method = ConnectionMethod.WebSocket },
+            "jnlp-tunnel" => new() { JnlpUrl = "https://j:8443/a.jnlp", Tunnel = "t:1" },
+            "headers-https" => new() { WebSocketHeaders = "x", Method = ConnectionMethod.Https },
+            "headers-direct" => new() { WebSocketHeaders = "x", Direct = "j:50000", InstanceIdentity = identity },
+            "user-without-password" => new() { HttpUsername = "u" },
+            "credentials-websocket" => new() { HttpUsername = "u", HttpPassword = "p", Method = ConnectionMethod.WebSocket },
+            "credentials-jnlp" => new() { HttpUsername = "u", HttpPassword = "p", JnlpUrl = "https://j:8443/a.jnlp" },
+            "ca-jnlp" => new() { CaCertificate = "ca.pem", JnlpUrl = "https://j:8443/a.jnlp" },
+            "headers-auto" => new() { WebSocketHeaders = "x" },
+            "headers-websocket" => new() { WebSocketHeaders = "x", Method = ConnectionMethod.WebSocket },
+            "credentials-auto" => new() { HttpUsername = "u", HttpPassword = "p" },
+            "credentials-direct" => new() { HttpUsername = "u", HttpPassword = "p", Direct = "j:50000", InstanceIdentity = identity },
+            "ca-direct" => new() { CaCertificate = "ca.pem", Direct = "j:50000", InstanceIdentity = identity },
+            "direct-tunnel-free" => new() { Direct = "j:50000", InstanceIdentity = identity },
+            _ => throw new ArgumentOutOfRangeException(nameof(name)),
+        };
+    }
+
+    // ─── Argument files ──────────────────────────────────────────────────────
+
+    [Fact]
+    public void Argument_files_hold_one_token_per_line()
+    {
+        AgentConnectionOptions.WebSocketHeadersArgumentFile([new("X-A", "1 2"), new("X-B", "b=c")])
+            .Should().Be("-webSocketHeader\nX-A=1 2\n-webSocketHeader\nX-B=b=c\n");
+        AgentConnectionOptions.CredentialsArgumentFile("user", "pa:ss").Should().Be("-credentials\nuser:pa:ss\n");
+        AgentConnectionOptions.CertificateArgumentFile(@"C:\data\ca.pem").Should().Be("@C:\\data\\ca.pem\n");
+    }
+
+    // ─── CA certificate file ─────────────────────────────────────────────────
+
+    private static X509Certificate2 SelfSigned(string name)
+    {
+        using var key = RSA.Create(2048);
+        return new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+    }
+
+    [Fact]
+    public void A_pem_certificate_loads_and_reports_extra_certificates()
+    {
+        using var first = SelfSigned("First CA");
+        using var second = SelfSigned("Second CA");
+        var single = Path.Join(_tempDir, "one.pem");
+        var bundle = Path.Join(_tempDir, "two.pem");
+        File.WriteAllText(single, first.ExportCertificatePem());
+        File.WriteAllText(bundle, first.ExportCertificatePem() + "\n" + second.ExportCertificatePem());
+
+        using (var loaded = CaCertificateFile.Load(single, out var extra))
+        {
+            loaded.Thumbprint.Should().Be(first.Thumbprint);
+            extra.Should().BeFalse();
+        }
+
+        using (var loaded = CaCertificateFile.Load(bundle, out var extra))
+        {
+            loaded.Thumbprint.Should().Be(first.Thumbprint, "remoting uses the first");
+            extra.Should().BeTrue();
+        }
+    }
+
+    [Fact]
+    public void A_der_certificate_loads()
+    {
+        using var certificate = SelfSigned("DER CA");
+        var path = Path.Join(_tempDir, "ca.cer");
+        File.WriteAllBytes(path, certificate.RawData);
+
+        using var loaded = CaCertificateFile.Load(path, out var extra);
+        loaded.Thumbprint.Should().Be(certificate.Thumbprint);
+        extra.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_missing_oversized_or_foreign_file_is_refused_naming_the_setting()
+    {
+        using var rsa = RSA.Create(2048);
+        var missing = Path.Join(_tempDir, "missing.pem");
+        var oversized = Path.Join(_tempDir, "big.pem");
+        var key = Path.Join(_tempDir, "key.pem");
+        var junk = Path.Join(_tempDir, "junk.cer");
+        File.WriteAllBytes(oversized, new byte[CaCertificateFile.MaxBytes]);
+        File.WriteAllText(key, rsa.ExportSubjectPublicKeyInfoPem());
+        File.WriteAllBytes(junk, Encoding.ASCII.GetBytes("not a certificate"));
+
+        foreach (var path in new[] { missing, oversized, key, junk })
+        {
+            var act = () => CaCertificateFile.Load(path, out _);
+            act.Should().Throw<InvalidOperationException>().Which.Message
+                .Should().Contain(ConfigKeys.Connection.CaCertificatePath);
+        }
+    }
+
+    // ─── Remoting log rotation ───────────────────────────────────────────────
+
+    [Fact]
+    public void Rotation_keeps_the_previous_runs_up_to_the_retained_count()
+    {
+        var log = Path.Join(_tempDir, "remoting.log");
+        for (var run = 1; run <= 4; run++)
+        {
+            RemotingLog.Rotate(log, retained: 3);
+            File.WriteAllText(log, $"run {run}");
+        }
+
+        File.ReadAllText(log).Should().Be("run 4");
+        File.ReadAllText(Path.Join(_tempDir, "remoting.1.log")).Should().Be("run 3");
+        File.ReadAllText(Path.Join(_tempDir, "remoting.2.log")).Should().Be("run 2");
+        File.Exists(Path.Join(_tempDir, "remoting.3.log")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Retaining_one_keeps_no_previous_run()
+    {
+        var log = Path.Join(_tempDir, "agent");
+        File.WriteAllText(log, "old");
+
+        RemotingLog.Rotate(log, retained: 1);
+
+        File.Exists(log).Should().BeFalse();
+        Directory.EnumerateFileSystemEntries(_tempDir).Should().BeEmpty();
+        RemotingLog.Numbered(log, 2).Should().Be(Path.Join(_tempDir, "agent.2"));
+    }
+
+    [Fact]
+    public void Rotation_without_a_log_does_nothing() =>
+        ((Action)(() => RemotingLog.Rotate(Path.Join(_tempDir, "none.log"), 3))).Should().NotThrow();
+
+    // ─── Job limits ──────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(63, false)]
+    [InlineData(64, true)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb, true)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb + 1, false)]
+    [InlineData(-1, false)]
+    public void Memory_limit_range(int value, bool valid) => AgentJobLimits.IsValidMemoryLimit(value).Should().Be(valid);
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(100, true)]
+    [InlineData(101, false)]
+    [InlineData(-1, false)]
+    public void Cpu_rate_range(int value, bool valid) => AgentJobLimits.IsValidCpuRate(value).Should().Be(valid);
+
+    [Fact]
+    public void Limits_come_from_the_agent_settings_and_default_to_none()
+    {
+        AgentJobLimits.From(new AgentSettings()).Should().Be(AgentJobLimits.None);
+        AgentJobLimits.None.Any.Should().BeFalse();
+
+        var limits = AgentJobLimits.From(new AgentSettings
+            { PriorityClass = AgentPriority.Idle, JobMemoryLimitMb = 1024, CpuRatePercent = 50 });
+        limits.Should().Be(new AgentJobLimits(AgentPriority.Idle, 1024, 50));
+        limits.Any.Should().BeTrue();
+        new AgentJobLimits(AgentPriority.BelowNormal, 0, 0).Any.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_peak_near_the_cap_counts_as_reaching_it()
+    {
+        var limits = new AgentJobLimits(AgentPriority.Normal, 100, 0);
+        limits.ReachedMemoryLimit(100L * 1024 * 1024).Should().BeTrue();
+        limits.ReachedMemoryLimit(96L * 1024 * 1024).Should().BeTrue();
+        limits.ReachedMemoryLimit(90L * 1024 * 1024).Should().BeFalse();
+        AgentJobLimits.None.ReachedMemoryLimit(long.MaxValue).Should().BeFalse();
+    }
+
+    // ─── Remoting system properties ──────────────────────────────────────────
+
+    [Fact]
+    public void Default_remoting_settings_emit_no_property() =>
+        AgentRemotingProperties.Options(new RemotingSettings()).Should().BeEmpty();
+
+    [Fact]
+    public void Each_changed_setting_emits_its_property()
+    {
+        var options = AgentRemotingProperties.Options(new RemotingSettings
+            { SocketTimeoutMs = 60000, FailOnSocketTimeout = true, DisableNioChannelHub = true }).ToList();
+
+        options.Should().Equal(
+            (ConfigKeys.Remoting.SocketTimeoutMsPath, "-Dhudson.remoting.Engine.socketTimeout=60000"),
+            (ConfigKeys.Remoting.FailOnSocketTimeoutPath,
+                "-Dhudson.remoting.SynchronousCommandTransport.failOnSocketTimeoutInReader=true"),
+            (ConfigKeys.Remoting.DisableNioChannelHubPath, "-Dorg.jenkinsci.remoting.nio.NioChannelHub.disabled=true"));
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    [InlineData(-5, false)]
+    public void A_socket_timeout_must_be_positive(int value, bool valid) =>
+        AgentRemotingProperties.IsValidSocketTimeout(value).Should().Be(valid);
+}

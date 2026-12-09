@@ -14,6 +14,7 @@ public sealed class ServiceSettings
     public AgentSettings Agent { get; set; } = new();
     public HardeningSettings Hardening { get; set; } = new();
     public LoggingSettings Logging { get; set; } = new();
+    public RemotingSettings Remoting { get; set; } = new();
     public RecoverySettings Recovery { get; set; } = new();
     public WindowsServiceSettings Service { get; set; } = new();
 }
@@ -81,6 +82,48 @@ public sealed class ConnectionSettings
     /// (default) = no tunnel.
     /// </summary>
     public string Tunnel { get; set; } = "";
+
+    /// <summary>
+    /// The certificate to trust for the controller's HTTPS (<c>-cert</c>), for a controller behind a private CA: one
+    /// PEM or DER certificate under 64 KB (the issuing CA, or the controller's own); relative = under
+    /// <c>Agent:DataDirectory</c>. Remoting then trusts <em>only</em> it for the controller connection, not the JVM's
+    /// trust store, and so does the service's <c>agent.jar</c> download. Not with <c>Agent:UseWindowsTrustStore</c>
+    /// (import the CA into Windows instead). Empty (default) = none.
+    /// </summary>
+    public string CaCertificate { get; set; } = "";
+
+    /// <summary>
+    /// Extra WebSocket handshake headers (<c>-webSocketHeader</c>), e.g. for a reverse proxy that authenticates:
+    /// one <c>NAME=VALUE</c> per line. A secret: protected with <see cref="SecretSettings.Mode"/> like the agent
+    /// secret, passed through an access-restricted argument file and never logged. WebSocket attempts only.
+    /// </summary>
+    public string WebSocketHeaders { get; set; } = "";
+
+    /// <summary>
+    /// Connect straight to the controller's TCP agent port, <c>HOST:PORT</c> (<c>-direct</c>), skipping the HTTP(S)
+    /// connection-info request. Needs <see cref="InstanceIdentity"/>; always direct TCP (no WebSocket, no tunnel).
+    /// <see cref="Url"/> is still used to download <c>agent.jar</c>. Empty (default) = connect through <see cref="Url"/>.
+    /// </summary>
+    public string Direct { get; set; } = "";
+
+    /// <summary>The controller's instance identity (<c>-instanceIdentity</c>): its base64 RSA public key, from
+    /// <c>/instance-identity/</c>. Required with <see cref="Direct"/> and only with it.</summary>
+    public string InstanceIdentity { get; set; } = "";
+
+    /// <summary>
+    /// Legacy: the agent's JNLP file URL (<c>-jnlpUrl</c>), e.g. <c>https://ci:8443/computer/NAME/jenkins-agent.jnlp</c>.
+    /// Replaces <c>-url</c> and <c>-name</c> (the URL names the agent); direct TCP only. <see cref="Url"/> is still used
+    /// to download <c>agent.jar</c>. Empty (default) = the modern <c>-url</c> connection.
+    /// </summary>
+    public string JnlpUrl { get; set; } = "";
+
+    /// <summary>HTTP Basic user name for the controller (<c>-credentials</c>), e.g. for a reverse proxy in front of
+    /// it. Also sent by the <c>agent.jar</c> download. Remoting refuses it on WebSocket attempts.</summary>
+    public string HttpUsername { get; set; } = "";
+
+    /// <summary>The password for <see cref="HttpUsername"/>: protected with <see cref="SecretSettings.Mode"/> like
+    /// the agent secret, passed through an access-restricted argument file, never logged.</summary>
+    public string HttpPassword { get; set; } = "";
 }
 
 /// <summary>Agent secret storage and protection (<c>Jenkins:Secret</c>).</summary>
@@ -260,6 +303,40 @@ public sealed class AgentSettings
     /// there, so it is opt-in.
     /// </summary>
     public string HomeDirectory { get; set; } = "";
+
+    /// <summary>
+    /// A file for remoting's own error log (<c>-agentLog</c>), e.g. <c>logs\remoting.log</c>. Relative = under
+    /// <see cref="DataDirectory"/>. Remoting rewrites it at every agent start, so the service first keeps the
+    /// previous one as <c>NAME.1.EXT</c> and so on, <c>Logging:RetainedLogs</c> deep. It also stops remoting's
+    /// <c>work\remoting\logs</c> files. Empty (default) = remoting's own logs under the work directory.
+    /// </summary>
+    public string RemotingLogFile { get; set; } = "";
+
+    /// <summary>
+    /// A <c>java.util.logging</c> properties file for remoting (<c>-loggingConfig</c>). Relative = under
+    /// <see cref="DataDirectory"/>; must exist. Empty (default): remoting's defaults, or, with
+    /// <c>Logging:DebugMode</c> on, a generated configuration that logs remoting at FINE to the service log.
+    /// </summary>
+    public string LoggingConfig { get; set; } = "";
+
+    /// <summary>
+    /// CPU priority of the agent and every build process under it (Normal, BelowNormal, Idle), applied through the
+    /// agent's job object. Default Normal.
+    /// </summary>
+    public AgentPriority PriorityClass { get; set; } = AgentPriority.Normal;
+
+    /// <summary>
+    /// Commit-memory cap, in MB, for the agent and every build process under it together (job object). An
+    /// allocation over it fails, so a build may die with an out-of-memory error; the service says so when the
+    /// tree ends at the cap. 0 (default) = no cap.
+    /// </summary>
+    public int JobMemoryLimitMb { get; set; }
+
+    /// <summary>
+    /// Hard CPU cap for the agent and every build process under it together, in percent of the whole machine
+    /// (1-100). 0 (default) = no cap.
+    /// </summary>
+    public int CpuRatePercent { get; set; }
 }
 
 /// <summary>Process-hardening toggles for the spawned agent (<c>Jenkins:Hardening</c>).</summary>
@@ -310,6 +387,26 @@ public sealed class LoggingSettings
 
     /// <summary>Number of rolled log files to keep. Oldest are permanently deleted. Default: 3.</summary>
     public int RetainedLogs { get; set; } = 3;
+}
+
+/// <summary>
+/// Remoting's tuning knobs (<c>Jenkins:Remoting</c>): JVM system properties of <c>agent.jar</c>. The defaults are
+/// remoting's own, and a value equal to its default is not passed. A property set by hand in
+/// <c>Agent:JvmArguments</c> wins over the setting here. (Remoting's <c>pingIntervalSec</c>/<c>pingTimeoutSec</c>
+/// are not here: an inbound agent never reads them; the controller pings it, configured on the controller.)
+/// </summary>
+public sealed class RemotingSettings
+{
+    /// <summary>Socket read timeout, ms (<c>hudson.remoting.Engine.socketTimeout</c>). Default 30 minutes.</summary>
+    public int SocketTimeoutMs { get; set; } = AgentRemotingProperties.DefaultSocketTimeoutMs;
+
+    /// <summary>Break the channel on any socket read timeout
+    /// (<c>hudson.remoting.SynchronousCommandTransport.failOnSocketTimeoutInReader</c>). Default off.</summary>
+    public bool FailOnSocketTimeout { get; set; }
+
+    /// <summary>Classic blocking IO instead of the NIO channel hub
+    /// (<c>org.jenkinsci.remoting.nio.NioChannelHub.disabled</c>), to isolate a network problem. Default off.</summary>
+    public bool DisableNioChannelHub { get; set; }
 }
 
 /// <summary>Auto-recovery behaviour (<c>Jenkins:Recovery</c>).</summary>

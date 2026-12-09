@@ -16,10 +16,22 @@ public sealed class SecretResolver : ISecretResolver
         ResolveValue(settings.Secret.Value, settings.Secret.Mode, settings.Secret.DpapiScope, ConfigKeys.Secret.ValuePath);
 
     public string ResolveProxyPassword(ServiceSettings settings) =>
-        string.IsNullOrWhiteSpace(settings.Connection.ProxyPassword)
+        ResolveProtected(settings, ProtectedSetting.ProxyPassword);
+
+    public string ResolveWebSocketHeaders(ServiceSettings settings) =>
+        ResolveProtected(settings, ProtectedSetting.WebSocketHeaders);
+
+    public string ResolveHttpPassword(ServiceSettings settings) =>
+        ResolveProtected(settings, ProtectedSetting.HttpPassword);
+
+    /// <summary>The plaintext of <paramref name="setting"/>, unprotected with the agent secret's mode; "" when unset.</summary>
+    internal static string ResolveProtected(ServiceSettings settings, ProtectedSetting setting)
+    {
+        var stored = setting.StoredValue(settings.Connection);
+        return string.IsNullOrWhiteSpace(stored)
             ? ""
-            : ResolveValue(settings.Connection.ProxyPassword, settings.Secret.Mode, settings.Secret.DpapiScope,
-                ConfigKeys.Connection.ProxyPasswordPath);
+            : ResolveValue(stored, settings.Secret.Mode, settings.Secret.DpapiScope, setting.Path);
+    }
 
     /// <summary>
     /// Unprotects one stored value with <paramref name="mode"/>. Shared by the agent secret and the proxy

@@ -1,0 +1,62 @@
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// What the agent.jar download trusts and presents besides the defaults, so it reaches the controller exactly as
+/// the agent does: <c>Connection:CaCertificate</c> (#121) and <c>Connection:HttpUsername</c>/<c>HttpPassword</c> (#127).
+/// </summary>
+internal static class JarDownloadTrust
+{
+    /// <summary>
+    /// Server-certificate check with an extra trusted root, mirroring remoting's <c>-cert</c>: the certificate is
+    /// <em>added</em> to the system trust, not a replacement for it. A chain the system already accepts passes; a
+    /// chain that fails only on trust is rebuilt with <paramref name="extraRoot"/> as a custom root. Name mismatches
+    /// and an absent certificate always fail.
+    /// </summary>
+    internal static bool Validate(X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors, X509Certificate2 extraRoot)
+    {
+        if (errors == SslPolicyErrors.None)
+        {
+            return true;
+        }
+
+        if (errors != SslPolicyErrors.RemoteCertificateChainErrors || certificate is null)
+        {
+            return false;
+        }
+
+        using var custom = new X509Chain();
+        custom.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        custom.ChainPolicy.CustomTrustStore.Add(extraRoot);
+        custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        if (chain is not null)
+        {
+            // The intermediates the server sent; without them a leaf issued by an intermediate cannot chain.
+            foreach (var element in chain.ChainElements)
+            {
+                custom.ChainPolicy.ExtraStore.Add(element.Certificate);
+            }
+        }
+
+        using var leaf = new X509Certificate2(certificate);
+        return custom.Build(leaf);
+    }
+
+    /// <summary>
+    /// HTTP Basic credentials scoped to the controller's origin (scheme, host and port), so a redirect to another
+    /// host never receives them. <see langword="null"/> when no user is configured.
+    /// </summary>
+    internal static ICredentials? ControllerCredentials(Uri controller, string? username, string password)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return null;
+        }
+
+        var origin = new Uri(controller.GetLeftPart(UriPartial.Authority));
+        return new CredentialCache { { origin, "Basic", new NetworkCredential(username, password) } };
+    }
+}

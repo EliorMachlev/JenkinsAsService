@@ -32,4 +32,16 @@ internal static class SecretStoreNames
 
     /// <summary>Credential Manager target holding <c>Connection:ProxyPassword</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
     internal const string ProxyPasswordCredentialTarget = "JenkinsAsService/ProxyPassword";
+
+    /// <summary>Machine environment variable holding <c>Connection:WebSocketHeaders</c> under <see cref="SecretMode.EnvironmentVariable"/>.</summary>
+    internal const string WebSocketHeadersEnvironmentVariable = "JENKINS_WEBSOCKET_HEADERS";
+
+    /// <summary>Credential Manager target holding <c>Connection:WebSocketHeaders</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
+    internal const string WebSocketHeadersCredentialTarget = "JenkinsAsService/WebSocketHeaders";
+
+    /// <summary>Machine environment variable holding <c>Connection:HttpPassword</c> under <see cref="SecretMode.EnvironmentVariable"/>.</summary>
+    internal const string HttpPasswordEnvironmentVariable = "JENKINS_HTTP_PASSWORD";
+
+    /// <summary>Credential Manager target holding <c>Connection:HttpPassword</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
+    internal const string HttpPasswordCredentialTarget = "JenkinsAsService/HttpPassword";
 }

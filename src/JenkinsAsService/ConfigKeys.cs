@@ -31,6 +31,13 @@ internal static class ConfigKeys
         internal const string ProxyUsername = "ProxyUsername";
         internal const string ProxyPassword = "ProxyPassword";
         internal const string Tunnel = "Tunnel";
+        internal const string CaCertificate = "CaCertificate";
+        internal const string WebSocketHeaders = "WebSocketHeaders";
+        internal const string Direct = "Direct";
+        internal const string InstanceIdentity = "InstanceIdentity";
+        internal const string JnlpUrl = "JnlpUrl";
+        internal const string HttpUsername = "HttpUsername";
+        internal const string HttpPassword = "HttpPassword";
 
         internal const string UrlPath = Name + ":" + Url;
         internal const string MethodPath = Name + ":" + Method;
@@ -41,6 +48,13 @@ internal static class ConfigKeys
         internal const string ProxyUsernamePath = Name + ":" + ProxyUsername;
         internal const string ProxyPasswordPath = Name + ":" + ProxyPassword;
         internal const string TunnelPath = Name + ":" + Tunnel;
+        internal const string CaCertificatePath = Name + ":" + CaCertificate;
+        internal const string WebSocketHeadersPath = Name + ":" + WebSocketHeaders;
+        internal const string DirectPath = Name + ":" + Direct;
+        internal const string InstanceIdentityPath = Name + ":" + InstanceIdentity;
+        internal const string JnlpUrlPath = Name + ":" + JnlpUrl;
+        internal const string HttpUsernamePath = Name + ":" + HttpUsername;
+        internal const string HttpPasswordPath = Name + ":" + HttpPassword;
     }
 
     internal static class Secret
@@ -75,6 +89,11 @@ internal static class ConfigKeys
         internal const string JarCacheDirectory = "JarCacheDirectory";
         internal const string TempDirectory = "TempDirectory";
         internal const string HomeDirectory = "HomeDirectory";
+        internal const string RemotingLogFile = "RemotingLogFile";
+        internal const string LoggingConfig = "LoggingConfig";
+        internal const string PriorityClass = "PriorityClass";
+        internal const string JobMemoryLimitMb = "JobMemoryLimitMb";
+        internal const string CpuRatePercent = "CpuRatePercent";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
         internal const string DataDirectoryPath = Name + ":" + DataDirectory;
@@ -92,6 +111,24 @@ internal static class ConfigKeys
         internal const string JarCacheDirectoryPath = Name + ":" + JarCacheDirectory;
         internal const string TempDirectoryPath = Name + ":" + TempDirectory;
         internal const string HomeDirectoryPath = Name + ":" + HomeDirectory;
+        internal const string RemotingLogFilePath = Name + ":" + RemotingLogFile;
+        internal const string LoggingConfigPath = Name + ":" + LoggingConfig;
+        internal const string PriorityClassPath = Name + ":" + PriorityClass;
+        internal const string JobMemoryLimitMbPath = Name + ":" + JobMemoryLimitMb;
+        internal const string CpuRatePercentPath = Name + ":" + CpuRatePercent;
+    }
+
+    /// <summary>Remoting's own tuning knobs: JVM system properties of <c>agent.jar</c>, not command-line options.</summary>
+    internal static class Remoting
+    {
+        internal const string Name = "Remoting";
+        internal const string SocketTimeoutMs = "SocketTimeoutMs";
+        internal const string FailOnSocketTimeout = "FailOnSocketTimeout";
+        internal const string DisableNioChannelHub = "DisableNioChannelHub";
+
+        internal const string SocketTimeoutMsPath = Name + ":" + SocketTimeoutMs;
+        internal const string FailOnSocketTimeoutPath = Name + ":" + FailOnSocketTimeout;
+        internal const string DisableNioChannelHubPath = Name + ":" + DisableNioChannelHub;
     }
 
     internal static class Hardening

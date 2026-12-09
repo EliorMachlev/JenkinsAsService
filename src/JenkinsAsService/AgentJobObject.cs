@@ -35,12 +35,16 @@ internal sealed class AgentJobObject : IDisposable
     private AgentJobObject(SafeFileHandle job) => _job = job;
 
     /// <summary>
-    /// Creates a job and assigns <paramref name="process"/> to it. Null with <paramref name="error"/> set when
-    /// that fails; the caller then falls back to the parent-PID walk alone.
+    /// Creates a job with <paramref name="limits"/> and assigns <paramref name="process"/> to it. Null with
+    /// <paramref name="error"/> set when that fails; the caller then falls back to the parent-PID walk alone.
+    /// A limit Windows refuses does not cost the job: it is created without that limit and
+    /// <paramref name="limitError"/> says which one and why.
     /// </summary>
-    internal static AgentJobObject? TryCreateFor(Process process, out string? error)
+    internal static AgentJobObject? TryCreateFor(Process process, AgentJobLimits limits, out string? error,
+        out string? limitError)
     {
         error = null;
+        limitError = null;
         if (!OperatingSystem.IsWindows())
         {
             error = "job objects are Windows-only";
@@ -55,20 +59,46 @@ internal sealed class AgentJobObject : IDisposable
             return null;
         }
 
-        var limits = new NativeMethods.JobObjectExtendedLimitInformation
+        // The limits first, then (if Windows refuses them) the breakaway flag alone, so a refused limit never
+        // costs the graceful stop its job.
+        var extendedSet = false;
+        if (limits.Priority != AgentPriority.Normal || limits.MemoryLimitMb > 0)
         {
-            BasicLimitInformation = new NativeMethods.JobObjectBasicLimitInformation
+            var extended = ExtendedLimits(limits);
+            extendedSet = NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformationClass,
+                ref extended, Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>());
+            if (!extendedSet)
             {
-                LimitFlags = NativeMethods.JobObjectLimitBreakawayOk,
-            },
-        };
+                limitError = "Agent:PriorityClass / Agent:JobMemoryLimitMb not applied: " +
+                             new Win32Exception(Marshal.GetLastWin32Error()).Message;
+            }
+        }
 
-        if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformationClass,
-                ref limits, Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>()))
+        var basic = ExtendedLimits(AgentJobLimits.None);
+        if (!extendedSet && !NativeMethods.SetInformationJobObject(job,
+                NativeMethods.JobObjectExtendedLimitInformationClass, ref basic,
+                Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>()))
         {
             error = $"SetInformationJobObject failed: {new Win32Exception(Marshal.GetLastWin32Error()).Message}";
             job.Dispose();
             return null;
+        }
+
+        if (limits.CpuRatePercent > 0)
+        {
+            var rate = new NativeMethods.JobObjectCpuRateControlInformation
+            {
+                ControlFlags = NativeMethods.JobObjectCpuRateControlEnable | NativeMethods.JobObjectCpuRateControlHardCap,
+                // In hundredths of a percent of the whole machine (all processors).
+                CpuRate = (uint)(limits.CpuRatePercent * 100),
+            };
+            if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectCpuRateControlInformationClass,
+                    ref rate, Marshal.SizeOf<NativeMethods.JobObjectCpuRateControlInformation>()))
+            {
+                var cpuError = "Agent:CpuRatePercent not applied: " +
+                               new Win32Exception(Marshal.GetLastWin32Error()).Message;
+                limitError = limitError is null ? cpuError : $"{limitError}; {cpuError}";
+            }
         }
 
         try
@@ -89,6 +119,55 @@ internal sealed class AgentJobObject : IDisposable
         }
 
         return new AgentJobObject(job);
+    }
+
+    /// <summary>The extended limits for <paramref name="limits"/>, always with breakaway allowed.</summary>
+    private static NativeMethods.JobObjectExtendedLimitInformation ExtendedLimits(AgentJobLimits limits)
+    {
+        var flags = NativeMethods.JobObjectLimitBreakawayOk;
+        uint priorityClass = 0;
+        if (limits.Priority != AgentPriority.Normal)
+        {
+            flags |= NativeMethods.JobObjectLimitPriorityClass;
+            priorityClass = limits.Priority == AgentPriority.Idle
+                ? NativeMethods.IdlePriorityClass
+                : NativeMethods.BelowNormalPriorityClass;
+        }
+
+        UIntPtr jobMemory = UIntPtr.Zero;
+        if (limits.MemoryLimitMb > 0)
+        {
+            flags |= NativeMethods.JobObjectLimitJobMemory;
+            jobMemory = (UIntPtr)(ulong)(limits.MemoryLimitMb * 1024L * 1024L);
+        }
+
+        return new NativeMethods.JobObjectExtendedLimitInformation
+        {
+            BasicLimitInformation = new NativeMethods.JobObjectBasicLimitInformation
+            {
+                LimitFlags = flags,
+                PriorityClass = priorityClass,
+            },
+            JobMemoryLimit = jobMemory,
+        };
+    }
+
+    /// <summary>The most memory the job ever had committed, in bytes; null when it cannot be read.</summary>
+    internal long? PeakJobMemoryUsed
+    {
+        get
+        {
+            if (_job.IsClosed)
+            {
+                return null;
+            }
+
+            return NativeMethods.QueryInformationJobObject(_job, NativeMethods.JobObjectExtendedLimitInformationClass,
+                out NativeMethods.JobObjectExtendedLimitInformation info,
+                Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>(), IntPtr.Zero)
+                ? (long)info.PeakJobMemoryUsed.ToUInt64()
+                : null;
+        }
     }
 
     /// <summary>The number of processes in the job that are still running. Zero once the handle is closed.</summary>
@@ -162,7 +241,14 @@ internal sealed class AgentJobObject : IDisposable
         internal const int JobObjectBasicAccountingInformationClass = 1;
         internal const int JobObjectBasicProcessIdListClass = 3;
         internal const int JobObjectExtendedLimitInformationClass = 9;
+        internal const int JobObjectCpuRateControlInformationClass = 15;
+        internal const uint JobObjectLimitPriorityClass = 0x00000020;
+        internal const uint JobObjectLimitJobMemory = 0x00000200;
         internal const uint JobObjectLimitBreakawayOk = 0x00000800;
+        internal const uint JobObjectCpuRateControlEnable = 0x1;
+        internal const uint JobObjectCpuRateControlHardCap = 0x4;
+        internal const uint IdlePriorityClass = 0x00000040;
+        internal const uint BelowNormalPriorityClass = 0x00004000;
         internal const int ErrorMoreData = 234;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -201,6 +287,14 @@ internal sealed class AgentJobObject : IDisposable
             internal UIntPtr PeakJobMemoryUsed;
         }
 
+        /// <summary>JOBOBJECT_CPU_RATE_CONTROL_INFORMATION with the CpuRate member of its union.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct JobObjectCpuRateControlInformation
+        {
+            internal uint ControlFlags;
+            internal uint CpuRate;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct JobObjectBasicAccountingInformation
         {
@@ -221,6 +315,16 @@ internal sealed class AgentJobObject : IDisposable
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool SetInformationJobObject(
             SafeFileHandle job, int infoClass, ref JobObjectExtendedLimitInformation info, int length);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool SetInformationJobObject(
+            SafeFileHandle job, int infoClass, ref JobObjectCpuRateControlInformation info, int length);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool QueryInformationJobObject(
+            SafeFileHandle job, int infoClass, out JobObjectExtendedLimitInformation info, int length, IntPtr returnLength);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

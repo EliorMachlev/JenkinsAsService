@@ -211,17 +211,20 @@ static void ConfigureServiceLifetime(HostApplicationBuilder builder, IConfigurat
 }
 
 // The agent.jar client is the only outbound HTTP in the service, and the only place transport policy
-// (resilience, proxy, certificate pinning) is decided.
+// (resilience, proxy, certificate pinning, extra CA trust, HTTP Basic credentials) is decided.
 static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig)
 {
     var jarClient = builder.Services.AddHttpClient(JarDownloaderClientName);
     jarClient.AddStandardResilienceHandler();
 
+    var settings = jenkinsConfig.Get<ServiceSettings>() ?? new ServiceSettings();
     var thumbprint = jenkinsConfig[ControllerCertThumbprintKey];
     var pinning = !string.IsNullOrWhiteSpace(thumbprint);
     var proxyMode = ProxyResolver.ClassifyMode(jenkinsConfig[ProxyKey]);
+    var caCertificate = pinning ? null : LoadJarCaCertificate(settings);
+    var credentials = ResolveHttpCredentials(settings);
 
-    if (!pinning && proxyMode == ProxyMode.System)
+    if (!pinning && proxyMode == ProxyMode.System && caCertificate is null && credentials is null)
     {
         return; // Default handler: system proxy, standard chain validation. Nothing to override.
     }
@@ -237,10 +240,67 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
         jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey], ResolveProxyCredentials(jenkinsConfig, proxyMode));
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
-    // Pinning and the proxy both replace parts of the primary handler, so they are applied in ONE callback —
-    // calling ConfigurePrimaryHttpMessageHandler twice would leave the later handler discarding the earlier.
+    // Everything replaces parts of the primary handler, so it is applied in ONE callback — calling
+    // ConfigurePrimaryHttpMessageHandler twice would leave the later handler discarding the earlier.
     jarClient.ConfigurePrimaryHttpMessageHandler(
-        () => BuildJarHandler(proxyMode, proxy, pinning ? thumbprint : null));
+        () => BuildJarHandler(proxyMode, proxy, pinning ? thumbprint : null, caCertificate, credentials));
+}
+
+// Connection:CaCertificate (#121) for the jar download too, so it trusts the controller exactly as the agent's
+// -cert does. Pinning replaces chain trust altogether, so the caller skips this when a thumbprint is set. A value
+// the validator will refuse is left to it (it runs right after the host is built and names the problem).
+static X509Certificate2? LoadJarCaCertificate(ServiceSettings settings)
+{
+    var value = settings.Connection.CaCertificate;
+    if (string.IsNullOrWhiteSpace(value) || !AgentDirectories.IsValid(value))
+    {
+        return null;
+    }
+
+    var path = AgentDirectories.Resolve(DataPaths.ComputeDataDirectory(settings.Agent.DataDirectory), value);
+    if (path is null)
+    {
+        return null;
+    }
+
+    var certificate = CaCertificateFile.Load(path, out _);
+    Log.Information("{Setting}: the {Jar} download also trusts {Subject}",
+        ConfigKeys.Connection.CaCertificatePath, JarFileName, certificate.Subject);
+    return certificate;
+}
+
+// Connection:HttpUsername/HttpPassword (#127) for the jar download, scoped to the controller's origin. The
+// password is unprotected with the agent secret's mode and lives only in the credential; it is never logged.
+static ICredentials? ResolveHttpCredentials(ServiceSettings settings)
+{
+    if (string.IsNullOrWhiteSpace(settings.Connection.HttpUsername)
+        || !Uri.TryCreate(settings.Connection.Url, UriKind.Absolute, out var controller))
+    {
+        return null;
+    }
+
+    string password;
+    try
+    {
+        password = new SecretResolver().ResolveHttpPassword(settings);
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
+                                   or System.ComponentModel.Win32Exception)
+    {
+        // Name the setting, not the cause: the inner message can quote a store or variable name.
+        throw new InvalidOperationException(
+            $"{ConfigKeys.Connection.HttpPasswordPath} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
+            + $"Supply it again with update-secret {ProtectedSetting.HttpPassword.SupplyOption}.");
+    }
+
+    if (AgentConnectionOptions.CheckHttpPassword(password) is not null)
+    {
+        return null; // The worker refuses it at start with the reason; the download simply goes without.
+    }
+
+    Log.Information("{Setting} set: the {Jar} download authenticates to the controller with HTTP Basic",
+        ConfigKeys.Connection.HttpUsernamePath, JarFileName);
+    return JarDownloadTrust.ControllerCredentials(controller, settings.Connection.HttpUsername, password);
 }
 
 // Connection:ProxyUsername/ProxyPassword for the jar download, so it authenticates to the proxy exactly as the
@@ -270,7 +330,8 @@ static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsC
     }
 }
 
-static SocketsHttpHandler BuildJarHandler(ProxyMode proxyMode, IWebProxy? proxy, string? pinnedThumbprint)
+static SocketsHttpHandler BuildJarHandler(ProxyMode proxyMode, IWebProxy? proxy, string? pinnedThumbprint,
+    X509Certificate2? caCertificate, ICredentials? credentials)
 {
     var handler = new SocketsHttpHandler();
 
@@ -296,6 +357,21 @@ static SocketsHttpHandler BuildJarHandler(ProxyMode proxyMode, IWebProxy? proxy,
             RemoteCertificateValidationCallback = (_, cert, _, _) =>
                 CertificateThumbprintValidator.Matches(cert as X509Certificate2, pinnedThumbprint)
         };
+    }
+    else if (caCertificate is not null)
+    {
+        handler.SslOptions = new SslClientAuthenticationOptions
+        {
+            // Added to the system trust, as remoting's -cert adds to the JVM's (JarDownloadTrust.Validate).
+            RemoteCertificateValidationCallback = (_, cert, chain, errors) =>
+                JarDownloadTrust.Validate(cert, chain, errors, caCertificate)
+        };
+    }
+
+    if (credentials is not null)
+    {
+        handler.Credentials = credentials;
+        handler.PreAuthenticate = true; // remoting sends them up front; a 401 round trip per download is noise.
     }
 
     return handler;

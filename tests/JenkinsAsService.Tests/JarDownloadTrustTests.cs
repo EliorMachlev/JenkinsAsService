@@ -1,0 +1,82 @@
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using FluentAssertions;
+using Xunit;
+
+namespace JenkinsAsService.Tests;
+
+public class JarDownloadTrustTests
+{
+    private static X509Certificate2 CreateCa(string name)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+    }
+
+    private static X509Certificate2 CreateLeaf(X509Certificate2 issuer)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=jenkins.example", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        return request.Create(issuer, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(7),
+            RandomNumberGenerator.GetBytes(8));
+    }
+
+    [Fact]
+    public void A_chain_the_system_accepts_passes_whatever_the_extra_root()
+    {
+        using var ca = CreateCa("Unrelated");
+        JarDownloadTrust.Validate(null, null, SslPolicyErrors.None, ca).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_leaf_issued_by_the_configured_ca_passes_a_chain_error()
+    {
+        using var ca = CreateCa("Internal CA");
+        using var leaf = CreateLeaf(ca);
+        JarDownloadTrust.Validate(leaf, null, SslPolicyErrors.RemoteCertificateChainErrors, ca).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_leaf_from_another_ca_still_fails()
+    {
+        using var ca = CreateCa("Internal CA");
+        using var other = CreateCa("Other CA");
+        using var leaf = CreateLeaf(other);
+        JarDownloadTrust.Validate(leaf, null, SslPolicyErrors.RemoteCertificateChainErrors, ca).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(SslPolicyErrors.RemoteCertificateNameMismatch)]
+    [InlineData(SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateChainErrors)]
+    [InlineData(SslPolicyErrors.RemoteCertificateNotAvailable)]
+    public void A_name_mismatch_or_missing_certificate_is_never_rescued(SslPolicyErrors errors)
+    {
+        using var ca = CreateCa("Internal CA");
+        using var leaf = CreateLeaf(ca);
+        JarDownloadTrust.Validate(leaf, null, errors, ca).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Credentials_go_only_to_the_controllers_origin()
+    {
+        var credentials = JarDownloadTrust.ControllerCredentials(
+            new Uri("https://jenkins.example:8443/jenkins/"), "agent", "s3cret")!;
+
+        credentials.GetCredential(new Uri("https://jenkins.example:8443/jnlpJars/agent.jar"), "Basic")!
+            .Password.Should().Be("s3cret");
+        credentials.GetCredential(new Uri("https://cdn.example:8443/agent.jar"), "Basic").Should().BeNull();
+        credentials.GetCredential(new Uri("http://jenkins.example:8443/agent.jar"), "Basic").Should().BeNull();
+        credentials.GetCredential(new Uri("https://jenkins.example:8443/agent.jar"), "NTLM").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void No_user_means_no_credentials(string? user) =>
+        JarDownloadTrust.ControllerCredentials(new Uri("https://jenkins.example:8443/"), user, "x").Should().BeNull();
+}
