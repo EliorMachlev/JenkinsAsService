@@ -82,7 +82,25 @@ public sealed class GracefulStopProcessTests
         {
             if (directoryWithSpace)
             {
+                await DeleteWhenReleased(directory);
+            }
+        }
+    }
+
+    // A killed process lets go of its working directory a moment after it is reported gone; until then Windows
+    // refuses to delete the folder ("used by another process").
+    private static async Task DeleteWhenReleased(string directory)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
                 Directory.Delete(directory, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 50)
+            {
+                await Task.Delay(100);
             }
         }
     }
