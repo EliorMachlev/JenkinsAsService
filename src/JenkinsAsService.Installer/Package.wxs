@@ -175,6 +175,15 @@
             Message="The HTTP Basic user name and password cannot contain a double quote or end with a backslash when set through the installer. Set them afterwards with: JenkinsAsService.exe update-secret --merge --basic-auth-user NAME --basic-auth-password-env VAR." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
+    <!-- update-secret refuses a CA certificate while the Windows trust store is on, and a fresh install writes the
+         store on unless told otherwise, so JENKINS_CA_CERTIFICATE alone used to fail at WriteAdvanced8 and roll the
+         whole install back. Refuse it up front instead. The off values are the ones the wizard seed above reads as
+         off (and update-secret as false). Not on an upgrade: WriteAdvanced8 does not run there, so the property is
+         ignored. In the wizard the property comes from the command line (no page sets it), so this refuses before
+         the first page; ticking the box afterwards trips the same condition in the execute sequence, still before
+         anything is changed. -->
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CA_CERTIFICATE OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;0&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;false&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;no&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;off&quot;"
+            Message="JENKINS_CA_CERTIFICATE needs the agent's Windows trust store off: also set JENKINS_WINDOWS_TRUST_STORE=0 (and leave that box unticked in the wizard), or import the CA into the Windows trust store instead." />
     <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property
          (empty = unchecked = off). Ticked, the proxy credentials are also handed to the agent JVM, where they are
          a system property; see AgentSettings.PassProxyCredentials for the exposure that opt-in accepts. -->

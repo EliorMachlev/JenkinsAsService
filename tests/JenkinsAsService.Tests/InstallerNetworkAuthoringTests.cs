@@ -161,6 +161,55 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Theory]
+    [InlineData(null, null, null, null, true)]
+    [InlineData("ca.pem", null, null, null, false)]
+    [InlineData("ca.pem", "", null, null, false)]
+    [InlineData("ca.pem", "1", null, null, false)]
+    [InlineData("ca.pem", "0", null, null, true)]
+    [InlineData("ca.pem", "False", null, null, true)]
+    [InlineData("ca.pem", "no", null, null, true)]
+    [InlineData("ca.pem", "OFF", null, null, true)]
+    [InlineData("ca.pem", null, "{GUID}", null, true)]
+    [InlineData("ca.pem", null, null, "00:00:00", true)]
+    public void A_ca_certificate_with_the_trust_store_left_on_is_refused_at_launch(
+        string? caCertificate, string? trustStore, string? upgrade, string? installed, bool allowed)
+    {
+        // A fresh install writes the trust store on and update-secret refuses the pair, which failed WriteAdvanced8
+        // and rolled the install back; an upgrade does not run WriteAdvanced8, so it is not refused there.
+        var condition = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
+            .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
+        var props = new Dictionary<string, string?>
+        {
+            ["JENKINS_CA_CERTIFICATE"] = caCertificate, ["JENKINS_WINDOWS_TRUST_STORE"] = trustStore,
+            ["WIX_UPGRADE_DETECTED"] = upgrade, ["Installed"] = installed,
+        };
+
+        MsiCondition.Evaluate(condition, props).Should().Be(allowed);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("false")]
+    [InlineData("no")]
+    [InlineData("off")]
+    public void Every_value_the_launch_condition_accepts_is_one_the_wizard_and_update_secret_read_as_off(string off)
+    {
+        var condition = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
+            .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
+        condition.Should().Contain($"JENKINS_WINDOWS_TRUST_STORE ~= \"{off}\"");
+
+        var seed = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == "JAS_TRUST_STORE_BOX");
+        MsiCondition.Evaluate((string)seed.Attribute("Condition")!,
+            new Dictionary<string, string?> { ["JENKINS_WINDOWS_TRUST_STORE"] = off }).Should().BeFalse("the box starts unticked");
+        var eight = Parse("WriteAdvanced8", new Dictionary<string, string>
+        {
+            ["JENKINS_CA_CERTIFICATE"] = "ca.pem", ["JENKINS_WINDOWS_TRUST_STORE"] = off,
+        });
+        eight!.Failed.Should().BeFalse();
+        eight.UseWindowsTrustStore.Should().BeFalse();
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void Next_writes_1_or_0_which_update_secret_reads_back(bool ticked)
