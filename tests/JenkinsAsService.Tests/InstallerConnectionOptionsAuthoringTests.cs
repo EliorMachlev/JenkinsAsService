@@ -121,27 +121,27 @@ public class InstallerConnectionOptionsAuthoringTests
         };
 
         var eight = Parse("WriteAdvanced8", values);
-        eight.CaCertificate.Should().Be("controller-ca.pem");
-        eight.Direct.Should().Be("ci.example:50000");
-        eight.InstanceIdentity.Should().Be(identity);
-        eight.JnlpUrl.Should().BeNull();
+        eight.Fields.CaCertificate.Should().Be("controller-ca.pem");
+        eight.Fields.Direct.Should().Be("ci.example:50000");
+        eight.Fields.InstanceIdentity.Should().Be(identity);
+        eight.Fields.JnlpUrl.Should().BeNull();
 
         var nine = Parse("WriteAdvanced9", values);
-        nine.RemotingLogFile.Should().Be("logs\\remoting.log");
-        nine.LoggingConfig.Should().Be("logging.properties");
-        nine.PriorityClass.Should().Be(AgentPriority.BelowNormal);
+        nine.Fields.RemotingLogFile.Should().Be("logs\\remoting.log");
+        nine.Fields.LoggingConfig.Should().Be("logging.properties");
+        nine.Fields.PriorityClass.Should().Be(AgentPriority.BelowNormal);
 
         var ten = Parse("WriteAdvanced10", values);
-        ten.JobMemoryLimitMb.Should().Be(4096);
-        ten.CpuRatePercent.Should().Be(50);
+        ten.Fields.JobMemoryLimitMb.Should().Be(4096);
+        ten.Fields.CpuRatePercent.Should().Be(50);
 
         var eleven = Parse("WriteAdvanced11", values);
-        eleven.SocketTimeoutMs.Should().Be(600000);
-        eleven.FailOnSocketTimeout.Should().BeTrue();
-        eleven.DisableNioChannelHub.Should().BeTrue();
+        eleven.Fields.SocketTimeoutMs.Should().Be(600000);
+        eleven.Fields.FailOnSocketTimeout.Should().BeTrue();
+        eleven.Fields.DisableNioChannelHub.Should().BeTrue();
 
         var network = Parse("WriteNetwork3", values);
-        network.HttpUsername.Should().Be("agent");
+        network.Fields.HttpUsername.Should().Be("agent");
         network.HttpPasswordArg.Should().Be("s3cret-value");
     }
 
@@ -153,9 +153,9 @@ public class InstallerConnectionOptionsAuthoringTests
             ["JENKINS_JNLP_URL"] = "https://ci.example/computer/a/jenkins-agent.jnlp",
         });
 
-        eight.JnlpUrl.Should().Be("https://ci.example/computer/a/jenkins-agent.jnlp");
-        eight.Direct.Should().BeNull();
-        eight.InstanceIdentity.Should().BeNull();
+        eight.Fields.JnlpUrl.Should().Be("https://ci.example/computer/a/jenkins-agent.jnlp");
+        eight.Fields.Direct.Should().BeNull();
+        eight.Fields.InstanceIdentity.Should().BeNull();
     }
 
     [Fact]
@@ -164,27 +164,27 @@ public class InstallerConnectionOptionsAuthoringTests
         var empty = new Dictionary<string, string>();
 
         var eight = Parse("WriteAdvanced8", empty);
-        eight.CaCertificate.Should().BeNull();
-        eight.Direct.Should().BeNull();
-        eight.InstanceIdentity.Should().BeNull();
-        eight.JnlpUrl.Should().BeNull();
+        eight.Fields.CaCertificate.Should().BeNull();
+        eight.Fields.Direct.Should().BeNull();
+        eight.Fields.InstanceIdentity.Should().BeNull();
+        eight.Fields.JnlpUrl.Should().BeNull();
 
         var nine = Parse("WriteAdvanced9", empty);
-        nine.RemotingLogFile.Should().BeNull();
-        nine.LoggingConfig.Should().BeNull();
-        nine.PriorityClass.Should().BeNull();
+        nine.Fields.RemotingLogFile.Should().BeNull();
+        nine.Fields.LoggingConfig.Should().BeNull();
+        nine.Fields.PriorityClass.Should().BeNull();
 
         var ten = Parse("WriteAdvanced10", empty);
-        ten.JobMemoryLimitMb.Should().BeNull();
-        ten.CpuRatePercent.Should().BeNull();
+        ten.Fields.JobMemoryLimitMb.Should().BeNull();
+        ten.Fields.CpuRatePercent.Should().BeNull();
 
         var eleven = Parse("WriteAdvanced11", empty);
-        eleven.SocketTimeoutMs.Should().BeNull();
-        eleven.FailOnSocketTimeout.Should().BeFalse("empty is an off switch, which is the default");
-        eleven.DisableNioChannelHub.Should().BeFalse();
+        eleven.Fields.SocketTimeoutMs.Should().BeNull();
+        eleven.Fields.FailOnSocketTimeout.Should().BeFalse("empty is an off switch, which is the default");
+        eleven.Fields.DisableNioChannelHub.Should().BeFalse();
 
         var network = Parse("WriteNetwork3", empty);
-        network.HttpUsername.Should().BeNull();
+        network.Fields.HttpUsername.Should().BeNull();
         network.HttpPasswordArg.Should().BeNull();
     }
 

@@ -102,7 +102,7 @@ public class CliAliasesTests
         var parsed = UpdateSecretCommand.ParseArgs(args);
 
         parsed.Should().NotBeNull();
-        parsed!.Mitigations.Should().Be(new MitigationMask(false, true, true));
+        parsed!.Fields.ProcessMitigations.Should().Be(new MitigationMask(false, true, true));
         parsed.Silent.Should().BeTrue();
         args.Should().Equal(original, "the argument array belongs to the caller");
     }

@@ -763,7 +763,7 @@ public class UpdateSecretCommandTests : IDisposable
         // --custom-args consumes "--h": it is the value, not a request for usage. Before, WantsHelp scanned
         // every argument, so this printed usage and exited 0 without updating anything.
         UpdateSecretCommand.ParseArgs(["update-secret", "--merge", "--custom-args", "--h"])!
-            .CustomArgs.Should().Be("--h");
+            .Fields.CustomArguments.Should().Be("--h");
 
         var (_, stdout, _) = CaptureBoth(() => RunCommand(
             ["update-secret", "--silent", "--merge", "--custom-args", "--h"], _tempDir));

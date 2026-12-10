@@ -95,7 +95,7 @@ public class InstallerVerificationAuthoringTests
         var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command("WriteNetwork1"),
             p => p == networkSkipArg ? skipArg : p == "JENKINS_PROXY" ? "proxy.example.com:3128" : "")));
         parsed!.SkipVerification.Should().Be(skips);
-        parsed.Proxy.Should().Be("proxy.example.com:3128");
+        parsed.Fields.Proxy.Should().Be("proxy.example.com:3128");
     }
 
     [Fact]

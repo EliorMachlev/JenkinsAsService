@@ -88,18 +88,18 @@ public class InstallerAgentFoldersAuthoringTests
         six.Should().NotBeNull();
         six!.Failed.Should().BeFalse();
         six.Merge.Should().BeTrue();
-        six.InternalDir.Should().Be("remoting-int");
-        six.FailIfWorkDirIsMissing.Should().BeTrue();
-        six.NoReconnectAfter.Should().Be("12h");
-        six.Tunnel.Should().Be("tunnel.example:50000");
+        six.Fields.InternalDir.Should().Be("remoting-int");
+        six.Fields.FailIfWorkDirIsMissing.Should().BeTrue();
+        six.Fields.NoReconnectAfter.Should().Be("12h");
+        six.Fields.Tunnel.Should().Be("tunnel.example:50000");
 
         var seven = Parse("WriteAdvanced7", values);
         seven.Should().NotBeNull();
         seven!.Failed.Should().BeFalse();
         seven.Merge.Should().BeTrue();
-        seven.JarCacheDirectory.Should().Be("jar-cache");
-        seven.TempDirectory.Should().Be("temp");
-        seven.HomeDirectory.Should().Be("home");
+        seven.Fields.JarCacheDirectory.Should().Be("jar-cache");
+        seven.Fields.TempDirectory.Should().Be("temp");
+        seven.Fields.HomeDirectory.Should().Be("home");
     }
 
     [Fact]
@@ -107,16 +107,16 @@ public class InstallerAgentFoldersAuthoringTests
     {
         var six = Parse("WriteAdvanced6", new Dictionary<string, string>());
         six.Should().NotBeNull();
-        six!.InternalDir.Should().BeNull();
-        six.NoReconnectAfter.Should().BeNull();
-        six.Tunnel.Should().BeNull();
-        six.FailIfWorkDirIsMissing.Should().BeFalse();
+        six!.Fields.InternalDir.Should().BeNull();
+        six.Fields.NoReconnectAfter.Should().BeNull();
+        six.Fields.Tunnel.Should().BeNull();
+        six.Fields.FailIfWorkDirIsMissing.Should().BeFalse();
 
         var seven = Parse("WriteAdvanced7", new Dictionary<string, string>());
         seven.Should().NotBeNull();
-        seven!.JarCacheDirectory.Should().BeNull();
-        seven.TempDirectory.Should().BeNull();
-        seven.HomeDirectory.Should().BeNull();
+        seven!.Fields.JarCacheDirectory.Should().BeNull();
+        seven.Fields.TempDirectory.Should().BeNull();
+        seven.Fields.HomeDirectory.Should().BeNull();
     }
 
     [Theory]

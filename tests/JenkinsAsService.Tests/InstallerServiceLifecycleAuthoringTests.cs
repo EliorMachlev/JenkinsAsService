@@ -65,8 +65,8 @@ public class InstallerServiceLifecycleAuthoringTests
 
         parsed.Should().NotBeNull();
         parsed!.Merge.Should().BeTrue("it must not touch the secret WriteConfig wrote");
-        parsed.DelayedAutoStart.Should().BeTrue();
-        parsed.Dependencies.Should().Be("Tcpip;Dnscache");
+        parsed.Fields.DelayedAutoStart.Should().BeTrue();
+        parsed.Fields.Dependencies.Should().Be("Tcpip;Dnscache");
     }
 
     [Fact]
@@ -75,8 +75,8 @@ public class InstallerServiceLifecycleAuthoringTests
         var parsed = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(InstallerVerificationAuthoringTests.Command("WriteAdvanced5"), _ => "")));
 
-        parsed!.DelayedAutoStart.Should().BeFalse("an unticked checkbox is false");
-        parsed.Dependencies.Should().BeNull("empty is unset, which leaves the shipped default of none");
+        parsed!.Fields.DelayedAutoStart.Should().BeFalse("an unticked checkbox is false");
+        parsed.Fields.Dependencies.Should().BeNull("empty is unset, which leaves the shipped default of none");
     }
 
     [Fact]

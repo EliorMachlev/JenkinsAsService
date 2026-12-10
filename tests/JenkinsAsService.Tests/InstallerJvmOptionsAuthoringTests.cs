@@ -62,9 +62,9 @@ public class InstallerJvmOptionsAuthoringTests
 
         parsed.Should().NotBeNull();
         parsed!.Merge.Should().BeTrue();
-        parsed.MaxHeap.Should().Be("1g");
-        parsed.ExitOnOutOfMemory.Should().BeTrue();
-        parsed.HeapDumpOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.MaxHeap.Should().Be("1g");
+        parsed.Fields.ExitOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.HeapDumpOnOutOfMemory.Should().BeTrue();
     }
 
     [Fact]
@@ -73,9 +73,9 @@ public class InstallerJvmOptionsAuthoringTests
         var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command(Action), _ => "")));
 
         parsed.Should().NotBeNull();
-        parsed!.MaxHeap.Should().BeNull("an empty heap is not applied, so the JVM default stays");
-        parsed.ExitOnOutOfMemory.Should().BeFalse();
-        parsed.HeapDumpOnOutOfMemory.Should().BeFalse();
+        parsed!.Fields.MaxHeap.Should().BeNull("an empty heap is not applied, so the JVM default stays");
+        parsed.Fields.ExitOnOutOfMemory.Should().BeFalse();
+        parsed.Fields.HeapDumpOnOutOfMemory.Should().BeFalse();
     }
 
     [Fact]

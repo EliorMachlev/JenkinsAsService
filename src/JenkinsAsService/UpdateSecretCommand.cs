@@ -16,77 +16,77 @@ public static class UpdateSecretCommand
     // CliAliases), and this puts --m on mitigations ahead of --mode and --method.
     private static readonly (string Name, ValueHandler Apply)[] ValueOptions =
     [
-        ("--mitigations", (s, o, v) => s.Mitigations = ParseOrFail(s, o, v, ParseMitigations)),
+        ("--mitigations", (s, o, v) => s.Fields = s.Fields with { ProcessMitigations = ParseOrFail(s, o, v, ParseMitigations) }),
         ("--secret", (s, _, v) => s.SecretArg = v),
         ("--secret-file", (s, _, v) => s.SecretFile = v),
         ("--secret-env", (s, _, v) => s.SecretEnv = v),
         ("--url", (s, _, v) => s.Url = v),
         ("--mode", (s, o, v) => s.Mode = ParseOrFail(s, o, v, ParseMode)),
-        ("--dpapi-scope", (s, o, v) => s.DpapiScope = ParseOrFail(s, o, v, ParseDpapiScope)),
+        ("--dpapi-scope", (s, o, v) => s.Fields = s.Fields with { DpapiScope = ParseOrFail(s, o, v, ParseDpapiScope) }),
         ("--thumbprint", (s, _, v) => s.Thumbprint = v),
         ("--service-account", (s, _, v) => s.ServiceAccount = v),
         ("--set-data-dir", (s, _, v) => s.SetDataDir = SanitizePathArgument(v)),
         ("--agent-name", (s, _, v) => s.AgentName = v),
         ("--java-path", (s, _, v) => s.JavaPath = SanitizePathArgument(v)),
         ("--username", (s, _, v) => s.Username = v),
-        ("--method", (s, o, v) => s.Method = ParseOrFail(s, o, v, ParseMethod)),
-        ("--via-file", (s, o, v) => s.ViaFile = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--custom-args", (s, _, v) => s.CustomArgs = v),
-        ("--sanitize-env", (s, o, v) => s.SanitizeEnv = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--allowed-env", (s, _, v) => s.AllowedEnv = v),
-        ("--debug", (s, o, v) => s.DebugMode = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--compact-log", (s, o, v) => s.CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--retained-logs", (s, o, v) => s.RetainedLogs = ParseOrFail(s, o, v, ParseInt, WholeNumber)),
-        ("--max-retries", (s, o, v) => s.MaxRetries = ParseOrFail(s, o, v, ParseInt, WholeNumber)),
+        ("--method", (s, o, v) => s.Fields = s.Fields with { Method = ParseOrFail(s, o, v, ParseMethod) }),
+        ("--via-file", (s, o, v) => s.Fields = s.Fields with { ViaFile = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--custom-args", (s, _, v) => s.Fields = s.Fields with { CustomArguments = v }),
+        ("--sanitize-env", (s, o, v) => s.Fields = s.Fields with { SanitizeEnvironment = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--allowed-env", (s, _, v) => s.Fields = s.Fields with { AllowedEnvironmentVariables = v }),
+        ("--debug", (s, o, v) => s.Fields = s.Fields with { DebugMode = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--compact-log", (s, o, v) => s.Fields = s.Fields with { CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--retained-logs", (s, o, v) => s.Fields = s.Fields with { RetainedLogs = ParseOrFail(s, o, v, ParseInt, WholeNumber) }),
+        ("--max-retries", (s, o, v) => s.Fields = s.Fields with { MaxRetries = ParseOrFail(s, o, v, ParseInt, WholeNumber) }),
         // Appended, never inserted: allocation order decides aliases, so nothing above moves.
-        ("--proxy", (s, o, v) => s.Proxy = ParseProxyOption(s, o, v)),
-        ("--proxy-bypass", (s, _, v) => s.ProxyBypass = ParseProxyBypassOption(v)),
-        ("--proxy-username", (s, o, v) => s.ProxyUsername = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckUsername)),
+        ("--proxy", (s, o, v) => s.Fields = s.Fields with { Proxy = ParseProxyOption(s, o, v) }),
+        ("--proxy-bypass", (s, _, v) => s.Fields = s.Fields with { ProxyBypass = ParseProxyBypassOption(v) }),
+        ("--proxy-username", (s, o, v) => s.Fields = s.Fields with { ProxyUsername = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckUsername) }),
         ("--proxy-password", (s, o, v) => s.ProxyPasswordArg = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckPassword)),
         ("--proxy-password-env", (s, _, v) => s.ProxyPasswordEnv = NullIfBlank(v)),
-        ("--windows-trust-store", (s, o, v) => s.UseWindowsTrustStore = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse)),
-        ("--use-connection-proxy", (s, o, v) => s.UseConnectionProxy = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse)),
+        ("--windows-trust-store", (s, o, v) => s.Fields = s.Fields with { UseWindowsTrustStore = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse) }),
+        ("--use-connection-proxy", (s, o, v) => s.Fields = s.Fields with { UseConnectionProxy = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse) }),
         // A plain bool: off is its default everywhere, so an empty (unticked) value may mean false.
-        ("--pass-proxy-credentials", (s, o, v) => s.PassProxyCredentials = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--max-heap", (s, o, v) => s.MaxHeap = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidMaxHeap, MaxHeapExpected)),
-        ("--exit-on-oom", (s, o, v) => s.ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--heap-dump-on-oom", (s, o, v) => s.HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--encoding", (s, o, v) => s.Encoding = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidEncoding, EncodingExpected)),
-        ("--stop-timeout", (s, o, v) => s.StopTimeout = ParseOrFail(s, o, v, ParseStopTimeout, StopTimeoutRange)),
-        ("--delayed-auto-start", (s, o, v) => s.DelayedAutoStart = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--dependencies", (s, o, v) => s.Dependencies = ParseDependenciesOrFail(s, o, v)),
-        ("--internal-dir", (s, o, v) => s.InternalDir = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidInternalDir, InternalDirExpected)),
-        ("--fail-if-workdir-missing", (s, o, v) => s.FailIfWorkDirIsMissing = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--no-reconnect-after", (s, o, v) => s.NoReconnectAfter = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidNoReconnectAfter, DurationExpected)),
-        ("--jar-cache", (s, o, v) => s.JarCacheDirectory = ParsePathSetting(s, o, v, FolderExpected)),
-        ("--temp-dir", (s, o, v) => s.TempDirectory = ParsePathSetting(s, o, v, FolderExpected)),
-        ("--home-dir", (s, o, v) => s.HomeDirectory = ParsePathSetting(s, o, v, FolderExpected)),
-        ("--tunnel", (s, o, v) => s.Tunnel = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidTunnel, TunnelExpected)),
+        ("--pass-proxy-credentials", (s, o, v) => s.Fields = s.Fields with { PassProxyCredentials = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--max-heap", (s, o, v) => s.Fields = s.Fields with { MaxHeap = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidMaxHeap, MaxHeapExpected) }),
+        ("--exit-on-oom", (s, o, v) => s.Fields = s.Fields with { ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--heap-dump-on-oom", (s, o, v) => s.Fields = s.Fields with { HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--encoding", (s, o, v) => s.Fields = s.Fields with { Encoding = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidEncoding, EncodingExpected) }),
+        ("--stop-timeout", (s, o, v) => s.Fields = s.Fields with { StopTimeoutSeconds = ParseOrFail(s, o, v, ParseStopTimeout, StopTimeoutRange) }),
+        ("--delayed-auto-start", (s, o, v) => s.Fields = s.Fields with { DelayedAutoStart = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--dependencies", (s, o, v) => s.Fields = s.Fields with { Dependencies = ParseDependenciesOrFail(s, o, v) }),
+        ("--internal-dir", (s, o, v) => s.Fields = s.Fields with { InternalDir = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidInternalDir, InternalDirExpected) }),
+        ("--fail-if-workdir-missing", (s, o, v) => s.Fields = s.Fields with { FailIfWorkDirIsMissing = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--no-reconnect-after", (s, o, v) => s.Fields = s.Fields with { NoReconnectAfter = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidNoReconnectAfter, DurationExpected) }),
+        ("--jar-cache", (s, o, v) => s.Fields = s.Fields with { JarCacheDirectory = ParsePathSetting(s, o, v, FolderExpected) }),
+        ("--temp-dir", (s, o, v) => s.Fields = s.Fields with { TempDirectory = ParsePathSetting(s, o, v, FolderExpected) }),
+        ("--home-dir", (s, o, v) => s.Fields = s.Fields with { HomeDirectory = ParsePathSetting(s, o, v, FolderExpected) }),
+        ("--tunnel", (s, o, v) => s.Fields = s.Fields with { Tunnel = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidTunnel, TunnelExpected) }),
         // Connection options (#114/#115/#120/#121/#127). The WebSocket headers are read from a file or a variable,
         // never from this command line; the HTTP Basic password, a secret, keeps its full name like the others.
-        ("--ca-certificate", (s, o, v) => s.CaCertificate = ParsePathSetting(s, o, v, FileExpected)),
-        ("--direct", (s, o, v) => s.Direct = ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidDirect, DirectExpected)),
-        ("--instance-identity", (s, o, v) => s.InstanceIdentity =
-            ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidInstanceIdentity, InstanceIdentityExpected)),
-        ("--jnlp-url", (s, o, v) => s.JnlpUrl = ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidJnlpUrl, JnlpUrlExpected)),
+        ("--ca-certificate", (s, o, v) => s.Fields = s.Fields with { CaCertificate = ParsePathSetting(s, o, v, FileExpected) }),
+        ("--direct", (s, o, v) => s.Fields = s.Fields with { Direct = ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidDirect, DirectExpected) }),
+        ("--instance-identity", (s, o, v) => s.Fields = s.Fields with { InstanceIdentity =
+            ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidInstanceIdentity, InstanceIdentityExpected) }),
+        ("--jnlp-url", (s, o, v) => s.Fields = s.Fields with { JnlpUrl = ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidJnlpUrl, JnlpUrlExpected) }),
         ("--websocket-headers-file", (s, _, v) => s.WebSocketHeadersFile = SanitizePathArgument(v)),
         ("--websocket-headers-env", (s, _, v) => s.WebSocketHeadersEnv = NullIfBlank(v)),
-        ("--basic-auth-user", (s, o, v) => s.HttpUsername =
-            ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidHttpUsername, HttpUsernameExpected)),
+        ("--basic-auth-user", (s, o, v) => s.Fields = s.Fields with { HttpUsername =
+            ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidHttpUsername, HttpUsernameExpected) }),
         ("--basic-auth-password", (s, _, v) => s.HttpPasswordArg = NullIfBlank(v)),
         ("--basic-auth-password-env", (s, _, v) => s.HttpPasswordEnv = NullIfBlank(v)),
         // Agent logging and resource controls (#125/#136), and the Remoting section (#119).
-        ("--remoting-log", (s, o, v) => s.RemotingLogFile = ParsePathSetting(s, o, v, FileExpected)),
-        ("--logging-config", (s, o, v) => s.LoggingConfig = ParsePathSetting(s, o, v, FileExpected)),
-        ("--priority-class", (s, o, v) => s.PriorityClass = ParseOrFail(s, o, v, ParsePriority)),
-        ("--job-memory-limit-mb", (s, o, v) => s.JobMemoryLimitMb =
-            ParseOrFail(s, o, v, ParseMemoryLimit, MemoryLimitExpected)),
-        ("--cpu-rate-percent", (s, o, v) => s.CpuRatePercent =
-            ParseOrFail(s, o, v, ParseCpuRate, CpuRateExpected)),
-        ("--socket-timeout-ms", (s, o, v) => s.SocketTimeoutMs =
-            ParseOrFail(s, o, v, ParseSocketTimeout, SocketTimeoutExpected)),
-        ("--fail-on-socket-timeout", (s, o, v) => s.FailOnSocketTimeout = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
-        ("--disable-nio-hub", (s, o, v) => s.DisableNioChannelHub = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
+        ("--remoting-log", (s, o, v) => s.Fields = s.Fields with { RemotingLogFile = ParsePathSetting(s, o, v, FileExpected) }),
+        ("--logging-config", (s, o, v) => s.Fields = s.Fields with { LoggingConfig = ParsePathSetting(s, o, v, FileExpected) }),
+        ("--priority-class", (s, o, v) => s.Fields = s.Fields with { PriorityClass = ParseOrFail(s, o, v, ParsePriority) }),
+        ("--job-memory-limit-mb", (s, o, v) => s.Fields = s.Fields with { JobMemoryLimitMb =
+            ParseOrFail(s, o, v, ParseMemoryLimit, MemoryLimitExpected) }),
+        ("--cpu-rate-percent", (s, o, v) => s.Fields = s.Fields with { CpuRatePercent =
+            ParseOrFail(s, o, v, ParseCpuRate, CpuRateExpected) }),
+        ("--socket-timeout-ms", (s, o, v) => s.Fields = s.Fields with { SocketTimeoutMs =
+            ParseOrFail(s, o, v, ParseSocketTimeout, SocketTimeoutExpected) }),
+        ("--fail-on-socket-timeout", (s, o, v) => s.Fields = s.Fields with { FailOnSocketTimeout = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--disable-nio-hub", (s, o, v) => s.Fields = s.Fields with { DisableNioChannelHub = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
     ];
 
     private static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -354,13 +354,20 @@ public static class UpdateSecretCommand
         public string? SecretEnv;
         public string? Url;
         public SecretMode? Mode;
-        public DpapiScope? DpapiScope;
         public string? Thumbprint;
         public string? ServiceAccount;
         public string? SetDataDir;
         public string? AgentName;
         public string? JavaPath;
         public string? Username;
+
+        /// <summary>
+        /// The optional settings, parsed straight into what the writer takes, so a parsed setting cannot be
+        /// dropped on the way (#166 D10). <c>Url</c>, <c>AgentName</c> and <c>JavaPath</c> stay unset here: each
+        /// write path passes the three itself, because the interactive flow may re-ask them.
+        /// </summary>
+        public ConfigMergeFields Fields = new();
+
         public bool Silent;
         public bool Impersonate;
         public bool Merge;
@@ -373,73 +380,14 @@ public static class UpdateSecretCommand
         /// </summary>
         public bool DeferReachability;
 
-        public ConnectionMethod? Method;
-        public bool? ViaFile;
-        public string? CustomArgs;
-        public bool? SanitizeEnv;
-        public string? AllowedEnv;
-        public MitigationMask? Mitigations;
-        public bool? DebugMode;
-        public bool? CompactLog;
-        public int? RetainedLogs;
-        public int? MaxRetries;
-        public string? Proxy;
-        public string? ProxyBypass;
-        public string? ProxyUsername;
+        // The raw inputs of the three protected settings. Each is checked and resolved ONCE, before any write path
+        // runs, into its PLAINTEXT member of Fields (ProxyPassword, WebSocketHeaders, HttpPassword).
         public string? ProxyPasswordArg;
         public string? ProxyPasswordEnv;
-        public bool? UseWindowsTrustStore;
-        public bool? UseConnectionProxy;
-        public bool? PassProxyCredentials;
-
-        /// <summary>
-        /// The plaintext proxy password from --proxy-password or --proxy-password-env, resolved once by
-        /// <see cref="TryResolveProxyPassword"/> before any write path runs; null when neither was given.
-        /// </summary>
-        public string? ProxyPassword;
-
-        public string? MaxHeap;
-        public bool? ExitOnOutOfMemory;
-        public bool? HeapDumpOnOutOfMemory;
-        public string? Encoding;
-        public int? StopTimeout;
-        public bool? DelayedAutoStart;
-        public string? Dependencies;
-        public string? InternalDir;
-        public bool? FailIfWorkDirIsMissing;
-        public string? NoReconnectAfter;
-        public string? JarCacheDirectory;
-        public string? TempDirectory;
-        public string? HomeDirectory;
-        public string? Tunnel;
-        public string? CaCertificate;
-        public string? Direct;
-        public string? InstanceIdentity;
-        public string? JnlpUrl;
         public string? WebSocketHeadersFile;
         public string? WebSocketHeadersEnv;
-
-        /// <summary>
-        /// PLAINTEXT <c>Connection:WebSocketHeaders</c> from --websocket-headers-file or --websocket-headers-env,
-        /// checked and resolved once by <see cref="TryResolveConnectionSecrets"/>; "" clears; null leaves it.
-        /// </summary>
-        public string? WebSocketHeaders;
-
-        public string? HttpUsername;
         public string? HttpPasswordArg;
         public string? HttpPasswordEnv;
-
-        /// <summary>PLAINTEXT <c>Connection:HttpPassword</c>, resolved like <see cref="WebSocketHeaders"/>.</summary>
-        public string? HttpPassword;
-
-        public string? RemotingLogFile;
-        public string? LoggingConfig;
-        public AgentPriority? PriorityClass;
-        public int? JobMemoryLimitMb;
-        public int? CpuRatePercent;
-        public int? SocketTimeoutMs;
-        public bool? FailOnSocketTimeout;
-        public bool? DisableNioChannelHub;
 
         /// <summary>
         /// Set when an option was supplied with a value that could not be used. Parsing continues so the
@@ -517,7 +465,7 @@ public static class UpdateSecretCommand
 
             try
             {
-                SecretWriter.MergeConfig(basePath, OptionalFields(parsed) with
+                SecretWriter.MergeConfig(basePath, parsed.Fields with
                 {
                     Url = NullIfBlank(parsed.Url),
                     AgentName = NullIfBlank(parsed.AgentName),
@@ -608,7 +556,7 @@ public static class UpdateSecretCommand
     }
 
     // A merge that writes the proxy or its bypass list changes the route to the controller.
-    private static bool ChangesRoute(ParseState args) => args.Proxy is not null || args.ProxyBypass is not null;
+    private static bool ChangesRoute(ParseState args) => args.Fields.Proxy is not null || args.Fields.ProxyBypass is not null;
 
     /// <summary>
     /// A merge that changes the route to the controller (--proxy / --proxy-bypass) and writes no --url checks
@@ -656,8 +604,8 @@ public static class UpdateSecretCommand
     private static System.Net.IWebProxy? ReachabilityRoute(string basePath, ParseState args)
     {
         var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
-        var proxy = args.Proxy ?? existing?[ConfigKeys.Connection.ProxyPath];
-        var bypass = args.ProxyBypass ?? existing?[ConfigKeys.Connection.ProxyBypassPath];
+        var proxy = args.Fields.Proxy ?? existing?[ConfigKeys.Connection.ProxyPath];
+        var bypass = args.Fields.ProxyBypass ?? existing?[ConfigKeys.Connection.ProxyBypassPath];
         try
         {
             return ProxyResolver.ForReachability(proxy, bypass);
@@ -679,60 +627,6 @@ public static class UpdateSecretCommand
             string.IsNullOrWhiteSpace(url) ? null : "--url",
             string.IsNullOrWhiteSpace(javaPath) ? null : "--java-path"
         }.OfType<string>());
-
-    // The optional fields as one value, for --merge AND the full write. Built in one place so an option
-    // cannot be honoured by one path and parsed-then-dropped by the other, which is what --mitigations did.
-    // UpdateSecretOptionalFieldsTests fails when a ConfigMergeFields property is left out here.
-    internal static ConfigMergeFields OptionalFields(ParseState s) => new()
-    {
-        Method = s.Method,
-        DpapiScope = s.DpapiScope,
-        ViaFile = s.ViaFile,
-        CustomArguments = s.CustomArgs,
-        SanitizeEnvironment = s.SanitizeEnv,
-        AllowedEnvironmentVariables = s.AllowedEnv,
-        ProcessMitigations = s.Mitigations,
-        DebugMode = s.DebugMode,
-        CompactLog = s.CompactLog,
-        RetainedLogs = s.RetainedLogs,
-        MaxRetries = s.MaxRetries,
-        Proxy = s.Proxy,
-        ProxyBypass = s.ProxyBypass,
-        ProxyUsername = s.ProxyUsername,
-        ProxyPassword = s.ProxyPassword,
-        UseWindowsTrustStore = s.UseWindowsTrustStore,
-        UseConnectionProxy = s.UseConnectionProxy,
-        PassProxyCredentials = s.PassProxyCredentials,
-        MaxHeap = s.MaxHeap,
-        ExitOnOutOfMemory = s.ExitOnOutOfMemory,
-        HeapDumpOnOutOfMemory = s.HeapDumpOnOutOfMemory,
-        Encoding = s.Encoding,
-        StopTimeoutSeconds = s.StopTimeout,
-        DelayedAutoStart = s.DelayedAutoStart,
-        Dependencies = s.Dependencies,
-        InternalDir = s.InternalDir,
-        FailIfWorkDirIsMissing = s.FailIfWorkDirIsMissing,
-        NoReconnectAfter = s.NoReconnectAfter,
-        JarCacheDirectory = s.JarCacheDirectory,
-        TempDirectory = s.TempDirectory,
-        HomeDirectory = s.HomeDirectory,
-        Tunnel = s.Tunnel,
-        CaCertificate = s.CaCertificate,
-        Direct = s.Direct,
-        InstanceIdentity = s.InstanceIdentity,
-        JnlpUrl = s.JnlpUrl,
-        WebSocketHeaders = s.WebSocketHeaders,
-        HttpUsername = s.HttpUsername,
-        HttpPassword = s.HttpPassword,
-        RemotingLogFile = s.RemotingLogFile,
-        LoggingConfig = s.LoggingConfig,
-        PriorityClass = s.PriorityClass,
-        JobMemoryLimitMb = s.JobMemoryLimitMb,
-        CpuRatePercent = s.CpuRatePercent,
-        SocketTimeoutMs = s.SocketTimeoutMs,
-        FailOnSocketTimeout = s.FailOnSocketTimeout,
-        DisableNioChannelHub = s.DisableNioChannelHub
-    };
 
     // ─── Argument parsing ────────────────────────────────────────────────────
 
@@ -842,7 +736,7 @@ public static class UpdateSecretCommand
         try
         {
             SecretWriter.WriteConfig(basePath, secret, args.Mode.Value, args.Url, args.AgentName, args.JavaPath,
-                args.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, OptionalFields(args));
+                args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields);
         }
         catch (InvalidOperationException ex)
         {
@@ -875,7 +769,7 @@ public static class UpdateSecretCommand
         {
             ImpersonationRunner.Run(args.Username, password, () =>
                 SecretWriter.WriteConfig(basePath, secret, args.Mode!.Value, args.Url!, args.AgentName, args.JavaPath,
-                    args.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, OptionalFields(args)));
+                    args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields));
         }
         catch (InvalidOperationException ex)
         {
@@ -1057,12 +951,12 @@ public static class UpdateSecretCommand
 
                 ImpersonationRunner.Run(credentials.Value.Username, credentials.Value.Password, () =>
                     SecretWriter.WriteConfig(basePath, secret, selectedMode, server, agentName, javaPath,
-                        args.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, OptionalFields(args)));
+                        args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields));
             }
             else
             {
                 SecretWriter.WriteConfig(basePath, secret, selectedMode, server, agentName, javaPath,
-                    args.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, OptionalFields(args));
+                    args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields);
             }
         }
         catch (InvalidOperationException ex)
@@ -1427,7 +1321,7 @@ public static class UpdateSecretCommand
 
     /// <summary>
     /// Resolves the proxy password from <c>--proxy-password</c> or <c>--proxy-password-env</c> into
-    /// <see cref="ParseState.ProxyPassword"/>. False (already reported) on a conflict, an empty variable or a
+    /// <see cref="ConfigMergeFields.ProxyPassword"/>. False (already reported) on a conflict, an empty variable or a
     /// password the rules refuse. Neither the value nor the variable's name is printed.
     /// </summary>
     internal static bool TryResolveProxyPassword(ParseState state)
@@ -1453,11 +1347,11 @@ public static class UpdateSecretCommand
                 return false;
             }
 
-            state.ProxyPassword = fromEnv;
+            state.Fields = state.Fields with { ProxyPassword = fromEnv };
             return true;
         }
 
-        state.ProxyPassword = state.ProxyPasswordArg;
+        state.Fields = state.Fields with { ProxyPassword = state.ProxyPasswordArg };
         return true;
     }
 
@@ -1507,7 +1401,7 @@ public static class UpdateSecretCommand
             headers = headers.ReplaceLineEndings("\n").Trim();
         }
 
-        state.WebSocketHeaders = headers;
+        state.Fields = state.Fields with { WebSocketHeaders = headers };
 
         if (state.HttpPasswordArg is not null && state.HttpPasswordEnv is not null)
         {
@@ -1530,7 +1424,7 @@ public static class UpdateSecretCommand
             return false;
         }
 
-        state.HttpPassword = password ?? (state.HttpUsername is "" ? "" : null);
+        state.Fields = state.Fields with { HttpPassword = password ?? (state.Fields.HttpUsername is "" ? "" : null) };
         return true;
     }
 
@@ -1555,18 +1449,18 @@ public static class UpdateSecretCommand
     private static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
         bool fullWrite)
     {
-        var judgesProxy = args.Proxy is not null || args.ProxyUsername is not null || args.ProxyPassword is not null;
-        var judgesTunnel = args.Tunnel is not null || args.Method is not null;
-        var judgesConnection = judgesTunnel || args.CaCertificate is not null || args.Direct is not null
-                               || args.InstanceIdentity is not null || args.JnlpUrl is not null
-                               || args.WebSocketHeaders is not null || args.HttpUsername is not null
-                               || args.HttpPassword is not null || args.UseWindowsTrustStore is not null;
+        var judgesProxy = args.Fields.Proxy is not null || args.Fields.ProxyUsername is not null || args.Fields.ProxyPassword is not null;
+        var judgesTunnel = args.Fields.Tunnel is not null || args.Fields.Method is not null;
+        var judgesConnection = judgesTunnel || args.Fields.CaCertificate is not null || args.Fields.Direct is not null
+                               || args.Fields.InstanceIdentity is not null || args.Fields.JnlpUrl is not null
+                               || args.Fields.WebSocketHeaders is not null || args.Fields.HttpUsername is not null
+                               || args.Fields.HttpPassword is not null || args.Fields.UseWindowsTrustStore is not null;
         if (!judgesProxy && !judgesConnection)
         {
             return true;
         }
 
-        var settings = SecretWriter.PreviewSettings(basePath, OptionalFields(args), fullWrite);
+        var settings = SecretWriter.PreviewSettings(basePath, args.Fields, fullWrite);
         var connection = settings.Connection;
         var problem =
             (judgesProxy

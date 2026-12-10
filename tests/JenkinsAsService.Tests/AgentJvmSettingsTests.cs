@@ -177,10 +177,10 @@ public sealed class AgentJvmSettingsTests : IDisposable
         var parsed = Parse("--max-heap", "1g", "--exit-on-oom", "true", "--heap-dump-on-oom", "1", "--encoding", "UTF-8");
 
         parsed.Should().NotBeNull();
-        parsed!.MaxHeap.Should().Be("1g");
-        parsed.ExitOnOutOfMemory.Should().BeTrue();
-        parsed.HeapDumpOnOutOfMemory.Should().BeTrue();
-        parsed.Encoding.Should().Be("UTF-8");
+        parsed!.Fields.MaxHeap.Should().Be("1g");
+        parsed.Fields.ExitOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.HeapDumpOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.Encoding.Should().Be("UTF-8");
     }
 
     [Fact]
@@ -193,10 +193,10 @@ public sealed class AgentJvmSettingsTests : IDisposable
         UpdateSecretCommand.Aliases["--help"].Should().Be("--h");
 
         var parsed = Parse("--max", "512m", "--e", "1", "--hd", "0", "--en", "UTF-8");
-        parsed!.MaxHeap.Should().Be("512m");
-        parsed.ExitOnOutOfMemory.Should().BeTrue();
-        parsed.HeapDumpOnOutOfMemory.Should().BeFalse();
-        parsed.Encoding.Should().Be("UTF-8");
+        parsed!.Fields.MaxHeap.Should().Be("512m");
+        parsed.Fields.ExitOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.HeapDumpOnOutOfMemory.Should().BeFalse();
+        parsed.Fields.Encoding.Should().Be("UTF-8");
     }
 
     [Fact]
@@ -204,12 +204,12 @@ public sealed class AgentJvmSettingsTests : IDisposable
     {
         // Empty is what an untouched installer field sends: not applied. "default" is the way to write the JVM default.
         var unset = Parse("--max-heap", "", "--encoding", "");
-        unset!.MaxHeap.Should().BeNull();
-        unset.Encoding.Should().BeNull();
+        unset!.Fields.MaxHeap.Should().BeNull();
+        unset.Fields.Encoding.Should().BeNull();
 
         var cleared = Parse("--max-heap", "default", "--encoding", "DEFAULT");
-        cleared!.MaxHeap.Should().BeEmpty();
-        cleared.Encoding.Should().BeEmpty();
+        cleared!.Fields.MaxHeap.Should().BeEmpty();
+        cleared.Fields.Encoding.Should().BeEmpty();
     }
 
     [Theory]

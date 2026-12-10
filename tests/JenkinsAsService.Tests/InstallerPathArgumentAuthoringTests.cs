@@ -55,8 +55,10 @@ public class InstallerPathArgumentAuthoringTests
         try
         {
             var state = UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", option, Value + "\""]);
-            return state is not null && typeof(UpdateSecretCommand.ParseState).GetFields()
-                .Any(f => f.FieldType == typeof(string) && (string?)f.GetValue(state) == Value);
+            return state is not null && (typeof(UpdateSecretCommand.ParseState).GetFields()
+                .Any(f => f.FieldType == typeof(string) && (string?)f.GetValue(state) == Value)
+                || typeof(ConfigMergeFields).GetProperties()
+                    .Any(p => p.PropertyType == typeof(string) && (string?)p.GetValue(state.Fields) == Value));
         }
         finally
         {

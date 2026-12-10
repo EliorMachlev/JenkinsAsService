@@ -232,13 +232,13 @@ public sealed class AgentRemotingSettingsTests : IDisposable
             "--jar-cache", "jar-cache", "--temp-dir", "temp", "--home-dir", @"C:\agent\home", "--tunnel", "tunnel:50000");
 
         parsed.Should().NotBeNull();
-        parsed!.InternalDir.Should().Be("meta");
-        parsed.FailIfWorkDirIsMissing.Should().BeTrue();
-        parsed.NoReconnectAfter.Should().Be("10m");
-        parsed.JarCacheDirectory.Should().Be("jar-cache");
-        parsed.TempDirectory.Should().Be("temp");
-        parsed.HomeDirectory.Should().Be(@"C:\agent\home");
-        parsed.Tunnel.Should().Be("tunnel:50000");
+        parsed!.Fields.InternalDir.Should().Be("meta");
+        parsed.Fields.FailIfWorkDirIsMissing.Should().BeTrue();
+        parsed.Fields.NoReconnectAfter.Should().Be("10m");
+        parsed.Fields.JarCacheDirectory.Should().Be("jar-cache");
+        parsed.Fields.TempDirectory.Should().Be("temp");
+        parsed.Fields.HomeDirectory.Should().Be(@"C:\agent\home");
+        parsed.Fields.Tunnel.Should().Be("tunnel:50000");
     }
 
     [Fact]
@@ -254,29 +254,29 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         UpdateSecretCommand.Aliases["--tunnel"].Should().Be("--tu");
 
         var parsed = Parse("--in", "meta", "--f", "1", "--n", "1h", "--ja", "jc", "--te", "t", "--hom", "h", "--tu", ":1");
-        parsed!.InternalDir.Should().Be("meta");
-        parsed.FailIfWorkDirIsMissing.Should().BeTrue();
-        parsed.NoReconnectAfter.Should().Be("1h");
-        parsed.JarCacheDirectory.Should().Be("jc");
-        parsed.TempDirectory.Should().Be("t");
-        parsed.HomeDirectory.Should().Be("h");
-        parsed.Tunnel.Should().Be(":1");
+        parsed!.Fields.InternalDir.Should().Be("meta");
+        parsed.Fields.FailIfWorkDirIsMissing.Should().BeTrue();
+        parsed.Fields.NoReconnectAfter.Should().Be("1h");
+        parsed.Fields.JarCacheDirectory.Should().Be("jc");
+        parsed.Fields.TempDirectory.Should().Be("t");
+        parsed.Fields.HomeDirectory.Should().Be("h");
+        parsed.Fields.Tunnel.Should().Be(":1");
     }
 
     [Fact]
     public void Empty_is_unset_and_default_clears()
     {
         var unset = Parse("--internal-dir", "", "--no-reconnect-after", "", "--temp-dir", "", "--tunnel", "");
-        unset!.InternalDir.Should().BeNull();
-        unset.NoReconnectAfter.Should().BeNull();
-        unset.TempDirectory.Should().BeNull();
-        unset.Tunnel.Should().BeNull();
+        unset!.Fields.InternalDir.Should().BeNull();
+        unset.Fields.NoReconnectAfter.Should().BeNull();
+        unset.Fields.TempDirectory.Should().BeNull();
+        unset.Fields.Tunnel.Should().BeNull();
 
         var cleared = Parse("--internal-dir", "default", "--no-reconnect-after", "Default", "--temp-dir", "DEFAULT", "--tunnel", "default");
-        cleared!.InternalDir.Should().BeEmpty();
-        cleared.NoReconnectAfter.Should().BeEmpty();
-        cleared.TempDirectory.Should().BeEmpty();
-        cleared.Tunnel.Should().BeEmpty();
+        cleared!.Fields.InternalDir.Should().BeEmpty();
+        cleared.Fields.NoReconnectAfter.Should().BeEmpty();
+        cleared.Fields.TempDirectory.Should().BeEmpty();
+        cleared.Fields.Tunnel.Should().BeEmpty();
     }
 
     [Fact]
@@ -286,7 +286,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         // here: they are a separator on every host the suite runs on.)
         var parsed = Parse("--temp-dir", "C:/agent/temp/\"");
 
-        parsed!.TempDirectory.Should().Be("C:/agent/temp");
+        parsed!.Fields.TempDirectory.Should().Be("C:/agent/temp");
     }
 
     [Theory]

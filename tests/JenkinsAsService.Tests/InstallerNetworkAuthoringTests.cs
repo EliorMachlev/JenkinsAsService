@@ -106,30 +106,30 @@ public class InstallerNetworkAuthoringTests
 
         var first = Parse("WriteNetwork1", values)!;
         first.Merge.Should().BeTrue();
-        first.Proxy.Should().Be("proxy.corp:3128");
-        first.ProxyBypass.Should().Be("*.corp.local");
-        first.UseConnectionProxy.Should().BeTrue();
-        first.UseWindowsTrustStore.Should().BeFalse();
+        first.Fields.Proxy.Should().Be("proxy.corp:3128");
+        first.Fields.ProxyBypass.Should().Be("*.corp.local");
+        first.Fields.UseConnectionProxy.Should().BeTrue();
+        first.Fields.UseWindowsTrustStore.Should().BeFalse();
 
         var second = Parse("WriteNetwork2", values)!;
         second.Merge.Should().BeTrue();
-        second.ProxyUsername.Should().Be(@"CORP\svc");
+        second.Fields.ProxyUsername.Should().Be(@"CORP\svc");
         second.ProxyPasswordArg.Should().Be(Sentinel);
-        second.PassProxyCredentials.Should().BeTrue();
+        second.Fields.PassProxyCredentials.Should().BeTrue();
     }
 
     [Fact]
     public void Unset_network_properties_change_nothing()
     {
         var first = Parse("WriteNetwork1", new Dictionary<string, string>())!;
-        first.Proxy.Should().BeNull();
-        first.UseConnectionProxy.Should().BeNull("empty keeps the fresh-install default instead of writing false");
-        first.UseWindowsTrustStore.Should().BeNull();
+        first.Fields.Proxy.Should().BeNull();
+        first.Fields.UseConnectionProxy.Should().BeNull("empty keeps the fresh-install default instead of writing false");
+        first.Fields.UseWindowsTrustStore.Should().BeNull();
 
         var second = Parse("WriteNetwork2", new Dictionary<string, string>())!;
-        second.ProxyUsername.Should().BeNull();
+        second.Fields.ProxyUsername.Should().BeNull();
         second.ProxyPasswordArg.Should().BeNull();
-        second.PassProxyCredentials.Should().BeFalse("an unticked opt-in is off");
+        second.Fields.PassProxyCredentials.Should().BeFalse("an unticked opt-in is off");
     }
 
     // ─── Network Options page ───────────────────────────────────────────
@@ -206,7 +206,7 @@ public class InstallerNetworkAuthoringTests
             ["JENKINS_CA_CERTIFICATE"] = "ca.pem", ["JENKINS_WINDOWS_TRUST_STORE"] = off,
         });
         eight!.Failed.Should().BeFalse();
-        eight.UseWindowsTrustStore.Should().BeFalse();
+        eight.Fields.UseWindowsTrustStore.Should().BeFalse();
     }
 
     [Theory]
