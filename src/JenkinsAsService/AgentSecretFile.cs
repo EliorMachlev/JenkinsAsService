@@ -54,9 +54,7 @@ internal static class AgentSecretFile
             return null;
         }
 
-        var full = Path.GetFullPath(path);
-        return LaunchFileNames.FirstOrDefault(name =>
-            string.Equals(full, Path.GetFullPath(Path.Join(directory, name)), StringComparison.OrdinalIgnoreCase));
+        return LaunchFileNames.FirstOrDefault(name => PathRules.SamePath(path, Path.Join(directory, name)));
     }
 
     /// <summary>

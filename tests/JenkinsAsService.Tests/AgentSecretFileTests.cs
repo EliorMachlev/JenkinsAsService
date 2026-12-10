@@ -208,5 +208,9 @@ public class AgentSecretFileTests : IDisposable
         AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "sub", AgentSecretFile.FileName)).Should().BeNull();
         AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "logging.properties")).Should().BeNull();
         AgentSecretFile.LaunchFileAt(_tempDir, null).Should().BeNull();
+        AgentSecretFile.LaunchFileAt(_tempDir, _tempDir + "\\" + AgentSecretFile.FileName)
+            .Should().Be(AgentSecretFile.FileName, "either separator names the same file");
+        AgentSecretFile.LaunchFileAt(_tempDir + "/", _tempDir + "/" + AgentSecretFile.FileName)
+            .Should().Be(AgentSecretFile.FileName);
     }
 }

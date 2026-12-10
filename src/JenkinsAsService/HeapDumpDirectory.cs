@@ -92,7 +92,7 @@ internal static class HeapDumpDirectory
     /// </summary>
     internal static void Clear(string dataDirectory, Action<string>? warn = null)
     {
-        var directory = Path.Combine(dataDirectory, DataPaths.HeapDumpFolderName); // the non-creating resolve
+        var directory = DataPaths.HeapDumpFolderPath(dataDirectory); // the non-creating resolve
         if (Directory.Exists(directory) && !new DirectoryInfo(directory).Attributes.HasFlag(FileAttributes.ReparsePoint))
         {
             Prune(directory, 0, warn);

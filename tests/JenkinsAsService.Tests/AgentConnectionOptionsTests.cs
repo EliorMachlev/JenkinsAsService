@@ -373,6 +373,8 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
         RemotingLog.InputClash(Path.Join(_tempDir, "sub", "..", "LOGGING.properties"), inputs).Should().Be("Agent:LoggingConfig");
         RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs).Should().BeNull();
+        RemotingLog.InputClash(_tempDir + "\\logging.properties", inputs).Should().Be("Agent:LoggingConfig",
+            "either separator names the same file");
     }
 
     [Fact]

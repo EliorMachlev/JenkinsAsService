@@ -533,7 +533,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // here rather than left to a JVM error naming no setting.
     private void EnsureAgentFolder(string? folder, string setting)
     {
-        if (folder is null || Directory.Exists(DataPaths.EnsureFolder(folder)))
+        if (folder is null || Directory.Exists(DataPaths.EnsureDirectory(folder)))
         {
             return;
         }
@@ -790,7 +790,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             _loggingConfigFile = Path.Join(_dataDir, RemotingLog.DebugConfigFileName);
             if (_caCertificatePath is not null
-                && string.Equals(Path.GetFullPath(_caCertificatePath), Path.GetFullPath(_loggingConfigFile), StringComparison.OrdinalIgnoreCase))
+                && PathRules.SamePath(_caCertificatePath, _loggingConfigFile))
             {
                 throw new InvalidOperationException(
                     $"'{ConfigKeys.Connection.CaCertificatePath}' names {RemotingLog.DebugConfigFileName}, which " +

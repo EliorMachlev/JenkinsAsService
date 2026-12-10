@@ -114,9 +114,9 @@ internal static class AgentDirectories
     internal static bool MayClean(string tempDirectory, string dataDirectory, IEnumerable<string?> inUse,
         IEnumerable<string?>? owned = null)
     {
-        var temp = Normalize(tempDirectory);
-        var data = Normalize(dataDirectory);
-        if (!IsStrictlyInside(temp, data) || IsLinkedBelow(tempDirectory, dataDirectory))
+        var temp = PathRules.Normalize(tempDirectory);
+        var data = PathRules.Normalize(dataDirectory);
+        if (!PathRules.IsStrictlyInside(temp, data) || IsLinkedBelow(tempDirectory, dataDirectory))
         {
             return false;
         }
@@ -132,7 +132,7 @@ internal static class AgentDirectories
 
         foreach (var other in inUse.OfType<string>())
         {
-            var lexical = Normalize(other);
+            var lexical = PathRules.Normalize(other);
             var real = FinalPath(other);
             if (real is null || Overlaps(lexical, temp) || Overlaps(real, realTemp) || FileIdentity.IsAtOrBelow(real, realTemp))
             {
@@ -144,7 +144,7 @@ internal static class AgentDirectories
         // folder with .m2): a temp folder inside it would empty part of that tree.
         foreach (var other in (owned ?? []).OfType<string>())
         {
-            var lexical = Normalize(other);
+            var lexical = PathRules.Normalize(other);
             var real = FinalPath(other);
             if (real is null || Overlaps(temp, lexical) || Overlaps(realTemp, real) || FileIdentity.IsAtOrBelow(realTemp, real))
             {
@@ -158,14 +158,14 @@ internal static class AgentDirectories
     // An in-use folder at or below the temp folder would lose its contents. The reverse is fine: a temp folder
     // inside the work directory empties only itself.
     private static bool Overlaps(string other, string temp) =>
-        string.Equals(other, temp, StringComparison.OrdinalIgnoreCase) || IsStrictlyInside(other, temp);
+        string.Equals(other, temp, StringComparison.OrdinalIgnoreCase) || PathRules.IsStrictlyInside(other, temp);
 
     /// <summary>
     /// <paramref name="path"/> with every junction or symbolic link on it, at any level, replaced by its final
-    /// target (normalized like <see cref="Normalize"/>), or null when a link cannot be resolved. The part from the
+    /// target (normalized like <see cref="PathRules.Normalize"/>), or null when a link cannot be resolved. The part from the
     /// first missing folder on is kept as written: nothing exists there for a link to redirect.
     /// </summary>
-    internal static string? FinalPath(string path) => Resolved(path, 0) is { } resolved ? Normalize(resolved) : null;
+    internal static string? FinalPath(string path) => Resolved(path, 0) is { } resolved ? PathRules.Normalize(resolved) : null;
 
     // Windows gives up after 63 reparse points; a deeper chain is a loop (a link into a folder below itself).
     private const int MaxLinkDepth = 63;
@@ -382,12 +382,4 @@ internal static class AgentDirectories
         Path.IsPathFullyQualified(path)
         || (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && SeparatorChars.Contains(path[2]))
         || path.StartsWith(@"\\", StringComparison.Ordinal);
-
-    private static string Normalize(string path) =>
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)).Replace('/', '\\');
-
-    private static bool IsStrictlyInside(string path, string root) =>
-        path.Length > root.Length + 1
-        && path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
-        && path[root.Length] == '\\';
 }

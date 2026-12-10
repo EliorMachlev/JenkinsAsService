@@ -76,9 +76,6 @@ internal static class DataPaths
     /// </summary>
     internal static string ComputeWorkDirectory(string dataDirectory) => Path.Combine(dataDirectory, WorkFolderName);
 
-    /// <summary>Returns <paramref name="dir"/>, creating it best-effort (see <see cref="EnsureDirectory"/>).</summary>
-    internal static string EnsureFolder(string dir) => EnsureDirectory(dir);
-
     /// <summary>Subfolder the agent JVM writes heap dumps into when <c>Agent:HeapDumpOnOutOfMemory</c> is on.
     /// Inside the data directory, so uninstall's purge removes it with the rest of the tree.</summary>
     internal const string HeapDumpFolderName = "heapdumps";
@@ -90,7 +87,11 @@ internal static class DataPaths
     /// <summary>The heap-dump subfolder, without creating it.</summary>
     internal static string HeapDumpFolderPath(string dataDirectory) => Path.Combine(dataDirectory, HeapDumpFolderName);
 
-    private static string EnsureDirectory(string dir)
+    /// <summary>
+    /// Returns <paramref name="dir"/>, creating it best-effort: a failure is swallowed, and the file operation that
+    /// needs the folder reports it.
+    /// </summary>
+    internal static string EnsureDirectory(string dir)
     {
         try
         {

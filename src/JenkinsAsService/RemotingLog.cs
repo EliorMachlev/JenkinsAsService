@@ -173,7 +173,7 @@ internal static class RemotingLog
     /// </summary>
     internal static string? FolderClash(string logPath, IEnumerable<(string Name, string? Folder)> folders)
     {
-        var log = Path.GetFullPath(logPath);
+        var log = PathRules.Normalize(logPath);
         foreach (var (name, folder) in folders)
         {
             if (string.IsNullOrEmpty(folder))
@@ -181,8 +181,7 @@ internal static class RemotingLog
                 continue;
             }
 
-            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-            if (log.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (PathRules.IsStrictlyInside(log, PathRules.Normalize(folder)))
             {
                 return name;
             }
@@ -200,8 +199,7 @@ internal static class RemotingLog
     internal static bool IsServiceLog(string logPath, string dataDirectory)
     {
         var log = Path.GetFullPath(logPath);
-        var dataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
-        if (!string.Equals(Path.GetDirectoryName(log), dataRoot, StringComparison.OrdinalIgnoreCase))
+        if (Path.GetDirectoryName(log) is not { } logFolder || !PathRules.SamePath(logFolder, dataDirectory))
         {
             return false;
         }
@@ -232,12 +230,13 @@ internal static class RemotingLog
     // log itself, or Numbered(log, n) for some n >= 1; both full paths.
     private static bool IsRotatedBy(string log, string file)
     {
-        if (string.Equals(log, file, StringComparison.OrdinalIgnoreCase))
+        if (PathRules.SamePath(log, file))
         {
             return true;
         }
 
-        if (!string.Equals(Path.GetDirectoryName(log), Path.GetDirectoryName(file), StringComparison.OrdinalIgnoreCase))
+        if (Path.GetDirectoryName(log) is not { } logFolder || Path.GetDirectoryName(file) is not { } fileFolder
+            || !PathRules.SamePath(logFolder, fileFolder))
         {
             return false;
         }

@@ -58,7 +58,7 @@ internal static class UninstallCleanup
             var path = Environment.GetFolderPath(folder);
             if (!string.IsNullOrEmpty(path))
             {
-                paths.Add(Path.TrimEndingDirectorySeparator(path));
+                paths.Add(PathRules.Normalize(path));
             }
         }
 
@@ -117,13 +117,12 @@ internal static class UninstallCleanup
         }
 
         root = Path.GetPathRoot(full) ?? string.Empty;
-        if (root.Length == 0 || string.Equals(full, Path.TrimEndingDirectorySeparator(root),
-                StringComparison.OrdinalIgnoreCase))
+        if (root.Length == 0 || PathRules.SamePath(full, root))
         {
             return false; // a drive root, or not rooted at all
         }
 
-        return !ProtectedPaths.Contains(full);
+        return !ProtectedPaths.Contains(PathRules.Normalize(full));
     }
 
     /// <summary>
