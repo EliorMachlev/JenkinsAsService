@@ -54,4 +54,51 @@ public class SecretWriterNormalizeTests : IDisposable
         removed.Should().BeEmpty();
         File.ReadAllText(ConfigPath).Should().Be(afterFirst, "an unchanged reconcile must not rewrite the file");
     }
+
+    /// <summary>D2: a fresh install wrote <c>"Remoting": {}</c> where the shipped appsettings.json lists every knob.</summary>
+    [Fact]
+    public void A_fresh_write_lists_every_remoting_key_at_its_default()
+    {
+        SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
+
+        var remoting = Jenkins().GetProperty("Remoting");
+        var defaults = new RemotingSettings();
+        remoting.GetProperty(ConfigKeys.Remoting.SocketTimeoutMs).GetInt32().Should().Be(defaults.SocketTimeoutMs);
+        remoting.GetProperty(ConfigKeys.Remoting.FailOnSocketTimeout).GetBoolean().Should().BeFalse();
+        remoting.GetProperty(ConfigKeys.Remoting.DisableNioChannelHub).GetBoolean().Should().BeFalse();
+    }
+
+    /// <summary>
+    /// D2: the section a write builds takes its keys from the POCO schema, not from a list of its own, so a
+    /// setting added to ServiceSettings reaches a written config without touching SecretWriter.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_section_a_write_builds_has_every_schema_key(bool existing)
+    {
+        var section = SecretWriter.BuildJenkinsSection("c", SecretMode.Unprotected, "https://j:8443", null, null,
+            DpapiScope.Machine, null, existing ? new System.Text.Json.Nodes.JsonObject() : null);
+
+        var schema = ServiceSettingsNormalizer.Defaults(new ServiceSettings());
+        section.Select(p => p.Key).Should().BeEquivalentTo(schema.Select(p => p.Key));
+        foreach (var (name, expected) in schema)
+        {
+            section[name]!.AsObject().Select(p => p.Key).Should().BeEquivalentTo(
+                expected!.AsObject().Select(p => p.Key), $"section {name}");
+        }
+    }
+
+    [Fact]
+    public void A_mistyped_remoting_value_is_repaired_to_its_default()
+    {
+        File.WriteAllText(ConfigPath, """{"Jenkins":{"Remoting":{"SocketTimeoutMs":"soon","FailOnSocketTimeout":"true"}}}""");
+
+        SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
+
+        var remoting = Jenkins().GetProperty("Remoting");
+        remoting.GetProperty(ConfigKeys.Remoting.SocketTimeoutMs).GetInt32().Should().Be(new RemotingSettings().SocketTimeoutMs);
+        remoting.GetProperty(ConfigKeys.Remoting.FailOnSocketTimeout).GetBoolean().Should().BeTrue(
+            "the binder accepts \"true\" for a bool, so the value is kept, as ExistingValue does everywhere");
+    }
 }

@@ -60,6 +60,9 @@ internal static class ServiceSettingsNormalizer
         return (merged.ToJsonString(OutputOptions), added, removed);
     }
 
+    /// <summary>The schema of <paramref name="poco"/> as JSON: every key at its default, enums as their names.</summary>
+    internal static JsonObject Defaults<T>(T poco) => SerializeDefaults(poco);
+
     private static JsonObject SerializeDefaults<T>(T poco) =>
         JsonNode.Parse(JsonSerializer.Serialize(poco, SchemaOptions))!.AsObject();
 

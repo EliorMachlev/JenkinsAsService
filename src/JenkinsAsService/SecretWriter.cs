@@ -86,9 +86,9 @@ public static class SecretWriter
 
         WriteRoot(configPath, existingRoot, jenkins, security);
 
-        // Emit every schema key on a fresh install. BuildJenkinsSection only sets the keys this writer knows,
-        // so newer POCO keys and the whole Telemetry section would
-        // otherwise be absent until an MSI upgrade ran the reconcile. Reconcile here to the same POCO schema
+        // Emit every schema key on a fresh install. BuildJenkinsSection covers the whole Jenkins schema, but not
+        // the Telemetry section, which would otherwise be absent until an MSI upgrade ran the reconcile, and it
+        // does not prune what the operator's file holds outside the schema. Reconcile here to the same POCO schema
         // the upgrade path uses, so fresh-install output matches upgrade output and can't drift as the schema
         // grows. Adds missing keys at their defaults; the secret is an in-schema value (preserved verbatim),
         // and the rewrite is made under the hardened DACL just applied.
@@ -573,116 +573,89 @@ public static class SecretWriter
         }
     }
 
-    // Builds the nested Jenkins section (Connection / Secret / Agent / Hardening / Logging / Recovery / Service),
-    // preserving any existing values in sub-sections this writer does not explicitly set.
-    private static JsonObject BuildJenkinsSection(string configSecret, SecretMode mode,
+    // Builds the nested Jenkins section, preserving existing values and repairing mistyped ones. The keys come from
+    // the POCO schema (ServiceSettingsNormalizer.Defaults), the same source the upgrade's reconcile uses, so a
+    // setting added to ServiceSettings is carried here without a second list to keep in step (D2). Only what
+    // differs from "keep the existing value, else the default" is spelled out in the overrides.
+    internal static JsonObject BuildJenkinsSection(string configSecret, SecretMode mode,
         string server, string? agentName, string? javaPath, DpapiScope dpapiScope,
         string? controllerCertThumbprint, JsonObject? existingJenkins)
     {
-        var conn = ExistingObject(existingJenkins, ConfigKeys.Connection.Name);
-        var secret = ExistingObject(existingJenkins, ConfigKeys.Secret.Name);
-        var agent = ExistingObject(existingJenkins, ConfigKeys.Agent.Name);
-        var hardening = ExistingObject(existingJenkins, ConfigKeys.Hardening.Name);
-        var logging = ExistingObject(existingJenkins, ConfigKeys.Logging.Name);
-        var recovery = ExistingObject(existingJenkins, ConfigKeys.Recovery.Name);
-        var remoting = ExistingObject(existingJenkins, ConfigKeys.Remoting.Name);
-        var service = ExistingObject(existingJenkins, ConfigKeys.Service.Name);
-        // What a key the existing config lacks is written as: the same default binding gives a missing key.
-        var defaults = new ServiceSettings();
+        var fresh = existingJenkins is null;
+        string Existing(string section, string key) =>
+            ExistingString(ExistingObject(existingJenkins, section), key);
 
-        return new JsonObject
+        // path -> value, for the keys this method (not the operator's earlier config) decides.
+        var overrides = new Dictionary<string, Func<JsonNode?>>(StringComparer.Ordinal)
         {
-            [ConfigKeys.Connection.Name] = new JsonObject
-            {
-                [ConfigKeys.Connection.Url] = server,
-                [ConfigKeys.Connection.Method] = ExistingEnum(conn, ConfigKeys.Connection.Method, defaults.Connection.Method),
-                [ConfigKeys.Connection.AgentName] = agentName ?? ExistingString(conn, ConfigKeys.Connection.AgentName),
-                [ConfigKeys.Connection.ControllerCertThumbprint] =
-                    controllerCertThumbprint ?? ExistingString(conn, ConfigKeys.Connection.ControllerCertThumbprint),
-                // Preserved: a full write (rotating the secret, say) used to drop Proxy/ProxyBypass back to their
-                // defaults here, because the section is rebuilt from the keys listed. The proxy password is the
-                // stored form; Reprotect handles a change of Secret:Mode.
-                [ConfigKeys.Connection.Proxy] = ExistingString(conn, ConfigKeys.Connection.Proxy),
-                [ConfigKeys.Connection.ProxyBypass] = ExistingString(conn, ConfigKeys.Connection.ProxyBypass),
-                [ConfigKeys.Connection.ProxyUsername] = ExistingString(conn, ConfigKeys.Connection.ProxyUsername),
-                [ConfigKeys.Connection.ProxyPassword] = ExistingString(conn, ConfigKeys.Connection.ProxyPassword),
-                [ConfigKeys.Connection.Tunnel] = ExistingString(conn, ConfigKeys.Connection.Tunnel),
-                [ConfigKeys.Connection.CaCertificate] = ExistingString(conn, ConfigKeys.Connection.CaCertificate),
-                // Stored forms, like the proxy password; Reprotect handles a change of Secret:Mode.
-                [ConfigKeys.Connection.WebSocketHeaders] = ExistingString(conn, ConfigKeys.Connection.WebSocketHeaders),
-                [ConfigKeys.Connection.Direct] = ExistingString(conn, ConfigKeys.Connection.Direct),
-                [ConfigKeys.Connection.InstanceIdentity] = ExistingString(conn, ConfigKeys.Connection.InstanceIdentity),
-                [ConfigKeys.Connection.JnlpUrl] = ExistingString(conn, ConfigKeys.Connection.JnlpUrl),
-                [ConfigKeys.Connection.HttpUsername] = ExistingString(conn, ConfigKeys.Connection.HttpUsername),
-                [ConfigKeys.Connection.HttpPassword] = ExistingString(conn, ConfigKeys.Connection.HttpPassword)
-            },
-            [ConfigKeys.Secret.Name] = new JsonObject
-            {
-                [ConfigKeys.Secret.Value] = configSecret,
-                [ConfigKeys.Secret.Mode] = mode.ToString(),
-                [ConfigKeys.Secret.DpapiScope] = dpapiScope.ToString(),
-                [ConfigKeys.Secret.ViaFile] = ExistingValue(secret, ConfigKeys.Secret.ViaFile, defaults.Secret.ViaFile)
-            },
-            [ConfigKeys.Agent.Name] = new JsonObject
-            {
-                [ConfigKeys.Agent.JavaPath] = javaPath ?? ExistingString(agent, ConfigKeys.Agent.JavaPath),
-                [ConfigKeys.Agent.CustomArguments] = ExistingString(agent, ConfigKeys.Agent.CustomArguments),
-                [ConfigKeys.Agent.JvmArguments] = ExistingString(agent, ConfigKeys.Agent.JvmArguments),
-                [ConfigKeys.Agent.DataDirectory] = ExistingString(agent, ConfigKeys.Agent.DataDirectory),
-                [ConfigKeys.Agent.MaxHeap] = ExistingString(agent, ConfigKeys.Agent.MaxHeap),
-                [ConfigKeys.Agent.ExitOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.ExitOnOutOfMemory, defaults.Agent.ExitOnOutOfMemory),
-                [ConfigKeys.Agent.HeapDumpOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.HeapDumpOnOutOfMemory, defaults.Agent.HeapDumpOnOutOfMemory),
-                [ConfigKeys.Agent.Encoding] = ExistingEncoding(existingJenkins, agent),
-                [ConfigKeys.Agent.InternalDir] = ExistingString(agent, ConfigKeys.Agent.InternalDir),
-                [ConfigKeys.Agent.FailIfWorkDirIsMissing] = ExistingValue(agent, ConfigKeys.Agent.FailIfWorkDirIsMissing, defaults.Agent.FailIfWorkDirIsMissing),
-                [ConfigKeys.Agent.NoReconnectAfter] = ExistingString(agent, ConfigKeys.Agent.NoReconnectAfter),
-                [ConfigKeys.Agent.JarCacheDirectory] = ExistingString(agent, ConfigKeys.Agent.JarCacheDirectory),
-                [ConfigKeys.Agent.TempDirectory] = ExistingString(agent, ConfigKeys.Agent.TempDirectory),
-                [ConfigKeys.Agent.HomeDirectory] = ExistingString(agent, ConfigKeys.Agent.HomeDirectory),
-                [ConfigKeys.Agent.RemotingLogFile] = ExistingString(agent, ConfigKeys.Agent.RemotingLogFile),
-                [ConfigKeys.Agent.LoggingConfig] = ExistingString(agent, ConfigKeys.Agent.LoggingConfig),
-                [ConfigKeys.Agent.PriorityClass] = ExistingEnum(agent, ConfigKeys.Agent.PriorityClass, defaults.Agent.PriorityClass),
-                [ConfigKeys.Agent.JobMemoryLimitMb] = ExistingValue(agent, ConfigKeys.Agent.JobMemoryLimitMb, defaults.Agent.JobMemoryLimitMb),
-                [ConfigKeys.Agent.CpuRatePercent] = ExistingValue(agent, ConfigKeys.Agent.CpuRatePercent, defaults.Agent.CpuRatePercent),
-                // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
-                // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
-                // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
-                [ConfigKeys.Agent.UseWindowsTrustStore] = ExistingValue(agent, ConfigKeys.Agent.UseWindowsTrustStore,
-                    existingJenkins is null ? FreshInstallUseWindowsTrustStore : defaults.Agent.UseWindowsTrustStore),
-                [ConfigKeys.Agent.UseConnectionProxy] = ExistingValue(agent, ConfigKeys.Agent.UseConnectionProxy,
-                    existingJenkins is null ? FreshInstallUseConnectionProxy : defaults.Agent.UseConnectionProxy),
-                // Opt-in everywhere, fresh installs included: see AgentSettings.PassProxyCredentials.
-                [ConfigKeys.Agent.PassProxyCredentials] = ExistingValue(agent, ConfigKeys.Agent.PassProxyCredentials,
-                    defaults.Agent.PassProxyCredentials)
-            },
-            [ConfigKeys.Hardening.Name] = new JsonObject
-            {
-                [ConfigKeys.Hardening.SanitizeEnvironment] = ExistingValue(hardening, ConfigKeys.Hardening.SanitizeEnvironment, defaults.Hardening.SanitizeEnvironment),
-                [ConfigKeys.Hardening.AllowedEnvironmentVariables] = ExistingString(hardening, ConfigKeys.Hardening.AllowedEnvironmentVariables),
-                [ConfigKeys.Hardening.ProcessMitigations] = ExistingMitigations(hardening)
-            },
-            [ConfigKeys.Logging.Name] = new JsonObject
-            {
-                [ConfigKeys.Logging.DebugMode] = ExistingValue(logging, ConfigKeys.Logging.DebugMode, defaults.Logging.DebugMode),
-                [ConfigKeys.Logging.CompactLog] = ExistingValue(logging, ConfigKeys.Logging.CompactLog, defaults.Logging.CompactLog),
-                [ConfigKeys.Logging.RetainedLogs] = ExistingValue(logging, ConfigKeys.Logging.RetainedLogs, defaults.Logging.RetainedLogs)
-            },
-            // Preserved whole: every key of it is the operator's tuning, none is written by this method.
-            [ConfigKeys.Remoting.Name] = remoting?.DeepClone() ?? new JsonObject(),
-            [ConfigKeys.Recovery.Name] = new JsonObject
-            {
-                [ConfigKeys.Recovery.MaxRetries] = ExistingValue(recovery, ConfigKeys.Recovery.MaxRetries, defaults.Recovery.MaxRetries)
-            },
-            // Preserved like the rest: a full write (rotating the secret) must not reset the dependencies or the
-            // stop timeout an operator chose, which the next configure-recovery would then push to the SCM.
-            [ConfigKeys.Service.Name] = new JsonObject
-            {
-                [ConfigKeys.Service.StopTimeoutSeconds] = ExistingValue(
-                    service, ConfigKeys.Service.StopTimeoutSeconds, defaults.Service.StopTimeoutSeconds),
-                [ConfigKeys.Service.DelayedAutoStart] = ExistingValue(service, ConfigKeys.Service.DelayedAutoStart, defaults.Service.DelayedAutoStart),
-                [ConfigKeys.Service.Dependencies] = ExistingString(service, ConfigKeys.Service.Dependencies)
-            }
+            [ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.Url] = () => server,
+            [ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.AgentName] =
+                () => agentName ?? Existing(ConfigKeys.Connection.Name, ConfigKeys.Connection.AgentName),
+            [ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ControllerCertThumbprint] =
+                () => controllerCertThumbprint ?? Existing(ConfigKeys.Connection.Name, ConfigKeys.Connection.ControllerCertThumbprint),
+            [ConfigKeys.Secret.Name + ":" + ConfigKeys.Secret.Value] = () => configSecret,
+            [ConfigKeys.Secret.Name + ":" + ConfigKeys.Secret.Mode] = () => mode.ToString(),
+            [ConfigKeys.Secret.Name + ":" + ConfigKeys.Secret.DpapiScope] = () => dpapiScope.ToString(),
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.JavaPath] =
+                () => javaPath ?? Existing(ConfigKeys.Agent.Name, ConfigKeys.Agent.JavaPath),
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.Encoding] =
+                () => ExistingEncoding(existingJenkins, ExistingObject(existingJenkins, ConfigKeys.Agent.Name)),
+            // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
+            // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
+            // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseWindowsTrustStore] = () => ExistingValue(
+                ExistingObject(existingJenkins, ConfigKeys.Agent.Name), ConfigKeys.Agent.UseWindowsTrustStore,
+                fresh ? FreshInstallUseWindowsTrustStore : new ServiceSettings().Agent.UseWindowsTrustStore),
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseConnectionProxy] = () => ExistingValue(
+                ExistingObject(existingJenkins, ConfigKeys.Agent.Name), ConfigKeys.Agent.UseConnectionProxy,
+                fresh ? FreshInstallUseConnectionProxy : new ServiceSettings().Agent.UseConnectionProxy),
+            [ConfigKeys.Hardening.Name + ":" + ConfigKeys.Hardening.ProcessMitigations] =
+                () => ExistingMitigations(ExistingObject(existingJenkins, ConfigKeys.Hardening.Name)),
         };
+
+        var result = new JsonObject();
+        foreach (var (sectionName, sectionSchema) in ServiceSettingsNormalizer.Defaults(new ServiceSettings()))
+        {
+            if (sectionSchema is not JsonObject schema)
+            {
+                continue; // a top-level scalar: ServiceSettings has none
+            }
+
+            var existing = ExistingObject(existingJenkins, sectionName);
+            var section = new JsonObject();
+            foreach (var (key, defaultNode) in schema)
+            {
+                section[key] = overrides.TryGetValue(sectionName + ":" + key, out var value)
+                    ? value()
+                    : PreservedOrDefault(existing, key, defaultNode);
+            }
+
+            result[sectionName] = section;
+        }
+
+        return result;
+    }
+
+    // The existing value of `key` when it is of the schema default's type, else the default - what a key the
+    // existing config lacks (or holds a mistyped value for) binds to. An enum is a string with a non-empty default.
+    private static JsonNode? PreservedOrDefault(JsonObject? existing, string key, JsonNode? defaultNode)
+    {
+        if (defaultNode is not JsonValue defaultValue)
+        {
+            return defaultNode?.DeepClone();
+        }
+
+        switch (defaultValue.GetValueKind())
+        {
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+                return ExistingValue(existing, key, defaultValue.GetValue<bool>());
+            case JsonValueKind.Number:
+                return ExistingValue(existing, key, defaultValue.GetValue<int>());
+            default:
+                var text = ExistingString(existing, key);
+                return text.Length == 0 ? defaultValue.GetValue<string>() : text;
+        }
     }
 
     private static JsonObject? ExistingObject(JsonObject? existing, string key) =>
