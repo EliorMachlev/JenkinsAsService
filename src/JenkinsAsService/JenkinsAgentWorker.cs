@@ -1294,6 +1294,22 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return;
         }
 
+        // Read per line, not from the start-up settings: Logging:DebugMode is live (LogLevelController), so this is
+        // what decides whether a Debug line is written at all.
+        var debug = _logger.IsEnabled(LogLevel.Debug);
+
+        // The header line of a two-line java.util.logging record goes to Debug; with that off it is neither
+        // redacted nor logged. Stack-trace lines are not headers: they stay with their record's visibility below.
+        if (!HasJavaLevelPrefix(line) && JavaLogHeader.Matches(line))
+        {
+            if (debug)
+            {
+                _logger.LogDebug(OutputMessageTemplate, SecretRedactor.Redact(line, _secretPatterns));
+            }
+
+            return;
+        }
+
         // Redact the secret in case Jenkins echoes it on handshake failure — in any form it may come back in.
         line = SecretRedactor.Redact(line, _secretPatterns);
 
@@ -1311,7 +1327,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _severeEventCounter.Add(1);
             _logger.LogError(OutputMessageTemplate, line[SeverePrefix.Length..]);
         }
-        else if (_settings.Logging.DebugMode)
+        else if (debug)
         {
             _logger.LogDebug(OutputMessageTemplate, line);
         }
@@ -1320,6 +1336,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.LogInformation(OutputMessageTemplate, line);
         }
     }
+
+    private static bool HasJavaLevelPrefix(string line) =>
+        line.StartsWith(InfoPrefix, StringComparison.Ordinal)
+        || line.StartsWith(WarningPrefix, StringComparison.Ordinal)
+        || line.StartsWith(SeverePrefix, StringComparison.Ordinal);
 
     // ─── Watchdog / supervision loop ──────────────────────────────────────────
 
