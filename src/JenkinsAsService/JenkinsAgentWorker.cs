@@ -367,9 +367,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (uri.Scheme != Uri.UriSchemeHttps)
         {
             // The agent.jar download pre-authenticates, so HTTP Basic credentials go out on its first request too.
+            // The message names the username setting only: CodeQL's cs/cleartext-storage reads any symbol whose name
+            // says "password" as the secret itself, and the setting's name is all this ever held.
             var sent = string.IsNullOrWhiteSpace(_settings.Connection.HttpUsername)
                 ? "agent secret"
-                : $"agent secret and the HTTP Basic credentials ({ConfigKeys.Connection.HttpUsernamePath}/{ConfigKeys.Connection.HttpPassword})";
+                : $"agent secret and the HTTP Basic credentials ({ConfigKeys.Connection.HttpUsernamePath} and its password)";
             _logger.LogWarning($"{ConfigKeys.Connection.UrlPath} uses {{Scheme}} — {{Sent}} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
         }
 
