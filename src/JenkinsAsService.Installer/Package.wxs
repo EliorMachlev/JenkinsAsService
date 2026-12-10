@@ -167,6 +167,10 @@
          path. A folder needs neither (update-secret drops a trailing separator anyway), so refuse both up front. -->
     <Launch Condition="Installed OR NOT (JENKINS_JAR_CACHE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_JAR_CACHE &gt;&gt; &quot;\&quot; OR JENKINS_TEMP_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_TEMP_DIR &gt;&gt; &quot;\&quot; OR JENKINS_HOME_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_HOME_DIR &gt;&gt; &quot;\&quot;)"
             Message="The jar cache, temp and home folders cannot contain a double quote or end with a backslash. Remove the trailing backslash (C:\agent\temp, not C:\agent\temp\)." />
+    <!-- JENKINS_JAVA_PATH has no such condition, on purpose (#166): it is the LAST argument of WriteConfig, so
+         update-secret's SanitizePathArgument repairs the trailing backslash that would otherwise escape the closing
+         quote, nothing follows it to be swallowed, and a double quote cannot be part of a Windows path, so the
+         java.exe check refuses whatever survives with a message instead of installing a wrong value. Keep it last. -->
     <!-- The typed paths and the Basic-auth pair travel quoted on WriteAdvanced8/9 and WriteNetwork3, so refuse the
          same two characters. -->
     <Launch Condition="Installed OR NOT (JENKINS_CA_CERTIFICATE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_CA_CERTIFICATE &gt;&gt; &quot;\&quot; OR JENKINS_REMOTING_LOG &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_REMOTING_LOG &gt;&gt; &quot;\&quot; OR JENKINS_LOGGING_CONFIG &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_LOGGING_CONFIG &gt;&gt; &quot;\&quot;)"
