@@ -8,22 +8,9 @@ namespace JenkinsAsService.Tests;
 
 public class AgentSecretFileTests : IDisposable
 {
-    private const int TempDirSuffixLength = 8;
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Secret_");
 
-    public AgentSecretFileTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Secret_" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     [Fact]
     public void Write_persists_secret_verbatim_without_bom_or_newline()

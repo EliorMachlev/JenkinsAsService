@@ -6,20 +6,10 @@ namespace JenkinsAsService.Tests;
 
 public class SecretWriterNormalizeTests : IDisposable
 {
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Norm_");
     private string ConfigPath => Path.Combine(_tempDir, "appsettings.json");
 
-    public SecretWriterNormalizeTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Norm_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, recursive: true);
-        GC.SuppressFinalize(this);
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private JsonElement Jenkins() =>
         JsonDocument.Parse(File.ReadAllText(ConfigPath)).RootElement.GetProperty("Jenkins");

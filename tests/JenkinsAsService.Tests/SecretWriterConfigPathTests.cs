@@ -11,19 +11,9 @@ namespace JenkinsAsService.Tests;
 /// </summary>
 public class SecretWriterConfigPathTests : IDisposable
 {
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_CfgPath_");
 
-    public SecretWriterConfigPathTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_CfgPath_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, recursive: true);
-        GC.SuppressFinalize(this);
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     [Theory]
     [InlineData(@"C:\Program Files\JenkinsAsService")]

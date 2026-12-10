@@ -20,24 +20,11 @@ public class HttpJarDownloaderTests : IDisposable
     private const string HashFilename = "agent.jar.sha256";
     private const string ETagV1 = "\"v1\"";
     private const string LastModified = "Sat, 08 Aug 2026 07:59:27 GMT";
-    private const int TempDirSuffixLength = 8;
 
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JASJar_Test_");
     private readonly ILogger<HttpJarDownloader> _logger = Substitute.For<ILogger<HttpJarDownloader>>();
 
-    public HttpJarDownloaderTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JASJar_Test_" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private string JarPath => Path.Combine(_tempDir, JarFilename);
     private string ETagPath => Path.Combine(_tempDir, ETagFilename);

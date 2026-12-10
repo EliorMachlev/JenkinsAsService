@@ -12,21 +12,9 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
 {
     private const string Url = "https://jenkins:8443";
     private const string Sentinel = "S3ntinel-Pr0xy-Pa55";
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Net_");
 
-    public SecretWriterAgentNetworkTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Net_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private string ConfigPath => Path.Combine(_tempDir, "appsettings.json");
 

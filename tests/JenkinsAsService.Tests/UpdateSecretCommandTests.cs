@@ -7,21 +7,9 @@ namespace JenkinsAsService.Tests;
 [Collection(ConsoleCollection.Name)]
 public class UpdateSecretCommandTests : IDisposable
 {
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_CLI_Test_");
 
-    public UpdateSecretCommandTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_CLI_Test_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     // Every write now verifies the URL first, including a TCP connect. These tests are about parsing and
     // writing, and their placeholder controller ("https://jenkins:8443") resolves nowhere, so they run with a

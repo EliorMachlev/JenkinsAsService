@@ -10,21 +10,9 @@ namespace JenkinsAsService.Tests;
 public class SecretWriterPreviewTests : IDisposable
 {
     private const string Sentinel = "s3cr3t-SENTINEL";
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Preview_");
 
-    public SecretWriterPreviewTests()
-    {
-        _tempDir = Path.Join(Path.GetTempPath(), "JAS_Preview_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private string ConfigPath => SecretWriter.ConfigPath(_tempDir);
 

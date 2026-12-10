@@ -15,18 +15,9 @@ namespace JenkinsAsService.Tests;
 [Collection(ConsoleCollection.Name)]
 public sealed class AgentRemotingSettingsTests : IDisposable
 {
-    private readonly string _tempDir =
-        Path.Combine(Path.GetTempPath(), "JAS_Rem_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempDirectory _tempDir = new("JAS_Rem_");
 
-    public AgentRemotingSettingsTests() => Directory.CreateDirectory(_tempDir);
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     // ─── Binding and defaults ────────────────────────────────────────────────
 

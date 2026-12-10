@@ -6,22 +6,9 @@ namespace JenkinsAsService.Tests;
 
 public class SecretWriterMergeTests : IDisposable
 {
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Merge_");
 
-    public SecretWriterMergeTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Merge_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-        GC.SuppressFinalize(this);
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private JsonElement Jenkins() =>
         JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "appsettings.json")))

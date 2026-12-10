@@ -12,21 +12,9 @@ namespace JenkinsAsService.Tests;
 public class SecretWriterTests : IDisposable
 {
     private const int TempDirSuffixLength = 8;
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Test_");
 
-    public SecretWriterTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Test_" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private JsonElement Jenkins() => ReadConfig().RootElement.GetProperty("Jenkins");
 
