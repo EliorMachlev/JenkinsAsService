@@ -65,7 +65,7 @@
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; AgentJvmOptions.cs, JavaRuntimeVersion.cs, HeapDumpDirectory.cs
 &#x2502;   &#x2502;   &#x2502;                              # Native JVM settings (heap, OOM, encoding per JDK)
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; LogLevelController.cs      # Hosted service — live Logging:DebugMode toggle
-&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ISecretResolver.cs / SecretResolver.cs, SecretWriter.cs,
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ISecretResolver.cs / SecretResolver.cs / CachingSecretResolver.cs, SecretWriter.cs,
 &#x2502;   &#x2502;   &#x2502;   ServiceSettingsNormalizer.cs, UpdateSecretCommand.cs, UpdateSecretVerifier.cs, InteractiveConfigPrompts.cs,
 &#x2502;   &#x2502;   &#x2502;   ImpersonationRunner.cs, TpmSecretProtector.cs, AgentSecretFile.cs,
 &#x2502;   &#x2502;   &#x2502;   SecretRedactor.cs                             # Encoded-form scrubbing for logs
@@ -324,7 +324,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
           </tr>
           <tr>
             <td><code>ISecretResolver</code></td>
-            <td><code>SecretResolver</code> (TPM/DPAPI/CredMgr/EnvVar/plaintext)</td>
+            <td><code>CachingSecretResolver</code> over <code>SecretResolver</code> (TPM/DPAPI/CredMgr/EnvVar/plaintext); one instance, also used by the jar download client</td>
           </tr>
           <tr>
             <td><code>IAgentProcessLauncher</code></td>
@@ -404,7 +404,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
             <td>200 download + ETag/SHA-256 save, 304 skip, If-None-Match, orphan-etag guard, 500 leaves old jar intact, mid-stream failure can't corrupt the jar (atomic temp-file move), 304 with a tampered cached jar forces an unconditional re-download</td>
           </tr>
           <tr>
-            <td><code>SecretResolverTests</code> / <code>SecretWriterTests</code> / <code>SecretWriterMergeTests</code></td>
+            <td><code>SecretResolverTests</code> / <code>CachingSecretResolverTests</code> / <code>SecretWriterTests</code> / <code>SecretWriterMergeTests</code></td>
             <td>Per-mode round-trips (DPAPI machine/user, unprotected), missing env var/credential errors, nested-config preservation, wrong-typed existing fields fall back instead of crashing, and <code>--merge</code> applying only the fields supplied</td>
           </tr>
           <tr>

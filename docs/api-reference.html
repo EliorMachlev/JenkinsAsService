@@ -231,6 +231,7 @@
       <li><code>EnvironmentVariable</code> &mdash; machine-level environment variable named by <code>Secret.Value</code></li>
       <li><code>CredentialManager</code> &mdash; Credential Manager entry named by <code>Secret.Value</code></li>
     </ul>
+    <p>The registered instance is a <code>CachingSecretResolver</code> wrapping <code>SecretResolver</code>, shared with the agent.jar download client that <code>Program.cs</code> builds first: each stored value is unprotected once per process (keyed by setting, stored value, mode and DPAPI scope). Only successes are kept, so a failure reaches every caller.</p>
 
     <h3 id="secretwriter"><code>SecretWriter</code></h3>
     <p><strong>File:</strong> <code>SecretWriter.cs</code>. Every write goes through a temp file + <code>File.Replace</code>, so a hardened ACL on <code>appsettings.json</code> survives.</p>

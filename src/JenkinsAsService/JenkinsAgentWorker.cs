@@ -66,6 +66,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private string? _jarCacheDir;
     private string? _tempDir;
     private string? _homeDir;
+    // Agent:JvmArguments and Agent:CustomArguments split into arguments once: settings are read at startup only.
+    private IReadOnlyList<string> _userJvmArguments = [];
+    private IReadOnlyList<string> _customArguments = [];
     private AgentRemotingOptions.CustomOverrides _customOverrides = new(null, null, null, false);
     private string _javaExe = "";
     private int? _javaMajor;
@@ -428,7 +431,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
             : DataPaths.ResolveWorkDirectory(_dataDir);
         _logger.LogInformation("Data directory: {DataDir} (agent cache: {AgentDir}, work dir: {WorkDir})",
             _dataDir, _agentDir, _workDir);
-        _customOverrides = AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(_settings.Agent.CustomArguments));
+        _userJvmArguments = AgentArgumentParser.Parse(_settings.Agent.JvmArguments);
+        _customArguments = AgentArgumentParser.Parse(_settings.Agent.CustomArguments);
+        _customOverrides = AgentRemotingOptions.OverridesIn(_customArguments);
         // Before the agent folders: one under work\ (TempDirectory = work/temp) would otherwise re-create the
         // missing work folder and hide exactly what FailIfWorkDirIsMissing is meant to report.
         EnsureWorkDirectoryPresent();
@@ -650,7 +655,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void CheckArgumentFileCharset()
     {
         if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
-            AgentArgumentParser.Parse(_settings.Agent.JvmArguments), _settings.Agent.Encoding,
+            _userJvmArguments, _settings.Agent.Encoding,
             [
                 (ConfigKeys.Connection.HttpUsernamePath, HasHttpCredentials ? _settings.Connection.HttpUsername : null),
                 (ConfigKeys.Connection.HttpPasswordPath, _httpPassword),
@@ -1063,14 +1068,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
             psi.ArgumentList.Add(ResolveProxyCredentialsArgument());
         }
 
-        var userJvmArguments = AgentArgumentParser.Parse(_settings.Agent.JvmArguments);
-        var jvm = BuildJvmOptions(userJvmArguments);
+        var jvm = BuildJvmOptions(_userJvmArguments);
         foreach (var arg in jvm.Arguments)
         {
             psi.ArgumentList.Add(arg);
         }
 
-        foreach (var arg in userJvmArguments)
+        foreach (var arg in _userJvmArguments)
         {
             psi.ArgumentList.Add(arg);
         }
@@ -1142,7 +1146,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             psi.ArgumentList.Add(_settings.Agent.NoReconnectAfter.Trim());
         }
 
-        foreach (var arg in AgentArgumentParser.Parse(_settings.Agent.CustomArguments))
+        foreach (var arg in _customArguments)
         {
             psi.ArgumentList.Add(arg);
         }

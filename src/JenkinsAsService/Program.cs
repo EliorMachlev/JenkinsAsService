@@ -193,8 +193,10 @@ static IHost BuildHost(string[] args, string basePath)
     ConfigureServiceLifetime(builder, builder.Configuration.GetSection(ConfigSectionName));
     builder.Services.Configure<ServiceSettings>(builder.Configuration.GetSection(ConfigSectionName));
 
-    ConfigureJarDownloadClient(builder, builder.Configuration.GetSection(ConfigSectionName));
-    RegisterCoreServices(builder);
+    // One resolver for the jar client and the worker, so each protected password is unprotected once.
+    var secretResolver = new CachingSecretResolver();
+    ConfigureJarDownloadClient(builder, builder.Configuration.GetSection(ConfigSectionName), secretResolver);
+    RegisterCoreServices(builder, secretResolver);
     ConfigureTelemetry(builder);
 
     return builder.Build();
@@ -230,7 +232,8 @@ static void ConfigureServiceLifetime(HostApplicationBuilder builder, IConfigurat
 
 // The agent.jar client is the only outbound HTTP in the service, and the only place transport policy
 // (resilience, proxy, certificate pinning, extra CA trust, HTTP Basic credentials) is decided.
-static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig)
+static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig,
+    ISecretResolver secretResolver)
 {
     var jarClient = builder.Services.AddHttpClient(JarDownloaderClientName);
     jarClient.AddStandardResilienceHandler();
@@ -241,7 +244,7 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     var proxyMode = ProxyResolver.ClassifyMode(jenkinsConfig[ProxyKey]);
     // Each reported, not thrown: the worker refuses a bad one by name (see JarDownloadTrust.Optional).
     var caCertificate = pinning ? null : JarDownloadTrust.Optional(() => LoadJarCaCertificate(settings), WarnJarInput);
-    var credentials = JarDownloadTrust.Optional(() => ResolveHttpCredentials(settings), WarnJarInput);
+    var credentials = JarDownloadTrust.Optional(() => ResolveHttpCredentials(settings, secretResolver), WarnJarInput);
 
     if (!pinning && proxyMode == ProxyMode.System && caCertificate is null && credentials is null)
     {
@@ -257,7 +260,7 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     // first download attempt where it would look like an unreachable controller.
     var proxy = ProxyResolver.Create(
         jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey],
-        JarDownloadTrust.Optional(() => ResolveProxyCredentials(jenkinsConfig, proxyMode), WarnJarInput));
+        JarDownloadTrust.Optional(() => ResolveProxyCredentials(jenkinsConfig, proxyMode, secretResolver), WarnJarInput));
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
     // Everything replaces parts of the primary handler, so it is applied in ONE callback — calling
@@ -294,7 +297,7 @@ static X509Certificate2? LoadJarCaCertificate(ServiceSettings settings)
 
 // Connection:HttpUsername/HttpPassword (#127) for the jar download, scoped to the controller's origin. The
 // password is unprotected with the agent secret's mode and lives only in the credential; it is never logged.
-static ICredentials? ResolveHttpCredentials(ServiceSettings settings)
+static ICredentials? ResolveHttpCredentials(ServiceSettings settings, ISecretResolver secretResolver)
 {
     if (string.IsNullOrWhiteSpace(settings.Connection.HttpUsername)
         || !Uri.TryCreate(settings.Connection.Url, UriKind.Absolute, out var controller))
@@ -305,7 +308,7 @@ static ICredentials? ResolveHttpCredentials(ServiceSettings settings)
     string password;
     try
     {
-        password = new SecretResolver().ResolveHttpPassword(settings);
+        password = secretResolver.ResolveHttpPassword(settings);
     }
     catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
                                    or System.ComponentModel.Win32Exception)
@@ -330,7 +333,8 @@ static ICredentials? ResolveHttpCredentials(ServiceSettings settings)
 // agent does. Only for an explicit proxy - anything else is a configuration ValidateBoundSettings rejects right
 // after the host is built, so it is not second-guessed here. The password is unprotected with the agent
 // secret's mode and lives only in the NetworkCredential; it is never logged.
-static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsConfig, ProxyMode proxyMode)
+static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsConfig, ProxyMode proxyMode,
+    ISecretResolver secretResolver)
 {
     var settings = jenkinsConfig.Get<ServiceSettings>() ?? new ServiceSettings();
     if (proxyMode != ProxyMode.Explicit || string.IsNullOrEmpty(settings.Connection.ProxyUsername)
@@ -341,7 +345,7 @@ static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsC
 
     try
     {
-        return new NetworkCredential(settings.Connection.ProxyUsername, new SecretResolver().ResolveProxyPassword(settings));
+        return new NetworkCredential(settings.Connection.ProxyUsername, secretResolver.ResolveProxyPassword(settings));
     }
     catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
                                    or System.ComponentModel.Win32Exception)
@@ -400,11 +404,11 @@ static SocketsHttpHandler BuildJarHandler(ProxyMode proxyMode, IWebProxy? proxy,
     return handler;
 }
 
-static void RegisterCoreServices(HostApplicationBuilder builder)
+static void RegisterCoreServices(HostApplicationBuilder builder, ISecretResolver secretResolver)
 {
     builder.Services.AddSingleton<IJarDownloader, HttpJarDownloader>();
     builder.Services.AddSingleton<IConnectivityChecker, TcpConnectivityChecker>();
-    builder.Services.AddSingleton<ISecretResolver, SecretResolver>();
+    builder.Services.AddSingleton<ISecretResolver>(secretResolver);
     builder.Services.AddSingleton<IAgentProcessLauncher, AgentProcessLauncher>();
     builder.Services.AddSingleton<ServiceExitStatus>();
     builder.Services.AddHostedService<LogLevelController>();
