@@ -36,33 +36,14 @@ internal static class ServiceFolderAcl
     {
         try
         {
-            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-
-            var security = new DirectorySecurity();
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            security.AddAccessRule(new FileSystemAccessRule(
-                system, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-            security.AddAccessRule(new FileSystemAccessRule(
-                admins, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-
             // The service identity runs the JVM that writes here and cleans up after it, so it needs Modify.
             // The owner is not reassigned, for the reason given in AgentSecretFile: the low-privilege account
             // cannot hand ownership to a group, and the failed call would lose the whole DACL.
-            using var current = WindowsIdentity.GetCurrent();
-            if (current.User is not null && current.User != system && current.User != admins)
-            {
-                security.AddAccessRule(new FileSystemAccessRule(
-                    current.User, FileSystemRights.Modify, inherit, PropagationFlags.None, AccessControlType.Allow));
-            }
-
+            var security = ServiceAcl.ProtectedDirectory(ServiceAcl.CurrentUserUnlessPrivileged(), FileSystemRights.Modify);
             new DirectoryInfo(directory).SetAccessControl(security);
             return null;
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IdentityNotMappedException
-                                       or System.Security.SecurityException or InvalidOperationException
-                                       or IOException)
+        catch (Exception ex) when (ServiceAcl.IsAclException(ex) || ex is InvalidOperationException)
         {
             return ex.Message;
         }
@@ -107,15 +88,14 @@ internal static class ServiceFolderAcl
                 return false;
             }
 
-            if (owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
+            if (ServiceAcl.IsPrivileged(owner))
             {
                 return true;
             }
 
             return serviceIdentity is not null && owner == serviceIdentity;
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException
-                                       or InvalidOperationException or IOException or IdentityNotMappedException)
+        catch (Exception ex) when (ServiceAcl.IsAclException(ex) || ex is InvalidOperationException)
         {
             return false;
         }

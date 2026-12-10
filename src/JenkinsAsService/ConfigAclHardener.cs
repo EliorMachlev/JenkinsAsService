@@ -61,28 +61,11 @@ public static class ConfigAclHardener
             throw Failure(ex);
         }
 
-        var security = new FileSecurity();
-
-        // Replace the DACL entirely and stop inheriting from the parent directory.
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
-        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-        security.AddAccessRule(new FileSystemAccessRule(
-            system, FileSystemRights.FullControl, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(
-            admins, FileSystemRights.FullControl, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(
-            account, FileSystemRights.Read, AccessControlType.Allow));
-
-        return security;
+        return ServiceAcl.ProtectedFile(account, FileSystemRights.Read);
     }
 
-    // UnauthorizedAccessException covers PrivilegeNotHeldException.
-    internal static bool IsAclFailure(Exception ex) =>
-        ex is IdentityNotMappedException or UnauthorizedAccessException or System.Security.SecurityException
-            or ArgumentException or IOException;
+    // ArgumentException: an empty account name (AccountSid.Resolve).
+    internal static bool IsAclFailure(Exception ex) => ServiceAcl.IsAclException(ex) || ex is ArgumentException;
 
     // Names the option, not the account or path - supplied values are never echoed by us. The exception
     // message is kept: this is not a secret path, and it is the diagnostic MSI logs need.

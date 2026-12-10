@@ -2,7 +2,6 @@
 
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 
 namespace JenkinsAsService;
@@ -105,12 +104,7 @@ internal static class AgentSecretFile
             stream.Write(bytes);
             return path;
         }
-        catch (Exception ex) when (
-            ex is IOException
-                or UnauthorizedAccessException
-                or IdentityNotMappedException
-                or System.Security.SecurityException
-                or InvalidOperationException)
+        catch (Exception ex) when (ServiceAcl.IsAclException(ex) || ex is InvalidOperationException)
         {
             Delete(path);
             // The path is not a secret, and the operator needs it to find what is in the way.
@@ -182,32 +176,17 @@ internal static class AgentSecretFile
     [SupportedOSPlatform("windows")]
     private static FileSecurity RestrictedSecurity()
     {
-        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-        var security = new FileSecurity();
-        // No inheritance: only the explicit grants below apply, from the moment the file exists.
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
+        // No inheritance: only SYSTEM, Administrators and the writer apply, from the moment the file exists.
         // NB: do NOT reassign the owner here. This file is created at runtime by the low-privilege
         // service account (NT SERVICE\Jenkins), which owns it. Setting the owner to Administrators
         // requires SeRestorePrivilege (or Administrators membership) that the service account lacks.
         // The protected DACL below already isolates the secret; owner staying as the trusted service
         // account is acceptable.
-
-        security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
-
+        //
         // The writing identity (the service account) rewrites this file on every agent (re)start and
         // deletes it at shutdown, so it needs Modify - not just Read. A low-privilege virtual account
         // (e.g. NT SERVICE\Jenkins) is not in Administrators, so without an explicit write/delete grant
         // the replace on the first watchdog restart fails with UnauthorizedAccessException.
-        using var current = WindowsIdentity.GetCurrent();
-        if (current.User is not null && current.User != system && current.User != admins)
-        {
-            security.AddAccessRule(new FileSystemAccessRule(current.User, FileSystemRights.Modify, AccessControlType.Allow));
-        }
-
-        return security;
+        return ServiceAcl.ProtectedFile(ServiceAcl.CurrentUserUnlessPrivileged(), FileSystemRights.Modify);
     }
 }

@@ -53,7 +53,7 @@ public static class DataDirectoryAcl
             log?.Invoke($"Restricted '{directoryPath}' to SYSTEM, Administrators and '{serviceAccount}' (Modify).");
             return true;
         }
-        catch (Exception ex) when (ConfigAclHardener.IsAclFailure(ex) || ex is InvalidOperationException)
+        catch (Exception ex) when (ServiceAcl.IsAclException(ex) || ex is ArgumentException or InvalidOperationException)
         {
             // Reported rather than thrown, so the caller decides whether this fails the install.
             // Names the options, not their values - supplied values are never echoed by us. The exception
@@ -69,21 +69,8 @@ public static class DataDirectoryAcl
     /// Modify, each inherited by files and subfolders, and inheritance from the parent off.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    internal static DirectorySecurity SecurityFor(SecurityIdentifier account)
-    {
-        const InheritanceFlags inherited = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-
-        var security = new DirectorySecurity();
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-            FileSystemRights.FullControl, inherited, PropagationFlags.None, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(
-            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-            FileSystemRights.FullControl, inherited, PropagationFlags.None, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(account,
-            FileSystemRights.Modify, inherited, PropagationFlags.None, AccessControlType.Allow));
-        return security;
-    }
+    internal static DirectorySecurity SecurityFor(SecurityIdentifier account) =>
+        ServiceAcl.ProtectedDirectory(account, FileSystemRights.Modify);
 
     [SupportedOSPlatform("windows")]
     private static void GrantWindows(string directoryPath, string serviceAccount)
@@ -113,8 +100,7 @@ public static class DataDirectoryAcl
 
     [SupportedOSPlatform("windows")]
     private static bool IsTrustedOwner(SecurityIdentifier owner, SecurityIdentifier? caller) =>
-        owner.IsWellKnown(WellKnownSidType.LocalSystemSid)
-        || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)
+        ServiceAcl.IsPrivileged(owner)
         || owner.Value == TrustedInstallerSid
         || owner == caller;
 }

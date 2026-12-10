@@ -224,8 +224,8 @@ internal static class TpmSecretProtector
     private static void GrantKeyAccess(CngKey key, string serviceAccount)
     {
         var account = ResolveAccountSid(serviceAccount);
-        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var system = ServiceAcl.LocalSystem;
+        var admins = ServiceAcl.Administrators;
 
         var dacl = new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3);
         dacl.AddAccess(AccessControlType.Allow, system, GenericAll, InheritanceFlags.None, PropagationFlags.None);

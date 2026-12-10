@@ -409,6 +409,11 @@ void KillAll();                       // Kill, plus processes the agent left beh
             <td>Removes every variable outside a curated allow-list (<code>SystemRoot</code>, <code>PATH</code>, <code>TEMP</code>, <code>JAVA_HOME</code>, <code>ProgramFiles</code>, profile paths, &hellip;) plus the caller's <code>;</code>/<code>,</code>-separated additions, case-insensitively. Applied to the child's environment block &mdash; the service's own block, and anything in it, is not inherited by pipeline scripts.</td>
           </tr>
           <tr>
+            <td><code>ServiceAcl</code></td>
+            <td><code>ProtectedFile(principal, rights)</code>, <code>ProtectedDirectory(principal, rights)</code></td>
+            <td>The DACL every file and folder ACL below is built from: inheritance from the parent off, SYSTEM and Administrators FullControl, and the one principal with the rights its job needs (inherited by children for a folder). Also <code>CurrentUserUnlessPrivileged()</code> (the service identity, or null for SYSTEM/Administrators) and <code>IsAclException(ex)</code>.</td>
+          </tr>
+          <tr>
             <td><code>ConfigAclHardener</code></td>
             <td><code>Harden(filePath, serviceAccount)</code></td>
             <td>Breaks inheritance on <code>appsettings.json</code> and reduces access to SYSTEM, Administrators and the service account, removing <code>Users</code>. <code>update-secret</code> writes the config <em>under</em> this DACL (<code>SecurityFor</code> + <code>ConfigFileWriter</code>), so the secret never sits under the folder's inherited ACL. The account is resolved through <code>AccountSid</code>, which computes an <code>NT SERVICE\Name</code> SID from the name, because the installer writes the config before the service exists. A failure is an error: nothing is written and the command exits 1.</td>
