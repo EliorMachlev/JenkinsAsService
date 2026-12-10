@@ -58,13 +58,13 @@ public static class UpdateSecretCommand
         ("--internal-dir", (s, o, v) => s.InternalDir = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidInternalDir, InternalDirExpected)),
         ("--fail-if-workdir-missing", (s, o, v) => s.FailIfWorkDirIsMissing = ParseOrFail(s, o, v, ParseBool, TrueOrFalse)),
         ("--no-reconnect-after", (s, o, v) => s.NoReconnectAfter = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidNoReconnectAfter, DurationExpected)),
-        ("--jar-cache", (s, o, v) => s.JarCacheDirectory = ParseFolderSetting(s, o, v)),
-        ("--temp-dir", (s, o, v) => s.TempDirectory = ParseFolderSetting(s, o, v)),
-        ("--home-dir", (s, o, v) => s.HomeDirectory = ParseFolderSetting(s, o, v)),
+        ("--jar-cache", (s, o, v) => s.JarCacheDirectory = ParsePathSetting(s, o, v, FolderExpected)),
+        ("--temp-dir", (s, o, v) => s.TempDirectory = ParsePathSetting(s, o, v, FolderExpected)),
+        ("--home-dir", (s, o, v) => s.HomeDirectory = ParsePathSetting(s, o, v, FolderExpected)),
         ("--tunnel", (s, o, v) => s.Tunnel = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidTunnel, TunnelExpected)),
         // Connection options (#114/#115/#120/#121/#127). The WebSocket headers are read from a file or a variable,
         // never from this command line; the HTTP Basic password, a secret, keeps its full name like the others.
-        ("--ca-certificate", (s, o, v) => s.CaCertificate = ParseFileSetting(s, o, v)),
+        ("--ca-certificate", (s, o, v) => s.CaCertificate = ParsePathSetting(s, o, v, FileExpected)),
         ("--direct", (s, o, v) => s.Direct = ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidDirect, DirectExpected)),
         ("--instance-identity", (s, o, v) => s.InstanceIdentity =
             ParseJvmSetting(s, o, v, AgentConnectionOptions.IsValidInstanceIdentity, InstanceIdentityExpected)),
@@ -76,8 +76,8 @@ public static class UpdateSecretCommand
         ("--basic-auth-password", (s, _, v) => s.HttpPasswordArg = NullIfBlank(v)),
         ("--basic-auth-password-env", (s, _, v) => s.HttpPasswordEnv = NullIfBlank(v)),
         // Agent logging and resource controls (#125/#136), and the Remoting section (#119).
-        ("--remoting-log", (s, o, v) => s.RemotingLogFile = ParseFileSetting(s, o, v)),
-        ("--logging-config", (s, o, v) => s.LoggingConfig = ParseFileSetting(s, o, v)),
+        ("--remoting-log", (s, o, v) => s.RemotingLogFile = ParsePathSetting(s, o, v, FileExpected)),
+        ("--logging-config", (s, o, v) => s.LoggingConfig = ParsePathSetting(s, o, v, FileExpected)),
         ("--priority-class", (s, o, v) => s.PriorityClass = ParseOrFail(s, o, v, ParsePriority)),
         ("--job-memory-limit-mb", (s, o, v) => s.JobMemoryLimitMb =
             ParseOrFail(s, o, v, ParseMemoryLimit, MemoryLimitExpected)),
@@ -329,7 +329,7 @@ public static class UpdateSecretCommand
     private const string DurationExpected = AgentRemotingOptions.NoReconnectAfterFormat + OrDefault;
     private const string FolderExpected = AgentDirectories.FolderFormat + OrDefault;
     private const string TunnelExpected = AgentRemotingOptions.TunnelFormat + OrDefault;
-    private static readonly string FileExpected = AgentDirectories.FileFormat("ca.pem") + OrDefault;
+    private static string FileExpected => AgentDirectories.FileFormat("ca.pem") + OrDefault;
     private const string DirectExpected = AgentConnectionOptions.DirectFormat + OrDefault;
     private const string InstanceIdentityExpected = AgentConnectionOptions.InstanceIdentityFormat + OrDefault;
     private const string JnlpUrlExpected = AgentConnectionOptions.JnlpUrlFormat + OrDefault;
@@ -1101,9 +1101,8 @@ public static class UpdateSecretCommand
             return secretArg;
         }
 
-        // None of the messages below names the file or the variable. The rule for invalid input is to say
-        // which option failed and why, never to echo what was given - and here what was given is a pointer
-        // to the secret. ex.Message is left out for the same reason: IO exceptions embed the path.
+        // None of the messages below names the file or the variable (SecretInput): what was given is a pointer
+        // to the secret.
         if (secretFile is not null)
         {
             if (!File.Exists(secretFile))
@@ -1112,17 +1111,12 @@ public static class UpdateSecretCommand
                 return null;
             }
 
-            string secret;
-            try
+            if (!SecretInput.TryReadFile("--secret-file", secretFile, out var fromFile))
             {
-                secret = File.ReadAllText(secretFile, System.Text.Encoding.UTF8).Trim();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Console.Error.WriteLine($"Error: --secret-file: the file could not be read ({ex.GetType().Name}).");
                 return null;
             }
 
+            var secret = fromFile.Trim();
             try
             {
                 File.Delete(secretFile);
@@ -1141,14 +1135,9 @@ public static class UpdateSecretCommand
 
         if (secretEnv is not null)
         {
-            var secret = Environment.GetEnvironmentVariable(secretEnv);
-            if (string.IsNullOrWhiteSpace(secret))
-            {
-                Console.Error.WriteLine("Error: --secret-env: the named environment variable is not set or empty.");
-                return null;
-            }
-
-            return secret;
+            return SecretInput.TryReadVariable("--secret-env", secretEnv, refuseWhitespace: true, out var fromEnv)
+                ? fromEnv
+                : null;
         }
 
         return null;
@@ -1292,19 +1281,14 @@ public static class UpdateSecretCommand
     }
 
     /// <summary>
-    /// <c>--jar-cache</c>, <c>--temp-dir</c>, <c>--home-dir</c>: <see cref="ParseJvmSetting"/> after the installer's
-    /// path clean-up (a stray quote or trailing separator from a folder property), checked by
-    /// <see cref="AgentDirectories.IsValid"/>.
+    /// A folder (<c>--jar-cache</c>, <c>--temp-dir</c>, <c>--home-dir</c>; <paramref name="expected"/> =
+    /// <see cref="FolderExpected"/>) or a file (<c>--ca-certificate</c>, <c>--remoting-log</c>,
+    /// <c>--logging-config</c>; <see cref="FileExpected"/>): <see cref="ParseJvmSetting"/> after the installer's path
+    /// clean-up (a stray quote or trailing separator from a folder property), checked by
+    /// <see cref="AgentDirectories.IsValid"/> (relative = under the data directory). Only the wording differs.
     /// </summary>
-    private static string? ParseFolderSetting(ParseState state, string option, string? raw) =>
-        ParseJvmSetting(state, option, raw is null ? null : SanitizePathArgument(raw) ?? "", AgentDirectories.IsValid, FolderExpected);
-
-    /// <summary>
-    /// <c>--ca-certificate</c>, <c>--remoting-log</c>, <c>--logging-config</c>: a file, with the same path rules as
-    /// <see cref="ParseFolderSetting"/> (relative = under the data directory).
-    /// </summary>
-    private static string? ParseFileSetting(ParseState state, string option, string? raw) =>
-        ParseJvmSetting(state, option, raw is null ? null : SanitizePathArgument(raw) ?? "", AgentDirectories.IsValid, FileExpected);
+    private static string? ParsePathSetting(ParseState state, string option, string? raw, string expected) =>
+        ParseJvmSetting(state, option, raw is null ? null : SanitizePathArgument(raw) ?? "", AgentDirectories.IsValid, expected);
 
     internal static AgentPriority? ParsePriority(string? value) =>
         ParseEnumOption<AgentPriority>(value, "priority-class", AgentJobLimits.PriorityNames);
@@ -1449,16 +1433,16 @@ public static class UpdateSecretCommand
     {
         if (state.ProxyPasswordArg is not null && state.ProxyPasswordEnv is not null)
         {
-            Console.Error.WriteLine("Error: --proxy-password and --proxy-password-env are mutually exclusive.");
+            Console.Error.WriteLine(SecretInput.MutuallyExclusive("--proxy-password", "--proxy-password-env"));
             return false;
         }
 
         if (state.ProxyPasswordEnv is not null)
         {
-            var fromEnv = Environment.GetEnvironmentVariable(state.ProxyPasswordEnv);
-            if (string.IsNullOrEmpty(fromEnv))
+            // A blank one is refused by CheckPassword, with the rule.
+            if (!SecretInput.TryReadVariable("--proxy-password-env", state.ProxyPasswordEnv, refuseWhitespace: false,
+                    out var fromEnv))
             {
-                Console.Error.WriteLine("Error: --proxy-password-env: the named environment variable is not set or empty.");
                 return false;
             }
 
@@ -1487,7 +1471,7 @@ public static class UpdateSecretCommand
     {
         if (state.WebSocketHeadersFile is not null && state.WebSocketHeadersEnv is not null)
         {
-            Console.Error.WriteLine("Error: --websocket-headers-file and --websocket-headers-env are mutually exclusive.");
+            Console.Error.WriteLine(SecretInput.MutuallyExclusive("--websocket-headers-file", "--websocket-headers-env"));
             return false;
         }
 
@@ -1498,28 +1482,16 @@ public static class UpdateSecretCommand
             {
                 headers = "";
             }
-            else
+            else if (!SecretInput.TryReadFile("--websocket-headers-file", file, out headers))
             {
-                try
-                {
-                    headers = File.ReadAllText(file);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-                                               or NotSupportedException)
-                {
-                    Console.Error.WriteLine($"Error: --websocket-headers-file: the file could not be read ({ex.GetType().Name}).");
-                    return false;
-                }
-            }
-        }
-        else if (state.WebSocketHeadersEnv is { } headersVariable)
-        {
-            headers = Environment.GetEnvironmentVariable(headersVariable);
-            if (string.IsNullOrWhiteSpace(headers))
-            {
-                Console.Error.WriteLine("Error: --websocket-headers-env: the named environment variable is not set or empty.");
                 return false;
             }
+        }
+        else if (state.WebSocketHeadersEnv is { } headersVariable
+                 && !SecretInput.TryReadVariable("--websocket-headers-env", headersVariable, refuseWhitespace: true,
+                     out headers))
+        {
+            return false;
         }
 
         if (!string.IsNullOrEmpty(headers))
@@ -1538,19 +1510,17 @@ public static class UpdateSecretCommand
 
         if (state.HttpPasswordArg is not null && state.HttpPasswordEnv is not null)
         {
-            Console.Error.WriteLine("Error: --basic-auth-password and --basic-auth-password-env are mutually exclusive.");
+            Console.Error.WriteLine(SecretInput.MutuallyExclusive("--basic-auth-password", "--basic-auth-password-env"));
             return false;
         }
 
         var password = state.HttpPasswordArg;
-        if (state.HttpPasswordEnv is { } passwordVariable)
+        // Empty only: spaces are a password, and CheckHttpPassword judges the rest.
+        if (state.HttpPasswordEnv is { } passwordVariable
+            && !SecretInput.TryReadVariable("--basic-auth-password-env", passwordVariable, refuseWhitespace: false,
+                out password))
         {
-            password = Environment.GetEnvironmentVariable(passwordVariable);
-            if (string.IsNullOrEmpty(password))
-            {
-                Console.Error.WriteLine("Error: --basic-auth-password-env: the named environment variable is not set or empty.");
-                return false;
-            }
+            return false;
         }
 
         if (password is not null && AgentConnectionOptions.CheckHttpPassword(password) is { } passwordProblem)
