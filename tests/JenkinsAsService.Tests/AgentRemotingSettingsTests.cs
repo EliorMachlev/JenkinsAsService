@@ -444,6 +444,26 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         code.Should().Be(0);
     }
 
+    [Fact]
+    public void A_first_write_judges_the_CA_certificate_against_the_trust_store_a_new_config_turns_on()
+    {
+        // No config yet: the full write turns Agent:UseWindowsTrustStore on, which the CA certificate cannot go with.
+        var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
+                "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem"],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1, "the service would refuse to start with this pair");
+        File.Exists(SecretWriter.ConfigPath(_tempDir)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_first_write_with_the_trust_store_off_keeps_the_CA_certificate()
+    {
+        UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
+                "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem", "--windows-trust-store", "false"],
+            _tempDir, TestVerifiers.AlwaysReachable()).Should().Be(0);
+    }
+
     [Theory]
     [InlineData("3")]
     [InlineData("-1")]

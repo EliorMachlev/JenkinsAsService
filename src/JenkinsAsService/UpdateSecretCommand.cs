@@ -510,7 +510,7 @@ public static class UpdateSecretCommand
 
             if (!VerifyBeforeWrite(basePath, parsed, verifier, parsed.Url, parsed.JavaPath)
                 || !VerifyRouteBeforeWrite(basePath, parsed, verifier)
-                || !CheckCombinationsBeforeWrite(basePath, parsed, verifier))
+                || !CheckCombinationsBeforeWrite(basePath, parsed, verifier, fullWrite: false))
             {
                 return 1;
             }
@@ -808,7 +808,7 @@ public static class UpdateSecretCommand
         // fail on a mistyped URL must not consume it. A blank URL is not checked here; it is reported as
         // missing below, after the secret, exactly as before.
         if ((!alreadyVerified && !VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
-            || !CheckCombinationsBeforeWrite(basePath, args, verifier))
+            || !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
         {
             return 1;
         }
@@ -989,7 +989,7 @@ public static class UpdateSecretCommand
     private static int RunInteractive(string basePath, ParseState args, UpdateSecretVerifier verifier, TextReader input)
     {
         // Before any prompt: a proxy-credential combination the service would refuse is not worth typing a secret for.
-        if (!CheckCombinationsBeforeWrite(basePath, args, verifier))
+        if (!CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
         {
             return 1;
         }
@@ -1566,17 +1566,20 @@ public static class UpdateSecretCommand
     // --websocket-headers-file's keyword for "clear the headers" (a file named none would need .\none).
     private const string NoneKeyword = "none";
 
-    // The cross-field rules a write can break, checked against the config as it will be after the write.
-    private static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier) =>
+    // The cross-field rules a write can break, checked against the config as it will be after the write: a full
+    // write (WriteConfig) or a merge (MergeConfig), which differ in the defaults a brand-new config gets.
+    private static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
+        bool fullWrite) =>
         CheckProxyBeforeWrite(basePath, args, verifier) && CheckTunnelBeforeWrite(basePath, args, verifier)
-        && CheckConnectionBeforeWrite(basePath, args, verifier);
+        && CheckConnectionBeforeWrite(basePath, args, verifier, fullWrite);
 
     /// <summary>
     /// <see cref="AgentConnectionOptions.Conflict"/> against the connection the config will hold after this write
     /// (each supplied value, else the file's), so a combination remoting refuses fails here, before anything is
     /// written, rather than at service start. Runs only when one of the settings it judges is being written.
     /// </summary>
-    private static bool CheckConnectionBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    private static bool CheckConnectionBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
+        bool fullWrite)
     {
         if (args.Method is null && args.Tunnel is null && args.CaCertificate is null && args.Direct is null
             && args.InstanceIdentity is null && args.JnlpUrl is null && args.WebSocketHeaders is null
@@ -1604,11 +1607,12 @@ public static class UpdateSecretCommand
             HttpPassword = Value(args.HttpPassword, ConfigKeys.Connection.HttpPasswordPath),
         };
         // The trust-store setting the file will hold: the supplied one, else the stored one, else the default the
-        // write applies (on for a brand-new config, the POCO default when the file exists without the key).
+        // write applies: on when a full write creates the config, the POCO default when the file already has a
+        // Jenkins section without the key or a merge adds one. A missing file reads as an empty section, not null.
         var useWindowsTrustStore = args.UseWindowsTrustStore
                                    ?? (bool.TryParse(existing?[ConfigKeys.Agent.UseWindowsTrustStorePath], out var storedTrust)
                                        ? storedTrust
-                                       : existing is null
+                                       : existing is null || (fullWrite && !existing.Exists())
                                            ? SecretWriter.FreshInstallUseWindowsTrustStore
                                            : new AgentSettings().UseWindowsTrustStore);
         if ((AgentConnectionOptions.Conflict(connection)
