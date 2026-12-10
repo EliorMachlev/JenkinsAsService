@@ -20,7 +20,7 @@ public class InstallerJvmOptionsAuthoringTests
     [Fact]
     public void The_properties_are_secure_with_no_default_and_no_empty_value_restore()
     {
-        var package = Load("Package.wxs");
+        var package = RepoFiles.Installer("Package.wxs");
 
         foreach (var name in Properties)
         {
@@ -35,7 +35,7 @@ public class InstallerJvmOptionsAuthoringTests
     [Fact]
     public void WriteAdvanced4_runs_on_a_fresh_install_in_the_merge_chain()
     {
-        var rows = Load("Package.wxs").Descendants(Wix + "Custom").ToList();
+        var rows = RepoFiles.Installer("Package.wxs").Descendants(Wix + "Custom").ToList();
         var row = rows.Single(c => (string?)c.Attribute("Action") == Action);
 
         ((string?)row.Attribute("After")).Should().Be("WriteAdvanced3");
@@ -81,7 +81,7 @@ public class InstallerJvmOptionsAuthoringTests
     [Fact]
     public void The_wizard_collects_them_on_Advanced_Options_inside_the_page()
     {
-        var controls = Load("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg")
+        var controls = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg")
             .Elements(Wix + "Control").ToList();
 
         var heap = controls.Single(c => (string?)c.Attribute("Property") == "JENKINS_MAX_HEAP");
@@ -109,7 +109,7 @@ public class InstallerJvmOptionsAuthoringTests
     [Fact]
     public void The_bundle_forwards_all_three()
     {
-        var forwarded = Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs")).DescendantNodes()
+        var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs")).DescendantNodes()
             .OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith("JasForwardedSettings", StringComparison.Ordinal))
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim());
@@ -120,7 +120,7 @@ public class InstallerJvmOptionsAuthoringTests
     // ─── Helpers ───
 
     private static string Command(string action) =>
-        (string)Load("Package.wxs").Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
+        (string)RepoFiles.Installer("Package.wxs").Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
 
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
@@ -164,19 +164,4 @@ public class InstallerJvmOptionsAuthoringTests
         }
 
         return [.. args];
-    }
-
-    private static XDocument Load(string file)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var candidate = Path.GetFullPath(Path.Join(dir.FullName, "src", "JenkinsAsService.Installer", file));
-            if (File.Exists(candidate))
-            {
-                return XDocument.Load(candidate);
-            }
-        }
-
-        throw new FileNotFoundException($"Could not find {file} relative to src/JenkinsAsService.Installer above the test binary.");
-    }
-}
+    }}

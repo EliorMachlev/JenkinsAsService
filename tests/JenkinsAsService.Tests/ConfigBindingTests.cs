@@ -94,11 +94,10 @@ public class ConfigBindingTests
     [Fact]
     public void Shipped_appsettings_json_binds_without_error()
     {
-        var shippedPath = FindShippedAppSettings();
-        shippedPath.Should().NotBeNull("the shipped src/JenkinsAsService/appsettings.json must be locatable from the test run");
+        var shippedPath = RepoFiles.ShippedAppSettings;
 
         var config = new ConfigurationBuilder()
-            .AddJsonFile(shippedPath!, optional: false)
+            .AddJsonFile(shippedPath, optional: false)
             .Build();
 
         var settings = new ServiceSettings();
@@ -107,24 +106,6 @@ public class ConfigBindingTests
         act.Should().NotThrow("the shipped schema must bind cleanly to ServiceSettings");
         settings.Connection.Method.Should().Be(ConnectionMethod.Auto);
         settings.Secret.Mode.Should().Be(SecretMode.Unprotected);
-    }
-
-    // Walk up from the test binary to the repo, then to the source project's appsettings.json.
-    private static string? FindShippedAppSettings()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.Combine(dir.FullName, "src", "JenkinsAsService", "appsettings.json");
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-
-            dir = dir.Parent;
-        }
-
-        return null;
     }
 
     [Fact]

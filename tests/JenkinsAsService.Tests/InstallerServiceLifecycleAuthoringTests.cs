@@ -22,7 +22,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [InlineData(DependenciesProperty)]
     public void The_properties_are_secure_with_no_default_and_no_restore(string name)
     {
-        var package = InstallerVerificationAuthoringTests.Load("Package.wxs");
+        var package = RepoFiles.Installer("Package.wxs");
 
         var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
         ((string?)property.Attribute("Secure")).Should().Be("yes", "it must survive the UI-to-execute handoff");
@@ -33,7 +33,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [Fact]
     public void The_installer_registers_the_service_under_the_name_the_host_uses()
     {
-        var service = InstallerVerificationAuthoringTests.Load("Service.wxs");
+        var service = RepoFiles.Installer("Service.wxs");
 
         foreach (var element in new[] { "ServiceInstall", "ServiceControl" })
         {
@@ -45,7 +45,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [Fact]
     public void The_default_account_is_the_virtual_account_of_the_registered_service()
     {
-        var define = InstallerVerificationAuthoringTests.Load("Package.wxs").DescendantNodes()
+        var define = RepoFiles.Installer("Package.wxs").DescendantNodes()
             .OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith("JasDefaultServiceAccount ", StringComparison.Ordinal));
 
@@ -107,7 +107,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [Fact]
     public void The_wizard_offers_both_on_Advanced_Options()
     {
-        var controls = InstallerVerificationAuthoringTests.Load("ConfigDialog.wxs").Descendants(Wix + "Dialog")
+        var controls = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog")
             .Single(d => Id(d) == "AdvancedOptionsDlg").Elements(Wix + "Control").ToList();
 
         var box = controls.Single(c => (string?)c.Attribute("Property") == DelayedProperty);
@@ -123,7 +123,7 @@ public class InstallerServiceLifecycleAuthoringTests
     {
         // The page was full; making room for the new row moved others. Overlapping MSI controls draw over each
         // other and can steal clicks, and nothing else would notice.
-        var rects = InstallerVerificationAuthoringTests.Load("ConfigDialog.wxs").Descendants(Wix + "Dialog")
+        var rects = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog")
             .Single(d => Id(d) == "AdvancedOptionsDlg").Elements(Wix + "Control")
             .Where(c => (string?)c.Attribute("Type") is not ("Line" or "Bitmap"))
             .Select(c => (Id: Id(c)!, X: Int(c, "X"), Y: Int(c, "Y"), W: Int(c, "Width"), H: Int(c, "Height")))
@@ -142,7 +142,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [Fact]
     public void The_bundle_forwards_both_properties()
     {
-        var forwarded = InstallerVerificationAuthoringTests.Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
+        var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
             .DescendantNodes().OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith("JasForwardedSettings", StringComparison.Ordinal))
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim());
@@ -151,7 +151,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     private static List<XElement> Sequence() =>
-        InstallerVerificationAuthoringTests.Load("Package.wxs").Descendants(Wix + "InstallExecuteSequence")
+        RepoFiles.Installer("Package.wxs").Descendants(Wix + "InstallExecuteSequence")
             .Elements(Wix + "Custom").ToList();
 
     private static int Int(XElement e, string attribute) => int.Parse((string)e.Attribute(attribute)!, System.Globalization.CultureInfo.InvariantCulture);

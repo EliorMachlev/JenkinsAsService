@@ -1,5 +1,4 @@
 // Copyright (c) 2024 All rights reserved
-using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -28,7 +27,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
         { "Jenkins": { "Agent": { "MaxHeap": "1g", "ExitOnOutOfMemory": true, "HeapDumpOnOutOfMemory": true, "Encoding": "windows-1252" } } }
         """;
 
-        var agent = Bind(json).Agent;
+        var agent = TestSettings.Bind(json).Agent;
 
         agent.MaxHeap.Should().Be("1g");
         agent.ExitOnOutOfMemory.Should().BeTrue();
@@ -50,7 +49,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void The_shipped_appsettings_json_defaults_a_new_config_to_utf8()
     {
-        var agent = new ConfigurationBuilder().AddJsonFile(FindRepoFile("src", "JenkinsAsService", "appsettings.json"))
+        var agent = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings)
             .Build().GetSection(ConfigKeys.Section).Get<ServiceSettings>()!.Agent;
 
         agent.Encoding.Should().Be("UTF-8");
@@ -96,7 +95,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [InlineData("", "-Xmx9t", "Agent:Encoding")]
     public void A_malformed_value_fails_startup_naming_the_setting_not_the_value(string maxHeap, string encoding, string setting)
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Agent.MaxHeap = maxHeap;
         settings.Agent.Encoding = encoding;
 
@@ -111,12 +110,12 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void Valid_and_empty_values_pass_startup_validation()
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Agent.MaxHeap = "512m";
         settings.Agent.Encoding = "UTF-8";
         ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
 
-        ((Action)(() => ServiceSettingsValidator.Validate(ValidSettings()))).Should().NotThrow();
+        ((Action)(() => ServiceSettingsValidator.Validate(TestSettings.Valid()))).Should().NotThrow();
     }
 
     // ─── Config writer ───────────────────────────────────────────────────────
@@ -270,31 +269,6 @@ public sealed class AgentJvmSettingsTests : IDisposable
     private static UpdateSecretCommand.ParseState? Parse(params string[] options) =>
         UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
 
-    private static ServiceSettings ValidSettings() => new()
-    {
-        Connection = new() { Url = "https://jenkins.example.com:8443" },
-        Secret = new() { Value = "secret" }
-    };
-
-    private static ServiceSettings Bind(string json) =>
-        new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build()
-            .GetSection(ConfigKeys.Section).Get<ServiceSettings>() ?? new ServiceSettings();
-
     private void WriteJson(string json) => File.WriteAllText(SecretWriter.ConfigPath(_tempDir), json);
 
-    private AgentSettings ReadAgent() => Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Agent;
-
-    private static string FindRepoFile(params string[] segments)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var candidate = Path.Join([dir.FullName, .. segments]);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        throw new FileNotFoundException(string.Join('/', segments));
-    }
-}
+    private AgentSettings ReadAgent() => TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Agent;}

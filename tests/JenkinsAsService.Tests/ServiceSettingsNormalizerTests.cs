@@ -108,7 +108,7 @@ public class ServiceSettingsNormalizerTests
     [Fact]
     public void Shipped_appsettings_reconciles_to_no_changes()
     {
-        var shipped = File.ReadAllText(FindShipped());
+        var shipped = File.ReadAllText(RepoFiles.ShippedAppSettings);
 
         var (_, added, removed) = ServiceSettingsNormalizer.NormalizeJson(shipped);
 
@@ -121,7 +121,7 @@ public class ServiceSettingsNormalizerTests
     [Fact]
     public void Shipped_appsettings_holds_the_POCO_defaults()
     {
-        var shipped = new ConfigurationBuilder().AddJsonFile(FindShipped()).Build()
+        var shipped = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings).Build()
             .GetSection(ConfigKeys.Section).Get<ServiceSettings>();
 
         var expected = new ServiceSettings();
@@ -151,18 +151,6 @@ public class ServiceSettingsNormalizerTests
         mergedJson.Should().Be(existing);
         added.Should().BeEmpty();
         removed.Should().BeEmpty();
-    }
-
-    private static string FindShipped()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.Combine(dir.FullName, "src", "JenkinsAsService", "appsettings.json");
-            if (File.Exists(candidate)) return candidate;
-            dir = dir.Parent;
-        }
-        throw new FileNotFoundException("shipped appsettings.json not found from test base dir");
     }
 
     // Issue #82 acceptance: an install predating the setting must gain it at Full on upgrade, and an

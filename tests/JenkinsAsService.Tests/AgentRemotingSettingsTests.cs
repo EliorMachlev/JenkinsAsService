@@ -1,5 +1,4 @@
 // Copyright (c) 2024 All rights reserved
-using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -59,7 +58,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
                        "JarCacheDirectory": "jar-cache", "TempDirectory": "temp", "HomeDirectory": "home" } } }
         """;
 
-        var settings = Bind(json);
+        var settings = TestSettings.Bind(json);
 
         settings.Connection.Tunnel.Should().Be("tunnel:50000");
         settings.Agent.InternalDir.Should().Be("meta");
@@ -73,7 +72,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void The_poco_and_shipped_defaults_change_nothing()
     {
-        var shipped = new ConfigurationBuilder().AddJsonFile(FindRepoFile("src", "JenkinsAsService", "appsettings.json"))
+        var shipped = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings)
             .Build().GetSection(ConfigKeys.Section).Get<ServiceSettings>()!;
 
         foreach (var settings in new[] { new ServiceSettings(), shipped })
@@ -115,7 +114,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("Tunnel", "no-port-separator", "Connection:Tunnel")]
     public void A_malformed_value_fails_startup_naming_the_setting_not_the_value(string key, string value, string setting)
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         switch (key)
         {
             case "InternalDir": settings.Agent.InternalDir = value; break;
@@ -140,7 +139,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     {
         // The worker resolves these itself to check and protect the folders the agent uses; a malformed one used to
         // fail there with a bare path error naming no setting.
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Agent.CustomArguments = custom;
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -152,7 +151,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void Usable_work_directory_options_in_CustomArguments_pass_startup_validation()
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Agent.CustomArguments = @"-workDir ""D:\agent work"" -internalDir meta -jar-cache=..\cache";
 
         ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
@@ -161,7 +160,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void A_tunnel_is_refused_with_the_websocket_method()
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Connection.Tunnel = "tunnel:50000";
         settings.Connection.Method = ConnectionMethod.WebSocket;
 
@@ -176,7 +175,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData(ConnectionMethod.Https)]
     public void Valid_values_pass_startup_validation(ConnectionMethod method)
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Connection.Method = method;
         settings.Connection.Tunnel = "tunnel:50000";
         settings.Agent.InternalDir = "meta";
@@ -326,7 +325,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void The_service_refuses_a_malformed_tunnel_in_the_words_update_secret_uses()
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Connection.Tunnel = "host";
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -474,31 +473,6 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     private static UpdateSecretCommand.ParseState? Parse(params string[] options) =>
         UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
 
-    private static ServiceSettings ValidSettings() => new()
-    {
-        Connection = new() { Url = "https://jenkins.example.com:8443" },
-        Secret = new() { Value = "secret" }
-    };
-
-    private static ServiceSettings Bind(string json) =>
-        new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build()
-            .GetSection(ConfigKeys.Section).Get<ServiceSettings>() ?? new ServiceSettings();
-
     private void WriteJson(string json) => File.WriteAllText(SecretWriter.ConfigPath(_tempDir), json);
 
-    private ServiceSettings ReadSettings() => Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-
-    private static string FindRepoFile(params string[] segments)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var candidate = Path.Join([dir.FullName, .. segments]);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        throw new FileNotFoundException(string.Join('/', segments));
-    }
-}
+    private ServiceSettings ReadSettings() => TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));}

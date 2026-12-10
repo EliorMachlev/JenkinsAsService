@@ -15,8 +15,8 @@ public class InstallerNetworkAuthoringTests
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
     private const string Sentinel = "S3ntinel-Pr0xy-Pa55";
 
-    private static XDocument Package() => InstallerVerificationAuthoringTests.Load("Package.wxs");
-    private static XDocument Dialogs() => InstallerVerificationAuthoringTests.Load("ConfigDialog.wxs");
+    private static XDocument Package() => RepoFiles.Installer("Package.wxs");
+    private static XDocument Dialogs() => RepoFiles.Installer("ConfigDialog.wxs");
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
     private static string Command(string action) =>
@@ -303,7 +303,7 @@ public class InstallerNetworkAuthoringTests
     [Fact]
     public void The_bundle_forwards_the_settings_and_hides_the_password()
     {
-        var bundle = InstallerVerificationAuthoringTests.Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"));
+        var bundle = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"));
         string[] List(string name) => bundle.DescendantNodes().OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith(name, StringComparison.Ordinal))
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim()).ToArray();

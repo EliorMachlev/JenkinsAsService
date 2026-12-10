@@ -23,8 +23,8 @@ public class InstallerAgentFoldersAuthoringTests
 
     private static readonly string[] Folders = ["JENKINS_JAR_CACHE", "JENKINS_TEMP_DIR", "JENKINS_HOME_DIR"];
 
-    private static XDocument Package() => InstallerVerificationAuthoringTests.Load("Package.wxs");
-    private static XDocument Dialogs() => InstallerVerificationAuthoringTests.Load("ConfigDialog.wxs");
+    private static XDocument Package() => RepoFiles.Installer("Package.wxs");
+    private static XDocument Dialogs() => RepoFiles.Installer("ConfigDialog.wxs");
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
     private static UpdateSecretCommand.ParseState? Parse(string action, IReadOnlyDictionary<string, string> values) =>
@@ -194,7 +194,7 @@ public class InstallerAgentFoldersAuthoringTests
     [Fact]
     public void The_bundle_forwards_all_seven()
     {
-        var forwarded = InstallerVerificationAuthoringTests.Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
+        var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
             .DescendantNodes().OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith("JasForwardedSettings", StringComparison.Ordinal))
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim());

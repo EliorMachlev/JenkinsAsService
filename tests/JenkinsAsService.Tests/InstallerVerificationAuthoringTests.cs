@@ -23,7 +23,7 @@ public class InstallerVerificationAuthoringTests
     [Fact]
     public void The_skip_property_is_a_secure_checkbox_property_with_no_default_and_no_restore()
     {
-        var package = Load("Package.wxs");
+        var package = RepoFiles.Installer("Package.wxs");
 
         var property = package.Descendants(Wix + "Property").Single(p => Id(p) == SkipProperty);
         ((string?)property.Attribute("Secure")).Should().Be("yes", "it must survive the UI-to-execute handoff");
@@ -35,7 +35,7 @@ public class InstallerVerificationAuthoringTests
     [Fact]
     public void The_derived_argument_is_the_flag_only_for_exactly_1_and_is_computed_in_the_execute_sequence()
     {
-        var row = Load("Package.wxs").Descendants(Wix + "SetProperty")
+        var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
             .Single(s => Id(s) == SkipArg && s.Attribute("Action") is null);
 
         ((string?)row.Attribute("Value")).Should().Be("--svs");
@@ -57,7 +57,7 @@ public class InstallerVerificationAuthoringTests
     public void With_a_proxy_on_a_fresh_install_WriteConfig_defers_its_reachability_check_to_WriteNetwork1()
     {
         // #112: WriteConfig runs before the proxy is written, so it cannot probe through it; WriteNetwork1 does.
-        var row = Load("Package.wxs").Descendants(Wix + "SetProperty")
+        var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
             .Single(s => (string?)s.Attribute("Action") == "SetJasDeferReachabilityArg");
 
         Id(row).Should().Be(SkipArg, "it fills WriteConfig's one free argument slot");
@@ -88,7 +88,7 @@ public class InstallerVerificationAuthoringTests
         const string networkSkipArg = "JasSkipNetworkVerificationArg";
         Command("WriteNetwork1").Should().Contain($"\"[{networkSkipArg}]\"")
             .And.NotContain($"[{SkipArg}]", "that slot may hold the deferral, which would skip the deferred check");
-        var row = Load("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == networkSkipArg);
+        var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == networkSkipArg);
         ((string?)row.Attribute("Value")).Should().Be("--svs");
         ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} = \"1\"");
 
@@ -101,7 +101,7 @@ public class InstallerVerificationAuthoringTests
     [Fact]
     public void Every_custom_action_command_line_stays_within_the_msi_limit()
     {
-        foreach (var action in Load("Package.wxs").Descendants(Wix + "CustomAction").Where(c => c.Attribute("ExeCommand") is not null))
+        foreach (var action in RepoFiles.Installer("Package.wxs").Descendants(Wix + "CustomAction").Where(c => c.Attribute("ExeCommand") is not null))
         {
             ((string)action.Attribute("ExeCommand")!).Length.Should().BeLessThanOrEqualTo(255, Id(action));
         }
@@ -188,7 +188,7 @@ public class InstallerVerificationAuthoringTests
     [Fact]
     public void The_wizard_offers_the_box_on_Advanced_Options()
     {
-        var box = Load("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg")
+        var box = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg")
             .Elements(Wix + "Control").Single(c => (string?)c.Attribute("Property") == SkipProperty);
 
         ((string?)box.Attribute("Type")).Should().Be("CheckBox");
@@ -199,7 +199,7 @@ public class InstallerVerificationAuthoringTests
     public void The_java_path_prefill_is_the_bin_folder_of_JAVA_HOME()
     {
         // A JDK root would now fail verification on every wizard install with JAVA_HOME set.
-        var row = Load("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == "JENKINS_JAVA_PATH");
+        var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == "JENKINS_JAVA_PATH");
 
         ((string?)row.Attribute("Value")).Should().Be(@"[%JAVA_HOME]\bin");
         ((string?)row.Attribute("Condition")).Should().Contain("%JAVA_HOME", "an unset JAVA_HOME must not prefill a bare \\bin");
@@ -209,7 +209,7 @@ public class InstallerVerificationAuthoringTests
     public void The_bundle_forwards_the_skip_property()
     {
         // MsiProperties.wxi generates every package's MsiProperty rows from this one list.
-        var forwarded = Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs")).DescendantNodes()
+        var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs")).DescendantNodes()
             .OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith("JasForwardedSettings", StringComparison.Ordinal))
             .Data;
@@ -223,7 +223,7 @@ public class InstallerVerificationAuthoringTests
         // A verbose MSI log (/l*v) records each deferred action's formatted target unless HideTarget is set;
         // the property's Hidden flag does not reach that line. Any command line with the agent secret or a
         // password in it must hide its target, including one added later.
-        var carriers = Load("Package.wxs").Descendants(Wix + "CustomAction")
+        var carriers = RepoFiles.Installer("Package.wxs").Descendants(Wix + "CustomAction")
             .Where(c => Regex.IsMatch((string?)c.Attribute("ExeCommand") ?? string.Empty,
                 @"\[(JENKINS_SECRET|[A-Z_]*PASSWORD)\]"))
             .ToList();
@@ -235,7 +235,7 @@ public class InstallerVerificationAuthoringTests
     // ─── Helpers (shared with InstallerServiceLifecycleAuthoringTests) ───
 
     internal static string Command(string action) =>
-        (string)Load("Package.wxs").Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
+        (string)RepoFiles.Installer("Package.wxs").Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
 
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
@@ -313,22 +313,4 @@ public class InstallerVerificationAuthoringTests
         }
 
         return [.. args];
-    }
-
-    internal static XDocument Load(string file)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.GetFullPath(Path.Join(dir.FullName, "src", "JenkinsAsService.Installer", file));
-            if (File.Exists(candidate))
-            {
-                return XDocument.Load(candidate);
-            }
-
-            dir = dir.Parent;
-        }
-
-        throw new FileNotFoundException($"Could not find {file} relative to src/JenkinsAsService.Installer above the test binary.");
-    }
-}
+    }}

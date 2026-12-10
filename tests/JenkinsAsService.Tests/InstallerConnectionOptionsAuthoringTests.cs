@@ -27,7 +27,7 @@ public class InstallerConnectionOptionsAuthoringTests
 
     private static readonly string[] Actions = ["WriteAdvanced8", "WriteAdvanced9", "WriteAdvanced10", "WriteAdvanced11"];
 
-    private static XDocument Package() => InstallerVerificationAuthoringTests.Load("Package.wxs");
+    private static XDocument Package() => RepoFiles.Installer("Package.wxs");
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
     private static UpdateSecretCommand.ParseState Parse(string action, IReadOnlyDictionary<string, string> values)
@@ -41,7 +41,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     private static List<string> Forwarded(string define) =>
-        InstallerVerificationAuthoringTests.Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
+        RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
             .DescendantNodes().OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith(define, StringComparison.Ordinal))
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim()).ToList();
