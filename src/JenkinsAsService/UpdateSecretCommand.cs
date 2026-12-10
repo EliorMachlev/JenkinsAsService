@@ -682,7 +682,8 @@ public static class UpdateSecretCommand
 
     // The optional fields as one value, for --merge AND the full write. Built in one place so an option
     // cannot be honoured by one path and parsed-then-dropped by the other, which is what --mitigations did.
-    private static ConfigMergeFields OptionalFields(ParseState s) => new()
+    // UpdateSecretOptionalFieldsTests fails when a ConfigMergeFields property is left out here.
+    internal static ConfigMergeFields OptionalFields(ParseState s) => new()
     {
         Method = s.Method,
         DpapiScope = s.DpapiScope,
