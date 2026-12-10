@@ -30,6 +30,10 @@ const string TextLogFileName = DataPaths.TextLogFileName;
 const string CompactLogFileName = DataPaths.CompactLogFileName;
 const string JarFileName = AgentJar.FileName;
 const long FileSizeLimitBytes = 10 * 1024 * 1024;
+// The file sinks buffer (the agent's output is logged from its stdout/stderr reader threads, and an unbuffered sink
+// flushes to the OS per event) and write out at this interval; Log.CloseAndFlushAsync writes the rest on exit, so
+// only a process killed outright loses up to this much. Warnings and errors also reach the event log unbuffered.
+const int LogFlushIntervalSeconds = 1;
 const string TelemetrySectionName = ConfigKeys.TelemetrySection;
 const string LogOutputTemplate =
     "{ProcessId} | {Timestamp:yyyy-MM-dd HH:mm:ss} | {Level} | {Message:lj}{NewLine}{Exception}";
@@ -155,7 +159,9 @@ static void ConfigureFileSink(LoggerConfiguration logConfig, bool compactLog, in
             rollingInterval: RollingInterval.Infinite,
             rollOnFileSizeLimit: true,
             fileSizeLimitBytes: FileSizeLimitBytes,
-            retainedFileCountLimit: retainedLogs);
+            retainedFileCountLimit: retainedLogs,
+            buffered: true,
+            flushToDiskInterval: TimeSpan.FromSeconds(LogFlushIntervalSeconds));
     }
     else
     {
@@ -165,6 +171,8 @@ static void ConfigureFileSink(LoggerConfiguration logConfig, bool compactLog, in
             rollOnFileSizeLimit: true,
             fileSizeLimitBytes: FileSizeLimitBytes,
             retainedFileCountLimit: retainedLogs,
+            buffered: true,
+            flushToDiskInterval: TimeSpan.FromSeconds(LogFlushIntervalSeconds),
             outputTemplate: LogOutputTemplate);
     }
 }

@@ -64,6 +64,7 @@
       <li>When <code>agent.log</code> exceeds 10MB, it rolls to <code>agent_001.log</code>, <code>agent_002.log</code>, etc.</li>
       <li>Number of retained files is configurable via <code>RetainedLogs</code> (default: 3). Oldest files are permanently deleted (skips recycle bin).</li>
       <li>Logs are appended across restarts &mdash; never wiped</li>
+      <li>Writes are buffered and reach the file within a second (all of it on a normal stop), so a tail can lag by that much; only a process killed outright can lose that last second. Warnings and errors also go to the <a href="#windows-event-log">Event Log</a> at once.</li>
     </ul>
 
     <h3 id="windows-event-log">Windows Event Log</h3>
