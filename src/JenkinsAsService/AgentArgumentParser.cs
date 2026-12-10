@@ -14,6 +14,29 @@ internal static class AgentArgumentParser
 {
     private const int EscapedQuoteWidth = 2;
 
+    /// <summary>
+    /// The value of the last <paramref name="option"/> in <paramref name="args"/> (remoting's parser takes the last
+    /// occurrence), trimmed, or null when there is none or it is blank. Both <c>-option value</c> and
+    /// <c>-option=value</c> count; the second is taken too, to err on the side of protecting a folder.
+    /// </summary>
+    internal static string? LastOptionValue(IReadOnlyList<string> args, string option)
+    {
+        string? value = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (string.Equals(args[i], option, StringComparison.Ordinal) && i + 1 < args.Count)
+            {
+                value = args[++i];
+            }
+            else if (args[i].StartsWith(option + "=", StringComparison.Ordinal))
+            {
+                value = args[i][(option.Length + 1)..];
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
     internal static List<string> Parse(string? input)
     {
         var result = new List<string>();

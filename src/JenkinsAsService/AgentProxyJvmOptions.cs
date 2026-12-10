@@ -425,17 +425,10 @@ internal static class AgentProxyJvmOptions
     // ─── Conflict detection ────────────────────────────────────────────────────
 
     /// <summary>The <c>-D</c> property name of a JVM argument (<c>-Dname=value</c> or <c>-Dname</c>), else null.</summary>
-    internal static string? PropertyName(string argument)
-    {
-        if (!argument.StartsWith("-D", StringComparison.Ordinal) || argument.Length <= 2)
-        {
-            return null;
-        }
-
-        var equals = argument.IndexOf('=', StringComparison.Ordinal);
-        var name = equals < 0 ? argument[2..] : argument[2..equals];
-        return name.Length == 0 ? null : name;
-    }
+    internal static string? PropertyName(string argument) =>
+        AgentJvmOptions.OptionKey(argument) is { } key && key.StartsWith(AgentJvmOptions.SystemPropertyPrefix, StringComparison.Ordinal)
+            ? key[AgentJvmOptions.SystemPropertyPrefix.Length..]
+            : null;
 
     private static HashSet<string> UserPropertyNames(IEnumerable<string> jvmArguments) =>
         new(jvmArguments.Select(PropertyName).OfType<string>(), StringComparer.Ordinal);

@@ -114,6 +114,26 @@ public sealed class AgentRemotingOptionsTests
     public void Invalid_tunnels(string value, string because) =>
         AgentRemotingOptions.IsValidTunnel(value).Should().BeFalse(because);
 
+    [Theory]
+    [InlineData("tunnel.example.com:50000", "tunnel.example.com", 50000)]
+    [InlineData(" tunnel.example.com: ", "tunnel.example.com", null)]
+    [InlineData(":50000", "", 50000)]
+    [InlineData("10.0.0.5:1", "10.0.0.5", 1)]
+    [InlineData("[2001:db8::1]:65535", "2001:db8::1", 65535)]
+    public void A_host_and_port_split_as_remoting_reads_them(string value, string host, int? port) =>
+        AgentRemotingOptions.ParseHostPort(value).Should().Be(new AgentRemotingOptions.HostPort(host, port));
+
+    [Theory]
+    [InlineData("jenkins:50000", "jenkins", 50000)]
+    [InlineData(" [::1]:50000 ", "::1", 50000)]
+    public void The_direct_endpoint_probed_is_the_one_validated(string direct, string host, int port) =>
+        JenkinsAgentWorker.DirectTarget(direct).Should().Be((host, port));
+
+    [Fact]
+    public void A_direct_endpoint_without_a_port_is_not_probed() =>
+        FluentActions.Invoking(() => JenkinsAgentWorker.DirectTarget("jenkins:"))
+            .Should().Throw<ArgumentException>().WithMessage($"*{ConfigKeys.Connection.DirectPath}*");
+
     [Fact]
     public void Custom_arguments_override_the_work_directory_options_last_one_winning()
     {

@@ -72,6 +72,17 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     public void Direct_needs_a_host_and_a_port(string value, bool valid) =>
         AgentConnectionOptions.IsValidDirect(value).Should().Be(valid);
 
+    [Theory]
+    [InlineData("-Dfile.encoding=UTF-8", "UTF-8")]
+    [InlineData("-Dfile.encoding=UTF-8 -Xmx1g \"-Dfile.encoding=Cp1252\"", "Cp1252")]
+    [InlineData("-Dfile.encoding", "")]
+    [InlineData("-Dfile.encoding=", "")]
+    [InlineData("-Dfile.encodingX=UTF-8", null)]
+    [InlineData("", null)]
+    public void The_last_occurrence_of_a_system_property_is_the_one_the_JVM_keeps(string arguments, string? expected) =>
+        AgentJvmOptions.LastPropertyValue(AgentArgumentParser.Parse(arguments), AgentJvmOptions.FileEncodingProperty)
+            .Should().Be(expected);
+
     [Fact]
     public void An_rsa_public_key_is_a_valid_instance_identity()
     {

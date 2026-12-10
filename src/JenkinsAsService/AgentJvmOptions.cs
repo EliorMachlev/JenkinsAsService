@@ -70,6 +70,9 @@ internal static partial class AgentJvmOptions
     private const long MinimumHeapBytes = 2L * 1024 * 1024;
 
     private const string XxPrefix = "-XX:";
+
+    /// <summary>What a system property option starts with: <c>-Dname=value</c>.</summary>
+    internal const string SystemPropertyPrefix = "-D";
     private const string MaxHeapSizeXx = "MaxHeapSize";
 
     /// <summary>The setting value that makes the CLI write an empty (JVM default) value; empty itself means "unset".</summary>
@@ -204,13 +207,24 @@ internal static partial class AgentJvmOptions
             return string.Equals(name, MaxHeapSizeXx, StringComparison.Ordinal) ? MaxHeapOption : XxPrefix + name;
         }
 
-        if (option.StartsWith("-D", StringComparison.Ordinal) && option.Length > 2)
+        if (option.StartsWith(SystemPropertyPrefix, StringComparison.Ordinal) && option.Length > SystemPropertyPrefix.Length)
         {
             var equals = option.IndexOf('=', StringComparison.Ordinal);
-            return equals > 2 ? option[..equals] : equals < 0 ? option : null;
+            return equals > SystemPropertyPrefix.Length ? option[..equals] : equals < 0 ? option : null;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The value of the last <c>-D</c><paramref name="property"/> in <paramref name="arguments"/> (the JVM keeps the
+    /// last of repeated properties): empty for a bare <c>-Dname</c> or <c>-Dname=</c>, null when there is none.
+    /// </summary>
+    internal static string? LastPropertyValue(IEnumerable<string> arguments, string property)
+    {
+        var key = SystemPropertyPrefix + property;
+        var last = arguments.LastOrDefault(a => string.Equals(OptionKey(a), key, StringComparison.Ordinal));
+        return last is null ? null : last.Length > key.Length ? last[(key.Length + 1)..] : "";
     }
 
     /// <summary>

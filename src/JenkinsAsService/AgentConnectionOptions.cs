@@ -63,8 +63,7 @@ internal static partial class AgentConnectionOptions
             return true;
         }
 
-        var text = value.Trim();
-        return AgentRemotingOptions.IsValidTunnel(text) && !text.StartsWith(':') && !text.EndsWith(':');
+        return AgentRemotingOptions.ParseHostPort(value) is { Host.Length: > 0, Port: not null };
     }
 
     /// <summary>
@@ -150,10 +149,8 @@ internal static partial class AgentConnectionOptions
     /// </summary>
     internal static (string? Value, string Setting) EffectiveEncoding(IEnumerable<string> userJvmArguments, string? encoding)
     {
-        const string key = "-D" + AgentJvmOptions.FileEncodingProperty;
-        var user = userJvmArguments.LastOrDefault(a => string.Equals(AgentJvmOptions.OptionKey(a), key, StringComparison.Ordinal));
-        return user is not null
-            ? (user.Length > key.Length ? user[(key.Length + 1)..] : "", ConfigKeys.Agent.JvmArgumentsPath)
+        return AgentJvmOptions.LastPropertyValue(userJvmArguments, AgentJvmOptions.FileEncodingProperty) is { } user
+            ? (user, ConfigKeys.Agent.JvmArgumentsPath)
             : (encoding, ConfigKeys.Agent.EncodingPath);
     }
 

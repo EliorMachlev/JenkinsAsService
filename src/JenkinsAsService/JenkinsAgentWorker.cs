@@ -833,10 +833,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// </summary>
     internal static string? EffectiveUserHome(string workDir, string? jvmArguments)
     {
-        const string key = "-D" + AgentJvmOptions.HomeDirectoryProperty;
-        var option = AgentArgumentParser.Parse(jvmArguments)
-            .LastOrDefault(a => string.Equals(AgentJvmOptions.OptionKey(a), key, StringComparison.Ordinal));
-        var value = option is not null && option.Length > key.Length + 1 ? option[(key.Length + 1)..] : null;
+        var value = AgentJvmOptions.LastPropertyValue(AgentArgumentParser.Parse(jvmArguments),
+            AgentJvmOptions.HomeDirectoryProperty);
         if (string.IsNullOrWhiteSpace(value))
         {
             return null;
@@ -988,13 +986,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     }
 
     // Connection:Direct as host and port (validated: HOST:PORT or [IPv6]:PORT).
-    internal static (string Host, int Port) DirectTarget(string direct)
-    {
-        var text = direct.Trim();
-        var colon = text.LastIndexOf(':');
-        var host = text[..colon].Trim('[', ']');
-        return (host, int.Parse(text[(colon + 1)..], System.Globalization.CultureInfo.InvariantCulture));
-    }
+    internal static (string Host, int Port) DirectTarget(string direct) =>
+        AgentRemotingOptions.ParseHostPort(direct) is { Host.Length: > 0, Port: { } port } target
+            ? (target.Host, port)
+            : throw new ArgumentException($"'{ConfigKeys.Connection.DirectPath}' is not HOST:PORT.", nameof(direct));
 
     // ─── Agent Process ──────────────────────────────────────────────────────
 

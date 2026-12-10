@@ -150,8 +150,8 @@
           </tr>
           <tr>
             <td><code>AgentRemotingOptions</code></td>
-            <td><code>IsValidInternalDir</code>, <code>IsValidNoReconnectAfter</code>, <code>IsValidTunnel</code>, <code>TunnelConflict(tunnel, method)</code></td>
-            <td>The remoting flag names and the rules for <code>Agent:InternalDir</code> (remoting's <code>[a-zA-Z0-9._-]</code>, 64 chars), <code>Agent:NoReconnectAfter</code> (a unit-suffixed duration or ISO-8601, at least one minute; a bare number is refused) and <code>Connection:Tunnel</code> (<code>HOST:PORT</code>, either side may be empty; not with WebSocket). Pure; shared by the validator and <code>update-secret</code>.</td>
+            <td><code>IsValidInternalDir</code>, <code>IsValidNoReconnectAfter</code>, <code>IsValidTunnel</code>, <code>ParseHostPort</code>, <code>TunnelConflict(tunnel, method)</code></td>
+            <td>The remoting flag names and the rules for <code>Agent:InternalDir</code> (remoting's <code>[a-zA-Z0-9._-]</code>, 64 chars), <code>Agent:NoReconnectAfter</code> (a unit-suffixed duration or ISO-8601, at least one minute; a bare number is refused) and <code>Connection:Tunnel</code> (<code>HOST:PORT</code>, either side may be empty; not with WebSocket). <code>ParseHostPort</code> is the one <code>HOST:PORT</code> / <code>[IPv6]:PORT</code> parse, behind the tunnel and <code>Connection:Direct</code> checks and the worker's probe of the direct endpoint. Pure; shared by the validator and <code>update-secret</code>.</td>
           </tr>
           <tr>
             <td><code>AgentDirectories</code></td>
@@ -200,8 +200,8 @@
           </tr>
           <tr>
             <td><code>AgentArgumentParser</code></td>
-            <td><code>Parse(string?)</code> &rarr; <code>List&lt;string&gt;</code></td>
-            <td>Splits <code>Agent:CustomArguments</code> on whitespace while honouring double-quoted values (spaces preserved) and escaped quotes (<code>\"</code> &rarr; <code>"</code>). Null/empty yields an empty list.</td>
+            <td><code>Parse(string?)</code> &rarr; <code>List&lt;string&gt;</code>, <code>LastOptionValue(args, option)</code></td>
+            <td>Splits <code>Agent:CustomArguments</code> on whitespace while honouring double-quoted values (spaces preserved) and escaped quotes (<code>\"</code> &rarr; <code>"</code>). Null/empty yields an empty list. <code>LastOptionValue</code> reads the last <code>-option value</code> (or <code>-option=value</code>) of a parsed list, as remoting does; <code>AgentJvmOptions.LastPropertyValue</code> does the same for a <code>-Dname=value</code>.</td>
           </tr>
           <tr>
             <td><code>AgentTransport</code></td>

@@ -129,9 +129,9 @@ internal static partial class AgentRemotingOptions
     internal sealed record CustomOverrides(string? WorkDir, string? InternalDir, string? JarCache, bool FailIfWorkDirIsMissing);
 
     internal static CustomOverrides OverridesIn(IReadOnlyList<string> customArguments) => new(
-        LastValue(customArguments, WorkDirOption),
-        LastValue(customArguments, InternalDirOption),
-        LastValue(customArguments, JarCacheOption),
+        AgentArgumentParser.LastOptionValue(customArguments, WorkDirOption),
+        AgentArgumentParser.LastOptionValue(customArguments, InternalDirOption),
+        AgentArgumentParser.LastOptionValue(customArguments, JarCacheOption),
         customArguments.Any(a => string.Equals(a, FailIfWorkDirIsMissingOption, StringComparison.Ordinal)));
 
     /// <summary>
@@ -182,25 +182,6 @@ internal static partial class AgentRemotingOptions
         }
     }
 
-    // "-option value", or "-option=value" (taken too, to err on the side of protecting a folder).
-    private static string? LastValue(IReadOnlyList<string> args, string option)
-    {
-        string? value = null;
-        for (var i = 0; i < args.Count; i++)
-        {
-            if (string.Equals(args[i], option, StringComparison.Ordinal) && i + 1 < args.Count)
-            {
-                value = args[++i];
-            }
-            else if (args[i].StartsWith(option + "=", StringComparison.Ordinal))
-            {
-                value = args[i][(option.Length + 1)..];
-            }
-        }
-
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    }
-
     /// <summary>
     /// The one cross-field rule of <c>Connection:Tunnel</c>: remoting refuses <c>-tunnel</c> together with
     /// <c>-webSocket</c>, so a tunnel with a fixed WebSocket method is an error (Auto passes it on direct-TCP
@@ -217,14 +198,20 @@ internal static partial class AgentRemotingOptions
     /// <c>HOST:PORT</c>, <c>HOST:</c> or <c>:PORT</c> (the missing half comes from the controller, as without a
     /// tunnel), or <c>[IPv6]:PORT</c>. HOST is a DNS name or an IP address; PORT is 1-65535.
     /// </summary>
-    internal static bool IsValidTunnel(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return true;
-        }
+    internal static bool IsValidTunnel(string? value) =>
+        string.IsNullOrWhiteSpace(value) || ParseHostPort(value) is not null;
 
-        var text = value.Trim();
+    /// <summary>A host and port as remoting writes them; <see cref="Host"/> is empty and <see cref="Port"/> null when missing.</summary>
+    internal readonly record struct HostPort(string Host, int? Port);
+
+    /// <summary>
+    /// Remoting's <c>HOST:PORT</c>, <c>HOST:</c>, <c>:PORT</c> or <c>[IPv6]:PORT</c> (surrounding spaces ignored), the
+    /// IPv6 host without its brackets; null when it is none of these. HOST is a DNS name or an IP address; PORT is
+    /// 1-65535. The one parse behind <c>Connection:Tunnel</c> and <c>Connection:Direct</c>, checked and used.
+    /// </summary>
+    internal static HostPort? ParseHostPort(string text)
+    {
+        text = text.Trim();
         if (text.StartsWith('['))
         {
             // Remoting requires the port after a bracketed IPv6 host.
@@ -232,29 +219,42 @@ internal static partial class AgentRemotingOptions
             return end > 1
                    && Uri.CheckHostName(text[1..end]) == UriHostNameType.IPv6
                    && text.Length > end + 1 && text[end + 1] == ':'
-                   && IsPort(text[(end + 2)..]);
+                   && ParsePort(text[(end + 2)..]) is { } bracketedPort
+                ? new HostPort(text[1..end], bracketedPort)
+                : null;
         }
 
         var separator = text.LastIndexOf(':');
         if (separator < 0)
         {
-            return false;
+            return null;
         }
 
         var host = text[..separator];
         var port = text[(separator + 1)..];
         if (host.Length == 0 && port.Length == 0)
         {
-            return false; // ":" alone changes nothing; most likely a value that lost both halves.
+            return null; // ":" alone changes nothing; most likely a value that lost both halves.
         }
 
-        return (host.Length == 0 || Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4)
-               && (port.Length == 0 || IsPort(port));
+        if (host.Length > 0 && Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4))
+        {
+            return null;
+        }
+
+        if (port.Length == 0)
+        {
+            return new HostPort(host, null);
+        }
+
+        return ParsePort(port) is { } number ? new HostPort(host, number) : null;
     }
 
-    private static bool IsPort(string text) =>
+    private static int? ParsePort(string text) =>
         text.Length is > 0 and <= 5 && text.All(char.IsAsciiDigit)
-        && int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture) is > 0 and <= MaxPort;
+        && int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture) is var port and > 0 and <= MaxPort
+            ? port
+            : null;
 
     [GeneratedRegex(@"^[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex InternalDirPattern();
