@@ -264,9 +264,9 @@ function Assert-ServiceLifecycle([string]$When) {
 }
 Assert-ServiceLifecycle -When 'after install'
 # The low-privilege service account must be able to WRITE here: this is where agent.jar is cached, the
-# logs are written, the secret file lives and the agent -workDir is created. Inheritance must stay on, or
-# the folder loses the SYSTEM/Administrators full control it inherits - which is why the config file's
-# hardener and this grant are deliberately opposite in shape.
+# logs are written, the secret file lives and the agent -workDir is created. The folder's DACL is its own
+# (DataDirectoryAcl, #166 A2): inheritance from %ProgramData% is OFF, because that parent lets every local user
+# create files and own them, and SYSTEM/Administrators get explicit full control in its place.
 $dataAcl = Get-Acl -Path $dataFolder
 $serviceAccount = "NT SERVICE\$serviceName"   # the installer's default identity; the suite overrides nothing
 $serviceAce = @($dataAcl.Access | Where-Object {
@@ -276,8 +276,28 @@ Assert-That ($serviceAce.Count -gt 0) `
     "the service account is granted access to the data folder (GrantDataAccess replaced util:PermissionEx)"
 Assert-That ([bool]($serviceAce.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Write)) `
     "that grant includes Write - the service must be able to cache agent.jar and write its logs"
-Assert-That (-not $dataAcl.AreAccessRulesProtected) `
-    "the data folder still inherits, so SYSTEM/Administrators keep full control"
+Assert-That ($dataAcl.AreAccessRulesProtected) `
+    "the data folder does not inherit from its parent (a local user could otherwise plant files in it)"
+foreach ($privileged in 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators') {
+    Assert-That (@($dataAcl.Access | Where-Object {
+                $_.IdentityReference.Value -eq $privileged -and $_.AccessControlType -eq 'Allow' -and
+                $_.FileSystemRights -eq [System.Security.AccessControl.FileSystemRights]::FullControl
+            }).Count -gt 0) "$privileged keeps full control of the data folder"
+}
+Assert-That (@($dataAcl.Access | Where-Object { $_.IdentityReference.Value -eq 'BUILTIN\Users' }).Count -eq 0) `
+    "no entry for BUILTIN\Users on the data folder"
+
+# The config file holds the secret (#166 A1): its own DACL, SYSTEM and Administrators full control, the service
+# account Read, and nothing for Users.
+$configAcl = Get-Acl -Path $configPath
+Assert-That ($configAcl.AreAccessRulesProtected) "appsettings.json does not inherit from the install folder"
+Assert-That (@($configAcl.Access | Where-Object { $_.IdentityReference.Value -eq 'BUILTIN\Users' }).Count -eq 0) `
+    "no entry for BUILTIN\Users on appsettings.json"
+$configService = @($configAcl.Access | Where-Object {
+        $_.IdentityReference.Value -eq $serviceAccount -and $_.AccessControlType -eq 'Allow' })
+Assert-That ($configService.Count -eq 1 -and
+    -not ($configService[0].FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::WriteData)) `
+    "the service account may read appsettings.json but not write it"
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 2. Operator edits the config, then upgrades to $v2Version ==="
