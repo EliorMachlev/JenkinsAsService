@@ -74,6 +74,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IReadOnlyList<KeyValuePair<string, string>> _webSocketHeaders = [];
     private string _httpPassword = "";
     private string? _caCertificatePath;
+    private readonly LoadedCaCertificate? _preloadedCaCertificate;
     private string? _remotingLogFile;
     private string? _loggingConfigFile;
     private AgentJobLimits _jobLimits = AgentJobLimits.None;
@@ -131,8 +132,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         ISecretResolver secretResolver,
         IAgentProcessLauncher launcher,
         IHostApplicationLifetime lifetime,
-        ServiceExitStatus exitStatus)
+        ServiceExitStatus exitStatus,
+        LoadedCaCertificate? preloadedCaCertificate = null)
     {
+        _preloadedCaCertificate = preloadedCaCertificate;
         _logger = logger;
         _settings = settings.Value;
         _jarDownloader = jarDownloader;
@@ -551,7 +554,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return;
         }
 
-        using var certificate = CaCertificateFile.Load(path, out var extra);
+        // Program read and validated this very file for the jar download; reuse that (C9). The preloaded
+        // certificate is the handler's, so it is not disposed here; a load of our own is.
+        var preloaded = _preloadedCaCertificate is { } p && PathRules.SamePath(p.Path, path) ? p : null;
+        var extra = preloaded?.ExtraCertificates ?? false;
+        using var own = preloaded is null ? CaCertificateFile.Load(path, out extra) : null;
+        var certificate = preloaded?.Certificate ?? own!;
         _caCertificatePath = path;
         _logger.LogInformation(
             "{Setting}: the agent also trusts {Subject} (expires {Expiry:yyyy-MM-dd}) for the controller connection, besides the JVM trust store",

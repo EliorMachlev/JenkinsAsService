@@ -1367,6 +1367,23 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    /// <summary>C9: Program already read and validated the file for the jar download; the worker must not read it again.</summary>
+    [Fact]
+    public async Task A_ca_certificate_already_loaded_at_host_build_is_not_read_again()
+    {
+        File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
+        var path = Path.Combine(_dataDir, "ca.pem"); // deliberately never written: a second Load would throw
+        using var certificate = TestCertificates.SelfSigned("Preloaded CA");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Connection.CaCertificate = "ca.pem",
+            preloadedCaCertificate: new LoadedCaCertificate(path, certificate, ExtraCertificates: false));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await StopQuietly(worker);
+    }
+
     [Fact]
     public async Task A_temp_folder_shared_with_the_work_directory_is_never_emptied()
     {
@@ -1392,7 +1409,8 @@ public sealed class SupervisionLoopTests : IDisposable
 
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
         string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,
-        int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<ServiceSettings>? configure = null)
+        int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<ServiceSettings>? configure = null,
+        LoadedCaCertificate? preloadedCaCertificate = null)
     {
         var settings = new ServiceSettings
         {
@@ -1413,7 +1431,8 @@ public sealed class SupervisionLoopTests : IDisposable
             _secretResolver,
             _launcher,
             _lifetime,
-            _exitStatus);
+            _exitStatus,
+            preloadedCaCertificate);
     }
 
     private static FakeAgentProcess ExitedProcess()

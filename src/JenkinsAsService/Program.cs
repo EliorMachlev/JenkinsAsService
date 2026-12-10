@@ -242,7 +242,13 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     var pinning = !string.IsNullOrWhiteSpace(thumbprint);
     var proxyMode = ProxyResolver.ClassifyMode(jenkinsConfig[ProxyKey]);
     // Each reported, not thrown: the worker refuses a bad one by name (see JarDownloadTrust.Optional).
-    var caCertificate = pinning ? null : JarDownloadTrust.Optional(() => LoadJarCaCertificate(settings), WarnJarInput);
+    var loadedCa = pinning ? null : JarDownloadTrust.Optional(() => LoadJarCaCertificate(settings), WarnJarInput);
+    var caCertificate = loadedCa?.Certificate;
+    if (loadedCa is not null)
+    {
+        builder.Services.AddSingleton(loadedCa); // the worker reuses it rather than reading the file again
+    }
+
     var credentials = JarDownloadTrust.Optional(() => ResolveHttpCredentials(settings, secretResolver), WarnJarInput);
 
     if (!pinning && proxyMode == ProxyMode.System && caCertificate is null && credentials is null)
@@ -273,7 +279,7 @@ static void WarnJarInput(string message) => Log.Warning("{Warning}", message);
 // Connection:CaCertificate (#121) for the jar download too, so it trusts the controller exactly as the agent's
 // -cert does. Pinning replaces chain trust altogether, so the caller skips this when a thumbprint is set. A value
 // the validator will refuse is left to it (it runs right after the host is built and names the problem).
-static X509Certificate2? LoadJarCaCertificate(ServiceSettings settings)
+static LoadedCaCertificate? LoadJarCaCertificate(ServiceSettings settings)
 {
     var value = settings.Connection.CaCertificate;
     if (string.IsNullOrWhiteSpace(value) || !AgentDirectories.IsValid(value)
@@ -289,10 +295,10 @@ static X509Certificate2? LoadJarCaCertificate(ServiceSettings settings)
         return null;
     }
 
-    var certificate = CaCertificateFile.Load(path, out _);
+    var certificate = CaCertificateFile.Load(path, out var extra);
     Log.Information("{Setting}: the {Jar} download also trusts {Subject}",
         ConfigKeys.Connection.CaCertificatePath, JarFileName, certificate.Subject);
-    return certificate;
+    return new LoadedCaCertificate(path, certificate, extra);
 }
 
 // Connection:HttpUsername/HttpPassword (#127) for the jar download, scoped to the controller's origin. The
