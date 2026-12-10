@@ -25,27 +25,27 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     {
         var work = Path.Join(_tempDir, "work");
 
-        JenkinsAgentWorker.EffectiveUserHome(work, null).Should().BeNull();
-        JenkinsAgentWorker.EffectiveUserHome(work, "-Xmx1g -Duser.homeX=a -Duser.home=").Should().BeNull();
-        JenkinsAgentWorker.EffectiveUserHome(work, "-Duser.home=a -Duser.home=../home")
+        AgentFolderResolver.EffectiveUserHome(work, null).Should().BeNull();
+        AgentFolderResolver.EffectiveUserHome(work, "-Xmx1g -Duser.homeX=a -Duser.home=").Should().BeNull();
+        AgentFolderResolver.EffectiveUserHome(work, "-Duser.home=a -Duser.home=../home")
             .Should().Be(Path.GetFullPath(Path.Join(_tempDir, "home")));
         var absolute = Path.Join(_tempDir, "abs home");
-        JenkinsAgentWorker.EffectiveUserHome(work, $"\"-Duser.home={absolute}\"").Should().Be(absolute);
+        AgentFolderResolver.EffectiveUserHome(work, $"\"-Duser.home={absolute}\"").Should().Be(absolute);
     }
 
     [Fact]
     public void FailIfWorkDirIsMissing_names_the_missing_work_or_internal_folder()
     {
         var work = Path.Join(_tempDir, "work");
-        JenkinsAgentWorker.MissingWorkFolder(work, null).Should().Be(("work directory", work));
+        AgentFolderResolver.MissingWorkFolder(work, null).Should().Be(("work directory", work));
 
         Directory.CreateDirectory(work);
-        JenkinsAgentWorker.MissingWorkFolder(work, null)!.Value.Path.Should().Be(Path.Join(work, "remoting"));
-        JenkinsAgentWorker.MissingWorkFolder(work, "meta")!.Value.Kind.Should().Contain("Agent:InternalDir");
+        AgentFolderResolver.MissingWorkFolder(work, null)!.Value.Path.Should().Be(Path.Join(work, "remoting"));
+        AgentFolderResolver.MissingWorkFolder(work, "meta")!.Value.Kind.Should().Contain("Agent:InternalDir");
 
         Directory.CreateDirectory(Path.Join(work, "meta"));
-        JenkinsAgentWorker.MissingWorkFolder(work, "meta").Should().BeNull();
-        JenkinsAgentWorker.MissingWorkFolder(work, null).Should().NotBeNull();
+        AgentFolderResolver.MissingWorkFolder(work, "meta").Should().BeNull();
+        AgentFolderResolver.MissingWorkFolder(work, null).Should().NotBeNull();
     }
 
     [Fact]
