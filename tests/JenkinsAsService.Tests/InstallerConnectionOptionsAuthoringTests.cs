@@ -30,9 +30,9 @@ public class InstallerConnectionOptionsAuthoringTests
     private static XDocument Package() => RepoFiles.Installer("Package.wxs");
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
-    private static UpdateSecretCommand.ParseState Parse(string action, IReadOnlyDictionary<string, string> values)
+    private static UpdateSecretOptions.ParseState Parse(string action, IReadOnlyDictionary<string, string> values)
     {
-        var state = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(InstallerVerificationAuthoringTests.Format(
+        var state = UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(InstallerVerificationAuthoringTests.Format(
             InstallerVerificationAuthoringTests.Command(action), p => values.GetValueOrDefault(p, ""))));
         state.Should().NotBeNull(action);
         state!.Failed.Should().BeFalse(action);

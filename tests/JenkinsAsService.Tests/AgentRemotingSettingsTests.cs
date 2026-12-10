@@ -244,14 +244,14 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void The_short_aliases_are_stable()
     {
-        UpdateSecretCommand.Aliases["--internal-dir"].Should().Be("--in", "chosen, so --impersonate keeps --i");
-        UpdateSecretCommand.Aliases["--impersonate"].Should().Be("--i");
-        UpdateSecretCommand.Aliases["--fail-if-workdir-missing"].Should().Be("--f");
-        UpdateSecretCommand.Aliases["--no-reconnect-after"].Should().Be("--n");
-        UpdateSecretCommand.Aliases["--jar-cache"].Should().Be("--ja");
-        UpdateSecretCommand.Aliases["--temp-dir"].Should().Be("--te");
-        UpdateSecretCommand.Aliases["--home-dir"].Should().Be("--hom", "chosen, so --help keeps --h");
-        UpdateSecretCommand.Aliases["--tunnel"].Should().Be("--tu");
+        UpdateSecretOptions.Aliases["--internal-dir"].Should().Be("--in", "chosen, so --impersonate keeps --i");
+        UpdateSecretOptions.Aliases["--impersonate"].Should().Be("--i");
+        UpdateSecretOptions.Aliases["--fail-if-workdir-missing"].Should().Be("--f");
+        UpdateSecretOptions.Aliases["--no-reconnect-after"].Should().Be("--n");
+        UpdateSecretOptions.Aliases["--jar-cache"].Should().Be("--ja");
+        UpdateSecretOptions.Aliases["--temp-dir"].Should().Be("--te");
+        UpdateSecretOptions.Aliases["--home-dir"].Should().Be("--hom", "chosen, so --help keeps --h");
+        UpdateSecretOptions.Aliases["--tunnel"].Should().Be("--tu");
 
         var parsed = Parse("--in", "meta", "--f", "1", "--n", "1h", "--ja", "jc", "--te", "t", "--hom", "h", "--tu", ":1");
         parsed!.Fields.InternalDir.Should().Be("meta");
@@ -337,13 +337,13 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void The_priority_names_in_messages_come_from_the_enum()
     {
         AgentJobLimits.PriorityNames.Should().Be("Normal, BelowNormal or Idle");
-        UpdateSecretCommand.UsageText.Should().Contain($"Agent:PriorityClass - {AgentJobLimits.PriorityNames}");
+        UpdateSecretOptions.UsageText.Should().Contain($"Agent:PriorityClass - {AgentJobLimits.PriorityNames}");
     }
 
     [Fact]
     public void The_help_text_quotes_the_socket_timeout_default_the_service_uses()
     {
-        UpdateSecretCommand.UsageText.Should().Contain(
+        UpdateSecretOptions.UsageText.Should().Contain(
             AgentRemotingProperties.DefaultSocketTimeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + ", 30 minutes");
     }
@@ -351,7 +351,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void The_help_text_documents_every_option()
     {
-        UpdateSecretCommand.UsageText.Should().Contain("--in, --internal-dir")
+        UpdateSecretOptions.UsageText.Should().Contain("--in, --internal-dir")
             .And.Contain("--f, --fail-if-workdir-missing")
             .And.Contain("--n, --no-reconnect-after")
             .And.Contain("--ja, --jar-cache")
@@ -459,19 +459,19 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("-1")]
     [InlineData("Realtime")]
     public void An_undefined_priority_class_is_rejected(string value) =>
-        UpdateSecretCommand.ParsePriority(value).Should().BeNull();
+        UpdateSecretOptions.ParsePriority(value).Should().BeNull();
 
     [Theory]
     [InlineData("Normal", AgentPriority.Normal)]
     [InlineData("belownormal", AgentPriority.BelowNormal)]
     [InlineData("Idle", AgentPriority.Idle)]
     public void A_named_priority_class_is_accepted(string value, AgentPriority expected) =>
-        UpdateSecretCommand.ParsePriority(value).Should().Be(expected);
+        UpdateSecretOptions.ParsePriority(value).Should().Be(expected);
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
-    private static UpdateSecretCommand.ParseState? Parse(params string[] options) =>
-        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
+    private static UpdateSecretOptions.ParseState? Parse(params string[] options) =>
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
 
     private void WriteJson(string json) => File.WriteAllText(SecretWriter.ConfigPath(_tempDir), json);
 

@@ -186,11 +186,11 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void The_short_aliases_are_stable()
     {
-        UpdateSecretCommand.Aliases["--max-heap"].Should().Be("--max");
-        UpdateSecretCommand.Aliases["--exit-on-oom"].Should().Be("--e");
-        UpdateSecretCommand.Aliases["--heap-dump-on-oom"].Should().Be("--hd", "chosen, so --help keeps --h");
-        UpdateSecretCommand.Aliases["--encoding"].Should().Be("--en");
-        UpdateSecretCommand.Aliases["--help"].Should().Be("--h");
+        UpdateSecretOptions.Aliases["--max-heap"].Should().Be("--max");
+        UpdateSecretOptions.Aliases["--exit-on-oom"].Should().Be("--e");
+        UpdateSecretOptions.Aliases["--heap-dump-on-oom"].Should().Be("--hd", "chosen, so --help keeps --h");
+        UpdateSecretOptions.Aliases["--encoding"].Should().Be("--en");
+        UpdateSecretOptions.Aliases["--help"].Should().Be("--h");
 
         var parsed = Parse("--max", "512m", "--e", "1", "--hd", "0", "--en", "UTF-8");
         parsed!.Fields.MaxHeap.Should().Be("512m");
@@ -226,7 +226,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void The_help_text_documents_every_option()
     {
-        UpdateSecretCommand.UsageText.Should().Contain("--max, --max-heap")
+        UpdateSecretOptions.UsageText.Should().Contain("--max, --max-heap")
             .And.Contain("--e, --exit-on-oom")
             .And.Contain("--hd, --heap-dump-on-oom")
             .And.Contain("--en, --encoding");
@@ -266,8 +266,8 @@ public sealed class AgentJvmSettingsTests : IDisposable
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
-    private static UpdateSecretCommand.ParseState? Parse(params string[] options) =>
-        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
+    private static UpdateSecretOptions.ParseState? Parse(params string[] options) =>
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
 
     private void WriteJson(string json) => File.WriteAllText(SecretWriter.ConfigPath(_tempDir), json);
 

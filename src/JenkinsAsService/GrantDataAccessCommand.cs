@@ -96,7 +96,7 @@ internal static class GrantDataAccessCommand
             return (null, null, error);
         }
 
-        var path = UpdateSecretCommand.SanitizePathArgument(values.GetValueOrDefault("--path"));
+        var path = UpdateSecretOptions.SanitizePathArgument(values.GetValueOrDefault("--path"));
         var account = values.TryGetValue("--account", out var given) ? CliCommands.TrimQuoted(given) : null;
 
         return string.IsNullOrWhiteSpace(account)

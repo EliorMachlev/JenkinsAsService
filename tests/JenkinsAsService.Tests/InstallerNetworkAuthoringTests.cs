@@ -22,8 +22,8 @@ public class InstallerNetworkAuthoringTests
     private static string Command(string action) =>
         (string)Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
 
-    private static UpdateSecretCommand.ParseState? Parse(string action, IReadOnlyDictionary<string, string> values) =>
-        UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
+    private static UpdateSecretOptions.ParseState? Parse(string action, IReadOnlyDictionary<string, string> values) =>
+        UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(Command(action), p => values.GetValueOrDefault(p, ""))));
 
     // ─── Properties ─────────────────────────────────────────────────────
@@ -224,8 +224,8 @@ public class InstallerNetworkAuthoringTests
 
         RunNext(props);
 
-        UpdateSecretCommand.ParseOptionalBool(props["JENKINS_WINDOWS_TRUST_STORE"]).Should().Be(ticked);
-        UpdateSecretCommand.ParseOptionalBool(props["JENKINS_USE_CONNECTION_PROXY"]).Should().Be(ticked);
+        UpdateSecretOptions.ParseOptionalBool(props["JENKINS_WINDOWS_TRUST_STORE"]).Should().Be(ticked);
+        UpdateSecretOptions.ParseOptionalBool(props["JENKINS_USE_CONNECTION_PROXY"]).Should().Be(ticked);
         props["JENKINS_PROXY_USERNAME"].Should().Be("svc", "credentials stay with an explicit proxy");
     }
 
@@ -245,7 +245,7 @@ public class InstallerNetworkAuthoringTests
 
         props["JENKINS_PROXY_USERNAME"].Should().BeEmpty("update-secret would refuse them and fail the install");
         props["JENKINS_PROXY_PASSWORD"].Should().BeEmpty();
-        UpdateSecretCommand.ParseBool(props["JENKINS_PASS_PROXY_CREDENTIALS"]).Should().BeFalse(
+        UpdateSecretOptions.ParseBool(props["JENKINS_PASS_PROXY_CREDENTIALS"]).Should().BeFalse(
             "the opt-in ends with the credentials, or it re-arms for a later explicit proxy");
     }
 

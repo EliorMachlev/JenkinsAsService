@@ -42,7 +42,7 @@ public class InstallerVerificationAuthoringTests
         ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} = \"1\"");
         ((string?)row.Attribute("Sequence")).Should().Be("execute", "that is where deferred command lines are formatted");
         ((string?)row.Attribute("Before")).Should().Be("CostFinalize");
-        UpdateSecretCommand.Aliases.Resolve("--svs").Should().Be("--skip-verification-steps");
+        UpdateSecretOptions.Aliases.Resolve("--svs").Should().Be("--skip-verification-steps");
     }
 
     [Theory]
@@ -61,7 +61,7 @@ public class InstallerVerificationAuthoringTests
             .Single(s => (string?)s.Attribute("Action") == "SetJasDeferReachabilityArg");
 
         Id(row).Should().Be(SkipArg, "it fills WriteConfig's one free argument slot");
-        ((string?)row.Attribute("Value")).Should().Be(UpdateSecretCommand.DeferReachabilityOption);
+        ((string?)row.Attribute("Value")).Should().Be(UpdateSecretOptions.DeferReachabilityOption);
         ((string?)row.Attribute("Sequence")).Should().Be("execute");
         ((string?)row.Attribute("Before")).Should().Be("CostFinalize");
         var condition = (string?)row.Attribute("Condition");
@@ -71,11 +71,11 @@ public class InstallerVerificationAuthoringTests
 
         var values = new Dictionary<string, string>
         {
-            [SkipArg] = UpdateSecretCommand.DeferReachabilityOption,
+            [SkipArg] = UpdateSecretOptions.DeferReachabilityOption,
             ["JENKINS_URL"] = "https://jenkins.example.com:8443",
             ["JENKINS_JAVA_PATH"] = @"C:\Program Files\Java\jdk-21\bin\",
         };
-        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command("WriteConfig"), p => values.GetValueOrDefault(p, ""))));
+        var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command("WriteConfig"), p => values.GetValueOrDefault(p, ""))));
         parsed!.DeferReachability.Should().BeTrue();
         parsed.SkipVerification.Should().BeFalse("the Java path is still checked");
     }
@@ -92,7 +92,7 @@ public class InstallerVerificationAuthoringTests
         ((string?)row.Attribute("Value")).Should().Be("--svs");
         ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} = \"1\"");
 
-        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command("WriteNetwork1"),
+        var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command("WriteNetwork1"),
             p => p == networkSkipArg ? skipArg : p == "JENKINS_PROXY" ? "proxy.example.com:3128" : "")));
         parsed!.SkipVerification.Should().Be(skips);
         parsed.Fields.Proxy.Should().Be("proxy.example.com:3128");
@@ -120,7 +120,7 @@ public class InstallerVerificationAuthoringTests
         var args = Split(Format(Command(action), _ => ""));
 
         args[0].Should().Be(UpdateSecretCommand.Name);
-        var parsed = UpdateSecretCommand.ParseArgs(args);
+        var parsed = UpdateSecretOptions.ParseArgs(args);
         parsed.Should().NotBeNull($"{action} must parse when every property is unset");
         parsed!.SkipVerification.Should().BeFalse("verification is on unless JENKINS_SKIP_VERIFICATION=1");
     }
@@ -140,7 +140,7 @@ public class InstallerVerificationAuthoringTests
             ["JENKINS_JAVA_PATH"] = @"C:\Program Files\Java\jdk-21\bin",
         };
 
-        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command(action), p => values.GetValueOrDefault(p, ""))));
+        var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command(action), p => values.GetValueOrDefault(p, ""))));
 
         parsed.Should().NotBeNull();
         parsed!.SkipVerification.Should().BeTrue();
@@ -164,7 +164,7 @@ public class InstallerVerificationAuthoringTests
             ["JENKINS_JAVA_PATH"] = @"C:\Program Files\Java\jdk-21\bin\",
         };
 
-        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command("WriteConfig"), p => values.GetValueOrDefault(p, ""))));
+        var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command("WriteConfig"), p => values.GetValueOrDefault(p, ""))));
 
         parsed.Should().NotBeNull();
         parsed!.JavaPath.Should().Be(@"C:\Program Files\Java\jdk-21\bin");
@@ -179,7 +179,7 @@ public class InstallerVerificationAuthoringTests
         var carriers = new[] { "WriteConfig", "WriteAdvanced3" }.Where(a => Command(a).Contains("[JENKINS_AGENT_NAME]")).ToList();
         carriers.Should().Equal("WriteAdvanced3");
 
-        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command("WriteAdvanced3"),
+        var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command("WriteAdvanced3"),
             p => p == "JENKINS_AGENT_NAME" ? "build-01" : "")));
         parsed!.AgentName.Should().Be("build-01");
         parsed.Merge.Should().BeTrue();

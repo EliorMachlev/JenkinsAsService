@@ -59,7 +59,7 @@ public class InstallerServiceLifecycleAuthoringTests
     {
         var values = new Dictionary<string, string> { [DelayedProperty] = "1", [DependenciesProperty] = "Tcpip; Dnscache" };
 
-        var parsed = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
+        var parsed = UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(
                 InstallerVerificationAuthoringTests.Command("WriteAdvanced5"), p => values.GetValueOrDefault(p, ""))));
 
@@ -72,7 +72,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [Fact]
     public void With_both_unset_WriteAdvanced5_writes_the_defaults()
     {
-        var parsed = UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
+        var parsed = UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(InstallerVerificationAuthoringTests.Command("WriteAdvanced5"), _ => "")));
 
         parsed!.Fields.DelayedAutoStart.Should().BeFalse("an unticked checkbox is false");

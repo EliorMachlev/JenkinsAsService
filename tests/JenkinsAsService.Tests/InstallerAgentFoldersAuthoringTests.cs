@@ -27,8 +27,8 @@ public class InstallerAgentFoldersAuthoringTests
     private static XDocument Dialogs() => RepoFiles.Installer("ConfigDialog.wxs");
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
-    private static UpdateSecretCommand.ParseState? Parse(string action, IReadOnlyDictionary<string, string> values) =>
-        UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(InstallerVerificationAuthoringTests.Format(
+    private static UpdateSecretOptions.ParseState? Parse(string action, IReadOnlyDictionary<string, string> values) =>
+        UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(InstallerVerificationAuthoringTests.Format(
             InstallerVerificationAuthoringTests.Command(action), p => values.GetValueOrDefault(p, ""))));
 
     private static List<XElement> PageControls() =>

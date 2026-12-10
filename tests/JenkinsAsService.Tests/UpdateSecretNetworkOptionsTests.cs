@@ -59,7 +59,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("--pass-proxy-credentials", "--ppc")]
     public void Each_option_has_its_alias(string option, string alias)
     {
-        UpdateSecretCommand.Aliases.Resolve(alias).Should().Be(option);
+        UpdateSecretOptions.Aliases.Resolve(alias).Should().Be(option);
     }
 
     [Theory]
@@ -68,7 +68,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("--pro")]
     public void The_proxy_password_prefixes_are_not_aliases(string prefix)
     {
-        UpdateSecretCommand.Aliases.Resolve(prefix).Should().Be(prefix);
+        UpdateSecretOptions.Aliases.Resolve(prefix).Should().Be(prefix);
     }
 
     [Theory]
@@ -80,7 +80,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("0", false)]
     public void Optional_bool_treats_empty_as_unset(string? raw, bool? expected)
     {
-        UpdateSecretCommand.ParseOptionalBool(raw).Should().Be(expected);
+        UpdateSecretOptions.ParseOptionalBool(raw).Should().Be(expected);
     }
 
     [Theory]
@@ -92,8 +92,8 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData(" http://proxy:3128 ", "http://proxy:3128")]
     public void Proxy_option_maps_keywords_and_addresses(string raw, string? expected)
     {
-        var state = new UpdateSecretCommand.ParseState();
-        UpdateSecretCommand.ParseProxyOption(state, "--proxy", raw).Should().Be(expected);
+        var state = new UpdateSecretOptions.ParseState();
+        UpdateSecretOptions.ParseProxyOption(state, "--proxy", raw).Should().Be(expected);
         state.Failed.Should().BeFalse();
     }
 

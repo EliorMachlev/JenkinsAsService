@@ -58,7 +58,7 @@ public class InstallerJvmOptionsAuthoringTests
         {
             ["JENKINS_MAX_HEAP"] = "1g", ["JENKINS_EXIT_ON_OOM"] = "1", ["JENKINS_HEAP_DUMP_ON_OOM"] = "1"
         };
-        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(command, p => values.GetValueOrDefault(p, ""))));
+        var parsed = UpdateSecretOptions.ParseArgs(Split(Format(command, p => values.GetValueOrDefault(p, ""))));
 
         parsed.Should().NotBeNull();
         parsed!.Merge.Should().BeTrue();
@@ -70,7 +70,7 @@ public class InstallerJvmOptionsAuthoringTests
     [Fact]
     public void An_untouched_wizard_leaves_the_heap_unset_and_both_switches_off()
     {
-        var parsed = UpdateSecretCommand.ParseArgs(Split(Format(Command(Action), _ => "")));
+        var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command(Action), _ => "")));
 
         parsed.Should().NotBeNull();
         parsed!.Fields.MaxHeap.Should().BeNull("an empty heap is not applied, so the JVM default stays");
