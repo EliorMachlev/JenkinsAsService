@@ -156,6 +156,15 @@
          Refuse both up front; the update-secret environment-variable option has no such limit. -->
     <!-- MSI condition strings cannot contain a quote, so the character comes from a property. -->
     <Property Id="JAS_DOUBLE_QUOTE" Value="&quot;" />
+    <!-- A relative folder from the msiexec command line (#166 B3): Windows Installer resolves it in CostFinalize and
+         fails there with error 1606, "Could not access network location relative\data", before any custom action can
+         say what is wrong. LaunchConditions runs first. A full path has a drive (":\") or is a UNC path ("\\"); this is a
+         one-sided check, and update-secret and grant-data-access still refuse what it lets through. Unset is fine: the
+         default folders apply, or InstallLocation.wxs recovered the previous install's absolute ones. -->
+    <Launch Condition="Installed OR NOT DATAFOLDER OR DATAFOLDER &gt;&lt; &quot;:\&quot; OR DATAFOLDER &lt;&lt; &quot;\\&quot;"
+            Message="DATAFOLDER must be a full path, such as D:\JenkinsData, or a UNC path. A relative path cannot be used." />
+    <Launch Condition="Installed OR NOT INSTALLFOLDER OR INSTALLFOLDER &gt;&lt; &quot;:\&quot; OR INSTALLFOLDER &lt;&lt; &quot;\\&quot;"
+            Message="INSTALLFOLDER must be a full path, such as C:\Program Files\Jenkins. A relative path cannot be used." />
     <Launch Condition="Installed OR NOT (JENKINS_PROXY_PASSWORD &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_PROXY_PASSWORD &gt;&gt; &quot;\&quot;)"
             Message="The proxy password cannot contain a double quote or end with a backslash when set through the installer. Set it afterwards with: JenkinsAsService.exe update-secret --proxy-password-env NAME." />
     <!-- The user name travels the same way: 'svc"x"' would arrive as svcx, which the rules accept, so the wrong name
