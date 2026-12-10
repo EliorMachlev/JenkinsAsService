@@ -238,18 +238,11 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
     // ─── CA certificate file ─────────────────────────────────────────────────
 
-    private static X509Certificate2 SelfSigned(string name)
-    {
-        using var key = RSA.Create(2048);
-        return new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
-            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-    }
-
     [Fact]
     public void A_pem_certificate_loads_and_reports_extra_certificates()
     {
-        using var first = SelfSigned("First CA");
-        using var second = SelfSigned("Second CA");
+        using var first = TestCertificates.SelfSigned("First CA");
+        using var second = TestCertificates.SelfSigned("Second CA");
         var single = Path.Join(_tempDir, "one.pem");
         var bundle = Path.Join(_tempDir, "two.pem");
         File.WriteAllText(single, first.ExportCertificatePem());
@@ -271,7 +264,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [Fact]
     public void A_der_certificate_loads()
     {
-        using var certificate = SelfSigned("DER CA");
+        using var certificate = TestCertificates.SelfSigned("DER CA");
         var path = Path.Join(_tempDir, "ca.cer");
         File.WriteAllBytes(path, certificate.RawData);
 

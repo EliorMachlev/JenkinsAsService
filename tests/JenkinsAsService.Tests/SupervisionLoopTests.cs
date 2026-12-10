@@ -1088,7 +1088,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task An_input_naming_a_launch_file_stops_the_service_before_it_is_deleted(string setting, string launchFile)
     {
         var path = Path.Combine(_dataDir, launchFile);
-        WriteCertificate(path);
+        TestCertificates.WritePem(path);
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
@@ -1117,7 +1117,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task Debug_mode_never_overwrites_a_ca_certificate_at_the_generated_config_path()
     {
         var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
-        WriteCertificate(path);
+        TestCertificates.WritePem(path);
         var before = File.ReadAllText(path);
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
@@ -1343,7 +1343,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task A_ca_certificate_path_goes_through_the_argument_file_charset_check(string name, string encoding, bool starts)
     {
         File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
-        WriteCertificate(Path.Combine(_dataDir, name));
+        TestCertificates.WritePem(Path.Combine(_dataDir, name));
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
@@ -1365,15 +1365,6 @@ public sealed class SupervisionLoopTests : IDisposable
         }
 
         await StopQuietly(worker);
-    }
-
-    private static void WriteCertificate(string path)
-    {
-        using var key = System.Security.Cryptography.RSA.Create(2048);
-        using var certificate = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=Test CA", key,
-                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)
-            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        File.WriteAllText(path, certificate.ExportCertificatePem());
     }
 
     [Fact]
