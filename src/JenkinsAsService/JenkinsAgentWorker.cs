@@ -76,9 +76,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private string _agentName = "";
     private string _resolvedSecret = "";
     private string[] _secretPatterns = [];
-    private string? _secretFilePath;
     private string _proxyPassword = "";
-    private string? _proxyCredentialsFilePath;
     private AgentJvmPlan _jvmPlan = new([], false, []);
     private IReadOnlyList<KeyValuePair<string, string>> _webSocketHeaders = [];
     private string _httpPassword = "";
@@ -201,11 +199,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
         finally
         {
-            // StopAsync deletes these too, but a bring-up already past the shutdown gate can still write one after
-            // that (the late agent is killed by the gate; its file is not). The supervision loop has exited here, so
-            // nothing can write either file any more.
-            AgentSecretFile.Delete(_secretFilePath);
-            AgentSecretFile.Delete(_proxyCredentialsFilePath);
+            // StopAsync deletes them too, but a bring-up already past the shutdown gate can still write one after
+            // that (the late agent is killed by the gate; its files are not). The supervision loop has exited here,
+            // so nothing can write a launch file any more.
             DeleteLaunchFiles();
         }
     }
@@ -284,8 +280,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // the loop must classify the exit as the stop it is, not a crash to recover from.
         _stopping = true;
         KillAgent(deliberateStop: true);
-        AgentSecretFile.Delete(_secretFilePath);
-        AgentSecretFile.Delete(_proxyCredentialsFilePath);
         DeleteLaunchFiles();
         _logger.LogWarning("Jenkins Agent stopped");
         OnStopKilledForTests?.Invoke();
@@ -1279,8 +1273,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return _resolvedSecret;
         }
 
-        _secretFilePath = AgentSecretFile.Write(_dataDir, _resolvedSecret);
-        return SecretFileArgPrefix + _secretFilePath;
+        return SecretFileArgPrefix + AgentSecretFile.Write(_dataDir, _resolvedSecret);
     }
 
     /// <summary>
@@ -1291,10 +1284,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// </summary>
     private string ResolveProxyCredentialsArgument()
     {
-        _proxyCredentialsFilePath = AgentSecretFile.Write(
+        return SecretFileArgPrefix + AgentSecretFile.Write(
             _dataDir, AgentSecretFile.ProxyCredentialsFileName,
             AgentProxyJvmOptions.ProxyCredentialsArgumentFile(_settings.Connection.ProxyUsername, _proxyPassword));
-        return SecretFileArgPrefix + _proxyCredentialsFilePath;
     }
 
     internal void ParseAgentOutput(string line)
