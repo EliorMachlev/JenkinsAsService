@@ -147,6 +147,19 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
+    public void A_cleared_password_is_stored_empty_rather_than_protected()
+    {
+        // As for the other protected settings: nothing is left to resolve. Protected, the empty value was a pointer
+        // in this mode, to a variable that setting it empty had removed, so the service could not start.
+        Seed("{\"Jenkins\":{\"Connection\":{\"Proxy\":\"http://p:3128\",\"ProxyUsername\":\"u\",\"ProxyPassword\":\"x\"},"
+             + "\"Secret\":{\"Value\":\"VAR\",\"Mode\":\"EnvironmentVariable\"}}}");
+
+        SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { ProxyPassword = "" });
+
+        Jenkins().GetProperty("Connection").GetProperty("ProxyPassword").GetString().Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_merged_password_is_refused_without_a_secret_mode_in_the_file()
     {
         Seed("{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"}}}");

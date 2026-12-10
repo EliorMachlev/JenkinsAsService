@@ -305,20 +305,7 @@ static ICredentials? ResolveHttpCredentials(ServiceSettings settings, ISecretRes
         return null;
     }
 
-    string password;
-    try
-    {
-        password = secretResolver.ResolveHttpPassword(settings);
-    }
-    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
-                                   or System.ComponentModel.Win32Exception)
-    {
-        // Name the setting, not the cause: the inner message can quote a store or variable name.
-        throw new InvalidOperationException(
-            $"{ConfigKeys.Connection.HttpPasswordPath} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
-            + $"Supply it again with update-secret {ProtectedSetting.HttpPassword.SupplyOption}.");
-    }
-
+    var password = ResolveOrExplain(settings, ProtectedSetting.HttpPassword, secretResolver);
     if (AgentConnectionOptions.CheckHttpPassword(password) is not null)
     {
         return null; // The worker refuses it at start with the reason; the download simply goes without.
@@ -342,17 +329,24 @@ static NetworkCredential? ResolveProxyCredentials(ServiceSettings settings, Prox
         return null;
     }
 
+    return new NetworkCredential(settings.Connection.ProxyUsername,
+        ResolveOrExplain(settings, ProtectedSetting.ProxyPassword, secretResolver));
+}
+
+// The plaintext of a protected setting the jar download needs. A failure names the setting and how to supply it
+// again, not the cause: the inner message can quote a store or variable name.
+static string ResolveOrExplain(ServiceSettings settings, ProtectedSetting setting, ISecretResolver secretResolver)
+{
     try
     {
-        return new NetworkCredential(settings.Connection.ProxyUsername, secretResolver.ResolveProxyPassword(settings));
+        return secretResolver.ResolveProtected(settings, setting);
     }
     catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
                                    or System.ComponentModel.Win32Exception)
     {
-        // Name the setting, not the cause: the inner message can quote a store or variable name.
         throw new InvalidOperationException(
-            $"{ConfigKeys.Connection.ProxyPasswordPath} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
-            + "Supply it again with update-secret --proxy-password-env.");
+            $"{setting.Path} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
+            + $"Supply it again with update-secret {setting.SupplyOption}.");
     }
 }
 

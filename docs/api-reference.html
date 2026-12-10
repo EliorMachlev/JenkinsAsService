@@ -195,8 +195,8 @@
           </tr>
           <tr>
             <td><code>ProtectedSetting</code></td>
-            <td><code>ProxyPassword</code>, <code>WebSocketHeaders</code>, <code>HttpPassword</code>, <code>All</code></td>
-            <td>The connection settings stored like the agent secret: their key, environment variable, Credential Manager target and <code>update-secret</code> option, so the resolver, writer and <code>purge</code> treat them alike.</td>
+            <td><code>ProxyPassword</code>, <code>WebSocketHeaders</code>, <code>HttpPassword</code>, <code>All</code>, <code>StoredValue</code>, <code>SuppliedValue</code></td>
+            <td>The connection settings stored like the agent secret: their key, environment variable, Credential Manager target and <code>update-secret</code> option, and accessors for the stored value in <code>ConnectionSettings</code> and the plaintext in <code>ConfigMergeFields</code>, so the resolver, writer and <code>purge</code> treat them alike.</td>
           </tr>
           <tr>
             <td><code>HeapDumpDirectory</code></td>
@@ -227,7 +227,8 @@
     <h2 id="secrets">Secrets &amp; configuration writing</h2>
 
     <h3 id="isecretresolver"><code>ISecretResolver</code> / <code>SecretResolver</code></h3>
-    <pre data-lang="csharp"><code>string Resolve(ServiceSettings settings);</code></pre>
+    <pre data-lang="csharp"><code>string Resolve(ServiceSettings settings);
+string ResolveProtected(ServiceSettings settings, ProtectedSetting setting);</code></pre>
     <p>Resolves the raw secret once at startup, by <code>Secret.Mode</code>:</p>
     <ul>
       <li><code>Unprotected</code> &mdash; returns <code>Secret.Value</code> as-is</li>
@@ -236,6 +237,7 @@
       <li><code>EnvironmentVariable</code> &mdash; machine-level environment variable named by <code>Secret.Value</code></li>
       <li><code>CredentialManager</code> &mdash; Credential Manager entry named by <code>Secret.Value</code></li>
     </ul>
+    <p><code>ResolveProtected</code> does the same for a <code>ProtectedSetting</code> (the proxy password, WebSocket headers or HTTP password) with the agent secret's mode and DPAPI scope, and returns <code>""</code> when the setting is empty.</p>
     <p>The registered instance is a <code>CachingSecretResolver</code> wrapping <code>SecretResolver</code>, shared with the agent.jar download client that <code>Program.cs</code> builds first: each stored value is unprotected once per process (keyed by setting, stored value, mode and DPAPI scope). Only successes are kept, so a failure reaches every caller.</p>
 
     <h3 id="secretwriter"><code>SecretWriter</code></h3>

@@ -194,7 +194,7 @@ public sealed class SupervisionLoopTests : IDisposable
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _connectivity.Check(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(_ => gate.Task);
-        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns("S3ntinel-Pr0xy-Pa55");
+        _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("S3ntinel-Pr0xy-Pa55");
         _launcher.Enqueue(new FakeAgentProcess());
 
         var worker = CreateWorker(maxRetries: 0, configure: s =>
@@ -707,7 +707,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task Derived_agent_flags_and_the_proxy_argument_file_precede_the_operators_JvmArguments()
     {
         const string sentinel = "S3ntinel-Pr0xy-Pa55";
-        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns(sentinel);
+        _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns(sentinel);
         var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx256m", configure: s =>
         {
             s.Connection.Proxy = "proxy:3128";
@@ -745,7 +745,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Fact]
     public async Task Without_the_opt_in_no_proxy_credentials_reach_the_agent_command_line()
     {
-        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns("S3ntinel-Pr0xy-Pa55");
+        _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("S3ntinel-Pr0xy-Pa55");
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
             s.Connection.Proxy = "proxy:3128";

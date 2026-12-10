@@ -636,13 +636,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (!string.IsNullOrWhiteSpace(_settings.Connection.WebSocketHeaders))
         {
             _webSocketHeaders = AgentConnectionOptions.ParseWebSocketHeaders(
-                _secretResolver.ResolveWebSocketHeaders(_settings), out var problem)
+                _secretResolver.ResolveProtected(_settings, ProtectedSetting.WebSocketHeaders), out var problem)
                 ?? throw new InvalidOperationException(problem);
         }
 
         if (!string.IsNullOrWhiteSpace(_settings.Connection.HttpUsername))
         {
-            _httpPassword = _secretResolver.ResolveHttpPassword(_settings);
+            _httpPassword = _secretResolver.ResolveProtected(_settings, ProtectedSetting.HttpPassword);
             if (AgentConnectionOptions.CheckHttpPassword(_httpPassword) is { } problem)
             {
                 throw new InvalidOperationException(problem);
@@ -899,7 +899,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return;
         }
 
-        _proxyPassword = _secretResolver.ResolveProxyPassword(_settings);
+        _proxyPassword = _secretResolver.ResolveProtected(_settings, ProtectedSetting.ProxyPassword);
         if (ProxyCredentialRules.CheckPassword(_proxyPassword) is { } problem)
         {
             throw new InvalidOperationException(problem);

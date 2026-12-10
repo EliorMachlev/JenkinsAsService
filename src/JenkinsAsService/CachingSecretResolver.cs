@@ -22,17 +22,8 @@ internal sealed class CachingSecretResolver(ISecretResolver inner) : ISecretReso
     public string Resolve(ServiceSettings settings) =>
         Cached(ConfigKeys.Secret.ValuePath, settings.Secret.Value, settings, inner.Resolve);
 
-    public string ResolveProxyPassword(ServiceSettings settings) =>
-        Cached(ProtectedSetting.ProxyPassword, settings, inner.ResolveProxyPassword);
-
-    public string ResolveWebSocketHeaders(ServiceSettings settings) =>
-        Cached(ProtectedSetting.WebSocketHeaders, settings, inner.ResolveWebSocketHeaders);
-
-    public string ResolveHttpPassword(ServiceSettings settings) =>
-        Cached(ProtectedSetting.HttpPassword, settings, inner.ResolveHttpPassword);
-
-    private string Cached(ProtectedSetting setting, ServiceSettings settings, Func<ServiceSettings, string> resolve) =>
-        Cached(setting.Path, setting.StoredValue(settings.Connection), settings, resolve);
+    public string ResolveProtected(ServiceSettings settings, ProtectedSetting setting) =>
+        Cached(setting.Path, setting.StoredValue(settings.Connection), settings, s => inner.ResolveProtected(s, setting));
 
     // Keyed by everything the plaintext depends on, so the two bindings of one configuration (the host's options
     // and the jar client's own read) share an entry while a different stored value or mode never does.

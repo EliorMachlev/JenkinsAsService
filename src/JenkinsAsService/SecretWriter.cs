@@ -71,7 +71,7 @@ public static class SecretWriter
         var discardsCredentials = optionalFields?.Proxy is { } newProxy && ProxyCredentialRules.ProxyDiscardsCredentials(newProxy);
         foreach (var setting in ProtectedSetting.All)
         {
-            var replaced = optionalFields is not null && optionalFields.Protected(setting) is not null;
+            var replaced = optionalFields is not null && setting.SuppliedValue(optionalFields) is not null;
             if (!replaced && !(setting == ProtectedSetting.ProxyPassword && discardsCredentials))
             {
                 Reprotect(setting, jenkins, existingJenkins, mode, dpapiScope, Protect);
@@ -278,9 +278,6 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyBypass] = bypass;
         if (fields.ProxyUsername is { } proxyUsername)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyUsername] = proxyUsername;
-        if (fields.ProxyPassword is { } proxyPassword)
-            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] =
-                protect(ProtectedSetting.ProxyPassword, proxyPassword);
         if (fields.UseWindowsTrustStore is { } trustStore)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseWindowsTrustStore] = trustStore;
         if (fields.UseConnectionProxy is { } connectionProxy)
@@ -333,9 +330,9 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.JnlpUrl] = jnlpUrl;
         if (fields.HttpUsername is { } httpUsername)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.HttpUsername] = httpUsername;
-        foreach (var setting in (ProtectedSetting[])[ProtectedSetting.WebSocketHeaders, ProtectedSetting.HttpPassword])
+        foreach (var setting in ProtectedSetting.All)
         {
-            if (fields.Protected(setting) is { } plain)
+            if (setting.SuppliedValue(fields) is { } plain)
             {
                 GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] =
                     plain.Length == 0 ? "" : protect(setting, plain);
@@ -455,13 +452,6 @@ public static class SecretWriter
     };
 
     /// <summary>
-    /// The stored form of <c>Connection:ProxyPassword</c>: the agent secret's protection, applied with the proxy
-    /// password's own pointer-store names so the two never overwrite each other. Internal for the tests.
-    /// </summary>
-    internal static string ProcessProxyPassword(string password, SecretMode mode, DpapiScope dpapiScope,
-        string? serviceAccount) => ProcessProtected(ProtectedSetting.ProxyPassword, password, mode, dpapiScope, serviceAccount);
-
-    /// <summary>
     /// The stored form of a <see cref="ProtectedSetting"/>: the agent secret's protection, applied with that
     /// setting's own pointer-store names so no two values ever overwrite each other. Internal for the tests.
     /// </summary>
@@ -524,7 +514,7 @@ public static class SecretWriter
                     controllerCertThumbprint ?? ExistingString(conn, ConfigKeys.Connection.ControllerCertThumbprint),
                 // Preserved: a full write (rotating the secret, say) used to drop Proxy/ProxyBypass back to their
                 // defaults here, because the section is rebuilt from the keys listed. The proxy password is the
-                // stored form; ReprotectProxyPassword handles a change of Secret:Mode.
+                // stored form; Reprotect handles a change of Secret:Mode.
                 [ConfigKeys.Connection.Proxy] = ExistingString(conn, ConfigKeys.Connection.Proxy),
                 [ConfigKeys.Connection.ProxyBypass] = ExistingString(conn, ConfigKeys.Connection.ProxyBypass),
                 [ConfigKeys.Connection.ProxyUsername] = ExistingString(conn, ConfigKeys.Connection.ProxyUsername),
@@ -772,15 +762,6 @@ public sealed record ConfigMergeFields
             .Append(HttpPassword is null ? "null" : SecretRedactor.Replacement);
         return true;
     }
-
-    /// <summary>The plaintext supplied for <paramref name="setting"/>, or null when it is left unchanged.</summary>
-    internal string? Protected(ProtectedSetting setting) => setting.Key switch
-    {
-        ConfigKeys.Connection.ProxyPassword => ProxyPassword,
-        ConfigKeys.Connection.WebSocketHeaders => WebSocketHeaders,
-        ConfigKeys.Connection.HttpPassword => HttpPassword,
-        _ => null,
-    };
 
     // Agent JVM runtime (issues #130/#131). An empty MaxHeap/Encoding is a real value here (the JVM default);
     // the CLI maps its "default" keyword to it, since an empty option value means "unset" there.

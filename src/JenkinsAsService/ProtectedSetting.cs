@@ -13,33 +13,43 @@ namespace JenkinsAsService;
 /// <param name="EnvironmentVariable">The machine variable under <see cref="SecretMode.EnvironmentVariable"/>.</param>
 /// <param name="CredentialTarget">The Credential Manager target under <see cref="SecretMode.CredentialManager"/>.</param>
 /// <param name="SupplyOption">The <c>update-secret</c> option(s) that supply the value without putting it on the command line.</param>
-internal sealed record ProtectedSetting(string Key, string Path, string EnvironmentVariable, string CredentialTarget,
+/// <remarks>Public only because <see cref="ISecretResolver.ResolveProtected"/> takes one.</remarks>
+public sealed record ProtectedSetting(string Key, string Path, string EnvironmentVariable, string CredentialTarget,
     string SupplyOption)
 {
-    internal static ProtectedSetting ProxyPassword { get; } = new(ConfigKeys.Connection.ProxyPassword,
+    public static ProtectedSetting ProxyPassword { get; } = new(ConfigKeys.Connection.ProxyPassword,
         ConfigKeys.Connection.ProxyPasswordPath,
         SecretStoreNames.ProxyPasswordEnvironmentVariable, SecretStoreNames.ProxyPasswordCredentialTarget,
-        "--proxy-password-env");
+        "--proxy-password-env")
+    {
+        StoredValue = connection => connection.ProxyPassword,
+        SuppliedValue = fields => fields.ProxyPassword,
+    };
 
-    internal static ProtectedSetting WebSocketHeaders { get; } = new(ConfigKeys.Connection.WebSocketHeaders,
+    public static ProtectedSetting WebSocketHeaders { get; } = new(ConfigKeys.Connection.WebSocketHeaders,
         ConfigKeys.Connection.WebSocketHeadersPath,
         SecretStoreNames.WebSocketHeadersEnvironmentVariable, SecretStoreNames.WebSocketHeadersCredentialTarget,
-        "--websocket-headers-file or --websocket-headers-env");
+        "--websocket-headers-file or --websocket-headers-env")
+    {
+        StoredValue = connection => connection.WebSocketHeaders,
+        SuppliedValue = fields => fields.WebSocketHeaders,
+    };
 
-    internal static ProtectedSetting HttpPassword { get; } = new(ConfigKeys.Connection.HttpPassword,
+    public static ProtectedSetting HttpPassword { get; } = new(ConfigKeys.Connection.HttpPassword,
         ConfigKeys.Connection.HttpPasswordPath,
         SecretStoreNames.HttpPasswordEnvironmentVariable, SecretStoreNames.HttpPasswordCredentialTarget,
-        "--basic-auth-password-env");
+        "--basic-auth-password-env")
+    {
+        StoredValue = connection => connection.HttpPassword,
+        SuppliedValue = fields => fields.HttpPassword,
+    };
 
     /// <summary>Every protected setting, in the order they are written and purged.</summary>
-    internal static IReadOnlyList<ProtectedSetting> All { get; } = [ProxyPassword, WebSocketHeaders, HttpPassword];
+    public static IReadOnlyList<ProtectedSetting> All { get; } = [ProxyPassword, WebSocketHeaders, HttpPassword];
 
-    /// <summary>The stored (protected) value of this setting in <paramref name="connection"/>.</summary>
-    internal string StoredValue(ConnectionSettings connection) => Key switch
-    {
-        ConfigKeys.Connection.ProxyPassword => connection.ProxyPassword,
-        ConfigKeys.Connection.WebSocketHeaders => connection.WebSocketHeaders,
-        ConfigKeys.Connection.HttpPassword => connection.HttpPassword,
-        _ => throw new InvalidOperationException($"No protected setting {Key}."),
-    };
+    /// <summary>The stored (protected) value of this setting in a bound <c>Connection</c> section.</summary>
+    public required Func<ConnectionSettings, string> StoredValue { get; init; }
+
+    /// <summary>The plaintext a merge supplies for this setting, or null when it leaves the setting unchanged.</summary>
+    public required Func<ConfigMergeFields, string?> SuppliedValue { get; init; }
 }
