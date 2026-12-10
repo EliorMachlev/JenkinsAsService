@@ -16,25 +16,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private const double BackoffMultiplier = 2;
     private const int UnknownExitCode = -1;
 
-    // ─── Files / process ──────────────────────────────────────────────────────
-    private const string JarFilename = AgentJar.FileName;
-
-    // ─── java.exe argument names (agent.jar's own are in AgentRemotingOptions) ─
-    private const string ArgJar = "-jar";
-
-    // ─── Child-process environment ────────────────────────────────────────────
-    private const string TempVariable = "TEMP";
-    private const string TmpVariable = "TMP";
-
     // ─── Agent stdout/stderr log-level prefixes ───────────────────────────────
     private const string InfoPrefix = "INFO: ";
     private const string WarningPrefix = "WARNING: ";
     private const string SeverePrefix = "SEVERE: ";
 
     // ─── Misc ─────────────────────────────────────────────────────────────────
-    private const string SecretFileArgPrefix = "@";
-    private const string UrlPathSeparator = "/";
-    private const char TrailingSlash = '/';
     private const int ConnectivityTimeoutMs = 2_000;
     private const int BannerWidth = 80;
     private const char BannerChar = '=';
@@ -68,14 +55,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private AgentRemotingOptions.CustomOverrides _customOverrides = new(null, null, null, false);
     private string _javaExe = "";
     private int? _javaMajor;
-    private bool _jvmOptionConflictsLogged;
     private string _agentName = "";
-    private string _resolvedSecret = "";
+    // Decrypted once at start; the patterns are kept apart so output parsed before a start redacts nothing.
+    private AgentConnectionSecrets _secrets = null!;
+    // Built once every startup input is resolved; each launch asks it for a start info.
+    private AgentCommandLine _commandLine = null!;
     private string[] _secretPatterns = [];
-    private string _proxyPassword = "";
     private AgentJvmPlan _jvmPlan = new([], false, []);
-    private IReadOnlyList<KeyValuePair<string, string>> _webSocketHeaders = [];
-    private string _httpPassword = "";
     private string? _caCertificatePath;
     private readonly LoadedCaCertificate? _preloadedCaCertificate;
     private string? _remotingLogFile;
@@ -178,6 +164,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ValidateSettings(stoppingToken);
             ResolveJavaPath();
             CheckArgumentFileCharset();
+            _commandLine = new AgentCommandLine(_settings, new AgentLaunchInputs(
+                _dataDir, _agentDir, _workDir, _javaExe, _javaMajor, _agentName, _folders, _userJvmArguments,
+                _customArguments, _caCertificatePath, _remotingLogFile, _loggingConfigFile, _endpoint, _transportMethod,
+                _jvmPlan), _secrets, _logger);
 
             // A crash, kill or power loss skips the delete in StopAsync and leaves the files below on disk -
             // possibly holding a credential from before the operator changed how it is stored. Start clean.
@@ -408,16 +398,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _agentName = _settings.Connection.AgentName;
         }
 
-        _resolvedSecret = _secretResolver.Resolve(_settings);
-        ResolveProxyPassword();
-        ResolveConnectionSecrets();
-        // Every encoded form of every secret, computed once — the redaction runs on every output line. The
-        // user:password pairs are included because their Base64 is exactly what a (Proxy-)Authorization header
-        // carries; each WebSocket header value on its own, as a server may echo one back.
-        _secretPatterns = SecretRedactor.BuildPatternsForAll(
-            [_resolvedSecret, _proxyPassword, HasProxyCredentials ? ProxyCredentialPair : null,
-             _httpPassword, HasHttpCredentials ? HttpCredentialPair : null,
-             .. _webSocketHeaders.Select(h => h.Value)]);
+        _secrets = AgentConnectionSecrets.Resolve(_settings, _secretResolver);
+        _secretPatterns = _secrets.RedactionPatterns;
         _logger.LogInformation("Secret resolved via {Mode} mode", _settings.Secret.Mode);
 
         var dataDir = DataPaths.ResolveDataDirectory(_settings.Agent.DataDirectory);
@@ -481,14 +463,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 ConfigKeys.Connection.TunnelPath);
         }
 
-        if (HasHttpCredentials)
+        if (_secrets.HasHttpCredentials)
         {
             _logger.LogInformation(
                 "{Setting} is passed only on direct-TCP attempts: remoting refuses -credentials with -webSocket",
                 ConfigKeys.Connection.HttpUsernamePath);
         }
 
-        if (_webSocketHeaders.Count > 0)
+        if (_secrets.WebSocketHeaders.Count > 0)
         {
             _logger.LogInformation("{Setting} is passed only on WebSocket attempts",
                 ConfigKeys.Connection.WebSocketHeadersPath);
@@ -514,31 +496,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    private bool HasHttpCredentials => _httpPassword.Length > 0;
-
-    private string HttpCredentialPair => $"{_settings.Connection.HttpUsername}:{_httpPassword}";
-
-    // Connection:WebSocketHeaders and HttpPassword (#120, #127): protected like the proxy password, checked once
-    // decrypted. The validator has already enforced which combinations remoting accepts.
-    private void ResolveConnectionSecrets()
-    {
-        if (!string.IsNullOrWhiteSpace(_settings.Connection.WebSocketHeaders))
-        {
-            _webSocketHeaders = AgentConnectionOptions.ParseWebSocketHeaders(
-                _secretResolver.ResolveProtected(_settings, ProtectedSetting.WebSocketHeaders), out var problem)
-                ?? throw new InvalidOperationException(problem);
-        }
-
-        if (!string.IsNullOrWhiteSpace(_settings.Connection.HttpUsername))
-        {
-            _httpPassword = _secretResolver.ResolveProtected(_settings, ProtectedSetting.HttpPassword);
-            if (AgentConnectionOptions.CheckHttpPassword(_httpPassword) is { } problem)
-            {
-                throw new InvalidOperationException(problem);
-            }
-        }
-    }
-
     // The HTTP Basic pair and the WebSocket headers reach remoting in UTF-8 argument files; refuse what an older
     // JVM would read back differently. Needs the Java version, so it runs after ResolveJavaPath.
     private void CheckArgumentFileCharset()
@@ -546,9 +503,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
             _userJvmArguments, _settings.Agent.Encoding,
             [
-                (ConfigKeys.Connection.HttpUsernamePath, HasHttpCredentials ? _settings.Connection.HttpUsername : null),
-                (ConfigKeys.Connection.HttpPasswordPath, _httpPassword),
-                .. _webSocketHeaders.Select(h => (ConfigKeys.Connection.WebSocketHeadersPath, (string?)(h.Key + h.Value))),
+                (ConfigKeys.Connection.HttpUsernamePath, _secrets.HasHttpCredentials ? _settings.Connection.HttpUsername : null),
+                (ConfigKeys.Connection.HttpPasswordPath, _secrets.HttpPassword),
+                .. _secrets.WebSocketHeaders.Select(h => (ConfigKeys.Connection.WebSocketHeadersPath, (string?)(h.Key + h.Value))),
                 // -cert @<.agent-cert.args> holds the certificate's path, read back with the same charset.
                 (ConfigKeys.Connection.CaCertificatePath, _caCertificatePath),
             ]) is { } problem)
@@ -720,31 +677,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    private bool HasProxyCredentials => _proxyPassword.Length > 0;
-
-    private string ProxyCredentialPair => $"{_settings.Connection.ProxyUsername}:{_proxyPassword}";
-
-    // The proxy password is protected with the agent secret's mode. ServiceSettingsValidator has already
-    // enforced that it comes with a user name and an explicit proxy; the decrypted value is checked here.
-    private void ResolveProxyPassword()
-    {
-        if (string.IsNullOrEmpty(_settings.Connection.ProxyUsername))
-        {
-            return;
-        }
-
-        _proxyPassword = _secretResolver.ResolveProtected(_settings, ProtectedSetting.ProxyPassword);
-        if (ProxyCredentialRules.CheckPassword(_proxyPassword) is { } problem)
-        {
-            throw new InvalidOperationException(problem);
-        }
-    }
-
     // The JVM flags derived from the native settings, decided once: none of their inputs change while the
     // service runs. Each warning is a conflict with Agent:JvmArguments or a setting the JVM cannot express.
     private void PlanJvmOptions()
     {
-        _jvmPlan = AgentProxyJvmOptions.Build(_settings, HasProxyCredentials);
+        _jvmPlan = AgentProxyJvmOptions.Build(_settings, _secrets.HasProxyCredentials);
         foreach (var warning in _jvmPlan.Warnings)
         {
             _logger.LogWarning("{Warning}", warning);
@@ -829,7 +766,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     private IAgentProcess StartAgentProcess()
     {
-        var psi = BuildProcessStartInfo();
+        var psi = _commandLine.Build(_effectiveMethod);
         _currentRunReachedStability = false;
         if (_remotingLogFile is not null)
         {
@@ -847,289 +784,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _ = _folders.StartBackgroundCleanup(_cleanupToken);
 
         return agent;
-    }
-
-    private ProcessStartInfo BuildProcessStartInfo()
-    {
-        var jarPath = Path.Combine(_agentDir, JarFilename);
-        var normalizedUrl = $"{_settings.Connection.Url.TrimEnd(TrailingSlash)}{UrlPathSeparator}";
-
-        var psi = new ProcessStartInfo(_javaExe)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            WorkingDirectory = _workDir
-        };
-
-        AddAgentArguments(psi, jarPath, normalizedUrl);
-
-        // Strip the inherited service environment so build secrets can't leak into untrusted pipeline
-        // scripts running inside the agent. UseShellExecute = false pre-populates psi.Environment with
-        // the parent block; we deny-by-default and keep only what Java + tooling need.
-        if (_settings.Hardening.SanitizeEnvironment)
-        {
-            EnvironmentSanitizer.Apply(psi.Environment, _settings.Hardening.AllowedEnvironmentVariables);
-        }
-
-        // After the sanitizer, so the build steps the agent starts use Agent:TempDirectory whatever it keeps.
-        if (_folders.TempDir is { } tempDir)
-        {
-            psi.Environment[TempVariable] = tempDir;
-            psi.Environment[TmpVariable] = tempDir;
-        }
-
-        LogLaunchCommand(psi);
-        return psi;
-    }
-
-    private void AddAgentArguments(ProcessStartInfo psi, string jarPath, string normalizedUrl)
-    {
-        // JVM options must precede -jar: after it the JVM passes everything to the agent as program arguments.
-        // The derived network flags first (AgentProxyJvmOptions has already dropped any group the operator sets by
-        // hand), then the native settings (MaxHeap, ExitOnOutOfMemory, HeapDumpOnOutOfMemory, Encoding), then the
-        // operator's JvmArguments; an option both would set is emitted once, from JvmArguments.
-        foreach (var arg in _jvmPlan.Arguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
-        if (_jvmPlan.PassProxyCredentials)
-        {
-            psi.ArgumentList.Add(ResolveProxyCredentialsArgument());
-        }
-
-        var jvm = BuildJvmOptions(_userJvmArguments);
-        foreach (var arg in jvm.Arguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
-        foreach (var arg in _userJvmArguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
-        // Decode the agent's output in the charset the options above made it write; left at the default when
-        // no encoding is configured or JvmArguments overrode one of its options (then it is not ours to know).
-        if (AgentJvmOptions.ResolveOutputEncoding(jvm.OutputEncoding) is { } outputEncoding)
-        {
-            psi.StandardOutputEncoding = outputEncoding;
-            psi.StandardErrorEncoding = outputEncoding;
-        }
-
-        psi.ArgumentList.Add(ArgJar);
-        psi.ArgumentList.Add(jarPath);
-        AddEndpointArguments(psi, normalizedUrl);
-        psi.ArgumentList.Add(AgentRemotingOptions.WorkDirOption);
-        psi.ArgumentList.Add(_workDir);
-        AddRemotingArguments(psi);
-        AddLoggingArguments(psi);
-
-        if (_caCertificatePath is not null)
-        {
-            psi.ArgumentList.Add(AgentConnectionOptions.CertOption);
-            psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.CertificateArgsFileName,
-                AgentConnectionOptions.CertificateArgumentFile(_caCertificatePath)));
-        }
-
-        if (_effectiveMethod == ConnectionMethod.WebSocket)
-        {
-            psi.ArgumentList.Add(AgentRemotingOptions.WebSocketOption);
-            if (_webSocketHeaders.Count > 0)
-            {
-                // Secrets: an access-restricted argument file the agent's parser expands, never argv.
-                psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.WebSocketHeadersFileName,
-                    AgentConnectionOptions.WebSocketHeadersArgumentFile(_webSocketHeaders)));
-            }
-        }
-        else
-        {
-            if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel))
-            {
-                // Direct TCP only: remoting refuses -tunnel together with -webSocket (Auto alternates the two).
-                psi.ArgumentList.Add(AgentRemotingOptions.TunnelOption);
-                psi.ArgumentList.Add(_settings.Connection.Tunnel.Trim());
-            }
-
-            if (HasHttpCredentials)
-            {
-                // Direct TCP only as well: remoting refuses -credentials together with -webSocket.
-                psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.HttpCredentialsFileName,
-                    AgentConnectionOptions.CredentialsArgumentFile(_settings.Connection.HttpUsername, _httpPassword)));
-            }
-        }
-
-        // In Auto mode the watchdog owns reconnection. Without -noReconnect the Java agent retries a failed
-        // handshake internally forever, so the process never exits — and ApplyAutoTransportFallback (which
-        // fires only on a real exit) can never flip WebSocket ↔ direct-TCP, pinning a broken transport. With
-        // it, a fast handshake failure exits the process, is counted as a crash, and triggers the fallback.
-        // Fixed transports keep the agent's own faster internal reconnect (no alternate transport to try).
-        if (AgentTransport.UsesWatchdogReconnect(_transportMethod))
-        {
-            psi.ArgumentList.Add(AgentRemotingOptions.NoReconnectOption);
-        }
-        else if (!string.IsNullOrWhiteSpace(_settings.Agent.NoReconnectAfter))
-        {
-            // A fixed transport keeps remoting's own reconnect loop; this bounds it, after which the agent exits
-            // and the watchdog restarts it like any other exit.
-            psi.ArgumentList.Add(AgentRemotingOptions.NoReconnectAfterOption);
-            psi.ArgumentList.Add(_settings.Agent.NoReconnectAfter.Trim());
-        }
-
-        foreach (var arg in _customArguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-    }
-
-    // Where the agent connects (#114, #115): -url (the default), -direct with -instanceIdentity, or the legacy
-    // -jnlpUrl, which forbids -name (the JNLP file names the agent) and takes its URL from the controller instead.
-    private void AddEndpointArguments(ProcessStartInfo psi, string normalizedUrl)
-    {
-        var connection = _settings.Connection;
-        switch (_endpoint)
-        {
-            case AgentEndpoint.Direct:
-                psi.ArgumentList.Add(AgentConnectionOptions.DirectOption);
-                psi.ArgumentList.Add(connection.Direct.Trim());
-                psi.ArgumentList.Add(AgentConnectionOptions.InstanceIdentityOption);
-                psi.ArgumentList.Add(connection.InstanceIdentity.Trim());
-                break;
-            case AgentEndpoint.JnlpUrl:
-                psi.ArgumentList.Add(AgentConnectionOptions.JnlpUrlOption);
-                psi.ArgumentList.Add(connection.JnlpUrl.Trim());
-                break;
-            default:
-                psi.ArgumentList.Add(AgentRemotingOptions.UrlOption);
-                psi.ArgumentList.Add(normalizedUrl);
-                break;
-        }
-
-        psi.ArgumentList.Add(AgentRemotingOptions.SecretOption);
-        psi.ArgumentList.Add(ResolveSecretArgument());
-        if (_endpoint != AgentEndpoint.JnlpUrl)
-        {
-            psi.ArgumentList.Add(AgentRemotingOptions.NameOption);
-            psi.ArgumentList.Add(_agentName);
-        }
-    }
-
-    // -agentLog and -loggingConfig (#125).
-    private void AddLoggingArguments(ProcessStartInfo psi)
-    {
-        if (_remotingLogFile is not null)
-        {
-            psi.ArgumentList.Add(RemotingLog.AgentLogOption);
-            psi.ArgumentList.Add(_remotingLogFile);
-        }
-
-        if (_loggingConfigFile is not null)
-        {
-            psi.ArgumentList.Add(RemotingLog.LoggingConfigOption);
-            psi.ArgumentList.Add(_loggingConfigFile);
-        }
-    }
-
-    // Writes one of the launch argument files (ACL-restricted like the secret file) and returns its @argument.
-    private string WriteLaunchFile(string fileName, string content) =>
-        SecretFileArgPrefix + AgentSecretFile.Write(_dataDir, fileName, content);
-
-    // The work-directory options of agent.jar: -internalDir, -failIfWorkDirIsMissing and -jar-cache.
-    private void AddRemotingArguments(ProcessStartInfo psi)
-    {
-        var agent = _settings.Agent;
-        if (!string.IsNullOrWhiteSpace(agent.InternalDir))
-        {
-            psi.ArgumentList.Add(AgentRemotingOptions.InternalDirOption);
-            psi.ArgumentList.Add(agent.InternalDir.Trim());
-        }
-
-        if (agent.FailIfWorkDirIsMissing)
-        {
-            psi.ArgumentList.Add(AgentRemotingOptions.FailIfWorkDirIsMissingOption);
-        }
-
-        if (_folders.JarCacheDir is { } jarCacheDir)
-        {
-            psi.ArgumentList.Add(AgentRemotingOptions.JarCacheOption);
-            psi.ArgumentList.Add(jarCacheDir);
-        }
-    }
-
-    private JvmOptions BuildJvmOptions(IReadOnlyList<string> userJvmArguments)
-    {
-        // Prepared (created, ACL-restricted, pruned to the newest dumps) before every start, so the folder the
-        // JVM is pointed at exists and a crash loop cannot fill the disk with dumps. Null when the folder is not
-        // trusted, which turns dumps off for the run (Build emits nothing without a folder).
-        var heapDumpDirectory = _settings.Agent.HeapDumpOnOutOfMemory
-            ? HeapDumpDirectory.Prepare(_dataDir, msg => _logger.LogWarning("{Warning}", msg))
-            : null;
-        if (!_settings.Agent.HeapDumpOnOutOfMemory)
-        {
-            // Switched off: dumps from earlier runs hold the agent's heap (and its secret), so do not leave them.
-            HeapDumpDirectory.Clear(_dataDir, msg => _logger.LogWarning("{Warning}", msg));
-        }
-
-        var jvm = AgentJvmOptions.Build(
-            _settings.Agent, _javaMajor, heapDumpDirectory, userJvmArguments, _folders.TempDir, _folders.HomeDir, _settings.Remoting);
-
-        // Once per service run: the settings are startup-only, so every restart would repeat the same lines.
-        if (!_jvmOptionConflictsLogged)
-        {
-            _jvmOptionConflictsLogged = true;
-            foreach (var conflict in jvm.Conflicts)
-            {
-                _logger.LogWarning(
-                    "{Setting} is overridden by {Flag} in {Source}; that value is used",
-                    conflict.Setting, conflict.Flag, ConfigKeys.Agent.JvmArgumentsPath);
-            }
-        }
-
-        return jvm;
-    }
-
-    // Logs the full java command line at Debug level for diagnostics, with the resolved secret redacted.
-    private void LogLaunchCommand(ProcessStartInfo psi)
-    {
-        if (!_logger.IsEnabled(LogLevel.Debug))
-        {
-            return;
-        }
-
-        var command = SecretRedactor.Redact(
-            $"{psi.FileName} {string.Join(' ', psi.ArgumentList)}", _secretPatterns);
-
-        _logger.LogDebug("Launching agent ({Transport}): {Command}", _effectiveMethod, command);
-    }
-
-    /// <summary>
-    /// Returns the value passed after <c>-secret</c>: either <c>@&lt;file&gt;</c> (default, keeps the secret
-    /// off the process command line) or the raw secret when <see cref="SecretSettings.ViaFile"/>
-    /// is disabled.
-    /// </summary>
-    private string ResolveSecretArgument()
-    {
-        if (!_settings.Secret.ViaFile)
-        {
-            return _resolvedSecret;
-        }
-
-        return SecretFileArgPrefix + AgentSecretFile.Write(_dataDir, _resolvedSecret);
-    }
-
-    /// <summary>
-    /// Returns <c>@&lt;file&gt;</c>: a java argument file holding <c>-DproxyCredentials=user:password</c>, written
-    /// with the secret file's ACL. Always a file, whatever <see cref="SecretSettings.ViaFile"/> says: remoting has no
-    /// file form for <c>-proxyCredentials</c>, so the alternative is the process table, and every JDK that runs a
-    /// current agent (9+) expands argument files. The path is not a secret; the file is deleted at shutdown.
-    /// </summary>
-    private string ResolveProxyCredentialsArgument()
-    {
-        return SecretFileArgPrefix + AgentSecretFile.Write(
-            _dataDir, AgentSecretFile.ProxyCredentialsFileName,
-            AgentProxyJvmOptions.ProxyCredentialsArgumentFile(_settings.Connection.ProxyUsername, _proxyPassword));
     }
 
     internal void ParseAgentOutput(string line)

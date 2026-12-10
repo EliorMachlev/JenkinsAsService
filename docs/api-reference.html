@@ -510,7 +510,7 @@ static LogEventLevel LevelFor(bool debugMode);  // the only place the mapping is
     <h3 id="executeasync"><code>ExecuteAsync(CancellationToken)</code></h3>
     <ol>
       <li><code>LogStartupBanner()</code></li>
-      <li><code>ValidateSettings()</code> &mdash; re-runs the validator, warns on a non-HTTPS URL, resolves the agent name (hostname when empty), resolves the secret via <code>ISecretResolver</code>, resolves the data/agent/work directories, and picks the initial transport</li>
+      <li><code>ValidateSettings()</code> &mdash; re-runs the validator, warns on a non-HTTPS URL, resolves the agent name (hostname when empty), resolves the secrets (<code>AgentConnectionSecrets</code>), resolves the data/agent/work directories, and picks the initial transport</li>
       <li><code>ResolveJavaPath()</code></li>
       <li><code>RunSupervisionLoop(ct)</code> &mdash; connectivity, download and start all live inside it</li>
     </ol>
@@ -520,11 +520,12 @@ static LogEventLevel LevelFor(bool debugMode);  // the only place the mapping is
     <p>Sets <code>_stopping</code> <strong>before</strong> killing, so the kill-induced exit is not counted as a crash, then <code>KillAgent()</code>, <code>AgentSecretFile.Delete(...)</code>, and <code>base.StopAsync</code>.</p>
 
     <h3 id="worker-process">Process construction</h3>
+    <p>At start the worker resolves its inputs once: <code>AgentConnectionSecrets.Resolve</code> decrypts and checks the agent secret, the proxy password, the HTTP Basic password and the WebSocket headers, and computes their redaction patterns; the rest of <code>ValidateSettings</code> and <code>ResolveJavaPath</code> fill an immutable <code>AgentLaunchInputs</code> (folders, Java, agent name, parsed JVM and custom arguments, CA certificate, remoting log, endpoint, transport, JVM plan). From those two it builds one <code>AgentCommandLine</code> (<code>AgentCommandLine.cs</code>), which every launch asks for a start info.</p>
     <ul>
-      <li><code>BuildProcessStartInfo()</code> &mdash; <code>ProcessStartInfo</code> with redirected stdout/stderr, no shell, <code>WorkingDirectory = work\</code>; then <code>AddAgentArguments</code> and, when enabled, <code>EnvironmentSanitizer.Apply</code>.</li>
-      <li><code>AddAgentArguments(...)</code> &mdash; builds <code>ArgumentList</code> (never a command string): <code>-jar &lt;agent\agent.jar&gt; -url &lt;url with trailing slash&gt; -secret &lt;@file|value&gt; -name &lt;agentName&gt; -workDir &lt;work\&gt;</code>, plus <code>-webSocket</code> on the WebSocket transport, <code>-noReconnect</code> when <code>AgentTransport.UsesWatchdogReconnect</code>, then the parsed <code>CustomArguments</code>.</li>
-      <li><code>ResolveSecretArgument()</code> &mdash; <code>@&lt;file&gt;</code> via <code>AgentSecretFile.Write</code>, or the raw secret when <code>Secret:ViaFile</code> is off.</li>
-      <li><code>LogLaunchCommand(psi)</code> &mdash; Debug-level only, with the resolved secret replaced by <code>*****</code>.</li>
+      <li><code>AgentCommandLine.Build(effectiveMethod)</code> &mdash; <code>ProcessStartInfo</code> with redirected stdout/stderr, no shell, <code>WorkingDirectory = work\</code>; then the arguments and, when enabled, <code>EnvironmentSanitizer.Apply</code>, then <code>TEMP</code>/<code>TMP</code> for <code>Agent:TempDirectory</code>.</li>
+      <li>Its arguments are an <code>ArgumentList</code> (never a command string): the JVM options first, then <code>-jar &lt;agent\agent.jar&gt;</code>, the endpoint (<code>-url</code>, <code>-direct</code> + <code>-instanceIdentity</code>, or <code>-jnlpUrl</code>), <code>-secret &lt;@file|value&gt;</code>, <code>-name</code>, <code>-workDir &lt;work\&gt;</code>, the remoting and logging options, plus <code>-webSocket</code> on the WebSocket transport, <code>-noReconnect</code> when <code>AgentTransport.UsesWatchdogReconnect</code>, then the parsed <code>CustomArguments</code>.</li>
+      <li>The secret is <code>@&lt;file&gt;</code> via <code>AgentSecretFile.Write</code>, or the raw secret when <code>Secret:ViaFile</code> is off; the CA certificate, WebSocket headers, HTTP credentials and proxy credentials always go in launch files of their own, written with the secret file's DACL.</li>
+      <li>The full command line is logged at Debug level only, redacted with <code>AgentConnectionSecrets.RedactionPatterns</code>.</li>
       <li><code>ParseAgentOutput(line)</code> &mdash; redacts the secret, then routes by prefix: <code>INFO:</code> &rarr; Information, <code>WARNING:</code> &rarr; Warning, <code>SEVERE:</code> &rarr; Error plus <code>Interlocked.Increment</code> on the SEVERE tally and the OTel counter; the header line of a two-line <code>java.util.logging</code> record (<code>JavaLogHeader.Matches</code>) &rarr; Debug, skipped before redaction when Debug is off; anything else &rarr; Information (Debug when the logger has Debug on, so a live <code>DebugMode</code> change applies). All calls share the <code>"{Output}"</code> template constant.</li>
     </ul>
 

@@ -1,0 +1,98 @@
+// Copyright (c) 2024 All rights reserved
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// The decrypted secrets the agent launch needs, resolved once at service start (#166 D11): the agent secret, the
+/// proxy password (#122), and the HTTP Basic password and WebSocket headers (#120, #127). Each protected value is
+/// checked once decrypted; the validator has already enforced which combinations are allowed. Also the redaction
+/// patterns for all of them, computed once because redaction runs on every line of agent output.
+/// </summary>
+internal sealed class AgentConnectionSecrets
+{
+    private AgentConnectionSecrets(
+        ConnectionSettings connection, string agentSecret, string proxyPassword, string httpPassword,
+        IReadOnlyList<KeyValuePair<string, string>> webSocketHeaders)
+    {
+        AgentSecret = agentSecret;
+        ProxyPassword = proxyPassword;
+        HttpPassword = httpPassword;
+        WebSocketHeaders = webSocketHeaders;
+        ProxyCredentialPair = HasProxyCredentials ? $"{connection.ProxyUsername}:{proxyPassword}" : null;
+        HttpCredentialPair = HasHttpCredentials ? $"{connection.HttpUsername}:{httpPassword}" : null;
+
+        // Every encoded form of every secret. The user:password pairs are included because their Base64 is exactly
+        // what a (Proxy-)Authorization header carries; each WebSocket header value on its own, as a server may echo
+        // one back.
+        RedactionPatterns = SecretRedactor.BuildPatternsForAll(
+            [agentSecret, proxyPassword, ProxyCredentialPair, httpPassword, HttpCredentialPair,
+             .. webSocketHeaders.Select(h => h.Value)]);
+    }
+
+    /// <summary>The agent secret, PLAINTEXT.</summary>
+    public string AgentSecret { get; }
+
+    /// <summary><c>Connection:ProxyPassword</c>, PLAINTEXT; empty without a proxy user name.</summary>
+    public string ProxyPassword { get; }
+
+    /// <summary><c>Connection:HttpPassword</c>, PLAINTEXT; empty without an HTTP user name.</summary>
+    public string HttpPassword { get; }
+
+    /// <summary><c>Connection:WebSocketHeaders</c>, parsed; the values are secrets.</summary>
+    public IReadOnlyList<KeyValuePair<string, string>> WebSocketHeaders { get; }
+
+    public bool HasProxyCredentials => ProxyPassword.Length > 0;
+
+    public bool HasHttpCredentials => HttpPassword.Length > 0;
+
+    /// <summary><c>user:password</c> for the proxy, or null without proxy credentials.</summary>
+    public string? ProxyCredentialPair { get; }
+
+    /// <summary><c>user:password</c> for HTTP Basic, or null without HTTP credentials.</summary>
+    public string? HttpCredentialPair { get; }
+
+    /// <summary>What <see cref="SecretRedactor"/> scrubs from logged output.</summary>
+    public string[] RedactionPatterns { get; }
+
+    /// <summary>
+    /// Decrypts and checks every secret the settings name. Throws <see cref="InvalidOperationException"/> with a
+    /// message that names the setting, never the value, when a decrypted value is unusable.
+    /// </summary>
+    public static AgentConnectionSecrets Resolve(ServiceSettings settings, ISecretResolver resolver)
+    {
+        var connection = settings.Connection;
+        var agentSecret = resolver.Resolve(settings);
+
+        // Protected with the agent secret's mode. The validator has already enforced that it comes with a user name
+        // and an explicit proxy; the decrypted value is checked here.
+        var proxyPassword = "";
+        if (!string.IsNullOrEmpty(connection.ProxyUsername))
+        {
+            proxyPassword = resolver.ResolveProtected(settings, ProtectedSetting.ProxyPassword);
+            if (ProxyCredentialRules.CheckPassword(proxyPassword) is { } problem)
+            {
+                throw new InvalidOperationException(problem);
+            }
+        }
+
+        IReadOnlyList<KeyValuePair<string, string>> headers = [];
+        if (!string.IsNullOrWhiteSpace(connection.WebSocketHeaders))
+        {
+            headers = AgentConnectionOptions.ParseWebSocketHeaders(
+                resolver.ResolveProtected(settings, ProtectedSetting.WebSocketHeaders), out var problem)
+                ?? throw new InvalidOperationException(problem);
+        }
+
+        var httpPassword = "";
+        if (!string.IsNullOrWhiteSpace(connection.HttpUsername))
+        {
+            httpPassword = resolver.ResolveProtected(settings, ProtectedSetting.HttpPassword);
+            if (AgentConnectionOptions.CheckHttpPassword(httpPassword) is { } problem)
+            {
+                throw new InvalidOperationException(problem);
+            }
+        }
+
+        return new AgentConnectionSecrets(connection, agentSecret, proxyPassword, httpPassword, headers);
+    }
+}

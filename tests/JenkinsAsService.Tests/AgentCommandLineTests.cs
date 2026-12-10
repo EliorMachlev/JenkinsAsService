@@ -1,0 +1,81 @@
+// Copyright (c) 2024 All rights reserved
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace JenkinsAsService.Tests;
+
+/// <summary>
+/// <see cref="AgentCommandLine"/> on its own (#166 D11). The worker-level tests in <c>SupervisionLoopTests</c> drive
+/// it through the supervision loop; these pin what it does with the secrets it is handed.
+/// </summary>
+public sealed class AgentCommandLineTests : IDisposable
+{
+    private const string AgentSecret = "agent-secret-sentinel";
+    private const string HttpPassword = "http-password-sentinel";
+    private readonly TempDirectory _dataDir = new("JAS_CmdLine_");
+
+    public void Dispose() => _dataDir.Dispose();
+
+    private AgentCommandLine Create(bool viaFile)
+    {
+        var settings = new ServiceSettings();
+        settings.Connection.Url = "https://jenkins.example:8443/";
+        settings.Connection.HttpUsername = "bauser";
+        settings.Secret.ViaFile = viaFile;
+        var resolver = Substitute.For<ISecretResolver>();
+        resolver.Resolve(settings).Returns(AgentSecret);
+        resolver.ResolveProtected(settings, ProtectedSetting.HttpPassword).Returns(HttpPassword);
+        var secrets = AgentConnectionSecrets.Resolve(settings, resolver);
+
+        string dataDir = _dataDir;
+        var agentDir = Path.Join(dataDir, "agent");
+        var workDir = Path.Join(dataDir, "work");
+        var folders = new AgentFolderResolver(settings, dataDir, agentDir, workDir,
+            new AgentRemotingOptions.CustomOverrides(null, null, null, false), NullLogger.Instance);
+        var inputs = new AgentLaunchInputs(dataDir, agentDir, workDir, @"C:\jdk\bin\java.exe", 21, "node-1", folders,
+            [], [], null, null, null, AgentEndpoint.Url, ConnectionMethod.Auto, new AgentJvmPlan([], false, []));
+        return new AgentCommandLine(settings, inputs, secrets, NullLogger.Instance);
+    }
+
+    [Fact]
+    public void The_secret_goes_in_a_protected_file_never_on_the_command_line()
+    {
+        var psi = Create(viaFile: true).Build(ConnectionMethod.WebSocket);
+
+        psi.ArgumentList.Should().NotContain(a => a.Contains(AgentSecret, StringComparison.Ordinal));
+        var secretArgument = psi.ArgumentList[psi.ArgumentList.IndexOf(AgentRemotingOptions.SecretOption) + 1];
+        var secretFile = Path.Join(_dataDir, AgentSecretFile.FileName);
+        secretArgument.Should().Be("@" + secretFile);
+        File.ReadAllText(secretFile).Should().Be(AgentSecret);
+        if (OperatingSystem.IsWindows())
+        {
+            new FileInfo(secretFile).GetAccessControl().AreAccessRulesProtected.Should().BeTrue();
+        }
+    }
+
+    [Fact]
+    public void Http_credentials_go_only_to_a_direct_tcp_launch_and_only_in_a_file()
+    {
+        var commandLine = Create(viaFile: true);
+        var credentialsFile = Path.Join(_dataDir, AgentSecretFile.HttpCredentialsFileName);
+
+        var webSocket = commandLine.Build(ConnectionMethod.WebSocket);
+        webSocket.ArgumentList.Should().Contain(AgentRemotingOptions.WebSocketOption);
+        webSocket.ArgumentList.Should().NotContain("@" + credentialsFile, "remoting refuses -credentials with -webSocket");
+
+        var direct = commandLine.Build(ConnectionMethod.Https);
+        direct.ArgumentList.Should().Contain("@" + credentialsFile);
+        direct.ArgumentList.Should().NotContain(a => a.Contains(HttpPassword, StringComparison.Ordinal));
+        File.ReadAllText(credentialsFile).Should().Contain(HttpPassword);
+    }
+
+    [Fact]
+    public void With_ViaFile_off_the_secret_is_the_argument_itself()
+    {
+        var psi = Create(viaFile: false).Build(ConnectionMethod.WebSocket);
+
+        psi.ArgumentList[psi.ArgumentList.IndexOf(AgentRemotingOptions.SecretOption) + 1].Should().Be(AgentSecret);
+        File.Exists(Path.Join(_dataDir, AgentSecretFile.FileName)).Should().BeFalse();
+    }
+}
