@@ -23,6 +23,11 @@ internal static partial class AgentRemotingOptions
     internal const string JarCacheOption = "-jar-cache";
     internal const string TunnelOption = "-tunnel";
     internal const string WorkDirOption = "-workDir";
+    internal const string UrlOption = "-url";
+    internal const string SecretOption = "-secret";
+    internal const string NameOption = "-name";
+    internal const string WebSocketOption = "-webSocket";
+    internal const string NoReconnectOption = "-noReconnect";
 
     /// <summary>Longest accepted <c>Agent:InternalDir</c>: a folder name, not a path.</summary>
     private const int MaxInternalDirLength = 64;

@@ -19,14 +19,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // ─── Files / process ──────────────────────────────────────────────────────
     private const string JarFilename = AgentJar.FileName;
 
-    // ─── Java agent CLI argument names ─────────────────────────────────────────
+    // ─── java.exe argument names (agent.jar's own are in AgentRemotingOptions) ─
     private const string ArgJar = "-jar";
-    private const string ArgUrl = "-url";
-    private const string ArgSecret = "-secret";
-    private const string ArgName = "-name";
-    private const string ArgWorkDir = "-workDir";
-    private const string ArgWebSocket = "-webSocket";
-    private const string ArgNoReconnect = "-noReconnect";
 
     // ─── Child-process environment ────────────────────────────────────────────
     private const string TempVariable = "TEMP";
@@ -571,7 +565,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 "{Setting} is ignored with {Method} = Auto: the service starts the agent with {NoReconnect} and " +
                 "reconnects it itself, and remoting refuses both options together. Set a fixed method to use it.",
                 ConfigKeys.Agent.NoReconnectAfterPath, ConfigKeys.Connection.MethodPath,
-                ArgNoReconnect);
+                AgentRemotingOptions.NoReconnectOption);
         }
 
         if (_transportMethod != ConnectionMethod.Auto)
@@ -1079,7 +1073,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         psi.ArgumentList.Add(ArgJar);
         psi.ArgumentList.Add(jarPath);
         AddEndpointArguments(psi, normalizedUrl);
-        psi.ArgumentList.Add(ArgWorkDir);
+        psi.ArgumentList.Add(AgentRemotingOptions.WorkDirOption);
         psi.ArgumentList.Add(_workDir);
         AddRemotingArguments(psi);
         AddLoggingArguments(psi);
@@ -1093,7 +1087,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         if (_effectiveMethod == ConnectionMethod.WebSocket)
         {
-            psi.ArgumentList.Add(ArgWebSocket);
+            psi.ArgumentList.Add(AgentRemotingOptions.WebSocketOption);
             if (_webSocketHeaders.Count > 0)
             {
                 // Secrets: an access-restricted argument file the agent's parser expands, never argv.
@@ -1125,7 +1119,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // Fixed transports keep the agent's own faster internal reconnect (no alternate transport to try).
         if (AgentTransport.UsesWatchdogReconnect(_transportMethod))
         {
-            psi.ArgumentList.Add(ArgNoReconnect);
+            psi.ArgumentList.Add(AgentRemotingOptions.NoReconnectOption);
         }
         else if (!string.IsNullOrWhiteSpace(_settings.Agent.NoReconnectAfter))
         {
@@ -1159,16 +1153,16 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 psi.ArgumentList.Add(connection.JnlpUrl.Trim());
                 break;
             default:
-                psi.ArgumentList.Add(ArgUrl);
+                psi.ArgumentList.Add(AgentRemotingOptions.UrlOption);
                 psi.ArgumentList.Add(normalizedUrl);
                 break;
         }
 
-        psi.ArgumentList.Add(ArgSecret);
+        psi.ArgumentList.Add(AgentRemotingOptions.SecretOption);
         psi.ArgumentList.Add(ResolveSecretArgument());
         if (_endpoint != AgentEndpoint.JnlpUrl)
         {
-            psi.ArgumentList.Add(ArgName);
+            psi.ArgumentList.Add(AgentRemotingOptions.NameOption);
             psi.ArgumentList.Add(_agentName);
         }
     }
