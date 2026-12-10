@@ -325,7 +325,7 @@ internal sealed class AgentCommandLine
         var names = environment.Keys
             .Where(k => k.Equals(AgentProxyJvmOptions.NoProxyVariable, StringComparison.OrdinalIgnoreCase)).ToList();
         var existing = names
-            .OrderBy(k => k.Equals("no_proxy", StringComparison.Ordinal) ? 0 : 1)
+            .OrderBy(k => k.Equals(AgentProxyJvmOptions.NoProxyVariableLower, StringComparison.Ordinal) ? 0 : 1)
             .Select(k => environment[k])
             .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
         foreach (var name in names)

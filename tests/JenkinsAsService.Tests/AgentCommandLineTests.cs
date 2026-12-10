@@ -89,17 +89,17 @@ public sealed class AgentCommandLineTests : IDisposable
     {
         var psi = Create(viaFile: true, noProxyHost: "Jenkins.example", sanitize: sanitize).Build(ConnectionMethod.WebSocket);
 
-        psi.Environment.Where(e => e.Key.Equals("NO_PROXY", StringComparison.OrdinalIgnoreCase))
+        psi.Environment.Where(e => e.Key.Equals(AgentProxyJvmOptions.NoProxyVariable, StringComparison.OrdinalIgnoreCase))
             .Should().ContainSingle().Which.Value.Should().EndWith("Jenkins.example");
     }
 
     [Fact]
     public void Without_a_bypassed_controller_the_environment_is_left_alone()
     {
-        var inherited = Environment.GetEnvironmentVariable("NO_PROXY");
+        var inherited = Environment.GetEnvironmentVariable(AgentProxyJvmOptions.NoProxyVariable);
         var psi = Create(viaFile: true).Build(ConnectionMethod.WebSocket);
 
-        psi.Environment.TryGetValue("NO_PROXY", out var value);
+        psi.Environment.TryGetValue(AgentProxyJvmOptions.NoProxyVariable, out var value);
         value.Should().Be(inherited);
     }
 
@@ -108,8 +108,8 @@ public sealed class AgentCommandLineTests : IDisposable
     {
         var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["no_proxy"] = "build.corp,.internal",
-            ["NO_PROXY"] = "ignored.corp",
+            [AgentProxyJvmOptions.NoProxyVariableLower] = "build.corp,.internal",
+            [AgentProxyJvmOptions.NoProxyVariable] = "ignored.corp",
             ["PATH"] = "x",
         };
 
@@ -117,7 +117,7 @@ public sealed class AgentCommandLineTests : IDisposable
 
         environment.Should().BeEquivalentTo(new Dictionary<string, string?>
         {
-            ["NO_PROXY"] = "build.corp,.internal,jenkins.corp",
+            [AgentProxyJvmOptions.NoProxyVariable] = "build.corp,.internal,jenkins.corp",
             ["PATH"] = "x",
         }, "remoting reads no_proxy first, so its value is the one the agent was using");
     }

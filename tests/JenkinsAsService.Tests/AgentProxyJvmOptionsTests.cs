@@ -5,6 +5,9 @@ namespace JenkinsAsService.Tests;
 
 public class AgentProxyJvmOptionsTests
 {
+    private const string HttpProxy = "http://proxy.corp:3128";
+    private const string HttpController = "http://jenkins.corp.example:8080";
+
     private static ServiceSettings Settings(bool trustStore = false, bool connectionProxy = false,
         string proxy = "", string bypass = "", string jvmArgs = "", string customArgs = "",
         bool passCredentials = true, string url = "https://jenkins.corp.example:8443") => new()
@@ -324,10 +327,13 @@ public class AgentProxyJvmOptionsTests
     [InlineData("http://localhost:8080", "", "localhost")]
     [InlineData("http://127.0.0.1:8080", "", "127.0.0.1")]
     [InlineData("http://[fd00::1]:8080", "*", "fd00::1")]
+    [InlineData("http://H:8080", "h", "H")]
+    [InlineData("http://Http.Corp:8080/jenkins/", "*.corp", "Http.Corp")]
+    [InlineData("HTTP://user@TPS.example:8080", "*.example", "TPS.example")]
     public void A_controller_the_jvm_bypasses_is_named_for_NO_PROXY_as_written(string url, string bypass, string expected)
     {
         var plan = AgentProxyJvmOptions.Build(
-            Settings(connectionProxy: true, proxy: "http://proxy.corp:3128", bypass: bypass, url: url), false);
+            Settings(connectionProxy: true, proxy: HttpProxy, bypass: bypass, url: url), false);
 
         plan.NoProxyHost.Should().Be(expected,
             "remoting's WebSocket transport ignores http.nonProxyHosts and compares NO_PROXY case-sensitively");
@@ -336,20 +342,20 @@ public class AgentProxyJvmOptionsTests
     [Fact]
     public void A_proxied_controller_gets_no_NO_PROXY()
     {
-        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "http://proxy.corp:3128",
-            bypass: "*.other.example", url: "http://jenkins.corp.example:8080"), false).NoProxyHost.Should().BeNull();
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: HttpProxy,
+            bypass: "*.other.example", url: HttpController), false).NoProxyHost.Should().BeNull();
     }
 
     [Theory]
-    [InlineData(false, "http://proxy.corp:3128", "")]
+    [InlineData(false, HttpProxy, "")]
     [InlineData(true, "", "")]
     [InlineData(true, "direct", "")]
     [InlineData(true, "socks5://proxy.corp:1080", "")]
-    [InlineData(true, "http://proxy.corp:3128", "-Dhttp.proxyHost=mine")]
+    [InlineData(true, HttpProxy, "-Dhttp.proxyHost=mine")]
     public void No_NO_PROXY_unless_the_derived_http_proxy_flags_reach_the_agent(bool connectionProxy, string proxy, string jvmArgs)
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: connectionProxy, proxy: proxy, bypass: "*",
-            jvmArgs: jvmArgs, url: "http://jenkins.corp.example:8080"), false).NoProxyHost.Should().BeNull();
+            jvmArgs: jvmArgs, url: HttpController), false).NoProxyHost.Should().BeNull();
     }
 
     [Theory]

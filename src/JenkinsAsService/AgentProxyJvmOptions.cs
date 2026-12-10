@@ -87,6 +87,10 @@ internal static class AgentProxyJvmOptions
     private const int DefaultHttpProxyPort = 80;
     private const int DefaultSocksProxyPort = 1080;
     private const char NonProxySeparator = '|';
+
+    /// <summary>Remoting's <c>NO_PROXY</c> separator; it falls back to <see cref="NonProxySeparator"/> only for a
+    /// value with no comma.</summary>
+    private const char NoProxySeparator = ',';
     private const char Wildcard = '*';
 
     private static readonly HashSet<string> TrustStoreOwned = new(StringComparer.Ordinal)
@@ -174,14 +178,17 @@ internal static class AgentProxyJvmOptions
             arguments.AddRange(group.Properties.Select(p => p.ToArgument()));
         }
 
+        // The http proxy flags reach the agent, and whether the JVM then goes to the controller directly: both
+        // the credentials and NO_PROXY depend on them.
+        var httpProxyFlagsReachAgent = proxyKind == ExplicitProxyKind.Http && !proxyGroupDropped;
+        var controllerBypassed = ControllerBypassesProxy(settings.Connection.Url, settings.Connection.ProxyBypass);
+
         var passCredentials = hasProxyCredentials
             && settings.Agent.UseConnectionProxy
-            && CredentialsReachAgent(settings, proxyKind, proxyGroupDropped, userNames, warnings);
+            && CredentialsReachAgent(settings, proxyKind, httpProxyFlagsReachAgent, proxyGroupDropped, controllerBypassed,
+                userNames, warnings);
 
-        var noProxyHost = proxyKind == ExplicitProxyKind.Http && !proxyGroupDropped
-            && ControllerBypassesProxy(settings.Connection.Url, settings.Connection.ProxyBypass)
-                ? HostAsWritten(settings.Connection.Url)
-                : null;
+        var noProxyHost = httpProxyFlagsReachAgent && controllerBypassed ? HostAsWritten(settings.Connection.Url) : null;
 
         return new AgentJvmPlan(arguments, passCredentials, warnings, noProxyHost);
     }
@@ -191,6 +198,9 @@ internal static class AgentProxyJvmOptions
     /// <summary>The agent environment variable remoting's <c>NoProxyEvaluator</c> reads (after <c>no_proxy</c>;
     /// Windows environment names are case-insensitive, so the two are one variable there).</summary>
     internal const string NoProxyVariable = "NO_PROXY";
+
+    /// <summary>The spelling of <see cref="NoProxyVariable"/> remoting reads first.</summary>
+    internal const string NoProxyVariableLower = "no_proxy";
 
     /// <summary>
     /// The host of <paramref name="url"/> in the case it is written in, without IPv6 brackets: remoting compares
@@ -204,9 +214,19 @@ internal static class AgentProxyJvmOptions
             return null;
         }
 
-        var host = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host.Trim('[', ']') : uri.Host;
-        var at = uri.OriginalString.IndexOf(host, StringComparison.OrdinalIgnoreCase);
-        return at < 0 ? host : uri.OriginalString.Substring(at, host.Length);
+        // An IP literal is compared by address, not text, so the normalized form serves.
+        if (uri.HostNameType == UriHostNameType.IPv6)
+        {
+            return uri.Host.Trim('[', ']');
+        }
+
+        // The host as written: the authority without user info and port (ControllerUrl's own slicing, so the
+        // scheme is never searched). Anything Uri normalized beyond case (an IDN, say) falls back to Uri.Host.
+        var authority = ControllerUrl.Authority(uri.OriginalString.Trim(), out _);
+        var written = authority[(authority.LastIndexOf('@') + 1)..];
+        var colon = written.IndexOf(':', StringComparison.Ordinal);
+        written = colon >= 0 ? written[..colon] : written;
+        return written.Equals(uri.Host, StringComparison.OrdinalIgnoreCase) ? written : uri.Host;
     }
 
     /// <summary>
@@ -222,10 +242,10 @@ internal static class AgentProxyJvmOptions
         }
 
         var value = existing.Trim();
-        var separator = !value.Contains(',', StringComparison.Ordinal) && value.Contains(NonProxySeparator, StringComparison.Ordinal)
+        var separator = !value.Contains(NoProxySeparator, StringComparison.Ordinal) && value.Contains(NonProxySeparator, StringComparison.Ordinal)
             ? NonProxySeparator
-            : ',';
-        return value.Split(separator).Any(e => e.Trim().Equals(host, StringComparison.Ordinal))
+            : NoProxySeparator;
+        return value.Split(separator, StringSplitOptions.TrimEntries).Contains(host, StringComparer.Ordinal)
             ? value
             : value + separator + host;
     }
@@ -238,7 +258,8 @@ internal static class AgentProxyJvmOptions
     /// are withheld - with a warning - wherever passing them would do nothing or send them somewhere other than
     /// <c>Connection:Proxy</c>, including a controller the agent reaches without the proxy.
     /// </summary>
-    private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind, bool proxyGroupDropped,
+    private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind,
+        bool httpProxyFlagsReachAgent, bool proxyGroupDropped, bool controllerBypassed,
         HashSet<string> userNames, List<string> warnings)
     {
         const string setting = ConfigKeys.Connection.ProxyUsernamePath;
@@ -246,7 +267,7 @@ internal static class AgentProxyJvmOptions
 
         if (!settings.Agent.PassProxyCredentials)
         {
-            if (kind == ExplicitProxyKind.Http && !proxyGroupDropped)
+            if (httpProxyFlagsReachAgent)
             {
                 warnings.Add($"{setting}: not passed to the agent because {optIn} is off; the agent reaches the proxy "
                              + $"without credentials (the jar download still uses them). Turn {optIn} on to pass them, "
@@ -284,7 +305,7 @@ internal static class AgentProxyJvmOptions
             return false;
         }
 
-        if (ControllerBypassesProxy(settings.Connection.Url, settings.Connection.ProxyBypass))
+        if (controllerBypassed)
         {
             // The agent connects to the controller directly, and remoting's authenticator is not scoped to the
             // proxy: the credentials would go to the controller (or whatever challenges it) instead.
