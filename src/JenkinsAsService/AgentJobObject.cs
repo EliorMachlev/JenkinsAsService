@@ -70,6 +70,8 @@ internal sealed class AgentJobObject : IDisposable
 
         if (limits.CpuRatePercent > 0)
         {
+            // A hard cap on the whole job, java.exe included: busy builds can use all of it and delay remoting's ping
+            // replies. Kept hard (not weight-based) because the setting promises a percentage; the risk is documented.
             var rate = new NativeMethods.JobObjectCpuRateControlInformation
             {
                 ControlFlags = NativeMethods.JobObjectCpuRateControlEnable | NativeMethods.JobObjectCpuRateControlHardCap,

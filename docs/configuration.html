@@ -316,7 +316,7 @@
             <td><code>Agent:CpuRatePercent</code></td>
             <td>No</td>
             <td><code>0</code></td>
-            <td>Hard CPU cap for the same process tree, 1&ndash;100 (percent of the whole machine). <code>0</code> = none. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td>Hard CPU cap for the same process tree, 1&ndash;100 (percent of the whole machine), the agent itself included. <code>0</code> = none. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
             <td><code>Hardening:SanitizeEnvironment</code></td>
@@ -825,6 +825,7 @@
     </ul>
     <h4>Resource limits</h4>
     <p><code>Agent:PriorityClass</code>, <code>Agent:JobMemoryLimitMb</code> and <code>Agent:CpuRatePercent</code> are applied through the Windows job object the agent already runs in, so they cover every build process it starts. Build steps that break away from the job (allowed, so tools that need their own job still work) escape them. If Windows refuses a limit, the agent still starts and the service logs which limit was not applied.</p>
+    <p>The agent&rsquo;s own <code>java.exe</code> is in the job too, so the limits apply to it as much as to the builds. <code>Agent:CpuRatePercent</code> is a hard cap shared by the whole tree: busy build steps can use all of it and leave the agent waiting for CPU even on an idle machine. <code>Idle</code> priority lets any other work on the machine run first. Either can delay remoting&rsquo;s replies to the controller&rsquo;s pings long enough for the controller to drop the connection, which fails the builds running on it; the agent then reconnects. Leave the cap generous enough for the agent and its builds together, and prefer <code>BelowNormal</code> to <code>Idle</code> on a machine that is busy with other work.</p>
     <h4>Remoting properties</h4>
     <p><code>Remoting:SocketTimeoutMs</code>, <code>Remoting:FailOnSocketTimeout</code> and <code>Remoting:DisableNioChannelHub</code> become JVM system properties, passed only when they differ from remoting's defaults; a property already in <code>Agent:JvmArguments</code> wins, with a warning.</p>
     <p>On the command line, direct TCP and WebSocket being separate transports: <code>update-secret --merge --ca-certificate FILE --windows-trust-store false --direct HOST:PORT --instance-identity KEY --basic-auth-user NAME --basic-auth-password-env VAR</code> for direct TCP, or <code>update-secret --merge --method WebSocket --websocket-headers-file FILE</code> for WebSocket; and for either, <code>update-secret --merge --remoting-log FILE --logging-config FILE --priority-class BelowNormal --job-memory-limit-mb 8192 --cpu-rate-percent 50 --socket-timeout-ms 600000 --fail-on-socket-timeout true --disable-nio-hub true</code>. <code>update-secret</code> refuses a CA certificate while <code>Agent:UseWindowsTrustStore</code> is on (the default for a new install), hence <code>--windows-trust-store false</code>. <code>default</code> clears a value (<code>none</code> for the headers). The installer has no wizard page for them; set the properties listed under <a href="installation.html#connection-properties">Installation</a> on the <code>msiexec</code> or bundle command line.</p>
