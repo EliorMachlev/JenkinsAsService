@@ -30,8 +30,8 @@ internal sealed record JvmPropertyGroup(string Setting, IReadOnlyList<JvmSystemP
 /// <param name="NoProxyHost">
 /// The controller host, as written in <c>Connection:Url</c>, to add to the agent's <c>NO_PROXY</c> (#119), or null.
 /// Set when the derived http proxy flags reach the agent and the JVM would bypass the proxy for the controller:
-/// remoting's WebSocket transport proxies an <c>http://</c> controller from <c>http.proxyHost</c> and consults only
-/// <c>NO_PROXY</c>, never <c>http.nonProxyHosts</c>, so without it a bypassed controller is proxied anyway.
+/// remoting's WebSocket transport proxies an <c>http://</c> controller from <c>http.proxyHost</c> unless <c>NO_PROXY</c>
+/// exempts the host as well as <c>http.nonProxyHosts</c>, so without it a bypassed controller is proxied anyway.
 /// </param>
 internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings,
     string? NoProxyHost = null);

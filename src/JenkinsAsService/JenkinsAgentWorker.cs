@@ -692,7 +692,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         if (_jvmPlan.NoProxyHost is { } noProxyHost)
         {
-            // Remoting's WebSocket transport ignores http.nonProxyHosts; NO_PROXY is what keeps it direct (#119).
+            // Remoting's WebSocket transport goes direct only when NO_PROXY exempts the host too (#119).
             _logger.LogInformation(
                 $"Agent JVM: the controller host {{Host}} bypasses the proxy, so it is added to the agent's {AgentProxyJvmOptions.NoProxyVariable}",
                 noProxyHost);
