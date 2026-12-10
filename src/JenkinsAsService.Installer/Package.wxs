@@ -391,7 +391,8 @@
          255-character reason. Unset text fields arrive as "" and are not applied; an unticked box writes false.
          WriteAdvanced6 also checks Connection:Tunnel against the Connection:Method WriteAdvanced1 wrote (remoting
          refuses -tunnel with -webSocket), so that pair fails here, naming both, instead of at service start.
-         Each folder is quoted; the launch condition by JENKINS_WINDOWS_TRUST_STORE keeps a trailing backslash out. -->
+         WriteAdvanced7 quotes each folder; the jar cache / temp / home Launch Condition near the top of this file
+         (not the CA certificate / trust store one) keeps a double quote and a trailing backslash out of them. -->
     <CustomAction Id="WriteAdvanced6"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --internal-dir "[JENKINS_INTERNAL_DIR]" --fail-if-workdir-missing "[JENKINS_FAIL_IF_WORKDIR_MISSING]" --no-reconnect-after "[JENKINS_NO_RECONNECT_AFTER]" --tunnel "[JENKINS_TUNNEL]"'
