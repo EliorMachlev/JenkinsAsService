@@ -808,6 +808,23 @@ public class UpdateSecretCommandTests : IDisposable
         stdout.Should().NotContain(UpdateSecretCommand.UsageText);
     }
 
+    // #166 B12: a refused resource limit fails the run, names the option and writes nothing.
+    [Theory]
+    [InlineData("--priority-class", "Realtime", "priority-class")]
+    [InlineData("--job-memory-limit-mb", "63", "job-memory-limit-mb")]
+    [InlineData("--job-memory-limit-mb", "lots", "job-memory-limit-mb")]
+    [InlineData("--cpu-rate-percent", "101", "cpu-rate-percent")]
+    [InlineData("--cpu-rate-percent", "-5", "cpu-rate-percent")]
+    public void A_refused_resource_limit_fails_the_run_and_writes_nothing(string option, string value, string named)
+    {
+        var (code, _, stderr) = CaptureBoth(() => RunCommand(
+            [UpdateSecretCommand.Name, "--merge", option, value], _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain(named);
+        File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse();
+    }
+
     private static (int Code, string Stdout, string Stderr) CaptureBoth(Func<int> action)
     {
         var stdout = new StringWriter();
