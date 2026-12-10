@@ -37,4 +37,20 @@ public sealed class ServiceFolderAclTests : IDisposable
         ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Connection.CaCertificatePath, path).Should()
             .Contain(ConfigKeys.Connection.CaCertificatePath).And.Contain(path).And.Contain("owner");
     }
+
+    [Fact]
+    public void A_service_identity_read_once_answers_as_reading_it_per_folder_does()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // file owners are a Windows check here
+        }
+
+        var folder = new DirectoryInfo(Directory.CreateDirectory(Path.Join(_dir, "temp")).FullName);
+        var identity = ServiceFolderAcl.CurrentUser();
+
+        identity.Should().NotBeNull();
+        ServiceFolderAcl.IsOwnedByService(folder, identity).Should().BeTrue("the test created it");
+        ServiceFolderAcl.IsOwnedByService(folder, identity).Should().Be(ServiceFolderAcl.IsOwnedByService(folder));
+    }
 }

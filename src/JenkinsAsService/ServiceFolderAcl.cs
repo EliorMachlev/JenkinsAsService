@@ -17,6 +17,20 @@ namespace JenkinsAsService;
 [SupportedOSPlatform("windows")]
 internal static class ServiceFolderAcl
 {
+    /// <summary>The identity this thread runs as (the service account), or null when it cannot be read.</summary>
+    internal static SecurityIdentifier? CurrentUser()
+    {
+        try
+        {
+            using var current = WindowsIdentity.GetCurrent();
+            return current.User;
+        }
+        catch (System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Replaces the DACL of <paramref name="directory"/>. Returns the error message, or null on success.</summary>
     internal static string? Restrict(string directory)
     {
@@ -72,7 +86,13 @@ internal static class ServiceFolderAcl
     /// that already has the service's rights, so nothing it planted can widen what the service deletes. False
     /// when the owner cannot be read.
     /// </summary>
-    internal static bool IsOwnedByService(FileSystemInfo entry)
+    internal static bool IsOwnedByService(FileSystemInfo entry) => IsOwnedByService(entry, CurrentUser());
+
+    /// <summary>
+    /// <see cref="IsOwnedByService(FileSystemInfo)"/> against a service identity the caller read once
+    /// (<see cref="CurrentUser"/>), for a walk that checks every folder of a tree.
+    /// </summary>
+    internal static bool IsOwnedByService(FileSystemInfo entry, SecurityIdentifier? serviceIdentity)
     {
         try
         {
@@ -92,8 +112,7 @@ internal static class ServiceFolderAcl
                 return true;
             }
 
-            using var current = WindowsIdentity.GetCurrent();
-            return owner == current.User;
+            return serviceIdentity is not null && owner == serviceIdentity;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException
                                        or InvalidOperationException or IOException or IdentityNotMappedException)

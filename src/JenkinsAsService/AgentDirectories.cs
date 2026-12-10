@@ -1,5 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Security.Principal;
+
 namespace JenkinsAsService;
 
 /// <summary>
@@ -273,9 +275,12 @@ internal static class AgentDirectories
             return 0;
         }
 
+        // Read once: every folder of the tree is checked against it.
+        SecurityIdentifier? serviceIdentity = null;
         if (OperatingSystem.IsWindows())
         {
-            if (!ServiceFolderAcl.IsOwnedByService(info))
+            serviceIdentity = ServiceFolderAcl.CurrentUser();
+            if (!ServiceFolderAcl.IsOwnedByService(info, serviceIdentity))
             {
                 warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder is not owned by SYSTEM, Administrators or " +
                     "the service account, so it is not emptied. Delete it and let the service re-create it.");
@@ -294,7 +299,7 @@ internal static class AgentDirectories
         string? listingError = null;
         try
         {
-            skipped = DeleteContents(info, cancellationToken);
+            skipped = DeleteContents(info, serviceIdentity, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -317,19 +322,20 @@ internal static class AgentDirectories
     }
 
     // The entries of the top folder; a listing failure there propagates (reported as "could not be listed").
-    private static int DeleteContents(DirectoryInfo directory, CancellationToken cancellationToken)
+    private static int DeleteContents(DirectoryInfo directory, SecurityIdentifier? serviceIdentity,
+        CancellationToken cancellationToken)
     {
         var skipped = 0;
         foreach (var entry in directory.EnumerateFileSystemInfos())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            skipped += TryDelete(entry, cancellationToken) ? 0 : 1;
+            skipped += TryDelete(entry, serviceIdentity, cancellationToken) ? 0 : 1;
         }
 
         return skipped;
     }
 
-    private static bool TryDelete(FileSystemInfo entry, CancellationToken cancellationToken)
+    private static bool TryDelete(FileSystemInfo entry, SecurityIdentifier? serviceIdentity, CancellationToken cancellationToken)
     {
         try
         {
@@ -337,7 +343,7 @@ internal static class AgentDirectories
             // other reparse point; a non-empty one fails the delete below and is left.
             var isLink = entry.LinkTarget is not null || entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
             if (entry is DirectoryInfo directory && !isLink
-                && OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(directory))
+                && OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(directory, serviceIdentity))
             {
                 return false;
             }
@@ -350,7 +356,7 @@ internal static class AgentDirectories
                 entry.Attributes &= ~FileAttributes.ReadOnly;
             }
 
-            if (entry is DirectoryInfo folder && !isLink && DeleteContents(folder, cancellationToken) > 0)
+            if (entry is DirectoryInfo folder && !isLink && DeleteContents(folder, serviceIdentity, cancellationToken) > 0)
             {
                 return false;
             }
