@@ -55,6 +55,27 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
+    public void Prepare_turns_dumps_off_for_a_folder_another_user_owns()
+    {
+        // A local user who created the folder before the service first ran can re-grant itself access to whatever
+        // lands there, whatever DACL the service sets: no dump (it holds the secret) may be written into it.
+        var dir = Directory.CreateDirectory(DataPaths.HeapDumpFolderPath(_dataDir)).FullName;
+        if (!ForeignOwner.TryGiveToUsers(dir))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        var warnings = new List<string>();
+
+        HeapDumpDirectory.TrustProblem(dir).Should().Contain("not owned by");
+        HeapDumpDirectory.Prepare(_dataDir, warnings.Add).Should().BeNull("dumps are off when the folder is not trusted");
+
+        warnings.Should().ContainSingle().Which.Should().Contain("not owned by").And.Contain(dir);
+        new DirectoryInfo(dir).GetAccessControl().AreAccessRulesProtected.Should()
+            .BeFalse("an untrusted folder is refused, not restricted and then used");
+    }
+
+    [Fact]
     public void Prune_keeps_only_the_newest_dumps_and_leaves_other_files_alone()
     {
         var dir = DataPaths.ResolveHeapDumpDirectory(_dataDir);

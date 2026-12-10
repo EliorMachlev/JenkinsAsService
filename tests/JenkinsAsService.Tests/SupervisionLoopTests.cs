@@ -1339,10 +1339,36 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_logging_config_another_user_owns_stops_the_service_before_the_agent_starts()
+    {
+        // A java.util.logging configuration picks the handlers and the files they write, as the service account.
+        var path = Path.Combine(_dataDir, "logging.properties");
+        File.WriteAllText(path, ".level=INFO\n");
+        if (!ForeignOwner.TryGiveToUsers(path))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.LoggingConfig = "logging.properties");
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        _exitStatus.Failed.Should().BeTrue("a non-transient failure stops the service with a failure exit code");
+        logger.Exceptions.Should().Contain(e =>
+            e.Message.Contains(ConfigKeys.Agent.LoggingConfigPath, StringComparison.Ordinal)
+            && e.Message.Contains("not owned by", StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task A_logging_config_the_service_identity_owns_is_accepted()
     {
-        // The refusal side (a file another user owns) needs a second account; ServiceFolderAcl.UntrustedOwnerProblem
-        // is what decides it, and on Windows this pins that the operator's own file is not caught by it.
+        // The refusal side is the test above (it needs an elevated run to hand the file to another owner); this
+        // pins that the operator's own file is not caught by ServiceFolderAcl.UntrustedOwnerProblem.
         File.WriteAllText(Path.Combine(_dataDir, "logging.properties"), ".level=INFO\n");
         var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.LoggingConfig = "logging.properties");
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);

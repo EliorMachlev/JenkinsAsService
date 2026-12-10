@@ -207,20 +207,8 @@ public class DataDirectoryAclTests : IDisposable
     [Fact]
     public void Grant_takes_over_a_child_owned_by_someone_untrusted()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
         var folder = Directory.CreateDirectory(Path.Join(_tempDir, "agent")).FullName;
-        var security = new DirectoryInfo(folder).GetAccessControl();
-        try
-        {
-            security.SetOwner(users);
-            new DirectoryInfo(folder).SetAccessControl(security);
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
+        if (!ForeignOwner.TryGiveToUsers(folder))
         {
             return; // handing ownership to another principal needs elevation
         }
@@ -228,7 +216,7 @@ public class DataDirectoryAclTests : IDisposable
         DataDirectoryAcl.Grant(_tempDir, WindowsIdentity.GetCurrent().Name).Should().BeTrue();
 
         new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Owner)
-            .GetOwner(typeof(SecurityIdentifier)).Should().NotBe(users);
+            .GetOwner(typeof(SecurityIdentifier)).Should().NotBe(ForeignOwner.Users);
     }
 
     [Fact]

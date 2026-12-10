@@ -35,6 +35,9 @@ jobs:
         run: dotnet restore -p:RestoreLockedMode=true
 
       - name: Test
+        # Hosted Windows runners are elevated: the foreign-owner tests must really run there, not return early.
+        env:
+          JAS_REQUIRE_ELEVATION: '1'
         run: dotnet test -c Release --verbosity normal
 
       - name: Set version

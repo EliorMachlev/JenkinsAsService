@@ -284,6 +284,24 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         }
     }
 
+    [Fact]
+    public void A_certificate_another_user_owns_is_refused_before_it_is_read()
+    {
+        // The certificate decides what the agent and the jar download trust: its owner could swap it at will.
+        using var certificate = TestCertificates.SelfSigned("Planted CA");
+        var path = Path.Join(_tempDir, "planted.pem");
+        File.WriteAllText(path, certificate.ExportCertificatePem());
+        if (!ForeignOwner.TryGiveToUsers(path))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        var act = () => CaCertificateFile.Load(path, out _);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should()
+            .Contain(ConfigKeys.Connection.CaCertificatePath).And.Contain("not owned by").And.Contain(path);
+    }
+
     // ─── Remoting log rotation ───────────────────────────────────────────────
 
     [Fact]
@@ -419,6 +437,21 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
         RemotingLog.PrepareFolder(Path.Join(link, "remoting.log"), Path.Join(_tempDir, "data"))
             .Should().Contain("link");
+    }
+
+    [Fact]
+    public void An_existing_remoting_log_folder_another_user_owns_is_refused()
+    {
+        // Its owner could rearrange the folder under the log remoting opens, and rotation moves and deletes, as
+        // the service account.
+        var folder = Directory.CreateDirectory(Path.Join(_tempDir, "shared-logs")).FullName;
+        if (!ForeignOwner.TryGiveToUsers(folder))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        RemotingLog.PrepareFolder(Path.Join(folder, "remoting.log"), Path.Join(_tempDir, "data")).Should()
+            .Contain(ConfigKeys.Agent.RemotingLogFilePath).And.Contain("not owned by").And.Contain(folder);
     }
 
     [Fact]
