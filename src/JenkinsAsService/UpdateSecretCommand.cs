@@ -1566,119 +1566,49 @@ public static class UpdateSecretCommand
     // --websocket-headers-file's keyword for "clear the headers" (a file named none would need .\none).
     private const string NoneKeyword = "none";
 
-    // The cross-field rules a write can break, checked against the config as it will be after the write: a full
-    // write (WriteConfig) or a merge (MergeConfig), which differ in the defaults a brand-new config gets.
-    private static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
-        bool fullWrite) =>
-        CheckProxyBeforeWrite(basePath, args, verifier) && CheckTunnelBeforeWrite(basePath, args, verifier)
-        && CheckConnectionBeforeWrite(basePath, args, verifier, fullWrite);
-
     /// <summary>
-    /// <see cref="AgentConnectionOptions.Conflict"/> against the connection the config will hold after this write
-    /// (each supplied value, else the file's), so a combination remoting refuses fails here, before anything is
-    /// written, rather than at service start. Runs only when one of the settings it judges is being written.
+    /// The cross-field rules a write can break, judged against the config as it will be after the write
+    /// (<see cref="SecretWriter.PreviewSettings"/>: a full write or a merge, which differ in the defaults a
+    /// brand-new config gets), so a combination the service or remoting refuses fails here, before anything is
+    /// written, rather than at service start. Each rule runs only when a setting it judges is being written, so an
+    /// unrelated run never fails on an existing config. A refusal is printed and recorded (event log).
+    /// <list type="bullet">
+    /// <item><description>The proxy credentials (<see cref="ProxyCredentialRules.CheckSettings"/>). A switch to the
+    /// system proxy or <c>direct</c> clears the stored ones, so only values supplied in this run survive it.</description></item>
+    /// <item><description>The tunnel against the method (<see cref="AgentRemotingOptions.TunnelConflict"/>), naming
+    /// both settings.</description></item>
+    /// <item><description>The connection (<see cref="AgentConnectionOptions.Conflict"/>), then a CA certificate
+    /// against the trust store (<see cref="ServiceSettingsValidator.CaCertificateTrustConflict"/>).</description></item>
+    /// </list>
     /// </summary>
-    private static bool CheckConnectionBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
+    private static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
         bool fullWrite)
     {
-        if (args.Method is null && args.Tunnel is null && args.CaCertificate is null && args.Direct is null
-            && args.InstanceIdentity is null && args.JnlpUrl is null && args.WebSocketHeaders is null
-            && args.HttpUsername is null && args.HttpPassword is null && args.UseWindowsTrustStore is null)
+        var judgesProxy = args.Proxy is not null || args.ProxyUsername is not null || args.ProxyPassword is not null;
+        var judgesTunnel = args.Tunnel is not null || args.Method is not null;
+        var judgesConnection = judgesTunnel || args.CaCertificate is not null || args.Direct is not null
+                               || args.InstanceIdentity is not null || args.JnlpUrl is not null
+                               || args.WebSocketHeaders is not null || args.HttpUsername is not null
+                               || args.HttpPassword is not null || args.UseWindowsTrustStore is not null;
+        if (!judgesProxy && !judgesConnection)
         {
             return true;
         }
 
-        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
-        string Value(string? supplied, string path) => supplied ?? existing?[path] ?? "";
-        var connection = new ConnectionSettings
-        {
-            Method = args.Method
-                     ?? (Enum.TryParse<ConnectionMethod>(existing?[ConfigKeys.Connection.MethodPath], ignoreCase: true, out var stored)
-                         ? stored
-                         : ConnectionMethod.Auto),
-            Tunnel = Value(args.Tunnel, ConfigKeys.Connection.TunnelPath),
-            CaCertificate = Value(args.CaCertificate, ConfigKeys.Connection.CaCertificatePath),
-            Direct = Value(args.Direct, ConfigKeys.Connection.DirectPath),
-            InstanceIdentity = Value(args.InstanceIdentity, ConfigKeys.Connection.InstanceIdentityPath),
-            JnlpUrl = Value(args.JnlpUrl, ConfigKeys.Connection.JnlpUrlPath),
-            // Presence only: the stored forms are protected, and Conflict judges presence alone.
-            WebSocketHeaders = Value(args.WebSocketHeaders, ConfigKeys.Connection.WebSocketHeadersPath),
-            HttpUsername = Value(args.HttpUsername, ConfigKeys.Connection.HttpUsernamePath),
-            HttpPassword = Value(args.HttpPassword, ConfigKeys.Connection.HttpPasswordPath),
-        };
-        // The trust-store setting the file will hold: the supplied one, else the stored one, else the default the
-        // write applies: on when a full write creates the config, the POCO default when the file already has a
-        // Jenkins section without the key or a merge adds one. A missing file reads as an empty section, not null.
-        var useWindowsTrustStore = args.UseWindowsTrustStore
-                                   ?? (bool.TryParse(existing?[ConfigKeys.Agent.UseWindowsTrustStorePath], out var storedTrust)
-                                       ? storedTrust
-                                       : existing is null || (fullWrite && !existing.Exists())
-                                           ? SecretWriter.FreshInstallUseWindowsTrustStore
-                                           : new AgentSettings().UseWindowsTrustStore);
-        if ((AgentConnectionOptions.Conflict(connection)
-             ?? ServiceSettingsValidator.CaCertificateTrustConflict(connection.CaCertificate, useWindowsTrustStore)) is not { } problem)
-        {
-            return true;
-        }
-
-        EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
-        Console.Error.WriteLine($"Error: {problem} Nothing was written.");
-        verifier.Record(problem);
-        return false;
-    }
-
-    /// <summary>
-    /// <see cref="AgentRemotingOptions.TunnelConflict"/> against the values the config will hold after this write
-    /// (each supplied value, else the file's), so an install with <c>--method WebSocket</c> and a tunnel fails
-    /// here, naming both settings, rather than at service start. Runs only when one of the two is being written.
-    /// </summary>
-    private static bool CheckTunnelBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
-    {
-        if (args.Tunnel is null && args.Method is null)
-        {
-            return true;
-        }
-
-        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
-        var tunnel = args.Tunnel ?? existing?[ConfigKeys.Connection.TunnelPath];
-        var method = args.Method
-                     ?? (Enum.TryParse<ConnectionMethod>(existing?[ConfigKeys.Connection.MethodPath], ignoreCase: true, out var stored)
-                         ? stored
-                         : ConnectionMethod.Auto);
-        if (AgentRemotingOptions.TunnelConflict(tunnel, method) is not { } problem)
-        {
-            return true;
-        }
-
-        EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
-        Console.Error.WriteLine($"Error: {problem} Nothing was written.");
-        verifier.Record(problem);
-        return false;
-    }
-
-    /// <summary>
-    /// The cross-field proxy-credential rule (<see cref="ProxyCredentialRules.CheckSettings"/>) against the
-    /// values the config will hold after this write: each supplied value, else what the file already has. Runs
-    /// only when a proxy setting is being written, so an unrelated run never fails on an existing config. A
-    /// refusal is printed and recorded (event log), and nothing is written.
-    /// </summary>
-    private static bool CheckProxyBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier)
-    {
-        if (args.Proxy is null && args.ProxyUsername is null && args.ProxyPassword is null)
-        {
-            return true;
-        }
-
-        var existing = InstalledConfig.TryReadJenkinsSection(basePath, _ => { });
-        var proxy = args.Proxy ?? existing?[ConfigKeys.Connection.ProxyPath];
-        // Switching to the system proxy or 'direct' clears the stored credentials (SecretWriter), so judge the
-        // config as it will be: only values supplied in this run survive such a switch.
-        var cleared = args.Proxy is not null && ProxyCredentialRules.ProxyDiscardsCredentials(args.Proxy);
-        var username = args.ProxyUsername ?? (cleared ? null : existing?[ConfigKeys.Connection.ProxyUsernamePath]);
-        var hasPassword = args.ProxyPassword is not null
-                          || (!cleared && !string.IsNullOrEmpty(existing?[ConfigKeys.Connection.ProxyPasswordPath]));
-
-        if (ProxyCredentialRules.CheckSettings(proxy, username, hasPassword) is not { } problem)
+        var settings = SecretWriter.PreviewSettings(basePath, OptionalFields(args), fullWrite);
+        var connection = settings.Connection;
+        var problem =
+            (judgesProxy
+                ? ProxyCredentialRules.CheckSettings(connection.Proxy, connection.ProxyUsername,
+                    !string.IsNullOrWhiteSpace(connection.ProxyPassword))
+                : null)
+            ?? (judgesTunnel ? AgentRemotingOptions.TunnelConflict(connection.Tunnel, connection.Method) : null)
+            ?? (judgesConnection
+                ? AgentConnectionOptions.Conflict(connection)
+                  ?? ServiceSettingsValidator.CaCertificateTrustConflict(connection.CaCertificate,
+                      settings.Agent.UseWindowsTrustStore)
+                : null);
+        if (problem is null)
         {
             return true;
         }

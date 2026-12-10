@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AdysTech.CredentialManager;
+using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService;
 
@@ -80,8 +81,7 @@ public static class SecretWriter
 
         if (optionalFields is not null)
         {
-            ApplyFields(jenkins, optionalFields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null },
-                Protect);
+            ApplyFields(jenkins, WithoutWriteParameters(optionalFields), Protect);
         }
 
         WriteRoot(configPath, existingRoot, jenkins, security);
@@ -137,6 +137,93 @@ public static class SecretWriter
 
         ApplyFields(jenkins, fields, (setting, plain) => ProtectWithConfiguredMode(jenkins, setting, plain));
         WriteRoot(configPath, existingRoot, jenkins);
+    }
+
+    // WriteConfig takes these from its own parameters (the scope the secret was protected with, the server, the
+    // agent name, the Java path), so the optional fields never override them.
+    private static ConfigMergeFields WithoutWriteParameters(ConfigMergeFields fields) =>
+        fields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null };
+
+    // What PreviewSettings holds in place of a protected value supplied for the write: present, never the value.
+    private const string PreviewPlaceholder = "(protected)";
+
+    /// <summary>
+    /// The settings the service would bind after a write of <paramref name="fields"/>: a full write
+    /// (<see cref="WriteConfig"/>, which gives a brand-new config its fresh-install defaults) or a merge
+    /// (<see cref="MergeConfig"/>), applied to the file as it is now exactly as those methods apply them, but in
+    /// memory. Nothing is written and no secret is stored: a protected value supplied in <paramref name="fields"/>
+    /// is previewed as a placeholder (present, or empty when cleared), and a stored one keeps its stored form. The
+    /// cross-field rules a write can break are judged against this, so they see what will be written.
+    /// <para>
+    /// A file that cannot be read is previewed as if there were no config yet (the supplied values and the write's
+    /// defaults alone), as such a file is overwritten. A value of the wrong type in the file costs only its own
+    /// section, previewed at its defaults: the service refuses that config at start whatever this write does.
+    /// </para>
+    /// </summary>
+    internal static ServiceSettings PreviewSettings(string basePath, ConfigMergeFields fields, bool fullWrite)
+    {
+        JsonObject? existingJenkins;
+        try
+        {
+            existingJenkins = ReadExistingRoot(ConfigPath(basePath))?[ConfigSectionName] as JsonObject;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            existingJenkins = null;
+        }
+
+        return Bind(Preview(existingJenkins));
+
+        JsonObject Preview(JsonObject? existing)
+        {
+            var jenkins = fullWrite
+                ? BuildJenkinsSection(configSecret: "", SecretMode.Unprotected, server: "", agentName: null,
+                    javaPath: null, DpapiScope.Machine, controllerCertThumbprint: null, existing)
+                : (JsonObject?)existing?.DeepClone() ?? new JsonObject();
+            ApplyFields(jenkins, fullWrite ? WithoutWriteParameters(fields) : fields, (_, _) => PreviewPlaceholder);
+            return jenkins;
+        }
+
+        static ServiceSettings Bind(JsonObject jenkins)
+        {
+            var json = new JsonObject { [ConfigSectionName] = jenkins }.ToJsonString();
+            var section = new ConfigurationBuilder()
+                .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                .Build()
+                .GetSection(ConfigSectionName);
+            try
+            {
+                return section.Get<ServiceSettings>() ?? new ServiceSettings();
+            }
+            catch (InvalidOperationException)
+            {
+                // A value the binder cannot convert: bind section by section, so it costs only its own section.
+                var defaults = new ServiceSettings();
+                return new ServiceSettings
+                {
+                    Connection = BindOr(section, ConfigKeys.Connection.Name, defaults.Connection),
+                    Secret = BindOr(section, ConfigKeys.Secret.Name, defaults.Secret),
+                    Agent = BindOr(section, ConfigKeys.Agent.Name, defaults.Agent),
+                    Hardening = BindOr(section, ConfigKeys.Hardening.Name, defaults.Hardening),
+                    Logging = BindOr(section, ConfigKeys.Logging.Name, defaults.Logging),
+                    Remoting = BindOr(section, ConfigKeys.Remoting.Name, defaults.Remoting),
+                    Recovery = BindOr(section, ConfigKeys.Recovery.Name, defaults.Recovery),
+                    Service = BindOr(section, ConfigKeys.Service.Name, defaults.Service),
+                };
+            }
+        }
+
+        static T BindOr<T>(IConfigurationSection jenkins, string name, T fallback)
+        {
+            try
+            {
+                return jenkins.GetSection(name).Get<T>() ?? fallback;
+            }
+            catch (InvalidOperationException)
+            {
+                return fallback;
+            }
+        }
     }
 
     /// <summary>
