@@ -919,21 +919,12 @@ public static class UpdateSecretCommand
             return ConfigState.NoSecret; // nothing to lose -> repair is safe
         }
 
-        try
+        if (InstalledConfig.TryReadJenkinsSection(basePath) is not { } section)
         {
-            var config = new ConfigurationBuilder()
-                .SetBasePath(basePath)
-                .AddJsonFile(ConfigFileName, optional: true)
-                .Build();
-            var value = config.GetSection(ConfigSectionName)[ConfigKeys.Secret.ValuePath];
-            return string.IsNullOrWhiteSpace(value) ? ConfigState.NoSecret : ConfigState.HasSecret;
-        }
-        catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException
-                                       or InvalidOperationException or InvalidDataException)
-        {
-            // InvalidDataException: ConfigurationBuilder wraps a malformed JSON file's JsonException here.
             return ConfigState.Unreadable;
         }
+
+        return string.IsNullOrWhiteSpace(section[ConfigKeys.Secret.ValuePath]) ? ConfigState.NoSecret : ConfigState.HasSecret;
     }
 
     private static int RunUpgrade(string basePath, ParseState args, UpdateSecretVerifier verifier)

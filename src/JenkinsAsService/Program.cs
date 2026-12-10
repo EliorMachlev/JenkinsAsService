@@ -259,7 +259,7 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     // first download attempt where it would look like an unreachable controller.
     var proxy = ProxyResolver.Create(
         jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey],
-        JarDownloadTrust.Optional(() => ResolveProxyCredentials(jenkinsConfig, proxyMode, secretResolver), WarnJarInput));
+        JarDownloadTrust.Optional(() => ResolveProxyCredentials(settings, proxyMode, secretResolver), WarnJarInput));
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
     // Everything replaces parts of the primary handler, so it is applied in ONE callback — calling
@@ -282,6 +282,7 @@ static X509Certificate2? LoadJarCaCertificate(ServiceSettings settings)
         return null;
     }
 
+    // Compute, not Resolve: the same path the worker resolves, but reading a file in it needs no folder created.
     var path = AgentDirectories.Resolve(DataPaths.ComputeDataDirectory(settings.Agent.DataDirectory), value);
     if (path is null)
     {
@@ -332,10 +333,9 @@ static ICredentials? ResolveHttpCredentials(ServiceSettings settings, ISecretRes
 // agent does. Only for an explicit proxy - anything else is a configuration ValidateBoundSettings rejects right
 // after the host is built, so it is not second-guessed here. The password is unprotected with the agent
 // secret's mode and lives only in the NetworkCredential; it is never logged.
-static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsConfig, ProxyMode proxyMode,
+static NetworkCredential? ResolveProxyCredentials(ServiceSettings settings, ProxyMode proxyMode,
     ISecretResolver secretResolver)
 {
-    var settings = jenkinsConfig.Get<ServiceSettings>() ?? new ServiceSettings();
     if (proxyMode != ProxyMode.Explicit || string.IsNullOrEmpty(settings.Connection.ProxyUsername)
         || string.IsNullOrWhiteSpace(settings.Connection.ProxyPassword))
     {

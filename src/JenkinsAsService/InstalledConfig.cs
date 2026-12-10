@@ -28,8 +28,10 @@ internal static class InstalledConfig
                 .Build()
                 .GetSection(ConfigKeys.Section);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException)
         {
+            // InvalidDataException: ConfigurationBuilder wraps a malformed JSON file's JsonException in it.
             onError?.Invoke($"Could not read {ConfigKeys.FileName} ({ex.Message}).");
             return null;
         }

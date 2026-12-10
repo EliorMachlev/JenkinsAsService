@@ -55,6 +55,27 @@ public sealed class InstalledConfigTests : IDisposable
     }
 
     [Fact]
+    public void A_malformed_config_reads_as_null_and_names_the_file()
+    {
+        // The one reader every verb uses, upgrade's secret check included, so none of them throws on a half-written file.
+        File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Secret": """);
+        var errors = new List<string>();
+
+        InstalledConfig.TryReadJenkinsSection(_dir, errors.Add).Should().BeNull();
+
+        errors.Should().ContainSingle().Which.Should().StartWith($"Could not read {ConfigKeys.FileName}");
+    }
+
+    [Fact]
+    public void A_missing_config_reads_as_an_empty_section()
+    {
+        var section = InstalledConfig.TryReadJenkinsSection(_dir, _ => throw new InvalidOperationException("no error expected"));
+
+        section.Should().NotBeNull();
+        section![ConfigKeys.Secret.ValuePath].Should().BeNull();
+    }
+
+    [Fact]
     public void Interactive_defaults_for_a_missing_config_are_empty_with_Dpapi()
     {
         UpdateSecretCommand.TryReadExistingConfig(_dir, out var server, out _, out _, out var mode);
