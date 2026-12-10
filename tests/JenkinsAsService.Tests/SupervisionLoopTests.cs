@@ -1384,6 +1384,25 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    /// <summary>C3: the old temp tree is moved aside before the agent starts and deleted once it is running.</summary>
+    [Fact]
+    public async Task The_old_temp_tree_is_deleted_in_the_background_after_the_agent_starts()
+    {
+        var temp = Path.Combine(_dataDir, "temp");
+        Directory.CreateDirectory(Path.Combine(temp, "left-by-an-earlier-run"));
+        File.WriteAllText(Path.Combine(temp, "left-by-an-earlier-run", "big.tmp"), "x");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.TempDirectory = "temp");
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await WaitUntil(() => !Directory.GetDirectories(_dataDir, "temp.old-*").Any());
+
+        Directory.GetFileSystemEntries(temp).Should().BeEmpty();
+
+        await StopQuietly(worker);
+    }
+
     [Fact]
     public async Task A_temp_folder_shared_with_the_work_directory_is_never_emptied()
     {

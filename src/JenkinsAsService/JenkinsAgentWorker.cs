@@ -59,6 +59,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private string _workDir = "";
     // Agent:JarCacheDirectory/TempDirectory/HomeDirectory and the effective work folders; set by ValidateSettings.
     private AgentFolderResolver _folders = null!;
+
+    // The host's stop token, kept for work that outlives a single call (the background temp cleanup).
+    private CancellationToken _cleanupToken;
     // Agent:JvmArguments and Agent:CustomArguments split into arguments once: settings are read at startup only.
     private IReadOnlyList<string> _userJvmArguments = [];
     private IReadOnlyList<string> _customArguments = [];
@@ -159,6 +162,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        _cleanupToken = stoppingToken;
         try
         {
             LogStartupBanner();
@@ -830,6 +834,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             _logger.LogWarning("Agent resource limits: {Reason}", limitError);
         }
+
+        // The agent is up: now the old temp trees can go, without anything waiting for it (C3). Once per run.
+        _ = _folders.StartBackgroundCleanup(_cleanupToken);
 
         return agent;
     }

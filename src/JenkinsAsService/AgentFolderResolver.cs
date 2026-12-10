@@ -70,13 +70,71 @@ internal sealed class AgentFolderResolver(
         ];
         if (AgentDirectories.MayClean(TempDir, dataDir, inUse, owned))
         {
-            AgentDirectories.Clean(TempDir, msg => logger.LogWarning("{Warning}", msg), cancellationToken);
+            // The old tree is moved aside - one rename, so start-up never waits for a large delete and the agent
+            // never sees it - and deleted in the background once the agent runs (StartBackgroundCleanup). Trees
+            // an earlier run left aside are deleted then too. A folder that cannot be moved is emptied in place.
+            _pendingAside.AddRange(AgentDirectories.FindAside(TempDir));
+            if (!AgentDirectories.TrySetAside(TempDir, out var aside))
+            {
+                AgentDirectories.Clean(TempDir, msg => logger.LogWarning("{Warning}", msg), cancellationToken);
+            }
+            else if (aside is not null)
+            {
+                _pendingAside.Add(aside);
+                // The folder the agent gets is protected like the one Clean protects in place.
+                if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(TempDir) is { } aclError)
+                {
+                    logger.LogWarning("{Setting}: the new folder's access could not be restricted to the service ({Error}).",
+                        ConfigKeys.Agent.TempDirectoryPath, aclError);
+                }
+            }
         }
         else
         {
             logger.LogInformation(
                 "{Setting} is not a folder of its own inside the data directory, so it is not emptied at start",
                 ConfigKeys.Agent.TempDirectoryPath);
+        }
+    }
+
+    private readonly List<string> _pendingAside = [];
+    private readonly Lock _cleanupLock = new();
+    private Task? _backgroundCleanup;
+
+    /// <summary>
+    /// Deletes, off the calling thread, the temp trees <see cref="Resolve"/> moved aside (and any an earlier run
+    /// left). Called once the agent is running; later calls return the same task. A stop request ends it between
+    /// items and never throws: what is left is found and deleted at the next start.
+    /// </summary>
+    internal Task StartBackgroundCleanup(CancellationToken cancellationToken)
+    {
+        lock (_cleanupLock)
+        {
+            if (_backgroundCleanup is not null)
+            {
+                return _backgroundCleanup;
+            }
+
+            var pending = _pendingAside.ToArray();
+            return _backgroundCleanup = pending.Length == 0
+                ? Task.CompletedTask
+                : Task.Run(() =>
+                {
+                    try
+                    {
+                        foreach (var folder in pending)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            AgentDirectories.RemoveAside(folder, msg => logger.LogWarning("{Warning}", msg), cancellationToken);
+                        }
+
+                        logger.LogInformation("Removed {Count} old temp folder(s) in the background", pending.Length);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Stopping: the rest is deleted at the next start.
+                    }
+                }, CancellationToken.None);
         }
     }
 

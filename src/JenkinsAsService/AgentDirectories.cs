@@ -329,6 +329,106 @@ internal static class AgentDirectories
         return skipped;
     }
 
+    private const string AsideMarker = ".old-";
+
+    /// <summary>
+    /// Moves what is in <paramref name="tempDirectory"/> out of the way: the folder is renamed to a sibling
+    /// <c>&lt;name&gt;.old-&lt;8 hex digits&gt;</c> and an empty one takes its place, so the agent can start at once and
+    /// the old tree is deleted later (<see cref="RemoveAside"/>). Returns false when the move is refused (a build
+    /// process still holds something open inside it); the caller then empties the folder in place instead.
+    /// <paramref name="aside"/> is null when there was nothing to move.
+    /// </summary>
+    internal static bool TrySetAside(string tempDirectory, out string? aside)
+    {
+        aside = null;
+        var info = new DirectoryInfo(tempDirectory);
+        if (!info.Exists || !info.EnumerateFileSystemInfos().Any())
+        {
+            return true;
+        }
+
+        var target = Path.Join(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(info.FullName)),
+            info.Name + AsideMarker + Guid.NewGuid().ToString("N")[..AsideSuffixLength]);
+        try
+        {
+            info.MoveTo(target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        Directory.CreateDirectory(tempDirectory);
+        aside = target;
+        return true;
+    }
+
+    private const int AsideSuffixLength = 8;
+
+    /// <summary>
+    /// The folders <see cref="TrySetAside"/> left next to <paramref name="tempDirectory"/> - from this run's move or
+    /// from a run that stopped before it finished deleting. Matches the exact name shape only, never a look-alike.
+    /// </summary>
+    internal static IReadOnlyList<string> FindAside(string tempDirectory)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(tempDirectory));
+        var parent = Path.GetDirectoryName(full);
+        if (parent is null || !Directory.Exists(parent))
+        {
+            return [];
+        }
+
+        var prefix = Path.GetFileName(full) + AsideMarker;
+        return [.. Directory.EnumerateDirectories(parent, prefix + "*")
+            .Where(d => IsAsideName(Path.GetFileName(d), prefix))];
+    }
+
+    private static bool IsAsideName(string name, string prefix) =>
+        name.Length == prefix.Length + AsideSuffixLength
+        && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        && name[prefix.Length..].All(Uri.IsHexDigit);
+
+    /// <summary>
+    /// Deletes a folder <see cref="FindAside"/> found, with what is in it. A link is removed as itself and never
+    /// entered; the folder is held open (<see cref="DirectoryGuard"/>) from before it is inspected until it is
+    /// emptied. What cannot be deleted (in use, not owned by the service) is reported through
+    /// <paramref name="warn"/> and left for the next start.
+    /// </summary>
+    internal static void RemoveAside(string aside, Action<string>? warn, CancellationToken cancellationToken)
+    {
+        var info = new DirectoryInfo(aside);
+        int skipped;
+        using (var guard = DirectoryGuard.Open(aside))
+        {
+            if (guard is null)
+            {
+                warn?.Invoke($"{aside} could not be opened to delete the temp files an earlier run left in it.");
+                return;
+            }
+
+            if (guard.IsLink)
+            {
+                skipped = -1;
+            }
+            else
+            {
+                skipped = Clean(aside, warn, cancellationToken);
+            }
+        }
+
+        if (skipped <= 0)
+        {
+            try
+            {
+                info.Delete(); // empty, or a link: removed as itself
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                warn?.Invoke($"{aside} could not be removed: {ex.Message}");
+            }
+        }
+    }
+
     // The entries of the top folder; a listing failure there propagates (reported as "could not be listed").
     private static int DeleteContents(DirectoryInfo directory, SecurityIdentifier? serviceIdentity,
         CancellationToken cancellationToken)
