@@ -689,6 +689,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _settings.Agent.UseWindowsTrustStore ? "on" : "off",
             _settings.Agent.UseConnectionProxy ? "on" : "off",
             _jvmPlan.PassProxyCredentials ? "passed via argument file" : "not passed");
+
+        if (_jvmPlan.NoProxyHost is { } noProxyHost)
+        {
+            // Remoting's WebSocket transport ignores http.nonProxyHosts; NO_PROXY is what keeps it direct (#119).
+            _logger.LogInformation(
+                $"Agent JVM: the controller host {{Host}} bypasses the proxy, so it is added to the agent's {AgentProxyJvmOptions.NoProxyVariable}",
+                noProxyHost);
+        }
     }
 
     private void ResolveJavaPath()

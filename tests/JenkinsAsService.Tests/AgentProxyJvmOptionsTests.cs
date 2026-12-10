@@ -315,4 +315,53 @@ public class AgentProxyJvmOptionsTests
     {
         AgentProxyJvmOptions.PropertyName(argument).Should().Be(expected);
     }
+
+    // ─── NO_PROXY (#119) ────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("http://Jenkins.Corp.example:8080", "*.corp.example", "Jenkins.Corp.example")]
+    [InlineData("https://jenkins.corp.example:8443", "jenkins.corp.example", "jenkins.corp.example")]
+    [InlineData("http://localhost:8080", "", "localhost")]
+    [InlineData("http://127.0.0.1:8080", "", "127.0.0.1")]
+    [InlineData("http://[fd00::1]:8080", "*", "fd00::1")]
+    public void A_controller_the_jvm_bypasses_is_named_for_NO_PROXY_as_written(string url, string bypass, string expected)
+    {
+        var plan = AgentProxyJvmOptions.Build(
+            Settings(connectionProxy: true, proxy: "http://proxy.corp:3128", bypass: bypass, url: url), false);
+
+        plan.NoProxyHost.Should().Be(expected,
+            "remoting's WebSocket transport ignores http.nonProxyHosts and compares NO_PROXY case-sensitively");
+    }
+
+    [Fact]
+    public void A_proxied_controller_gets_no_NO_PROXY()
+    {
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "http://proxy.corp:3128",
+            bypass: "*.other.example", url: "http://jenkins.corp.example:8080"), false).NoProxyHost.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false, "http://proxy.corp:3128", "")]
+    [InlineData(true, "", "")]
+    [InlineData(true, "direct", "")]
+    [InlineData(true, "socks5://proxy.corp:1080", "")]
+    [InlineData(true, "http://proxy.corp:3128", "-Dhttp.proxyHost=mine")]
+    public void No_NO_PROXY_unless_the_derived_http_proxy_flags_reach_the_agent(bool connectionProxy, string proxy, string jvmArgs)
+    {
+        AgentProxyJvmOptions.Build(Settings(connectionProxy: connectionProxy, proxy: proxy, bypass: "*",
+            jvmArgs: jvmArgs, url: "http://jenkins.corp.example:8080"), false).NoProxyHost.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null, "jenkins", "jenkins")]
+    [InlineData("  ", "jenkins", "jenkins")]
+    [InlineData("a.corp", "jenkins", "a.corp,jenkins")]
+    [InlineData("a.corp,b.corp", "jenkins", "a.corp,b.corp,jenkins")]
+    [InlineData("a.corp|b.corp", "jenkins", "a.corp|b.corp|jenkins")]
+    [InlineData("a.corp, jenkins", "jenkins", "a.corp, jenkins")]
+    [InlineData("Jenkins", "jenkins", "Jenkins,jenkins")]
+    public void MergeNoProxy_keeps_the_existing_separator_and_entries(string? existing, string host, string expected)
+    {
+        AgentProxyJvmOptions.MergeNoProxy(existing, host).Should().Be(expected);
+    }
 }
