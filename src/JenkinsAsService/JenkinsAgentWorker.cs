@@ -952,10 +952,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.LogDebug("Connectivity check: probing the proxy {Host}:{Port} the controller is reached through", host, port);
         }
 
-        await _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct);
+        var probes = new List<Task> { _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct) };
 
         // The agent's own endpoint, when it is not the controller URL the download uses. Probed directly, or
-        // through the proxy only when the agent JVM is given it (Agent:UseConnectionProxy).
+        // through the proxy only when the agent JVM is given it (Agent:UseConnectionProxy). Both probes run at
+        // once; when both fail, the controller's failure is the one reported, as when they ran one after another.
         var agentProxy = _settings.Agent.UseConnectionProxy ? proxy : null;
         (string Host, int Port)? endpoint = _endpoint switch
         {
@@ -965,7 +966,17 @@ public sealed class JenkinsAgentWorker : BackgroundService
         };
         if (endpoint is { } target && (target.Host, target.Port) != (host, port))
         {
-            await _connectivityChecker.Check(target.Host, target.Port, ConnectivityTimeoutMs, ct);
+            probes.Add(_connectivityChecker.Check(target.Host, target.Port, ConnectivityTimeoutMs, ct));
+        }
+
+        try
+        {
+            await Task.WhenAll(probes);
+        }
+        catch (Exception) when (probes.Find(p => p.IsFaulted) is { Exception.InnerException: { } first })
+        {
+            // Task.WhenAll reports failures in the order they happened; the controller's is the one to report.
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
         }
 
         static (string, int) Target((string Host, int Port, bool ViaProxy) t) => (t.Host, t.Port);

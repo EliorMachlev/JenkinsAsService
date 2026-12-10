@@ -978,7 +978,7 @@
         </thead>
         <tbody>
           <tr><td>URL is valid</td><td>a non-empty <code>--url</code> is written</td><td>it is not an absolute URL with an explicitly written port &mdash; the exact rule the service applies at startup (<a href="#url-validation">URL Validation</a>)</td></tr>
-          <tr><td>URL is reachable</td><td>same</td><td>a TCP connect to the URL's host and port does not succeed within 5&nbsp;s</td></tr>
+          <tr><td>URL is reachable</td><td>same</td><td>a TCP connect to the URL's host and port does not succeed within 5&nbsp;s (for each of the host&rsquo;s addresses)</td></tr>
           <tr><td>JDK is found</td><td>a non-empty <code>--java-path</code> is written</td><td>the folder does not contain <code>java.exe</code>. No <code>JAVA_HOME</code> fallback: the given path is what is written, so it must be right on its own. An unset Java path is not checked (it is resolved from <code>JAVA_HOME</code> at service start)</td></tr>
         </tbody>
       </table>

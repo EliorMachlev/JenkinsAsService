@@ -1164,6 +1164,64 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Fact]
+    public async Task The_agents_endpoint_is_probed_while_the_controller_probe_is_still_running()
+    {
+        // The controller's probe answers only once the endpoint's has started: run one after the other, the
+        // endpoint would never be probed and the agent never started.
+        var endpointProbed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _connectivity.Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => endpointProbed.Task.WaitAsync(call.Arg<CancellationToken>()));
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                endpointProbed.TrySetResult();
+                return Task.CompletedTask;
+            });
+        _launcher.Enqueue(new FakeAgentProcess());
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Connection.Direct = "agents.corp:50000";
+            s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task When_both_probes_fail_the_controllers_failure_is_reported()
+    {
+        // The endpoint fails first in time; the controller's failure is still the one named.
+        _connectivity.Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Delay(50);
+                throw new InvalidOperationException("controller probe failed");
+            });
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint probe failed")));
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Connection.Direct = "agents.corp:50000";
+            s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins unreachable", StringComparison.Ordinal)));
+
+        logger.Messages.First(m => m.Contains("Jenkins unreachable", StringComparison.Ordinal))
+            .Should().Contain("controller probe failed");
+        _launcher.StartCount.Should().Be(0);
+
+        await StopQuietly(worker);
+    }
+
     [Theory]
     [InlineData("agent.log", "service's own log")]
     [InlineData("agent_002.clef", "service's own log")]
