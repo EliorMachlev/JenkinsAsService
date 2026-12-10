@@ -1082,6 +1082,26 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Fact]
+    public async Task A_run_the_pre_flight_already_failed_starts_nothing_and_stops_the_host()
+    {
+        // Program marks the failure and still runs the host under SCM (a process that exits before connecting is a
+        // start failure, which SCM never recovers from); the worker must then only stop, and log nothing more.
+        _exitStatus.MarkFailed();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        _connectivity.ReceivedCalls().Should().BeEmpty("no bring-up runs on a configuration the pre-flight refused");
+        _exitStatus.Failed.Should().BeTrue();
+        logger.Exceptions.Should().BeEmpty("the pre-flight already logged the reason");
+
+        await StopQuietly(worker);
+    }
+
     [Theory]
     [InlineData(ConfigKeys.Agent.LoggingConfigPath, AgentSecretFile.WebSocketHeadersFileName)]
     [InlineData(ConfigKeys.Connection.CaCertificatePath, AgentSecretFile.CertificateArgsFileName)]

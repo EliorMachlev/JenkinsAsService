@@ -163,6 +163,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _cleanupToken = stoppingToken;
+        if (_exitStatus.Failed)
+        {
+            // Program's pre-flight refused the configuration and logged why. It runs the host anyway under SCM, so
+            // the stop is reported with a failure exit code that recovery acts on; there is nothing to start.
+            _lifetime.StopApplication();
+            return;
+        }
+
         try
         {
             LogStartupBanner();

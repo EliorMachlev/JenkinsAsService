@@ -263,6 +263,7 @@
 sc.exe qfailureflag Jenkins
 &amp; "$env:ProgramFiles\Jenkins\JenkinsAsService.exe" configure-recovery</code></pre>
     <p><code>qfailureflag</code> should read <code>TRUE</code>: the service gives up (and stops on an invalid configuration) by stopping cleanly with exit code&nbsp;1, and SCM runs the actions for such a stop only with that flag set. An install configured before the flag existed reads <code>FALSE</code> until <code>configure-recovery</code> or a repair re-applies it.</p>
+    <p>In the System event log such a stop shows as event <strong>7023</strong> (&ldquo;terminated with the following error: Incorrect function&rdquo; &mdash; that is exit code&nbsp;1, not a real Win32 error) followed by <strong>7031</strong> naming the restart; the reason is in the Application log under source <code>JenkinsAsService</code>. The third action repeats for every later failure, so a configuration that stays invalid is retried every 10&nbsp;seconds until it is fixed. A service built before this fix stopped on an invalid configuration <em>before</em> it reached the Service Control Manager, which logged it as a start failure (7000/7009, &ldquo;did not respond to the start or control request in a timely fashion&rdquo;) and did not restart it.</p>
     <p>Re-applying is safe and idempotent, and a repair (<code>msiexec /f</code>) does it for you.</p>
 
     <h2 id="service-runs-as-localsystem">Service is running as LocalSystem</h2>

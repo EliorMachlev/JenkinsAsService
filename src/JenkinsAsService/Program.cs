@@ -94,15 +94,24 @@ try
 {
     var host = BuildHost(args, basePath);
 
-    // A failure exits non-zero, so SCM's recovery actions (and anything else judging the exit code) see it.
-    if (!ValidateBoundSettings(host, basePath))
-    {
-        Environment.ExitCode = ServiceExitStatus.FailureExitCode;
-        return;
-    }
-
     // Resolved before RunAsync, which disposes the host and its services.
     var exitStatus = host.Services.GetRequiredService<ServiceExitStatus>();
+
+    if (!ValidateBoundSettings(host, basePath))
+    {
+        exitStatus.MarkFailed();
+
+        // Under SCM a process that exits before it connects is a *start* failure: SCM logs 7000/7009 ("did not
+        // respond in a timely fashion", which misnames the cause) and never runs the recovery actions. So the host
+        // still runs: the lifetime connects, the worker sees the mark and only stops, and the stop is reported with
+        // the failure exit code (7023, then 7031 and a restart). Measured on a real install (#166 B1).
+        if (!(OperatingSystem.IsWindows() && Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService()))
+        {
+            Environment.ExitCode = ServiceExitStatus.FailureExitCode;
+            return;
+        }
+    }
+
     await host.RunAsync();
     Environment.ExitCode = exitStatus.ExitCode;
 }
