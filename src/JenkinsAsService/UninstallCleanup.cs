@@ -188,30 +188,48 @@ internal static class UninstallCleanup
     /// would redirect the delete to wherever it points. So the root is refused when it is a link, its DACL is first
     /// reduced to SYSTEM and Administrators (<see cref="ServiceFolderAcl"/>, propagated to every child that
     /// inherits) so nobody else can add entries while the walk runs, and the walk removes a link itself rather
-    /// than descending into it. A user who owns a folder in the tree can still re-grant themselves access to it;
-    /// the re-check before descending narrows that race but cannot close it.
+    /// than descending into it. A user who owns a folder in the tree can still re-grant themselves access to it, so
+    /// every folder is held open (<see cref="DirectoryGuard"/>) from before it is inspected until its contents are
+    /// gone: it cannot be renamed or replaced by a junction in between, and neither can any folder above it.
     /// </para>
     /// </summary>
     private static void RemoveDataDirectory(string dataDirectory, Action<string> report)
     {
         // No trailing separator: with one, the link check would look at the link's target instead.
         var root = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory)));
-        if (IsLink(root))
+
+        // Held for the whole walk, opened before it is inspected: nobody can swap the root for a link meanwhile.
+        var rootGuard = DirectoryGuard.Open(root.FullName);
+        if (rootGuard is null)
         {
-            report($"Refusing to delete data directory '{dataDirectory}' — it is a link (junction or symbolic "
-                + "link); its target is left alone.");
+            report($"Could not open data directory '{dataDirectory}' to remove it; it is left in place.");
             return;
         }
 
-        // As SYSTEM, ServiceFolderAcl leaves SYSTEM and Administrators only (the service is stopped by now).
-        if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(root.FullName) is { } aclError)
+        var failures = new List<string>();
+        try
         {
-            // Still deleted: the walk below never follows a link, this only narrows who can race it.
-            report($"Could not restrict data directory {dataDirectory} before removing it: {aclError}");
+            if (rootGuard.IsLink)
+            {
+                report($"Refusing to delete data directory '{dataDirectory}' — it is a link (junction or symbolic "
+                    + "link); its target is left alone.");
+                return;
+            }
+
+            // As SYSTEM, ServiceFolderAcl leaves SYSTEM and Administrators only (the service is stopped by now).
+            if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(root.FullName) is { } aclError)
+            {
+                // Still deleted: the walk below never follows a link, this only narrows who can race it.
+                report($"Could not restrict data directory {dataDirectory} before removing it: {aclError}");
+            }
+
+            DeleteTree(root, failures);
+        }
+        finally
+        {
+            rootGuard.Dispose(); // an open folder cannot be removed
         }
 
-        var failures = new List<string>();
-        DeleteTree(root, failures);
         if (failures.Count == 0)
         {
             TryDo(() => root.Delete(recursive: false),
@@ -266,13 +284,27 @@ internal static class UninstallCleanup
     {
         if (entry is DirectoryInfo folder)
         {
-            // Fresh attributes, not the enumeration's snapshot: the narrower the gap before descending, the
-            // smaller the window for swapping the folder for a junction.
-            folder.Refresh();
-            if (!IsLink(folder))
+            // Held before it is inspected (DirectoryGuard): a folder the user owns cannot be swapped for a junction
+            // between the link check and the walk, nor while the walk is inside it.
+            var guard = DirectoryGuard.Open(folder.FullName);
+            if (guard is null)
+            {
+                failures.Add($"Could not remove {folder.FullName}: it could not be opened to walk it safely.");
+                return;
+            }
+
+            if (!guard.IsLink)
             {
                 var before = failures.Count;
-                DeleteTree(folder, failures);
+                try
+                {
+                    DeleteTree(folder, failures);
+                }
+                finally
+                {
+                    guard.Dispose(); // an open folder cannot be removed, so the guard goes before the folder
+                }
+
                 if (failures.Count == before)
                 {
                     folder.Delete(recursive: false);
@@ -280,6 +312,9 @@ internal static class UninstallCleanup
 
                 return;
             }
+
+            guard.Dispose(); // a link is removed as itself, below; it is never entered
+            folder.Refresh();
 
             // Windows removes a junction or directory symlink with RemoveDirectory; elsewhere a link is a file.
             if (OperatingSystem.IsWindows())
