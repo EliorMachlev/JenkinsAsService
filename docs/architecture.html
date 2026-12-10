@@ -170,6 +170,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
           <li><code>INFO: ...</code> &rarr; <code>LogInformation</code></li>
           <li><code>WARNING: ...</code> &rarr; <code>LogWarning</code></li>
           <li><code>SEVERE: ...</code> &rarr; <code>LogError</code></li>
+          <li>The JVM writes the level in its own locale, so the German, Japanese and Simplified Chinese names (<code>WARNUNG:</code>, <code>SCHWERWIEGEND:</code>, <code>&#x8b66;&#x544a;:</code>, <code>&#x91cd;&#x5927;:</code>, <code>&#x4e25;&#x91cd;:</code>, &hellip;) route the same way (<code>JavaLogLevel</code>; OpenJDK 21 translates the levels for those three locales only)</li>
           <li>The date/class header line of a two-line <code>java.util.logging</code> record (<code>JavaLogHeader</code>) &rarr; <code>LogDebug</code>, and with debug off it is neither redacted nor logged</li>
           <li>Everything else, such as stack-trace lines &rarr; <code>LogInformation</code> (or <code>LogDebug</code> while debug logging is on, which follows a live <code>DebugMode</code> change)</li>
         </ul>

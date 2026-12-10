@@ -67,6 +67,12 @@ public class ParseAgentOutputTests
     [InlineData("INFO: Connected to Jenkins", LogLevel.Information, "Connected to Jenkins")]
     [InlineData("WARNING: Connection lost", LogLevel.Warning, "Connection lost")]
     [InlineData("SEVERE: Fatal error", LogLevel.Error, "Fatal error")]
+    // An agent JVM running under a German, Japanese or Chinese locale translates the level (#166).
+    [InlineData("WARNUNG: Connection lost", LogLevel.Warning, "Connection lost")]
+    [InlineData("SCHWERWIEGEND: Fatal error", LogLevel.Error, "Fatal error")]
+    [InlineData("重大: Fatal error", LogLevel.Error, "Fatal error")]
+    [InlineData("严重: Fatal error", LogLevel.Error, "Fatal error")]
+    [InlineData("警告: Connection lost", LogLevel.Warning, "Connection lost")]
     public void The_java_log_prefix_selects_the_level(string line, LogLevel expectedLevel, string expectedText)
     {
         _worker.ParseAgentOutput(line);

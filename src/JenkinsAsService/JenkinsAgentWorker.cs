@@ -16,11 +16,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private const double BackoffMultiplier = 2;
     private const int UnknownExitCode = -1;
 
-    // ─── Agent stdout/stderr log-level prefixes ───────────────────────────────
-    private const string InfoPrefix = "INFO: ";
-    private const string WarningPrefix = "WARNING: ";
-    private const string SeverePrefix = "SEVERE: ";
-
     // ─── Misc ─────────────────────────────────────────────────────────────────
     private const int ConnectivityTimeoutMs = 2_000;
     private const int BannerWidth = 80;
@@ -799,7 +794,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         // The header line of a two-line java.util.logging record goes to Debug; with that off it is neither
         // redacted nor logged. Stack-trace lines are not headers: they stay with their record's visibility below.
-        if (!HasJavaLevelPrefix(line) && JavaLogHeader.Matches(line))
+        if (!JavaLogLevel.TryParse(line, out _, out _) && JavaLogHeader.Matches(line))
         {
             if (debug)
             {
@@ -812,19 +807,23 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // Redact the secret in case Jenkins echoes it on handshake failure — in any form it may come back in.
         line = SecretRedactor.Redact(line, _secretPatterns);
 
-        if (line.StartsWith(InfoPrefix, StringComparison.Ordinal))
+        // The level as SimpleFormatter writes it, in the JVM's locale (JavaLogLevel).
+        if (JavaLogLevel.TryParse(line, out var severity, out var message))
         {
-            _logger.LogInformation(OutputMessageTemplate, line[InfoPrefix.Length..]);
-        }
-        else if (line.StartsWith(WarningPrefix, StringComparison.Ordinal))
-        {
-            _logger.LogWarning(OutputMessageTemplate, line[WarningPrefix.Length..]);
-        }
-        else if (line.StartsWith(SeverePrefix, StringComparison.Ordinal))
-        {
-            Interlocked.Increment(ref _severeCount);
-            _severeEventCounter.Add(1);
-            _logger.LogError(OutputMessageTemplate, line[SeverePrefix.Length..]);
+            switch (severity)
+            {
+                case JavaLogSeverity.Warning:
+                    _logger.LogWarning(OutputMessageTemplate, message);
+                    break;
+                case JavaLogSeverity.Severe:
+                    Interlocked.Increment(ref _severeCount);
+                    _severeEventCounter.Add(1);
+                    _logger.LogError(OutputMessageTemplate, message);
+                    break;
+                default:
+                    _logger.LogInformation(OutputMessageTemplate, message);
+                    break;
+            }
         }
         else if (debug)
         {
@@ -835,11 +834,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.LogInformation(OutputMessageTemplate, line);
         }
     }
-
-    private static bool HasJavaLevelPrefix(string line) =>
-        line.StartsWith(InfoPrefix, StringComparison.Ordinal)
-        || line.StartsWith(WarningPrefix, StringComparison.Ordinal)
-        || line.StartsWith(SeverePrefix, StringComparison.Ordinal);
 
     // ─── Watchdog / supervision loop ──────────────────────────────────────────
 
