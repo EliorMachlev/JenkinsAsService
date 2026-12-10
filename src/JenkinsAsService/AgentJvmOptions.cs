@@ -227,6 +227,9 @@ internal static partial class AgentJvmOptions
         return last is null ? null : last.Length > key.Length ? last[(key.Length + 1)..] : "";
     }
 
+    /// <summary>What <c>Agent:MaxHeap</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string MaxHeapFormat = "a whole number followed by k, m, g or t (e.g. 512m or 1g), at least 2m";
+
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:MaxHeap</c>: empty (JVM default), or a whole
     /// number followed by <c>k</c>/<c>m</c>/<c>g</c>/<c>t</c> (any case) of at least 2 MB. A bare number is
@@ -256,6 +259,10 @@ internal static partial class AgentJvmOptions
         // Above this the shift overflows a long; no machine has that much memory anyway.
         return amount <= long.MaxValue >> shift && amount << shift >= MinimumHeapBytes;
     }
+
+    /// <summary>What <c>Agent:Encoding</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string EncodingFormat =
+        "a charset name such as UTF-8 (letters, digits and . : _ + -, starting with a letter or digit)";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:Encoding</c>: empty (JVM default), or a Java

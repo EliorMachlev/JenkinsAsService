@@ -300,7 +300,7 @@ public static class UpdateSecretCommand
                                                   runs' files are kept per Logging:RetainedLogs. "default" clears it.
           --l, --logging-config <file>            Agent:LoggingConfig - a java.util.logging properties file for the
                                                   agent (-loggingConfig). Without it, --debug true logs remoting at FINE.
-          --pc, --priority-class <value>          Agent:PriorityClass - Normal, BelowNormal or Idle, for the agent and
+          --pc, --priority-class <value>          Agent:PriorityClass - {AgentJobLimits.PriorityNames}, for the agent and
                                                   every build process it starts.
           --jo, --job-memory-limit-mb <n>         Agent:JobMemoryLimitMb - memory cap for the agent and all its build
                                                   processes together (0 = none, else 64 or more; at most 4095 in the
@@ -321,24 +321,23 @@ public static class UpdateSecretCommand
     // by several options, and this text is what an operator sees on a typo.
     private const string TrueOrFalse = "true or false";
     private const string WholeNumber = "a whole number";
-    private const string MaxHeapExpected = "a size such as 512m or 1g (a whole number and k, m, g or t; at least 2m), or default";
-    private const string EncodingExpected = "a charset name such as UTF-8, or default";
-    private const string InternalDirExpected = "one folder name of letters, digits and . _ - (not . or ..), or default";
-    private const string DurationExpected = "a duration of at least one minute such as 10m, 2h or PT10M, or default";
-    private const string FolderExpected =
-        "a folder under the data directory (e.g. temp) or a fully qualified path, without \" < > | * ? or a .. climbing out, or default";
-    private const string TunnelExpected = "HOST:PORT, HOST: or :PORT (port 1-65535), or default";
-    private const string FileExpected =
-        "a file under the data directory (e.g. ca.pem) or a fully qualified path, without \" < > | * ? or a .. climbing out, or default";
-    private const string DirectExpected = "HOST:PORT or [IPv6]:PORT (port 1-65535), or default";
-    private const string InstanceIdentityExpected =
-        "the controller's instance identity: the base64 RSA public key from its X-Instance-Identity header, or default";
-    private const string JnlpUrlExpected = "an absolute http(s) URL without credentials (the agent's jenkins-agent.jnlp), or default";
-    private const string HttpUsernameExpected = "a user name without ':' or control characters, or default";
+    // The rest share the validator's words (the Format beside each predicate); "default" clears the setting.
+    private const string OrDefault = ", or default";
+    private const string MaxHeapExpected = AgentJvmOptions.MaxHeapFormat + OrDefault;
+    private const string EncodingExpected = AgentJvmOptions.EncodingFormat + OrDefault;
+    private const string InternalDirExpected = AgentRemotingOptions.InternalDirFormat + OrDefault;
+    private const string DurationExpected = AgentRemotingOptions.NoReconnectAfterFormat + OrDefault;
+    private const string FolderExpected = AgentDirectories.FolderFormat + OrDefault;
+    private const string TunnelExpected = AgentRemotingOptions.TunnelFormat + OrDefault;
+    private static readonly string FileExpected = AgentDirectories.FileFormat("ca.pem") + OrDefault;
+    private const string DirectExpected = AgentConnectionOptions.DirectFormat + OrDefault;
+    private const string InstanceIdentityExpected = AgentConnectionOptions.InstanceIdentityFormat + OrDefault;
+    private const string JnlpUrlExpected = AgentConnectionOptions.JnlpUrlFormat + OrDefault;
+    private const string HttpUsernameExpected = AgentConnectionOptions.HttpUsernameFormat + OrDefault;
     private static readonly string MemoryLimitExpected =
         AgentJobLimits.MemoryLimitRange(AgentJobLimits.EffectiveMaxMemoryLimitMb);
-    private const string CpuRateExpected = "0 (no cap) or a whole number from 1 to 100";
-    private const string SocketTimeoutExpected = "a whole number of milliseconds greater than 0";
+    private const string CpuRateExpected = AgentJobLimits.CpuRateFormat;
+    private const string SocketTimeoutExpected = AgentRemotingProperties.SocketTimeoutFormat;
     private static readonly string StopTimeoutRange = $"a whole number from 0 to {ServiceLifecycle.MaxStopTimeoutSeconds}";
 
     private const string ConfigFileName = ConfigKeys.FileName;
@@ -1308,7 +1307,7 @@ public static class UpdateSecretCommand
         ParseJvmSetting(state, option, raw is null ? null : SanitizePathArgument(raw) ?? "", AgentDirectories.IsValid, FileExpected);
 
     internal static AgentPriority? ParsePriority(string? value) =>
-        ParseEnumOption<AgentPriority>(value, "priority-class", "Normal, BelowNormal, Idle");
+        ParseEnumOption<AgentPriority>(value, "priority-class", AgentJobLimits.PriorityNames);
 
     internal static ConnectionMethod? ParseMethod(string? value) =>
         ParseEnumOption<ConnectionMethod>(value, "method", "Auto, WebSocket, Https");

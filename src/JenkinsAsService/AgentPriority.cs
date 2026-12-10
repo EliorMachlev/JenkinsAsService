@@ -72,6 +72,12 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     internal static bool IsValidMemoryLimit(int value, int maxMb) =>
         value == 0 || (value >= MinMemoryLimitMb && value <= maxMb);
 
+    /// <summary>What <c>Agent:CpuRatePercent</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string CpuRateFormat = "0 (no cap) or a whole number from 1 to 100 (percent of the machine)";
+
+    /// <summary>The <c>Agent:PriorityClass</c> values for messages, from the enum so a new one cannot be left out.</summary>
+    internal static readonly string PriorityNames = OrList(Enum.GetNames<AgentPriority>());
+
     /// <summary>True when <paramref name="value"/> is a valid <c>Agent:CpuRatePercent</c>: 0 (none) or 1-100.</summary>
     internal static bool IsValidCpuRate(int value) => value is >= 0 and <= 100;
 
@@ -81,4 +87,8 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     /// </summary>
     internal bool ReachedMemoryLimit(long peakBytes) =>
         MemoryLimitMb > 0 && peakBytes >= MemoryLimitMb * 1024L * 1024L * 95 / 100;
+
+    // "A, B or C".
+    private static string OrList(string[] names) =>
+        names.Length < 2 ? string.Concat(names) : $"{string.Join(", ", names[..^1])} or {names[^1]}";
 }

@@ -52,6 +52,9 @@ internal static partial class AgentConnectionOptions
     internal static ConnectionMethod TransportMethod(ConnectionSettings connection) =>
         EndpointOf(connection) == AgentEndpoint.Url ? connection.Method : ConnectionMethod.Https;
 
+    /// <summary>What <c>Connection:Direct</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string DirectFormat = "HOST:PORT (or [IPv6]:PORT) with a port of 1-65535";
+
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:Direct</c>: empty, or <c>HOST:PORT</c> /
     /// <c>[IPv6]:PORT</c> with both halves (remoting's <c>HostPort</c>; there is no controller to fill one in).
@@ -65,6 +68,10 @@ internal static partial class AgentConnectionOptions
 
         return AgentRemotingOptions.ParseHostPort(value) is { Host.Length: > 0, Port: not null };
     }
+
+    /// <summary>What <c>Connection:InstanceIdentity</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string InstanceIdentityFormat =
+        "the controller's instance identity: the base64 RSA public key shown at /instance-identity/ (one line, no spaces)";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:InstanceIdentity</c>: empty, or the base64 of an
@@ -97,6 +104,10 @@ internal static partial class AgentConnectionOptions
         }
     }
 
+    /// <summary>What <c>Connection:JnlpUrl</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string JnlpUrlFormat =
+        "an absolute http(s) URL without credentials, e.g. https://ci.example.com:8443/computer/NAME/jenkins-agent.jnlp";
+
     /// <summary>Whether <paramref name="value"/> is a usable <c>Connection:JnlpUrl</c>: empty, or an absolute
     /// <c>http(s)</c> URL with a host and no user info (credentials belong in <c>HttpUsername</c>/<c>HttpPassword</c>).</summary>
     internal static bool IsValidJnlpUrl(string? value)
@@ -111,6 +122,9 @@ internal static partial class AgentConnectionOptions
                && !string.IsNullOrEmpty(uri.Host)
                && string.IsNullOrEmpty(uri.UserInfo);
     }
+
+    /// <summary>What <c>Connection:HttpUsername</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string HttpUsernameFormat = "a user name without ':' or control characters";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:HttpUsername</c>: empty, or a name without a

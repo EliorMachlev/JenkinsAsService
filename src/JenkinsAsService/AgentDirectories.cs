@@ -19,6 +19,14 @@ internal static class AgentDirectories
     // Invalid in a Windows path whatever the host OS (the tests run on Linux too, where only NUL is invalid).
     private static readonly char[] InvalidPathChars = ['"', '<', '>', '|', '*', '?'];
 
+    /// <summary>What a folder setting accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string FolderFormat = "a folder under the data directory (e.g. temp) or a fully qualified path "
+        + "(e.g. D:\\agent\\temp), without \" < > | * ? and without .. climbing out of the data directory";
+
+    /// <summary>What a file setting accepts, in words, with <paramref name="example"/> as the relative example.</summary>
+    internal static string FileFormat(string example) => $"a file under the data directory (e.g. {example}) or a fully "
+        + "qualified path, without \" < > | * ? and without .. climbing out of the data directory";
+
     /// <summary>
     /// Whether <paramref name="value"/> is usable: empty, a fully qualified path (<c>D:\cache</c>,
     /// <c>\\server\share\cache</c>), or a relative path that stays under the data directory (no <c>..</c>

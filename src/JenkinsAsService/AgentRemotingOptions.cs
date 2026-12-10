@@ -42,6 +42,9 @@ internal static partial class AgentRemotingOptions
     internal static string EffectiveInternalDir(string? value) =>
         string.IsNullOrWhiteSpace(value) ? DefaultInternalDir : value.Trim();
 
+    /// <summary>What <c>Agent:InternalDir</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string InternalDirFormat = "one folder name of letters, digits and . _ - (not . or ..), at most 64 characters";
+
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:InternalDir</c>: empty (remoting's default,
     /// <c>remoting</c>), or one folder name of letters, digits and <c>. _ -</c> - remoting's own mask
@@ -59,6 +62,10 @@ internal static partial class AgentRemotingOptions
         var name = value.Trim();
         return name.Length <= MaxInternalDirLength && InternalDirPattern().IsMatch(name) && name.Trim('.').Length > 0;
     }
+
+    /// <summary>What <c>Agent:NoReconnectAfter</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string NoReconnectAfterFormat = "a duration of at least one minute: a whole number with a unit "
+        + "(ns, ms, s, m, h or d, e.g. 10m) or ISO-8601 (e.g. PT10M)";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:NoReconnectAfter</c>: empty (remoting reconnects
@@ -192,6 +199,9 @@ internal static partial class AgentRemotingOptions
             ? $"'{ConfigKeys.Connection.TunnelPath}' applies to direct TCP only and cannot be used with " +
               $"'{ConfigKeys.Connection.MethodPath}' = WebSocket. Clear it, or use Auto or Https."
             : null;
+
+    /// <summary>What <c>Connection:Tunnel</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string TunnelFormat = "HOST:PORT, HOST: or :PORT (or [IPv6]:PORT), with a port of 1-65535";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:Tunnel</c>: empty (no tunnel), or remoting's

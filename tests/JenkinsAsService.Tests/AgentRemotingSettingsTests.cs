@@ -310,6 +310,46 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void A_malformed_value_is_a_hard_error(string option, string value) =>
         Parse(option, value).Should().BeNull();
 
+    [Theory]
+    [InlineData("--internal-dir", "a/b", AgentRemotingOptions.InternalDirFormat)]
+    [InlineData("--no-reconnect-after", "600", AgentRemotingOptions.NoReconnectAfterFormat)]
+    [InlineData("--tunnel", "host", AgentRemotingOptions.TunnelFormat)]
+    [InlineData("--temp-dir", "a|b", AgentDirectories.FolderFormat)]
+    public void A_malformed_value_is_explained_in_the_words_the_service_uses(string option, string value, string format)
+    {
+        var original = Console.Error;
+        using var stderr = new StringWriter();
+        Console.SetError(stderr);
+        try
+        {
+            Parse(option, value).Should().BeNull();
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        stderr.ToString().Should().Contain(format + ", or default");
+    }
+
+    [Fact]
+    public void The_service_refuses_a_malformed_tunnel_in_the_words_update_secret_uses()
+    {
+        var settings = ValidSettings();
+        settings.Connection.Tunnel = "host";
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(AgentRemotingOptions.TunnelFormat);
+    }
+
+    [Fact]
+    public void The_priority_names_in_messages_come_from_the_enum()
+    {
+        AgentJobLimits.PriorityNames.Should().Be("Normal, BelowNormal or Idle");
+        UpdateSecretCommand.UsageText.Should().Contain($"Agent:PriorityClass - {AgentJobLimits.PriorityNames}");
+    }
+
     [Fact]
     public void The_help_text_quotes_the_socket_timeout_default_the_service_uses()
     {

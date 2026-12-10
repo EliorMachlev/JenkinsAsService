@@ -17,6 +17,9 @@ internal static class AgentRemotingProperties
     internal const string FailOnSocketTimeoutProperty = "hudson.remoting.SynchronousCommandTransport.failOnSocketTimeoutInReader";
     internal const string NioChannelHubDisabledProperty = "org.jenkinsci.remoting.nio.NioChannelHub.disabled";
 
+    /// <summary>What <c>Remoting:SocketTimeoutMs</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string SocketTimeoutFormat = "a whole number of milliseconds greater than 0";
+
     /// <summary>A socket timeout must be positive: remoting passes it to <c>Socket.setSoTimeout</c>, where 0 means never.</summary>
     internal static bool IsValidSocketTimeout(int value) => value > 0;
 
