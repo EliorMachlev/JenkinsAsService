@@ -15,8 +15,10 @@ namespace JenkinsAsService;
 /// their creator full control of them. Inherited into the data folder, that let any local user plant content the
 /// service later trusts: remoting loads <c>jarCache</c> jars without a checksum, and the jar download stages
 /// through a file in <c>agent\</c>. Setting the DACL propagates to every child that inherits, so an existing
-/// tree loses those entries too; the secret file, the heap-dump folder and the cleaned temp folder keep their
-/// own protected DACLs. A folder not owned by SYSTEM, Administrators, TrustedInstaller or the caller is taken
+/// tree loses those entries too. Propagation leaves a child's owner and explicit entries alone, so
+/// <see cref="ResetChildren"/> walks the tree (never into a link), takes over what an untrusted principal owns and
+/// drops explicit entries for anyone but SYSTEM, Administrators and the service account; the secret file, the
+/// heap-dump folder and the cleaned temp folder carry only those, so they keep their own protected DACLs. A folder not owned by SYSTEM, Administrators, TrustedInstaller or the caller is taken
 /// over first (its owner could otherwise re-grant itself access), and a link at the path is refused rather than
 /// followed, because the DACL would land on its target.
 /// </para>
@@ -96,6 +98,105 @@ public static class DataDirectoryAcl
 
         // Persisted by name, so Windows propagates the inheritable entries to every child that inherits.
         directory.SetAccessControl(security);
+
+        // Propagation only rewrites *inherited* entries. What a local user left on a child they pre-created
+        // (an owner, explicit ACEs, inheritance switched off) is not touched by it.
+        ResetChildren(directory, AccountSid.Resolve(serviceAccount), caller.User);
+    }
+
+    /// <summary>
+    /// Walks everything below <paramref name="root"/> without following links, takes over what an untrusted
+    /// principal owns, and drops explicit entries for anyone but SYSTEM, Administrators and the service account.
+    /// The folders the service hardened itself (secret file, heap dumps, cleaned temp) carry exactly those three
+    /// principals, so they come through unchanged.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    internal static void ResetChildren(DirectoryInfo root, SecurityIdentifier account, SecurityIdentifier? caller)
+    {
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var directory = pending.Pop();
+            foreach (var entry in directory.EnumerateFileSystemInfos())
+            {
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    continue; // its target is not ours to change, and not ours to descend into
+                }
+
+                ResetEntry(entry, account, caller);
+                if (entry is DirectoryInfo child)
+                {
+                    pending.Push(child);
+                }
+            }
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void ResetEntry(FileSystemInfo entry, SecurityIdentifier account, SecurityIdentifier? caller)
+    {
+        var security = Read(entry);
+        var changed = false;
+
+        // Owner first: its owner can re-grant itself whatever is stripped below.
+        if (security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
+            && !IsTrustedOwner(owner, caller) && caller is not null)
+        {
+            security.SetOwner(caller);
+            Apply(entry, security);
+            security = Read(entry);
+        }
+
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: false,
+                     typeof(SecurityIdentifier)))
+        {
+            var sid = (SecurityIdentifier)rule.IdentityReference;
+            // A Deny entry is never ours, whoever it names: it could lock SYSTEM or the service out.
+            if (rule.AccessControlType == AccessControlType.Allow && (ServiceAcl.IsPrivileged(sid) || sid == account))
+            {
+                continue;
+            }
+
+            security.RemoveAccessRuleSpecific(rule);
+            changed = true;
+        }
+
+        // A folder that blocks inheritance and has no SYSTEM entry left would be unusable to everyone else.
+        if (security.AreAccessRulesProtected && !HasRuleFor(security, ServiceAcl.LocalSystem))
+        {
+            security.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            Apply(entry, security);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool HasRuleFor(FileSystemSecurity security, SecurityIdentifier sid) =>
+        security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>()
+            .Any(r => (SecurityIdentifier)r.IdentityReference == sid);
+
+    [SupportedOSPlatform("windows")]
+    private static FileSystemSecurity Read(FileSystemInfo entry) =>
+        entry is DirectoryInfo directory ? directory.GetAccessControl() : ((FileInfo)entry).GetAccessControl();
+
+    [SupportedOSPlatform("windows")]
+    private static void Apply(FileSystemInfo entry, FileSystemSecurity security)
+    {
+        if (entry is DirectoryInfo directory)
+        {
+            directory.SetAccessControl((DirectorySecurity)security);
+        }
+        else
+        {
+            ((FileInfo)entry).SetAccessControl((FileSecurity)security);
+        }
     }
 
     [SupportedOSPlatform("windows")]

@@ -102,6 +102,135 @@ public class DataDirectoryAclTests : IDisposable
         RulesFor(child, WindowsIdentity.GetCurrent().User!.Value, includeInherited: true).Should().NotBeEmpty();
     }
 
+    /// <summary>
+    /// A2, the half the root DACL cannot reach: an explicit ACE on an existing child (a user pre-created
+    /// <c>agent\</c> or <c>work\remoting\jarCache</c> and granted themselves access) survives propagation.
+    /// </summary>
+    [Fact]
+    public void Grant_strips_explicit_foreign_ACEs_from_existing_children()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var folder = Directory.CreateDirectory(Path.Join(_tempDir, "work", "remoting", "jarCache")).FullName;
+        var file = Path.Join(folder, "planted.jar");
+        File.WriteAllText(file, "x");
+        GrantExplicitly(new DirectoryInfo(folder), users);
+        GrantExplicitly(new FileInfo(file), users);
+
+        DataDirectoryAcl.Grant(_tempDir, WindowsIdentity.GetCurrent().Name).Should().BeTrue();
+
+        RulesFor(folder, users.Value, includeInherited: true).Should().BeEmpty();
+        FileRulesFor(file, users.Value).Should().BeEmpty();
+        RulesFor(folder, WindowsIdentity.GetCurrent().User!.Value, includeInherited: true).Should().NotBeEmpty(
+            "the service account keeps its inherited Modify");
+    }
+
+    [Fact]
+    public void Grant_strips_foreign_ACEs_from_a_child_that_blocks_inheritance()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var folder = Directory.CreateDirectory(Path.Join(_tempDir, "agent")).FullName;
+        var security = new DirectoryInfo(folder).GetAccessControl();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new FileSystemAccessRule(users, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None,
+            AccessControlType.Allow));
+        new DirectoryInfo(folder).SetAccessControl(security);
+
+        DataDirectoryAcl.Grant(_tempDir, WindowsIdentity.GetCurrent().Name).Should().BeTrue();
+
+        RulesFor(folder, users.Value, includeInherited: true).Should().BeEmpty();
+        RulesFor(folder, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value, includeInherited: true)
+            .Should().NotBeEmpty("a folder left with no SYSTEM entry goes back to inheriting rather than being locked");
+    }
+
+    /// <summary>The secret file, heap-dump folder and temp folder carry their own protected DACLs; keep them.</summary>
+    [Fact]
+    public void Grant_keeps_the_protected_DACL_of_a_folder_the_service_hardened_itself()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var account = WindowsIdentity.GetCurrent().User!;
+        var folder = Directory.CreateDirectory(Path.Join(_tempDir, "heapdumps")).FullName;
+        new DirectoryInfo(folder).SetAccessControl(ServiceAcl.ProtectedDirectory(account, FileSystemRights.Modify));
+
+        DataDirectoryAcl.Grant(_tempDir, WindowsIdentity.GetCurrent().Name).Should().BeTrue();
+
+        var after = new DirectoryInfo(folder).GetAccessControl();
+        after.AreAccessRulesProtected.Should().BeTrue();
+        RulesFor(folder, account.Value, includeInherited: false).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Grant_does_not_follow_a_junction_inside_the_tree()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var outside = Directory.CreateDirectory(Path.Join(Path.GetTempPath(), "JAS_Outside_" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength])).FullName;
+        try
+        {
+            GrantExplicitly(new DirectoryInfo(outside), users);
+            var link = Path.Join(_tempDir, "work");
+            if (!TryCreateJunction(link, outside))
+            {
+                return;
+            }
+
+            DataDirectoryAcl.Grant(_tempDir, WindowsIdentity.GetCurrent().Name).Should().BeTrue();
+
+            RulesFor(outside, users.Value, includeInherited: false).Should().NotBeEmpty(
+                "the link's target is not ours to change");
+        }
+        finally
+        {
+            Directory.Delete(Path.Join(_tempDir, "work"), recursive: false);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Grant_takes_over_a_child_owned_by_someone_untrusted()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var folder = Directory.CreateDirectory(Path.Join(_tempDir, "agent")).FullName;
+        var security = new DirectoryInfo(folder).GetAccessControl();
+        try
+        {
+            security.SetOwner(users);
+            new DirectoryInfo(folder).SetAccessControl(security);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        DataDirectoryAcl.Grant(_tempDir, WindowsIdentity.GetCurrent().Name).Should().BeTrue();
+
+        new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Owner)
+            .GetOwner(typeof(SecurityIdentifier)).Should().NotBe(users);
+    }
+
     [Fact]
     public void Grant_resolves_a_virtual_service_account_before_the_service_exists()
     {
@@ -217,6 +346,45 @@ public class DataDirectoryAclTests : IDisposable
             .Should().BeFalse();
 
         messages.Should().ContainSingle(m => m.StartsWith("Error:", StringComparison.Ordinal));
+    }
+
+    private static void GrantExplicitly(DirectoryInfo directory, SecurityIdentifier sid)
+    {
+        var security = directory.GetAccessControl();
+        security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None,
+            AccessControlType.Allow));
+        directory.SetAccessControl(security);
+    }
+
+    private static void GrantExplicitly(FileInfo file, SecurityIdentifier sid)
+    {
+        var security = file.GetAccessControl();
+        security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+        file.SetAccessControl(security);
+    }
+
+    private static List<FileSystemAccessRule> FileRulesFor(string file, string sid) =>
+        new FileInfo(file).GetAccessControl()
+            .GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>()
+            .Where(r => ((SecurityIdentifier)r.IdentityReference).Value == sid
+                && r.AccessControlType == AccessControlType.Allow)
+            .ToList();
+
+    private static bool TryCreateJunction(string link, string target)
+    {
+        // mklink /J needs no privilege, unlike a symbolic link.
+        var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+        {
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
     }
 
     private static List<FileSystemAccessRule> RulesFor(string directory, string sid, bool includeInherited) =>
