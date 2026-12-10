@@ -151,9 +151,9 @@ internal sealed class UpdateSecretVerifier
         {
             // TcpConnectivityChecker's own message names the host and port (never the userinfo) and the reason.
             var what = viaProxy
-                ? $"the proxy {host}:{port} that Connection:Proxy reaches the controller at '{shown}' through"
+                ? $"the proxy {host}:{port} that {ConfigKeys.Connection.ProxyPath} reaches the controller at '{shown}' through"
                 : $"the controller at '{shown}'";
-            var how = viaProxy ? "" : ", made directly because Connection:Proxy routes this host through no proxy";
+            var how = viaProxy ? "" : $", made directly because {ConfigKeys.Connection.ProxyPath} routes this host through no proxy";
             return new VerificationFailure(VerifiedValue.Url,
                 $"--url: {what} is not reachable ({ex.Message}). This is a TCP connect with a "
                 + $"{_timeoutMs} ms timeout{how}; at install time it runs as SYSTEM, and the controller or proxy may "

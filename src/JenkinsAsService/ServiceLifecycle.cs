@@ -11,6 +11,12 @@ namespace JenkinsAsService;
 /// </summary>
 internal static class ServiceLifecycle
 {
+    /// <summary>
+    /// The SCM name of the service: what the host registers under and what <c>configure-recovery</c> configures.
+    /// Matches ServiceInstall/@Name and ServiceControl/@Name in Service.wxs (asserted by an authoring test).
+    /// </summary>
+    internal const string ServiceName = "Jenkins";
+
     internal const int DefaultStopTimeoutSeconds = 10;
 
     /// <summary>
@@ -109,7 +115,7 @@ internal static class ServiceLifecycle
         var dependencies = TryParseDependencies(settings.Dependencies, out error);
         if (dependencies is null)
         {
-            error = $"{ConfigKeys.Service.Name}:{ConfigKeys.Service.Dependencies}: {error}.";
+            error = $"{ConfigKeys.Service.DependenciesPath}: {error}.";
             return null;
         }
 

@@ -91,7 +91,7 @@ internal static class ProxyResolver
         {
             // Echoed without any user:pass@ part: the value may carry credentials, and those are a secret.
             throw new InvalidOperationException(
-                $"Connection:Proxy is not a valid proxy address: '{ControllerUrl.WithoutUserInfo(address)}'. " +
+                $"{ConfigKeys.Connection.ProxyPath} is not a valid proxy address: '{ControllerUrl.WithoutUserInfo(address)}'. " +
                 "Use host:port, or a full URL such as http://proxy.example.com:8080. " +
                 "Leave it empty to use the system proxy, or set it to 'direct' to bypass proxies entirely.");
         }
@@ -101,8 +101,8 @@ internal static class ProxyResolver
         if (!string.IsNullOrEmpty(uri.UserInfo))
         {
             throw new InvalidOperationException(
-                "Connection:Proxy must not contain credentials. Set Connection:ProxyUsername and " +
-                "Connection:ProxyPassword (protected like the agent secret) instead.");
+                $"{ConfigKeys.Connection.ProxyPath} must not contain credentials. Set {ConfigKeys.Connection.ProxyUsernamePath} and " +
+                $"{ConfigKeys.Connection.ProxyPasswordPath} (protected like the agent secret) instead.");
         }
 
         return uri;

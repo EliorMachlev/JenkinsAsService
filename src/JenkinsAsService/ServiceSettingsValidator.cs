@@ -17,12 +17,12 @@ internal static class ServiceSettingsValidator
     {
         if (string.IsNullOrWhiteSpace(settings.Connection.Url))
         {
-            throw new InvalidOperationException("'Connection:Url' is a mandatory field.");
+            throw new InvalidOperationException($"'{ConfigKeys.Connection.UrlPath}' is a mandatory field.");
         }
 
         if (string.IsNullOrWhiteSpace(settings.Secret.Value))
         {
-            throw new InvalidOperationException("'Secret:Value' is a mandatory field.");
+            throw new InvalidOperationException($"'{ConfigKeys.Secret.ValuePath}' is a mandatory field.");
         }
 
         // Validate the URL format up front with a friendly message (consistent with the other checks),
@@ -32,7 +32,7 @@ internal static class ServiceSettingsValidator
         if (problem != ControllerUrl.Problem.None)
         {
             throw new InvalidOperationException(
-                $"Connection:Url {ControllerUrl.Describe(problem)}. Example: {ControllerUrl.Example}");
+                $"{ConfigKeys.Connection.UrlPath} {ControllerUrl.Describe(problem)}. Example: {ControllerUrl.Example}");
         }
 
         ValidateProxy(settings.Connection);

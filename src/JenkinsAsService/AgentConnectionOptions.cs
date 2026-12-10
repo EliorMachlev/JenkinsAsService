@@ -311,7 +311,7 @@ internal static partial class AgentConnectionOptions
         {
             return $"'{ConfigKeys.Connection.CaCertificatePath}' cannot be used with '{ConfigKeys.Connection.JnlpUrlPath}': " +
                    "remoting re-reads its -cert options there in a form that cannot name a file. Use " +
-                   $"'{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.Url}', or 'Agent:UseWindowsTrustStore'.";
+                   $"'{ConfigKeys.Connection.UrlPath}', or '{ConfigKeys.Agent.UseWindowsTrustStorePath}'.";
         }
 
         return null;

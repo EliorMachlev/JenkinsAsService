@@ -21,7 +21,7 @@ const string MitigationsKey = ConfigKeys.Hardening.ProcessMitigationsPath;
 const string ControllerCertThumbprintKey = ConfigKeys.Connection.ControllerCertThumbprintPath;
 const string ProxyKey = ConfigKeys.Connection.ProxyPath;
 const string ProxyBypassKey = ConfigKeys.Connection.ProxyBypassPath;
-const string ServiceName = "Jenkins";
+const string ServiceName = ServiceLifecycle.ServiceName;
 const string JarDownloaderClientName = HttpJarDownloader.ClientName;
 const string EventLogSource = EventLogSourceInstaller.DefaultSource;
 const string EventLogName = EventLogSourceInstaller.DefaultLogName;
@@ -450,7 +450,7 @@ static void LogProxySelection(ProxyMode mode, Uri? address, bool authenticated)
     switch (mode)
     {
         case ProxyMode.Direct:
-            Log.Information("Proxy: bypassed for the {Jar} download (Connection:Proxy = direct)", JarFileName);
+            Log.Information($"Proxy: bypassed for the {{Jar}} download ({ConfigKeys.Connection.ProxyPath} = direct)", JarFileName);
             break;
         case ProxyMode.Explicit when address is not null:
             // Whether credentials are in use, never what they are. The address cannot carry userinfo: it is rejected.

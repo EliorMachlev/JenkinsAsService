@@ -67,6 +67,8 @@ internal static class ConfigKeys
 
         internal const string ModePath = Name + ":" + Mode;
         internal const string ValuePath = Name + ":" + Value;
+        internal const string DpapiScopePath = Name + ":" + DpapiScope;
+        internal const string ViaFilePath = Name + ":" + ViaFile;
     }
 
     internal static class Agent
@@ -139,6 +141,8 @@ internal static class ConfigKeys
         internal const string AllowedEnvironmentVariables = "AllowedEnvironmentVariables";
         internal const string ProcessMitigations = "ProcessMitigations";
 
+        internal const string SanitizeEnvironmentPath = Name + ":" + SanitizeEnvironment;
+        internal const string AllowedEnvironmentVariablesPath = Name + ":" + AllowedEnvironmentVariables;
         internal const string ProcessMitigationsPath = Name + ":" + ProcessMitigations;
     }
 
@@ -158,6 +162,8 @@ internal static class ConfigKeys
     {
         internal const string Name = "Recovery";
         internal const string MaxRetries = "MaxRetries";
+
+        internal const string MaxRetriesPath = Name + ":" + MaxRetries;
     }
 
     internal static class Service
@@ -168,5 +174,7 @@ internal static class ConfigKeys
         internal const string Dependencies = "Dependencies";
 
         internal const string StopTimeoutSecondsPath = Name + ":" + StopTimeoutSeconds;
+        internal const string DelayedAutoStartPath = Name + ":" + DelayedAutoStart;
+        internal const string DependenciesPath = Name + ":" + Dependencies;
     }
 }

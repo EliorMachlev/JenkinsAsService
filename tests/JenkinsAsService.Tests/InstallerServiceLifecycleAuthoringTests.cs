@@ -31,6 +31,30 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
+    public void The_installer_registers_the_service_under_the_name_the_host_uses()
+    {
+        var service = InstallerVerificationAuthoringTests.Load("Service.wxs");
+
+        foreach (var element in new[] { "ServiceInstall", "ServiceControl" })
+        {
+            ((string?)service.Descendants(Wix + element).Single().Attribute("Name"))
+                .Should().Be(ServiceLifecycle.ServiceName, $"{element} must name the service configure-recovery configures");
+        }
+    }
+
+    [Fact]
+    public void The_default_account_is_the_virtual_account_of_the_registered_service()
+    {
+        var define = InstallerVerificationAuthoringTests.Load("Package.wxs").DescendantNodes()
+            .OfType<XProcessingInstruction>()
+            .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith("JasDefaultServiceAccount ", StringComparison.Ordinal));
+
+        define.Data.Trim().Should().Be(
+            $"JasDefaultServiceAccount = \"{AccountSid.VirtualServicePrefix}{ServiceLifecycle.ServiceName}\"",
+            "a virtual account only exists for the service whose name it carries");
+    }
+
+    [Fact]
     public void WriteAdvanced5_carries_both_properties_into_the_config()
     {
         var values = new Dictionary<string, string> { [DelayedProperty] = "1", [DependenciesProperty] = "Tcpip; Dnscache" };

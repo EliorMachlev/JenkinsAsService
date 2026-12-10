@@ -9,23 +9,25 @@ namespace JenkinsAsService;
 /// <c>update-secret</c> option that supplies it again when a mode change cannot carry it over.
 /// </summary>
 /// <param name="Key">The key inside <c>Jenkins:Connection</c>.</param>
+/// <param name="Path"><c>Connection:Key</c>, for messages and configuration indexers.</param>
 /// <param name="EnvironmentVariable">The machine variable under <see cref="SecretMode.EnvironmentVariable"/>.</param>
 /// <param name="CredentialTarget">The Credential Manager target under <see cref="SecretMode.CredentialManager"/>.</param>
 /// <param name="SupplyOption">The <c>update-secret</c> option(s) that supply the value without putting it on the command line.</param>
-internal sealed record ProtectedSetting(string Key, string EnvironmentVariable, string CredentialTarget, string SupplyOption)
+internal sealed record ProtectedSetting(string Key, string Path, string EnvironmentVariable, string CredentialTarget,
+    string SupplyOption)
 {
-    /// <summary><c>Connection:Key</c>, for messages.</summary>
-    internal string Path => ConfigKeys.Connection.Name + ":" + Key;
-
     internal static ProtectedSetting ProxyPassword { get; } = new(ConfigKeys.Connection.ProxyPassword,
+        ConfigKeys.Connection.ProxyPasswordPath,
         SecretStoreNames.ProxyPasswordEnvironmentVariable, SecretStoreNames.ProxyPasswordCredentialTarget,
         "--proxy-password-env");
 
     internal static ProtectedSetting WebSocketHeaders { get; } = new(ConfigKeys.Connection.WebSocketHeaders,
+        ConfigKeys.Connection.WebSocketHeadersPath,
         SecretStoreNames.WebSocketHeadersEnvironmentVariable, SecretStoreNames.WebSocketHeadersCredentialTarget,
         "--websocket-headers-file or --websocket-headers-env");
 
     internal static ProtectedSetting HttpPassword { get; } = new(ConfigKeys.Connection.HttpPassword,
+        ConfigKeys.Connection.HttpPasswordPath,
         SecretStoreNames.HttpPasswordEnvironmentVariable, SecretStoreNames.HttpPasswordCredentialTarget,
         "--basic-auth-password-env");
 

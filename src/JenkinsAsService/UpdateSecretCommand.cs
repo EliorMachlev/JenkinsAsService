@@ -634,13 +634,13 @@ public static class UpdateSecretCommand
 
         if (verifier.VerifyUrl(stored, route: ReachabilityRoute(basePath, args)) is not { } failure)
         {
-            Console.WriteLine("Verified Connection:Url through the proxy route being written.");
+            Console.WriteLine($"Verified {ConfigKeys.Connection.UrlPath} through the proxy route being written.");
             return true;
         }
 
         Console.Error.WriteLine($"Error: {failure.Message}");
         verifier.Record(failure);
-        Console.Error.WriteLine("Error: Connection:Url is not reachable through the proxy route being written; nothing was written.");
+        Console.Error.WriteLine($"Error: {ConfigKeys.Connection.UrlPath} is not reachable through the proxy route being written; nothing was written.");
         return false;
     }
 

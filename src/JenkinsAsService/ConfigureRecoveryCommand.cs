@@ -15,8 +15,8 @@ internal static class ConfigureRecoveryCommand
 {
     internal const string Name = "configure-recovery";
 
-    /// <summary>The service name the installer registers; matches ServiceInstall/@Name in Service.wxs.</summary>
-    internal const string DefaultServiceName = "Jenkins";
+    /// <summary>The service name the installer registers (<see cref="ServiceLifecycle.ServiceName"/>).</summary>
+    internal const string DefaultServiceName = ServiceLifecycle.ServiceName;
 
     private const string UsageText = """
         Usage: JenkinsAsService configure-recovery [--service <name>]
@@ -118,7 +118,7 @@ internal static class ConfigureRecoveryCommand
         error = null;
         var jenkins = InstalledConfig.TryReadJenkinsSection(
             basePath,
-            readError => log($"Warning: {readError} Jenkins:Service was not applied; only the failure actions are."));
+            readError => log($"Warning: {readError} {ConfigKeys.Section}:{ConfigKeys.Service.Name} was not applied; only the failure actions are."));
         if (jenkins is null)
         {
             return null;

@@ -62,7 +62,7 @@ public static class ServiceRecoveryConfigurator
                 if (missing.Count > 0)
                 {
                     log?.Invoke(
-                        $"Error: Service:Dependencies names a service that does not exist: {string.Join(", ", missing)}. "
+                        $"Error: {ConfigKeys.Service.DependenciesPath} names a service that does not exist: {string.Join(", ", missing)}. "
                         + "Nothing was changed.");
                     return false;
                 }

@@ -382,8 +382,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // The agent.jar download pre-authenticates, so HTTP Basic credentials go out on its first request too.
             var sent = string.IsNullOrWhiteSpace(_settings.Connection.HttpUsername)
                 ? "agent secret"
-                : "agent secret and the HTTP Basic credentials (Connection:HttpUsername/HttpPassword)";
-            _logger.LogWarning("Connection:Url uses {Scheme} — {Sent} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
+                : $"agent secret and the HTTP Basic credentials ({ConfigKeys.Connection.HttpUsernamePath}/{ConfigKeys.Connection.HttpPassword})";
+            _logger.LogWarning($"{ConfigKeys.Connection.UrlPath} uses {{Scheme}} — {{Sent}} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
         }
 
         if (ServiceSettingsValidator.JnlpUrlWarning(_settings.Connection) is { } jnlpWarning)
@@ -576,7 +576,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.LogWarning(
                 "{Setting} is ignored with {Method} = Auto: the service starts the agent with {NoReconnect} and " +
                 "reconnects it itself, and remoting refuses both options together. Set a fixed method to use it.",
-                ConfigKeys.Agent.NoReconnectAfterPath, ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.Method,
+                ConfigKeys.Agent.NoReconnectAfterPath, ConfigKeys.Connection.MethodPath,
                 ArgNoReconnect);
         }
 
@@ -917,7 +917,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         _logger.LogInformation(
-            "Agent JVM: Windows trust store {TrustStore}, proxy from Connection:Proxy {Proxy}, proxy credentials {Credentials}",
+            $"Agent JVM: Windows trust store {{TrustStore}}, proxy from {ConfigKeys.Connection.ProxyPath} {{Proxy}}, proxy credentials {{Credentials}}",
             _settings.Agent.UseWindowsTrustStore ? "on" : "off",
             _settings.Agent.UseConnectionProxy ? "on" : "off",
             _jvmPlan.PassProxyCredentials ? "passed via argument file" : "not passed");
