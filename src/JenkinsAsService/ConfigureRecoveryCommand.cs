@@ -1,7 +1,5 @@
 // Copyright (c) 2024 All rights reserved
 
-using System.Diagnostics;
-
 namespace JenkinsAsService;
 
 /// <summary>
@@ -54,22 +52,12 @@ internal static class ConfigureRecoveryCommand
     /// Where a failure is recorded besides stderr; the Application event log when null, because an EXE custom
     /// action's console output never reaches the MSI log. Tests pass their own.
     /// </param>
-    internal static int Run(string[] args, string? basePath = null, Action<string>? recordFailure = null)
+    internal static int Run(string[] args, string? basePath = null, Action<string>? recordFailure = null) =>
+        CliOptionParser.RunParsed(args, UsageText, ParseArguments, parsed => parsed.Error,
+            parsed => Configure(parsed.ServiceName!, basePath ?? AppContext.BaseDirectory, recordFailure ?? WriteToEventLog));
+
+    private static int Configure(string serviceName, string basePath, Action<string> recordFailure)
     {
-        if (CliCommands.WantsHelp(args))
-        {
-            Console.WriteLine(UsageText);
-            return 0;
-        }
-
-        var (serviceName, error) = ParseArguments(args);
-        if (error is not null)
-        {
-            Console.Error.WriteLine(error);
-            return 1;
-        }
-
-        recordFailure ??= WriteToEventLog;
         var errors = new List<string>();
         void Log(string message)
         {
@@ -84,8 +72,8 @@ internal static class ConfigureRecoveryCommand
             }
         }
 
-        var lifecycle = ReadLifecycle(basePath ?? AppContext.BaseDirectory, Log, out var configError);
-        var ok = configError is null && ServiceRecoveryConfigurator.Configure(serviceName!, lifecycle, Log);
+        var lifecycle = ReadLifecycle(basePath, Log, out var configError);
+        var ok = configError is null && ServiceRecoveryConfigurator.Configure(serviceName, lifecycle, Log);
         if (configError is not null)
         {
             Log(configError);
@@ -165,52 +153,20 @@ internal static class ConfigureRecoveryCommand
     /// <summary>Parses <c>--service</c>, defaulting to the name the installer registers.</summary>
     internal static (string? ServiceName, string? Error) ParseArguments(string[] args)
     {
-        var serviceName = DefaultServiceName;
-
-        for (var i = 0; i < args.Length; i++)
+        var (values, error) = CliOptionParser.ParseValues(args, Name, Aliases, "--service");
+        if (values is null)
         {
-            // Errors name the option or the argument position, never the argument itself.
-            switch (Aliases.Resolve(args[i]))
-            {
-                case Name:
-                    break;
-                case "--service" when i + 1 < args.Length:
-                    serviceName = CliCommands.TrimQuoted(args[++i]);
-                    break;
-                case "--service":
-                    return (null, "Error: --service requires a value.");
-                default:
-                    return (null, $"Error: argument {i} is not a recognised option.");
-            }
+            return (null, error);
         }
+
+        var serviceName = values.TryGetValue("--service", out var given) ? CliCommands.TrimQuoted(given) : DefaultServiceName;
 
         return string.IsNullOrWhiteSpace(serviceName)
             ? (null, "Error: --service requires a non-empty value.")
             : (serviceName, null);
     }
 
-    // Best effort, as in update-secret: the source exists once any install has run update-secret as SYSTEM.
-    // Not being able to log must never change the command's outcome.
-    private static void WriteToEventLog(string message)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        try
-        {
-            if (EventLog.SourceExists(EventLogSourceInstaller.DefaultSource))
-            {
-                EventLog.WriteEntry(EventLogSourceInstaller.DefaultSource,
-                    $"configure-recovery failed. {message}", EventLogEntryType.Error);
-            }
-        }
-        catch (Exception ex) when (ex is System.Security.SecurityException or InvalidOperationException
-                                       or System.ComponentModel.Win32Exception or UnauthorizedAccessException
-                                       or ArgumentException)
-        {
-            // Not elevated, or the log is unavailable: stderr already has it.
-        }
-    }
+    // The source exists once any install has run update-secret as SYSTEM.
+    private static void WriteToEventLog(string message) =>
+        EventLogSourceInstaller.TryWriteError($"configure-recovery failed. {message}");
 }

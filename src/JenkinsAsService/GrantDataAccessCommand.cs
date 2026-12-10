@@ -34,29 +34,20 @@ internal static class GrantDataAccessCommand
         """;
 
     /// <summary>Runs the command. Returns a process exit code.</summary>
-    internal static int Run(string[] args, string? basePath = null)
+    internal static int Run(string[] args, string? basePath = null) =>
+        CliOptionParser.RunParsed(args, UsageText, ParseArguments, parsed => parsed.Error,
+            parsed => Grant(parsed.Path, parsed.Account!, basePath ?? AppContext.BaseDirectory));
+
+    private static int Grant(string? path, string account, string basePath)
     {
-        if (CliCommands.WantsHelp(args))
-        {
-            Console.WriteLine(UsageText);
-            return 0;
-        }
-
-        var (path, account, error) = ParseArguments(args);
-        if (error is not null)
-        {
-            Console.Error.WriteLine(error);
-            return 1;
-        }
-
         var config = InstalledConfig.TryReadJenkinsSection(
-            basePath ?? AppContext.BaseDirectory,
+            basePath,
             error => Console.WriteLine($"{error} Using the default data directory and internal folder."));
 
         // Honours a relocated Agent:DataDirectory the same way purge does.
         path ??= DataPaths.ComputeDataDirectory(config?[ConfigKeys.Agent.DataDirectoryPath]);
 
-        if (!DataDirectoryAcl.Grant(path, account!, Console.WriteLine))
+        if (!DataDirectoryAcl.Grant(path, account, Console.WriteLine))
         {
             return 1;
         }
@@ -99,30 +90,14 @@ internal static class GrantDataAccessCommand
     /// </summary>
     internal static (string? Path, string? Account, string? Error) ParseArguments(string[] args)
     {
-        string? path = null;
-        string? account = null;
-
-        for (var i = 0; i < args.Length; i++)
+        var (values, error) = CliOptionParser.ParseValues(args, Name, Aliases, "--path", "--account");
+        if (values is null)
         {
-            // Errors name the option or the argument position, never the argument itself.
-            var option = Aliases.Resolve(args[i]);
-            switch (option)
-            {
-                case Name:
-                    break;
-                case "--path" when i + 1 < args.Length:
-                    path = UpdateSecretCommand.SanitizePathArgument(args[++i]);
-                    break;
-                case "--account" when i + 1 < args.Length:
-                    account = CliCommands.TrimQuoted(args[++i]);
-                    break;
-                case "--path":
-                case "--account":
-                    return (null, null, $"Error: {option} requires a value.");
-                default:
-                    return (null, null, $"Error: argument {i} is not a recognised option.");
-            }
+            return (null, null, error);
         }
+
+        var path = UpdateSecretCommand.SanitizePathArgument(values.GetValueOrDefault("--path"));
+        var account = values.TryGetValue("--account", out var given) ? CliCommands.TrimQuoted(given) : null;
 
         return string.IsNullOrWhiteSpace(account)
             ? (null, null, "Error: --account is required.")

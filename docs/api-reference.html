@@ -443,6 +443,11 @@ void KillAll();                       // Kill, plus processes the agent left beh
             <td><code>Ensure(source, logName)</code></td>
             <td>Returns whether the event source is usable. The low-privilege service account cannot create one (HKLM write), so the installer pre-creates it as SYSTEM and <code>Program.cs</code> attaches the sink only if this returns true &mdash; with <code>manageEventSource: false</code>, so startup can never fail on a registry write.</td>
           </tr>
+          <tr>
+            <td><code>EventLogSourceInstaller</code></td>
+            <td><code>TryWriteError(message)</code></td>
+            <td>Best-effort error entry from that source, written only if it already exists and never throwing. <code>update-secret</code>'s verification and <code>configure-recovery</code> record their failures with it, because an EXE custom action's console output never reaches the MSI log.</td>
+          </tr>
         </tbody>
       </table>
     </div>

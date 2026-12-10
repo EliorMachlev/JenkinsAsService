@@ -758,7 +758,7 @@ public static class UpdateSecretCommand
             {
                 // The token is not echoed: an unrecognised argument is as likely to be a misplaced value
                 // (a secret passed without its option) as a misspelled option.
-                Console.Error.WriteLine($"Error: argument {i} is not a recognised option.");
+                Console.Error.WriteLine(CliOptionParser.Unrecognised(i));
                 Console.Error.WriteLine(UsageText);
                 return null;
             }
@@ -1161,7 +1161,7 @@ public static class UpdateSecretCommand
             return args[i];
         }
 
-        Console.Error.WriteLine($"Error: {option} requires a value.");
+        Console.Error.WriteLine(CliOptionParser.MissingValue(option));
         state.Failed = true;
         return null;
     }

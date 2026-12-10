@@ -1,6 +1,5 @@
 // Copyright (c) 2024 All rights reserved
 
-using System.Diagnostics;
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -184,28 +183,8 @@ internal sealed class UpdateSecretVerifier
         }
     }
 
-    // Best effort: the source is created by EventLogSourceInstaller.Ensure, which the silent path calls first
-    // while it still runs elevated. Not being able to log must never change the command's outcome.
-    private static void WriteToEventLog(string message)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        try
-        {
-            if (EventLog.SourceExists(EventLogSourceInstaller.DefaultSource))
-            {
-                EventLog.WriteEntry(EventLogSourceInstaller.DefaultSource,
-                    $"update-secret verification failed; nothing was written. {message}", EventLogEntryType.Error);
-            }
-        }
-        catch (Exception ex) when (ex is System.Security.SecurityException or InvalidOperationException
-                                       or System.ComponentModel.Win32Exception or UnauthorizedAccessException
-                                       or ArgumentException)
-        {
-            // Not elevated, or the log is unavailable: stderr already has it.
-        }
-    }
+    // The source is created by EventLogSourceInstaller.Ensure, which the silent path calls first while it still
+    // runs elevated.
+    private static void WriteToEventLog(string message) =>
+        EventLogSourceInstaller.TryWriteError($"update-secret verification failed; nothing was written. {message}");
 }
