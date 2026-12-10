@@ -6,24 +6,25 @@ namespace JenkinsAsService.Tests;
 /// <summary>
 /// An evaluator for the subset of Windows Installer condition syntax the wizard's authored rows use, so the
 /// installer authoring tests can evaluate the rows as written in the .wxs instead of restating them:
-/// <c>NOT</c>/<c>AND</c>/<c>OR</c>, parentheses, <c>=</c>/<c>&lt;&gt;</c> and the substring operators
+/// <c>NOT</c>/<c>AND</c>/<c>OR</c>, parentheses, <c>=</c>/<c>&lt;&gt;</c>, <c>~=</c> (equal ignoring case) and the substring operators
 /// <c>&gt;&lt;</c> (contains), <c>&lt;&lt;</c> (starts with) and <c>&gt;&gt;</c> (ends with) against string
-/// literals or properties, and bare-property truthiness. The substring operators are case-sensitive, as in
+/// literals or properties (an environment variable as <c>%NAME</c>), and bare-property truthiness. The substring
+/// operators are case-sensitive, as in
 /// Windows Installer without the <c>~</c> prefix. Anything outside the subset throws, so a row rewritten in a
 /// richer form fails its test loudly instead of being mis-evaluated.
 /// </summary>
 internal sealed class MsiCondition
 {
     private static readonly Regex Token = new(
-        @"\s*(\(|\)|<>|><|<<|>>|=|""[^""]*""|[A-Za-z_][A-Za-z0-9_.]*|\d+)", RegexOptions.Compiled);
+        @"\s*(\(|\)|<>|><|<<|>>|~=|=|""[^""]*""|[A-Za-z_%][A-Za-z0-9_.]*|\d+)", RegexOptions.Compiled);
 
     private readonly List<string> _tokens;
-    private readonly IReadOnlyDictionary<string, string> _props;
+    private readonly Func<string, string?> _lookup;
     private int _pos;
 
-    private MsiCondition(string text, IReadOnlyDictionary<string, string> props)
+    private MsiCondition(string text, Func<string, string?> lookup)
     {
-        _props = props;
+        _lookup = lookup;
         _tokens = [];
         var at = 0;
         while (at < text.Length)
@@ -45,9 +46,13 @@ internal sealed class MsiCondition
         }
     }
 
-    internal static bool Evaluate(string text, IReadOnlyDictionary<string, string> props)
+    internal static bool Evaluate(string text, IReadOnlyDictionary<string, string> props) =>
+        Evaluate(text, name => props.GetValueOrDefault(name));
+
+    /// <summary><paramref name="text"/> with each property read through <paramref name="lookup"/>; null = unset.</summary>
+    internal static bool Evaluate(string text, Func<string, string?> lookup)
     {
-        var parser = new MsiCondition(text, props);
+        var parser = new MsiCondition(text, lookup);
         var result = parser.Or();
         if (parser._pos != parser._tokens.Count)
         {
@@ -111,13 +116,14 @@ internal sealed class MsiCondition
         }
 
         var left = Operand(token);
-        if (Peek is "=" or "<>" or "><" or "<<" or ">>")
+        if (Peek is "=" or "~=" or "<>" or "><" or "<<" or ">>")
         {
             var op = _tokens[_pos++];
             var right = Operand(_tokens[_pos++]);
             return op switch
             {
                 "=" => left == right,
+                "~=" => left.Equals(right, StringComparison.OrdinalIgnoreCase),
                 "<>" => left != right,
                 "><" => left.Contains(right, StringComparison.Ordinal),
                 "<<" => left.StartsWith(right, StringComparison.Ordinal),
@@ -132,5 +138,5 @@ internal sealed class MsiCondition
     private string Operand(string token) =>
         token.StartsWith('"') ? token[1..^1]
         : char.IsDigit(token[0]) ? token
-        : _props.GetValueOrDefault(token, "");
+        : _lookup(token) ?? "";
 }

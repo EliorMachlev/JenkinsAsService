@@ -156,7 +156,7 @@ public class InstallerNetworkAuthoringTests
             ((string?)seed.Attribute("Sequence")).Should().Be("ui");
             var props = new Dictionary<string, string?> { [property] = incoming };
 
-            MsiCondition.Evaluate((string)seed.Attribute("Condition")!, props).Should().Be(ticked, $"{property}='{incoming}'");
+            Evaluate((string)seed.Attribute("Condition")!, props).Should().Be(ticked, $"{property}='{incoming}'");
         }
     }
 
@@ -184,7 +184,7 @@ public class InstallerNetworkAuthoringTests
             ["WIX_UPGRADE_DETECTED"] = upgrade, ["Installed"] = installed,
         };
 
-        MsiCondition.Evaluate(condition, props).Should().Be(allowed);
+        Evaluate(condition, props).Should().Be(allowed);
     }
 
     [Theory]
@@ -199,7 +199,7 @@ public class InstallerNetworkAuthoringTests
         condition.Should().Contain($"JENKINS_WINDOWS_TRUST_STORE ~= \"{off}\"");
 
         var seed = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == "JAS_TRUST_STORE_BOX");
-        MsiCondition.Evaluate((string)seed.Attribute("Condition")!,
+        Evaluate((string)seed.Attribute("Condition")!,
             new Dictionary<string, string?> { ["JENKINS_WINDOWS_TRUST_STORE"] = off }).Should().BeFalse("the box starts unticked");
         var eight = Parse("WriteAdvanced8", new Dictionary<string, string>
         {
@@ -329,7 +329,7 @@ public class InstallerNetworkAuthoringTests
         foreach (var publish in publishes)
         {
             var condition = (string?)publish.Attribute("Condition");
-            if (condition is null || MsiCondition.Evaluate(condition, props))
+            if (condition is null || Evaluate(condition, props))
             {
                 var value = (string)publish.Attribute("Value")!;
                 props[(string)publish.Attribute("Property")!] = value == "{}" ? "" : value;
@@ -337,61 +337,7 @@ public class InstallerNetworkAuthoringTests
         }
     }
 
-    /// <summary>
-    /// The subset of MSI condition syntax these rows use: NOT / AND / OR, parentheses, a bare property (true when
-    /// non-empty), and <c>=</c> / <c>~=</c> (case-insensitive) against a quoted string.
-    /// </summary>
-    private sealed class MsiCondition
-    {
-        private readonly List<string> _tokens;
-        private readonly IReadOnlyDictionary<string, string?> _props;
-        private int _pos;
-
-        private MsiCondition(string text, IReadOnlyDictionary<string, string?> props)
-        {
-            _tokens = [.. Regex.Matches(text, "~=|=|\\(|\\)|\"[^\"]*\"|[A-Za-z_%][A-Za-z0-9_.]*").Select(m => m.Value)];
-            _props = props;
-        }
-
-        internal static bool Evaluate(string text, IReadOnlyDictionary<string, string?> props)
-        {
-            var parser = new MsiCondition(text, props);
-            var result = parser.Or();
-            parser._pos.Should().Be(parser._tokens.Count, $"the whole condition '{text}' must be understood");
-            return result;
-        }
-
-        private string? Peek => _pos < _tokens.Count ? _tokens[_pos] : null;
-
-        private bool Or()
-        {
-            var value = And();
-            while (Peek == "OR") { _pos++; value = And() | value; }
-            return value;
-        }
-
-        private bool And()
-        {
-            var value = Unary();
-            while (Peek == "AND") { _pos++; value = Unary() & value; }
-            return value;
-        }
-
-        private bool Unary()
-        {
-            if (Peek == "NOT") { _pos++; return !Unary(); }
-            if (Peek == "(") { _pos++; var inner = Or(); _pos++; return inner; }
-
-            var name = _tokens[_pos++];
-            var actual = _props.GetValueOrDefault(name) ?? "";
-            if (Peek is "=" or "~=")
-            {
-                var comparison = _tokens[_pos++] == "~=" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                var literal = _tokens[_pos++].Trim('"');
-                return actual.Equals(literal, comparison);
-            }
-
-            return actual.Length > 0;
-        }
-    }
+    // The network rows' properties may be unset (null), which the shared evaluator reads as empty, as msiexec does.
+    private static bool Evaluate(string condition, IReadOnlyDictionary<string, string?> props) =>
+        MsiCondition.Evaluate(condition, name => props.GetValueOrDefault(name));
 }
