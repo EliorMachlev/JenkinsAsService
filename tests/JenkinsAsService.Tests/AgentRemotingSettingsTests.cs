@@ -311,6 +311,14 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         Parse(option, value).Should().BeNull();
 
     [Fact]
+    public void The_help_text_quotes_the_socket_timeout_default_the_service_uses()
+    {
+        UpdateSecretCommand.UsageText.Should().Contain(
+            AgentRemotingProperties.DefaultSocketTimeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + ", 30 minutes");
+    }
+
+    [Fact]
     public void The_help_text_documents_every_option()
     {
         UpdateSecretCommand.UsageText.Should().Contain("--in, --internal-dir")

@@ -21,7 +21,6 @@ const string MitigationsKey = ConfigKeys.Hardening.ProcessMitigationsPath;
 const string ControllerCertThumbprintKey = ConfigKeys.Connection.ControllerCertThumbprintPath;
 const string ProxyKey = ConfigKeys.Connection.ProxyPath;
 const string ProxyBypassKey = ConfigKeys.Connection.ProxyBypassPath;
-const int DefaultRetainedLogs = 3;
 const string ServiceName = "Jenkins";
 const string JarDownloaderClientName = HttpJarDownloader.ClientName;
 const string EventLogSource = EventLogSourceInstaller.DefaultSource;
@@ -58,7 +57,7 @@ var bootConfig = new ConfigurationBuilder()
 var jenkinsSection = bootConfig.GetSection(ConfigSectionName);
 var debugMode = jenkinsSection.GetValue<bool>(DebugModeKey);
 var compactLog = jenkinsSection.GetValue<bool>(CompactLogKey);
-var retainedLogs = jenkinsSection.GetValue<int?>(RetainedLogsKey) ?? DefaultRetainedLogs;
+var retainedLogs = jenkinsSection.GetValue<int?>(RetainedLogsKey) ?? LoggingSettings.DefaultRetainedLogs;
 
 // Logs go to the writable data directory (separate from the read-only install folder), not next to
 // the binary. Resolved here so the file sink points at the same place the worker writes its artifacts. A relative

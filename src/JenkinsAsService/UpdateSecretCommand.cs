@@ -162,7 +162,7 @@ public static class UpdateSecretCommand
         ValueOptions.Select(o => o.Name).Where(IsSecretOption),
         ExplicitAliases);
 
-    internal const string UsageText = """
+    internal static readonly string UsageText = $"""
         Usage: JenkinsAsService update-secret [options]
 
         Options:
@@ -308,7 +308,7 @@ public static class UpdateSecretCommand
                                                   the agent.
           --cp, --cpu-rate-percent <n>            Agent:CpuRatePercent - hard CPU cap for the same tree (0 = none, 1-100)
           --so, --socket-timeout-ms <n>           Remoting:SocketTimeoutMs - the agent's socket read timeout (default
-                                                  1800000, 30 minutes)
+                                                  {AgentRemotingProperties.DefaultSocketTimeoutMs}, 30 minutes)
           --fa, --fail-on-socket-timeout <bool>   Remoting:FailOnSocketTimeout - end the connection on that timeout
           --dis, --disable-nio-hub <bool>         Remoting:DisableNioChannelHub - one thread per channel instead of NIO
           --h, --help                            Show this help

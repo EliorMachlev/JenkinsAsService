@@ -1,6 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService.Tests;
 
@@ -113,6 +114,19 @@ public class ServiceSettingsNormalizerTests
 
         added.Should().BeEmpty("the shipped appsettings.json must already equal the schema");
         removed.Should().BeEmpty("the shipped appsettings.json must not carry keys outside the schema");
+    }
+
+    // Keys match (above); so must values. The POCO is the one source of the defaults, and the shipped file differs
+    // from it only where a new configuration is meant to: Agent:Encoding.
+    [Fact]
+    public void Shipped_appsettings_holds_the_POCO_defaults()
+    {
+        var shipped = new ConfigurationBuilder().AddJsonFile(FindShipped()).Build()
+            .GetSection(ConfigKeys.Section).Get<ServiceSettings>();
+
+        var expected = new ServiceSettings();
+        expected.Agent.Encoding = SecretWriter.NewConfigEncoding;
+        shipped.Should().BeEquivalentTo(expected);
     }
 
     [Fact]

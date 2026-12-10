@@ -5,6 +5,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService.Tests;
 
@@ -66,6 +67,26 @@ public class SecretWriterTests : IDisposable
         var jenkins = Jenkins();
         jenkins.GetProperty("Secret").GetProperty("DpapiScope").GetString().Should().Be("Machine");
         jenkins.GetProperty("Connection").GetProperty("ControllerCertThumbprint").GetString().Should().Be("AB:CD:EF");
+    }
+
+    // Every key a fresh write does not take from its arguments is the POCO default, apart from the documented
+    // fresh-install choices - so the writer cannot drift from the defaults the service binds.
+    [Fact]
+    public void A_fresh_write_holds_the_POCO_defaults_apart_from_the_fresh_install_choices()
+    {
+        SecretWriter.WriteConfig(_tempDir, "plain-secret", SecretMode.Unprotected, "https://jenkins:8443", null, null);
+
+        var written = new ConfigurationBuilder()
+            .AddJsonFile(SecretWriter.ConfigPath(_tempDir)).Build()
+            .GetSection(ConfigKeys.Section).Get<ServiceSettings>();
+
+        var expected = new ServiceSettings();
+        expected.Connection.Url = "https://jenkins:8443";
+        expected.Secret.Value = "plain-secret";
+        expected.Agent.Encoding = SecretWriter.NewConfigEncoding;
+        expected.Agent.UseWindowsTrustStore = SecretWriter.FreshInstallUseWindowsTrustStore;
+        expected.Agent.UseConnectionProxy = SecretWriter.FreshInstallUseConnectionProxy;
+        written.Should().BeEquivalentTo(expected);
     }
 
     [Fact]

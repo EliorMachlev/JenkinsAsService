@@ -510,13 +510,15 @@ public static class SecretWriter
         var recovery = ExistingObject(existingJenkins, ConfigKeys.Recovery.Name);
         var remoting = ExistingObject(existingJenkins, ConfigKeys.Remoting.Name);
         var service = ExistingObject(existingJenkins, ConfigKeys.Service.Name);
+        // What a key the existing config lacks is written as: the same default binding gives a missing key.
+        var defaults = new ServiceSettings();
 
         return new JsonObject
         {
             [ConfigKeys.Connection.Name] = new JsonObject
             {
                 [ConfigKeys.Connection.Url] = server,
-                [ConfigKeys.Connection.Method] = ExistingMethod(conn),
+                [ConfigKeys.Connection.Method] = ExistingEnum(conn, ConfigKeys.Connection.Method, defaults.Connection.Method),
                 [ConfigKeys.Connection.AgentName] = agentName ?? ExistingString(conn, ConfigKeys.Connection.AgentName),
                 [ConfigKeys.Connection.ControllerCertThumbprint] =
                     controllerCertThumbprint ?? ExistingString(conn, ConfigKeys.Connection.ControllerCertThumbprint),
@@ -542,7 +544,7 @@ public static class SecretWriter
                 [ConfigKeys.Secret.Value] = configSecret,
                 [ConfigKeys.Secret.Mode] = mode.ToString(),
                 [ConfigKeys.Secret.DpapiScope] = dpapiScope.ToString(),
-                [ConfigKeys.Secret.ViaFile] = ExistingValue(secret, ConfigKeys.Secret.ViaFile, true)
+                [ConfigKeys.Secret.ViaFile] = ExistingValue(secret, ConfigKeys.Secret.ViaFile, defaults.Secret.ViaFile)
             },
             [ConfigKeys.Agent.Name] = new JsonObject
             {
@@ -551,56 +553,56 @@ public static class SecretWriter
                 [ConfigKeys.Agent.JvmArguments] = ExistingString(agent, ConfigKeys.Agent.JvmArguments),
                 [ConfigKeys.Agent.DataDirectory] = ExistingString(agent, ConfigKeys.Agent.DataDirectory),
                 [ConfigKeys.Agent.MaxHeap] = ExistingString(agent, ConfigKeys.Agent.MaxHeap),
-                [ConfigKeys.Agent.ExitOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.ExitOnOutOfMemory, false),
-                [ConfigKeys.Agent.HeapDumpOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.HeapDumpOnOutOfMemory, false),
+                [ConfigKeys.Agent.ExitOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.ExitOnOutOfMemory, defaults.Agent.ExitOnOutOfMemory),
+                [ConfigKeys.Agent.HeapDumpOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.HeapDumpOnOutOfMemory, defaults.Agent.HeapDumpOnOutOfMemory),
                 [ConfigKeys.Agent.Encoding] = ExistingEncoding(existingJenkins, agent),
                 [ConfigKeys.Agent.InternalDir] = ExistingString(agent, ConfigKeys.Agent.InternalDir),
-                [ConfigKeys.Agent.FailIfWorkDirIsMissing] = ExistingValue(agent, ConfigKeys.Agent.FailIfWorkDirIsMissing, false),
+                [ConfigKeys.Agent.FailIfWorkDirIsMissing] = ExistingValue(agent, ConfigKeys.Agent.FailIfWorkDirIsMissing, defaults.Agent.FailIfWorkDirIsMissing),
                 [ConfigKeys.Agent.NoReconnectAfter] = ExistingString(agent, ConfigKeys.Agent.NoReconnectAfter),
                 [ConfigKeys.Agent.JarCacheDirectory] = ExistingString(agent, ConfigKeys.Agent.JarCacheDirectory),
                 [ConfigKeys.Agent.TempDirectory] = ExistingString(agent, ConfigKeys.Agent.TempDirectory),
                 [ConfigKeys.Agent.HomeDirectory] = ExistingString(agent, ConfigKeys.Agent.HomeDirectory),
                 [ConfigKeys.Agent.RemotingLogFile] = ExistingString(agent, ConfigKeys.Agent.RemotingLogFile),
                 [ConfigKeys.Agent.LoggingConfig] = ExistingString(agent, ConfigKeys.Agent.LoggingConfig),
-                [ConfigKeys.Agent.PriorityClass] = ExistingPriority(agent),
-                [ConfigKeys.Agent.JobMemoryLimitMb] = ExistingValue(agent, ConfigKeys.Agent.JobMemoryLimitMb, 0),
-                [ConfigKeys.Agent.CpuRatePercent] = ExistingValue(agent, ConfigKeys.Agent.CpuRatePercent, 0),
+                [ConfigKeys.Agent.PriorityClass] = ExistingEnum(agent, ConfigKeys.Agent.PriorityClass, defaults.Agent.PriorityClass),
+                [ConfigKeys.Agent.JobMemoryLimitMb] = ExistingValue(agent, ConfigKeys.Agent.JobMemoryLimitMb, defaults.Agent.JobMemoryLimitMb),
+                [ConfigKeys.Agent.CpuRatePercent] = ExistingValue(agent, ConfigKeys.Agent.CpuRatePercent, defaults.Agent.CpuRatePercent),
                 // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
                 // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
                 // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
                 [ConfigKeys.Agent.UseWindowsTrustStore] = ExistingValue(agent, ConfigKeys.Agent.UseWindowsTrustStore,
-                    existingJenkins is null ? FreshInstallUseWindowsTrustStore : new AgentSettings().UseWindowsTrustStore),
+                    existingJenkins is null ? FreshInstallUseWindowsTrustStore : defaults.Agent.UseWindowsTrustStore),
                 [ConfigKeys.Agent.UseConnectionProxy] = ExistingValue(agent, ConfigKeys.Agent.UseConnectionProxy,
-                    existingJenkins is null ? FreshInstallUseConnectionProxy : new AgentSettings().UseConnectionProxy),
+                    existingJenkins is null ? FreshInstallUseConnectionProxy : defaults.Agent.UseConnectionProxy),
                 // Opt-in everywhere, fresh installs included: see AgentSettings.PassProxyCredentials.
                 [ConfigKeys.Agent.PassProxyCredentials] = ExistingValue(agent, ConfigKeys.Agent.PassProxyCredentials,
-                    new AgentSettings().PassProxyCredentials)
+                    defaults.Agent.PassProxyCredentials)
             },
             [ConfigKeys.Hardening.Name] = new JsonObject
             {
-                [ConfigKeys.Hardening.SanitizeEnvironment] = ExistingValue(hardening, ConfigKeys.Hardening.SanitizeEnvironment, true),
+                [ConfigKeys.Hardening.SanitizeEnvironment] = ExistingValue(hardening, ConfigKeys.Hardening.SanitizeEnvironment, defaults.Hardening.SanitizeEnvironment),
                 [ConfigKeys.Hardening.AllowedEnvironmentVariables] = ExistingString(hardening, ConfigKeys.Hardening.AllowedEnvironmentVariables),
                 [ConfigKeys.Hardening.ProcessMitigations] = ExistingMitigations(hardening)
             },
             [ConfigKeys.Logging.Name] = new JsonObject
             {
-                [ConfigKeys.Logging.DebugMode] = ExistingValue(logging, ConfigKeys.Logging.DebugMode, false),
-                [ConfigKeys.Logging.CompactLog] = ExistingValue(logging, ConfigKeys.Logging.CompactLog, false),
-                [ConfigKeys.Logging.RetainedLogs] = ExistingValue(logging, ConfigKeys.Logging.RetainedLogs, 3)
+                [ConfigKeys.Logging.DebugMode] = ExistingValue(logging, ConfigKeys.Logging.DebugMode, defaults.Logging.DebugMode),
+                [ConfigKeys.Logging.CompactLog] = ExistingValue(logging, ConfigKeys.Logging.CompactLog, defaults.Logging.CompactLog),
+                [ConfigKeys.Logging.RetainedLogs] = ExistingValue(logging, ConfigKeys.Logging.RetainedLogs, defaults.Logging.RetainedLogs)
             },
             // Preserved whole: every key of it is the operator's tuning, none is written by this method.
             [ConfigKeys.Remoting.Name] = remoting?.DeepClone() ?? new JsonObject(),
             [ConfigKeys.Recovery.Name] = new JsonObject
             {
-                [ConfigKeys.Recovery.MaxRetries] = ExistingValue(recovery, ConfigKeys.Recovery.MaxRetries, 0)
+                [ConfigKeys.Recovery.MaxRetries] = ExistingValue(recovery, ConfigKeys.Recovery.MaxRetries, defaults.Recovery.MaxRetries)
             },
             // Preserved like the rest: a full write (rotating the secret) must not reset the dependencies or the
             // stop timeout an operator chose, which the next configure-recovery would then push to the SCM.
             [ConfigKeys.Service.Name] = new JsonObject
             {
                 [ConfigKeys.Service.StopTimeoutSeconds] = ExistingValue(
-                    service, ConfigKeys.Service.StopTimeoutSeconds, ServiceLifecycle.DefaultStopTimeoutSeconds),
-                [ConfigKeys.Service.DelayedAutoStart] = ExistingValue(service, ConfigKeys.Service.DelayedAutoStart, false),
+                    service, ConfigKeys.Service.StopTimeoutSeconds, defaults.Service.StopTimeoutSeconds),
+                [ConfigKeys.Service.DelayedAutoStart] = ExistingValue(service, ConfigKeys.Service.DelayedAutoStart, defaults.Service.DelayedAutoStart),
                 [ConfigKeys.Service.Dependencies] = ExistingString(service, ConfigKeys.Service.Dependencies)
             }
         };
@@ -634,18 +636,12 @@ public static class SecretWriter
     private static string ExistingEncoding(JsonObject? existingJenkins, JsonObject? agent) =>
         existingJenkins is null ? NewConfigEncoding : ExistingString(agent, ConfigKeys.Agent.Encoding);
 
-    // Preserve an existing Agent:PriorityClass, else Normal (so the enum binds to a valid value).
-    private static string ExistingPriority(JsonObject? agent)
+    // Preserve an existing enum setting (Connection:Method, Agent:PriorityClass) as written, else write the
+    // default's name, so the enum binds to a valid value.
+    private static string ExistingEnum<T>(JsonObject? existing, string key, T fallback) where T : struct, Enum
     {
-        var value = ExistingString(agent, ConfigKeys.Agent.PriorityClass);
-        return string.IsNullOrEmpty(value) ? nameof(AgentPriority.Normal) : value;
-    }
-
-    // Preserve an existing Connection:Method, else default to Auto (so the enum binds to a valid value).
-    private static string ExistingMethod(JsonObject? connection)
-    {
-        var value = ExistingString(connection, ConfigKeys.Connection.Method);
-        return string.IsNullOrEmpty(value) ? nameof(ConnectionMethod.Auto) : value;
+        var value = ExistingString(existing, key);
+        return string.IsNullOrEmpty(value) ? fallback.ToString() : value;
     }
 
     private static string ExistingString(JsonObject? existing, string key)

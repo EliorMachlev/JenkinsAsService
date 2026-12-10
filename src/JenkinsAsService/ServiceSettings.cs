@@ -386,8 +386,11 @@ public sealed class LoggingSettings
     /// <summary>Use compact JSON format for log file (Serilog CompactJsonFormatter). Default: false.</summary>
     public bool CompactLog { get; set; }
 
+    /// <summary><see cref="RetainedLogs"/> when the setting is absent; also read by Program.cs before the host binds.</summary>
+    internal const int DefaultRetainedLogs = 3;
+
     /// <summary>Number of rolled log files to keep. Oldest are permanently deleted. Default: 3.</summary>
-    public int RetainedLogs { get; set; } = 3;
+    public int RetainedLogs { get; set; } = DefaultRetainedLogs;
 }
 
 /// <summary>
