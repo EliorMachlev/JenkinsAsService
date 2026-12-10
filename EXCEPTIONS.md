@@ -19,8 +19,8 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 | # | Tool and rule / advisory | Excluded for | Marked in | Review by | Tracking |
 |---|---|---|---|---|---|
 | [1](#1-semgreps-pinned-mcp-and-wcmatch-advisories) | dependency-review: GHSA-84m7-p3x7-pcfv, GHSA-w4fh-qvv9-3v23, GHSA-5h93-6whr-6q8j, GHSA-rwrf-2pqf-9j8j, GHSA-qx49-fqc8-xw99, GHSA-53pm-wgxf-c6qf. Trivy: CVE-2026-59951, CVE-2026-116684, CVE-2026-116685, CVE-2026-116686, CVE-2026-115563, CVE-2026-132276 | `mcp` 1.29.0 and `wcmatch` 8.5.2, pinned by Semgrep 1.188.0, in `.github/semgrep/requirements.txt` only | [`.github/workflows/dependency-review.yml`](.github/workflows/dependency-review.yml) (`allow-ghsas`), [`.trivyignore.yaml`](.trivyignore.yaml) (passed in by [`trivy-reusable.yml`](.github/workflows/trivy-reusable.yml)) | 2027-02-09 | [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111) |
-| [2](#2-semgrep-weak-hash-on-the-service-sid-derivation) | Semgrep `csharp.lang.security.weak-hash.weak-hash` | `SHA1.HashData` in `TpmSecretProtector.ComputeServiceSid` | `nosemgrep` comment, [`src/JenkinsAsService/TpmSecretProtector.cs`](src/JenkinsAsService/TpmSecretProtector.cs) | permanent (OS-defined algorithm) | none |
-| [3](#3-semgrep-unsafe-path-combine-on-secretwriterwriteroot) | Semgrep `csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine` | `File.WriteAllText` in `SecretWriter.WriteRoot` | `nosemgrep` comment, [`src/JenkinsAsService/SecretWriter.cs`](src/JenkinsAsService/SecretWriter.cs) | next change to `SecretWriter` | none |
+| [2](#2-semgrep-weak-hash-on-the-service-sid-derivation) | Semgrep `csharp.lang.security.weak-hash.weak-hash` | `SHA1.HashData` in `AccountSid.ComputeServiceSid` | `nosemgrep` comment, [`src/JenkinsAsService/AccountSid.cs`](src/JenkinsAsService/AccountSid.cs) | permanent (OS-defined algorithm) | none |
+| [3](#3-semgrep-unsafe-path-combine-on-secretwriterwriteroot) | Semgrep `csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine` | the `ConfigFileWriter.Write` call in `SecretWriter.WriteRoot` (formerly `File.WriteAllText`) | `nosemgrep` comment, [`src/JenkinsAsService/SecretWriter.cs`](src/JenkinsAsService/SecretWriter.cs) | next change to `SecretWriter` | none |
 | [4](#4-wix-ice80-on-the-x86-package) | WiX / Windows Installer validation `ICE80` | the x86 MSI build only | `<SuppressIces>` in [`src/JenkinsAsService.Installer/JenkinsAsService.Installer.wixproj`](src/JenkinsAsService.Installer/JenkinsAsService.Installer.wixproj) | permanent (by design) | none |
 | [5](#5-psscriptanalyzer-psavoidusingwritehost-in-the-ci-scripts) | PSScriptAnalyzer `PSAvoidUsingWriteHost` | 7 CI scripts under `.github/scripts` | `[Diagnostics.CodeAnalysis.SuppressMessageAttribute(...)]` at the top of each | permanent (CI transcript) | none |
 | [6](#6-sonar-nosonar-markers) | Sonar (Codacy's SonarSharp) via `// NOSONAR` | 3 `using System.Security.Cryptography` lines, 1 test URL constant | `SecretWriter.cs`, `SecretResolverTests.cs`, `SecretWriterTests.cs`, `HttpJarDownloaderTests.cs` | when Codacy is removed | none |
@@ -53,7 +53,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 ### 2. Semgrep: weak-hash on the service SID derivation
 
 - **What the rule says:** SHA-1 is a weak hash.
-- **Why it's acceptable:** `TpmSecretProtector.ComputeServiceSid` computes a Windows **service SID** (`S-1-5-80-…`), whose definition is five little-endian `uint32`s of SHA-1 over the upper-cased service name in UTF-16LE. The algorithm is fixed by Windows; SHA-1 is not used as a security hash here, and any other hash would produce a SID that does not exist.
+- **Why it's acceptable:** `AccountSid.ComputeServiceSid` (shared by the TPM key, config-file and data-folder ACLs) computes a Windows **service SID** (`S-1-5-80-…`), whose definition is five little-endian `uint32`s of SHA-1 over the upper-cased service name in UTF-16LE. The algorithm is fixed by Windows; SHA-1 is not used as a security hash here, and any other hash would produce a SID that does not exist.
 - **What exactly is excluded:** that one call, with a `nosemgrep` comment naming the rule. Any other SHA-1 or MD5 use in the code is still reported.
 - **When it goes:** never, unless the SID is obtained from the OS instead of computed.
 
@@ -61,7 +61,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 
 - **What the rule says:** a method parameter reaches `File.Write*` through `Path.Combine` without `Path.GetFileName` sanitization.
 - **Why it's acceptable:** the path is `basePath` (always `AppContext.BaseDirectory` in production) joined with the constant `appsettings.json`; no operator or attacker value reaches it.
-- **What exactly is excluded:** one `nosemgrep` comment naming the rule, on that one `File.WriteAllText` call.
+- **What exactly is excluded:** one `nosemgrep` comment naming the rule, on that one call (`File.WriteAllText` until the config write became atomic through `ConfigFileWriter`, which writes a temp file and replaces or renames it, so no `File.Write*` sink is left on the line at all).
 - **Note:** since every `SecretWriter` config path is built by `SecretWriter.ConfigPath` with `Path.Join` (PR #110), the rule (which needs a `Path.Combine` in a public method) no longer matches this line, so the marker is very likely redundant. It is listed rather than removed so the removal is a deliberate change of its own: delete the comment, confirm Semgrep stays at zero findings, then delete this entry.
 
 ### 4. WiX: ICE80 on the x86 package

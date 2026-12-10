@@ -360,7 +360,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
 
         var (code, stdout, _) = Run(
             ["--silent", "--secret", "s", "--url", "https://jenkins.corp:8443", "--mode", "Unprotected",
-             UpdateSecretCommand.DeferReachabilityOption], new UpdateSecretVerifier(checker, 100));
+             UpdateSecretOptions.DeferReachabilityOption], new UpdateSecretVerifier(checker, 100));
 
         code.Should().Be(0);
         checker.ReceivedCalls().Should().BeEmpty();
@@ -373,10 +373,10 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         var checker = Substitute.For<IConnectivityChecker>();
 
         Run(["--silent", "--secret", "s", "--url", "https://jenkins.corp", "--mode", "Unprotected",
-             UpdateSecretCommand.DeferReachabilityOption], new UpdateSecretVerifier(checker, 100))
+             UpdateSecretOptions.DeferReachabilityOption], new UpdateSecretVerifier(checker, 100))
             .Code.Should().Be(1, "a URL with no port is never deferred");
         Run(["--silent", "--secret", "s", "--url", "https://jenkins.corp:8443", "--mode", "Unprotected",
-             "--java-path", Path.Combine(_tempDir, "nope"), UpdateSecretCommand.DeferReachabilityOption],
+             "--java-path", Path.Combine(_tempDir, "nope"), UpdateSecretOptions.DeferReachabilityOption],
             new UpdateSecretVerifier(checker, 100)).Code.Should().Be(1, "only the TCP check is deferred");
         File.Exists(ConfigPath).Should().BeFalse();
     }
@@ -384,8 +384,8 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Fact]
     public void The_deferral_flag_has_no_short_alias()
     {
-        UpdateSecretCommand.Aliases.All.Should().NotContainKey(UpdateSecretCommand.DeferReachabilityOption);
-        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, UpdateSecretCommand.DeferReachabilityOption])!
+        UpdateSecretOptions.Aliases.All.Should().NotContainKey(UpdateSecretOptions.DeferReachabilityOption);
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, UpdateSecretOptions.DeferReachabilityOption])!
             .DeferReachability.Should().BeTrue();
     }
 
@@ -586,7 +586,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     public void An_empty_argument_at_an_option_position_is_ignored()
     {
         // WriteConfig ends in "[JasSkipVerificationArg]", which is "" unless JENKINS_SKIP_VERIFICATION=1.
-        var parsed = UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", ""]);
+        var parsed = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", ""]);
 
         parsed.Should().NotBeNull();
         parsed!.SkipVerification.Should().BeFalse();
@@ -596,7 +596,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Fact]
     public void The_installer_form_of_the_skip_argument_turns_verification_off()
     {
-        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", "--svs"])!
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", "--svs"])!
             .SkipVerification.Should().BeTrue();
     }
 
@@ -604,7 +604,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     public void An_empty_value_is_still_consumed_by_its_option()
     {
         // The ignore applies at option positions only: "--url" "" is an unset URL, not a URL of "--silent".
-        var parsed = UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--url", "", "--silent"]);
+        var parsed = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--url", "", "--silent"]);
 
         parsed!.Url.Should().BeEmpty();
         parsed.Silent.Should().BeTrue();

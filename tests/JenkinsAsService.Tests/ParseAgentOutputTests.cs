@@ -20,8 +20,11 @@ public class ParseAgentOutputTests
     /// A worker wired entirely to substitutes: these tests only drive <c>ParseAgentOutput</c>, so nothing
     /// beyond the logger and the settings participates.
     /// </summary>
-    private static JenkinsAgentWorker CreateWorker(ILogger<JenkinsAgentWorker> logger, bool debugMode) =>
-        new(logger,
+    private static JenkinsAgentWorker CreateWorker(ILogger<JenkinsAgentWorker> logger, bool debugMode)
+    {
+        // The worker asks the logger, not the start-up settings, whether Debug is on (Logging:DebugMode is live).
+        logger.IsEnabled(LogLevel.Debug).Returns(debugMode);
+        return new(logger,
             Options.Create(new ServiceSettings
             {
                 Connection = new() { Url = "https://jenkins:8443" },
@@ -32,7 +35,9 @@ public class ParseAgentOutputTests
             Substitute.For<IConnectivityChecker>(),
             Substitute.For<ISecretResolver>(),
             Substitute.For<IAgentProcessLauncher>(),
-            Substitute.For<IHostApplicationLifetime>());
+            Substitute.For<IHostApplicationLifetime>(),
+            new ServiceExitStatus());
+    }
 
     /// <summary>
     /// Asserts one log call at <paramref name="level"/> whose rendered state contains <paramref name="expected"/>.
@@ -62,6 +67,12 @@ public class ParseAgentOutputTests
     [InlineData("INFO: Connected to Jenkins", LogLevel.Information, "Connected to Jenkins")]
     [InlineData("WARNING: Connection lost", LogLevel.Warning, "Connection lost")]
     [InlineData("SEVERE: Fatal error", LogLevel.Error, "Fatal error")]
+    // An agent JVM running under a German, Japanese or Chinese locale translates the level (#166).
+    [InlineData("WARNUNG: Connection lost", LogLevel.Warning, "Connection lost")]
+    [InlineData("SCHWERWIEGEND: Fatal error", LogLevel.Error, "Fatal error")]
+    [InlineData("重大: Fatal error", LogLevel.Error, "Fatal error")]
+    [InlineData("严重: Fatal error", LogLevel.Error, "Fatal error")]
+    [InlineData("警告: Connection lost", LogLevel.Warning, "Connection lost")]
     public void The_java_log_prefix_selects_the_level(string line, LogLevel expectedLevel, string expectedText)
     {
         _worker.ParseAgentOutput(line);
@@ -86,5 +97,55 @@ public class ParseAgentOutputTests
         worker.ParseAgentOutput(RawJavaOutput);
 
         AssertLogged(logger, LogLevel.Information, RawJavaOutput);
+    }
+
+    private const string Header = "Dec 09, 2026 10:00:00 AM hudson.remoting.jnlp.Main createEngine";
+
+    [Fact]
+    public void A_java_log_header_line_goes_to_Debug()
+    {
+        _worker.ParseAgentOutput(Header);
+
+        AssertLogged(_logger, LogLevel.Debug, "hudson.remoting.jnlp.Main");
+        _logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(), Arg.Any<object>(), Arg.Any<Exception?>(),
+            Arg.Any<Func<object, Exception?, string>>());
+    }
+
+    [Fact]
+    public void A_java_log_header_line_is_not_logged_at_all_without_debug()
+    {
+        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var worker = CreateWorker(logger, debugMode: false);
+
+        worker.ParseAgentOutput(Header);
+        worker.ParseAgentOutput("INFO: Connected");
+
+        logger.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(ILogger.Log)).Should().Be(1,
+            "the record's message line is the one that is logged");
+        AssertLogged(logger, LogLevel.Information, "Connected");
+    }
+
+    [Fact]
+    public void A_stack_trace_line_without_debug_stays_visible()
+    {
+        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var worker = CreateWorker(logger, debugMode: false);
+
+        worker.ParseAgentOutput("\tat hudson.remoting.Engine.run(Engine.java:123)");
+
+        AssertLogged(logger, LogLevel.Information, "hudson.remoting.Engine.run");
+    }
+
+    [Fact]
+    public void Debug_turned_on_after_start_applies_to_raw_output()
+    {
+        // Started with Logging:DebugMode off; LogLevelController has since lowered the level.
+        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var worker = CreateWorker(logger, debugMode: false);
+        logger.IsEnabled(LogLevel.Debug).Returns(true);
+
+        worker.ParseAgentOutput(RawJavaOutput);
+
+        AssertLogged(logger, LogLevel.Debug, RawJavaOutput);
     }
 }

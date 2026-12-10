@@ -13,18 +13,9 @@ namespace JenkinsAsService.Tests;
 /// </summary>
 public sealed class AgentConnectionOptionsTests : IDisposable
 {
-    private readonly string _tempDir =
-        Path.Combine(Path.GetTempPath(), "JAS_Conn_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempDirectory _tempDir = new("JAS_Conn_");
 
-    public AgentConnectionOptionsTests() => Directory.CreateDirectory(_tempDir);
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     internal static string RsaIdentity()
     {
@@ -71,6 +62,17 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [InlineData("jenkins:65536", false)]
     public void Direct_needs_a_host_and_a_port(string value, bool valid) =>
         AgentConnectionOptions.IsValidDirect(value).Should().Be(valid);
+
+    [Theory]
+    [InlineData("-Dfile.encoding=UTF-8", "UTF-8")]
+    [InlineData("-Dfile.encoding=UTF-8 -Xmx1g \"-Dfile.encoding=Cp1252\"", "Cp1252")]
+    [InlineData("-Dfile.encoding", "")]
+    [InlineData("-Dfile.encoding=", "")]
+    [InlineData("-Dfile.encodingX=UTF-8", null)]
+    [InlineData("", null)]
+    public void The_last_occurrence_of_a_system_property_is_the_one_the_JVM_keeps(string arguments, string? expected) =>
+        AgentJvmOptions.LastPropertyValue(AgentArgumentParser.Parse(arguments), AgentJvmOptions.FileEncodingProperty)
+            .Should().Be(expected);
 
     [Fact]
     public void An_rsa_public_key_is_a_valid_instance_identity()
@@ -227,18 +229,11 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
     // ─── CA certificate file ─────────────────────────────────────────────────
 
-    private static X509Certificate2 SelfSigned(string name)
-    {
-        using var key = RSA.Create(2048);
-        return new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
-            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-    }
-
     [Fact]
     public void A_pem_certificate_loads_and_reports_extra_certificates()
     {
-        using var first = SelfSigned("First CA");
-        using var second = SelfSigned("Second CA");
+        using var first = TestCertificates.SelfSigned("First CA");
+        using var second = TestCertificates.SelfSigned("Second CA");
         var single = Path.Join(_tempDir, "one.pem");
         var bundle = Path.Join(_tempDir, "two.pem");
         File.WriteAllText(single, first.ExportCertificatePem());
@@ -260,7 +255,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [Fact]
     public void A_der_certificate_loads()
     {
-        using var certificate = SelfSigned("DER CA");
+        using var certificate = TestCertificates.SelfSigned("DER CA");
         var path = Path.Join(_tempDir, "ca.cer");
         File.WriteAllBytes(path, certificate.RawData);
 
@@ -287,6 +282,24 @@ public sealed class AgentConnectionOptionsTests : IDisposable
             act.Should().Throw<InvalidOperationException>().Which.Message
                 .Should().Contain(ConfigKeys.Connection.CaCertificatePath);
         }
+    }
+
+    [Fact]
+    public void A_certificate_another_user_owns_is_refused_before_it_is_read()
+    {
+        // The certificate decides what the agent and the jar download trust: its owner could swap it at will.
+        using var certificate = TestCertificates.SelfSigned("Planted CA");
+        var path = Path.Join(_tempDir, "planted.pem");
+        File.WriteAllText(path, certificate.ExportCertificatePem());
+        if (!ForeignOwner.TryGiveToUsers(path))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        var act = () => CaCertificateFile.Load(path, out _);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should()
+            .Contain(ConfigKeys.Connection.CaCertificatePath).And.Contain("not owned by").And.Contain(path);
     }
 
     // ─── Remoting log rotation ───────────────────────────────────────────────
@@ -362,6 +375,98 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
         RemotingLog.InputClash(Path.Join(_tempDir, "sub", "..", "LOGGING.properties"), inputs).Should().Be("Agent:LoggingConfig");
         RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs).Should().BeNull();
+        RemotingLog.InputClash(_tempDir + "\\logging.properties", inputs).Should().Be("Agent:LoggingConfig",
+            "either separator names the same file");
+    }
+
+    [Fact]
+    public void The_remoting_log_folder_is_created_when_missing()
+    {
+        var log = Path.Join(_tempDir, "logs", "agent", "remoting.log");
+
+        RemotingLog.PrepareFolder(log, _tempDir).Should().BeNull();
+
+        Directory.Exists(Path.Join(_tempDir, "logs", "agent")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_remoting_log_directly_in_the_data_folder_needs_no_folder()
+    {
+        RemotingLog.PrepareFolder(Path.Join(_tempDir, "remoting.log"), _tempDir).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("logs")]
+    [InlineData("logs/agent")]
+    public void A_link_on_the_way_to_the_remoting_log_is_refused_and_not_written_through(string linked)
+    {
+        // Remoting opens the log as the service account and rotation moves and deletes beside it: a junction on the
+        // way would send both somewhere else.
+        var outside = Directory.CreateDirectory(Path.Join(_tempDir, "outside")).FullName;
+        var data = Directory.CreateDirectory(Path.Join(_tempDir, "data")).FullName;
+        var link = Path.Join(data, linked);
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        try
+        {
+            Directory.CreateSymbolicLink(link, outside);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var problem = RemotingLog.PrepareFolder(Path.Join(data, "logs", "agent", "remoting.log"), data);
+
+        problem.Should().Contain(ConfigKeys.Agent.RemotingLogFilePath).And.Contain("link");
+        Directory.EnumerateFileSystemEntries(outside).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_linked_log_folder_outside_the_data_folder_is_refused()
+    {
+        var outside = Directory.CreateDirectory(Path.Join(_tempDir, "outside")).FullName;
+        var link = Path.Join(_tempDir, "logs");
+        try
+        {
+            Directory.CreateSymbolicLink(link, outside);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        RemotingLog.PrepareFolder(Path.Join(link, "remoting.log"), Path.Join(_tempDir, "data"))
+            .Should().Contain("link");
+    }
+
+    [Fact]
+    public void An_existing_remoting_log_folder_another_user_owns_is_refused()
+    {
+        // Its owner could rearrange the folder under the log remoting opens, and rotation moves and deletes, as
+        // the service account.
+        var folder = Directory.CreateDirectory(Path.Join(_tempDir, "shared-logs")).FullName;
+        if (!ForeignOwner.TryGiveToUsers(folder))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        RemotingLog.PrepareFolder(Path.Join(folder, "remoting.log"), Path.Join(_tempDir, "data")).Should()
+            .Contain(ConfigKeys.Agent.RemotingLogFilePath).And.Contain("not owned by").And.Contain(folder);
+    }
+
+    [Fact]
+    public void A_remoting_log_folder_the_service_creates_is_restricted_to_it()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // the DACL is a Windows operation
+        }
+
+        var created = Path.Join(_tempDir, "logs");
+        RemotingLog.PrepareFolder(Path.Join(created, "agent", "remoting.log"), _tempDir).Should().BeNull();
+
+        new DirectoryInfo(created).GetAccessControl().AreAccessRulesProtected.Should()
+            .BeTrue("the topmost folder the service creates no longer inherits who may add entries to it");
     }
 
     [Theory]
@@ -383,6 +488,31 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [Fact]
     public void An_input_named_like_a_rotated_backup_of_an_extensionless_log_clashes() =>
         RemotingLog.InputClash(Path.Join(_tempDir, "agent"), [("x", Path.Join(_tempDir, "agent.3"))]).Should().Be("x");
+
+    [Theory]
+    [InlineData("agent.log", true)]
+    [InlineData("AGENT.CLEF", true)]
+    [InlineData("agent_001.log", true)]
+    [InlineData("agent_0042.clef", true)]
+    [InlineData("agent_01.log", false)]
+    [InlineData("agent_abc.log", false)]
+    [InlineData("agent.1.log", false)]
+    [InlineData("agentx.log", false)]
+    [InlineData("remoting.log", false)]
+    [InlineData("logs/agent.log", false)]
+    public void The_services_own_log_files_and_their_rolled_copies_are_recognised(string name, bool isServiceLog) =>
+        RemotingLog.IsServiceLog(Path.Join(_tempDir, name), _tempDir).Should().Be(isServiceLog);
+
+    [Fact]
+    public void A_log_inside_a_managed_folder_at_any_depth_clashes_with_it()
+    {
+        (string, string?)[] folders = [("the agent.jar cache folder", Path.Join(_tempDir, "agent")), ("unset", null)];
+
+        RemotingLog.FolderClash(Path.Join(_tempDir, "AGENT", "remoting.log"), folders).Should().Be("the agent.jar cache folder");
+        RemotingLog.FolderClash(Path.Join(_tempDir, "agent", "logs", "remoting.log"), folders).Should().Be("the agent.jar cache folder");
+        RemotingLog.FolderClash(Path.Join(_tempDir, "agent.log"), folders).Should().BeNull("a sibling named like the folder is outside it");
+        RemotingLog.FolderClash(Path.Join(_tempDir, "agents", "remoting.log"), folders).Should().BeNull();
+    }
 
     // ─── Argument-file charset ───────────────────────────────────────────────
 
@@ -437,7 +567,50 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [InlineData(AgentJobLimits.MaxMemoryLimitMb, true)]
     [InlineData(AgentJobLimits.MaxMemoryLimitMb + 1, false)]
     [InlineData(-1, false)]
-    public void Memory_limit_range(int value, bool valid) => AgentJobLimits.IsValidMemoryLimit(value).Should().Be(valid);
+    public void Memory_limit_range(int value, bool valid) =>
+        AgentJobLimits.IsValidMemoryLimit(value, AgentJobLimits.MaxMemoryLimitMbFor(pointerSize: 8)).Should().Be(valid);
+
+    [Theory]
+    [InlineData(64, true)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb32Bit, true)]
+    [InlineData(4096, false)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb, false)]
+    public void A_32_bit_service_refuses_a_memory_limit_of_4_GiB_or_more(int value, bool valid) =>
+        AgentJobLimits.IsValidMemoryLimit(value, AgentJobLimits.MaxMemoryLimitMbFor(pointerSize: 4)).Should().Be(valid);
+
+    [Fact]
+    public void This_process_validates_against_its_own_pointer_size()
+    {
+        AgentJobLimits.EffectiveMaxMemoryLimitMb.Should().Be(AgentJobLimits.MaxMemoryLimitMbFor(IntPtr.Size));
+        AgentJobLimits.IsValidMemoryLimit(AgentJobLimits.EffectiveMaxMemoryLimitMb).Should().BeTrue();
+        AgentJobLimits.IsValidMemoryLimit(AgentJobLimits.EffectiveMaxMemoryLimitMb + 1).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_32_bit_range_names_why_it_stops_short_of_4_GiB()
+    {
+        AgentJobLimits.MemoryLimitRange(AgentJobLimits.MaxMemoryLimitMb32Bit).Should().Contain("4095").And.Contain("32-bit");
+        AgentJobLimits.MemoryLimitRange(AgentJobLimits.MaxMemoryLimitMb).Should().NotContain("32-bit");
+    }
+
+    [Theory]
+    [InlineData(4095, 4095UL * 1024 * 1024)]
+    [InlineData(4096, uint.MaxValue)]
+    [InlineData(AgentJobLimits.MaxMemoryLimitMb, uint.MaxValue)]
+    public void A_32_bit_job_memory_cap_saturates_instead_of_wrapping_to_zero(int mb, ulong expected) =>
+        ((ulong)AgentJobObject.JobMemoryLimitBytes(mb, uint.MaxValue)).Should().Be(expected);
+
+    [Fact]
+    public void A_64_bit_job_memory_cap_is_the_exact_byte_count()
+    {
+        if (IntPtr.Size != 8)
+        {
+            return; // the cast to a pointer-sized value is what is being tested
+        }
+
+        ((ulong)AgentJobObject.JobMemoryLimitBytes(AgentJobLimits.MaxMemoryLimitMb, ulong.MaxValue))
+            .Should().Be((ulong)AgentJobLimits.MaxMemoryLimitMb * 1024 * 1024);
+    }
 
     [Theory]
     [InlineData(0, true)]
@@ -458,6 +631,61 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         limits.Should().Be(new AgentJobLimits(AgentPriority.Idle, 1024, 50));
         limits.Any.Should().BeTrue();
         new AgentJobLimits(AgentPriority.BelowNormal, 0, 0).Any.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_refused_priority_does_not_cost_the_memory_cap()
+    {
+        var calls = new List<AgentJobLimits>();
+        var applied = AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 1024, 0), set =>
+        {
+            calls.Add(set);
+            return set.Priority == AgentPriority.Idle ? "Access is denied." : null;
+        }, out var error, out var limitError);
+
+        applied.Should().BeTrue();
+        error.Should().BeNull();
+        limitError.Should().Be($"{ConfigKeys.Agent.PriorityClassPath} not applied: Access is denied.");
+        calls.Should().Equal(
+            AgentJobLimits.None,
+            new AgentJobLimits(AgentPriority.Idle, 0, 0),
+            AgentJobLimits.None, // the accepted set again after the refusal
+            new AgentJobLimits(AgentPriority.Normal, 1024, 0));
+    }
+
+    [Fact]
+    public void A_refused_memory_cap_keeps_the_priority_and_each_refusal_is_named()
+    {
+        var calls = new List<AgentJobLimits>();
+        AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.BelowNormal, 2048, 0), set =>
+        {
+            calls.Add(set);
+            return set.MemoryLimitMb > 0 ? "The parameter is incorrect." : null;
+        }, out _, out var limitError).Should().BeTrue();
+
+        limitError.Should().Be($"{ConfigKeys.Agent.JobMemoryLimitMbPath} not applied: The parameter is incorrect.");
+        calls[^1].Should().Be(new AgentJobLimits(AgentPriority.BelowNormal, 0, 0), "the accepted priority is what the job keeps");
+
+        AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 2048, 0),
+                set => set == AgentJobLimits.None ? null : "no", out _, out var both).Should().BeTrue();
+        both.Should().Contain(ConfigKeys.Agent.PriorityClassPath).And.Contain(ConfigKeys.Agent.JobMemoryLimitMbPath);
+    }
+
+    [Fact]
+    public void Both_limits_accepted_end_in_one_set_and_a_refused_breakaway_flag_is_fatal()
+    {
+        var calls = new List<AgentJobLimits>();
+        AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 512, 30), set =>
+        {
+            calls.Add(set);
+            return null;
+        }, out _, out var limitError).Should().BeTrue();
+        limitError.Should().BeNull();
+        calls[^1].Should().Be(new AgentJobLimits(AgentPriority.Idle, 512, 0), "the CPU rate is set through its own class");
+
+        AgentJobObject.ApplyExtendedLimits(AgentJobLimits.None, _ => "Access is denied.", out var error, out _)
+            .Should().BeFalse();
+        error.Should().Be("Access is denied.");
     }
 
     [Fact]

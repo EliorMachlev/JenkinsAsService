@@ -29,12 +29,22 @@ internal static class HeapDumpDirectory
     internal const string DumpSearchPattern = "*.hprof";
 
     /// <summary>
-    /// Creates (if needed), restricts and prunes the heap-dump folder; returns its path. Never throws: a failed
-    /// ACL or delete is reported through <paramref name="warn"/> and the agent still starts.
+    /// Creates (if needed), restricts and prunes the heap-dump folder; returns its path, or <see langword="null"/>
+    /// when the folder cannot be trusted (<see cref="TrustProblem"/>), in which case heap dumps are off for this
+    /// run. Never throws: a failed ACL or delete is reported through <paramref name="warn"/> and the agent still
+    /// starts.
     /// </summary>
-    internal static string Prepare(string dataDirectory, Action<string>? warn = null)
+    internal static string? Prepare(string dataDirectory, Action<string>? warn = null)
     {
         var directory = DataPaths.ResolveHeapDumpDirectory(dataDirectory);
+
+        if (TrustProblem(directory) is { } problem)
+        {
+            // A dump holds the agent's memory, secret included: never write one where another user has a say.
+            warn?.Invoke($"Heap dumps are off for this run: the heap-dump folder '{directory}' {problem}. "
+                + "Delete it so the service re-creates it.");
+            return null;
+        }
 
         if (OperatingSystem.IsWindows() && Directory.Exists(directory))
         {
@@ -46,13 +56,44 @@ internal static class HeapDumpDirectory
     }
 
     /// <summary>
+    /// Why an existing heap-dump folder cannot be used, or <see langword="null"/> when it can (or does not exist).
+    /// A link would send the dump (and the prune) wherever it points; a folder owned by another principal (for
+    /// example created by a local user before the service first ran) lets that owner re-grant itself access to
+    /// whatever lands in it, whatever DACL the service sets.
+    /// </summary>
+    internal static string? TrustProblem(string directory)
+    {
+        var info = new DirectoryInfo(directory);
+        try
+        {
+            if (!info.Exists)
+            {
+                return null;
+            }
+
+            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return "is a link (junction or symbolic link)";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return $"cannot be inspected ({ex.Message})";
+        }
+
+        return OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(info)
+            ? "is not owned by SYSTEM, Administrators or the service account"
+            : null;
+    }
+
+    /// <summary>
     /// Deletes every dump left in the folder (heap dumps hold the agent's memory, secret included) without
-    /// creating it. Used when dumping is switched off. Never throws.
+    /// creating it. Used when dumping is switched off. Never throws; a link is not followed.
     /// </summary>
     internal static void Clear(string dataDirectory, Action<string>? warn = null)
     {
-        var directory = Path.Combine(dataDirectory, DataPaths.HeapDumpFolderName); // the non-creating resolve
-        if (Directory.Exists(directory))
+        var directory = DataPaths.HeapDumpFolderPath(dataDirectory); // the non-creating resolve
+        if (Directory.Exists(directory) && !new DirectoryInfo(directory).Attributes.HasFlag(FileAttributes.ReparsePoint))
         {
             Prune(directory, 0, warn);
         }

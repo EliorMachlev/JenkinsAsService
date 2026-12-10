@@ -7,21 +7,9 @@ namespace JenkinsAsService.Tests;
 [Collection(ConsoleCollection.Name)]
 public class UpdateSecretCommandTests : IDisposable
 {
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_CLI_Test_");
 
-    public UpdateSecretCommandTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_CLI_Test_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     // Every write now verifies the URL first, including a TCP connect. These tests are about parsing and
     // writing, and their placeholder controller ("https://jenkins:8443") resolves nowhere, so they run with a
@@ -47,6 +35,23 @@ public class UpdateSecretCommandTests : IDisposable
             ["update-secret", "--silent", "--url", "https://jenkins:8443", "--mode", "Unprotected"],
             _tempDir);
         code.Should().Be(1);
+    }
+
+    [Fact]
+    public void Silent_write_for_an_unresolvable_service_account_returns_1_without_writing()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // the config DACL, and so the account lookup, is Windows-only
+        }
+
+        var code = RunCommand(
+            ["update-secret", "--silent", "--secret", "s3cr3t", "--url", "https://jenkins:8443", "--mode", "Unprotected",
+             "--service-account", @"JasNoSuchDomain\JasNoSuchUser"],
+            _tempDir);
+
+        code.Should().Be(1);
+        File.Exists(Path.Join(_tempDir, "appsettings.json")).Should().BeFalse();
     }
 
     [Fact]
@@ -87,7 +92,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("CredentialManager",   SecretMode.CredentialManager)]
     public void ParseMode_recognises_all_valid_modes(string input, SecretMode expected)
     {
-        UpdateSecretCommand.ParseMode(input).Should().Be(expected);
+        UpdateSecretOptions.ParseMode(input).Should().Be(expected);
     }
 
     [Theory]
@@ -97,7 +102,7 @@ public class UpdateSecretCommandTests : IDisposable
     public void ParseMode_returns_null_for_invalid_input(string input)
     {
         // Must return null, not silently default to Dpapi
-        UpdateSecretCommand.ParseMode(input == "DPAPI" ? "NotAMode" : input).Should().BeNull();
+        UpdateSecretOptions.ParseMode(input == "DPAPI" ? "NotAMode" : input).Should().BeNull();
     }
 
     // ─── Silent mode — successful write ──────────────────────────────────────
@@ -294,7 +299,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("600", 600)]
     public void Stop_timeout_accepts_its_bounds(string value, int expected)
     {
-        UpdateSecretCommand.ParseStopTimeout(value).Should().Be(expected);
+        UpdateSecretOptions.ParseStopTimeout(value).Should().Be(expected);
     }
 
     [Theory]
@@ -303,7 +308,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("10s")]
     public void Stop_timeout_refuses_values_outside_its_range(string value)
     {
-        UpdateSecretCommand.ParseStopTimeout(value).Should().BeNull();
+        UpdateSecretOptions.ParseStopTimeout(value).Should().BeNull();
     }
 
     [Theory]
@@ -312,13 +317,13 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("Https", ConnectionMethod.Https)]
     public void ParseMethod_recognises_valid_methods(string input, ConnectionMethod expected)
     {
-        UpdateSecretCommand.ParseMethod(input).Should().Be(expected);
+        UpdateSecretOptions.ParseMethod(input).Should().Be(expected);
     }
 
     [Fact]
     public void ParseMethod_returns_null_for_invalid()
     {
-        UpdateSecretCommand.ParseMethod("Carrier-Pigeon").Should().BeNull();
+        UpdateSecretOptions.ParseMethod("Carrier-Pigeon").Should().BeNull();
     }
 
     [Theory]
@@ -330,15 +335,15 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("", false)]
     public void ParseBool_maps_known_values(string input, bool expected)
     {
-        UpdateSecretCommand.ParseBool(input).Should().Be(expected);
+        UpdateSecretOptions.ParseBool(input).Should().Be(expected);
     }
 
     [Fact]
     public void ParseInt_parses_and_rejects()
     {
-        UpdateSecretCommand.ParseInt("7").Should().Be(7);
-        UpdateSecretCommand.ParseInt("nope").Should().BeNull();
-        UpdateSecretCommand.ParseInt("").Should().BeNull();
+        UpdateSecretOptions.ParseInt("7").Should().Be(7);
+        UpdateSecretOptions.ParseInt("nope").Should().BeNull();
+        UpdateSecretOptions.ParseInt("").Should().BeNull();
     }
 
     // ─── SanitizePathArgument ────────────────────────────────────────────────
@@ -353,7 +358,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("D:\\", "D:\\")]                    // drive root preserved
     public void SanitizePathArgument_recovers_mangled_paths(string input, string expected)
     {
-        UpdateSecretCommand.SanitizePathArgument(input).Should().Be(expected);
+        UpdateSecretOptions.SanitizePathArgument(input).Should().Be(expected);
     }
 
     [Theory]
@@ -362,21 +367,39 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("\"")]
     public void SanitizePathArgument_returns_null_for_empty(string? input)
     {
-        UpdateSecretCommand.SanitizePathArgument(input).Should().BeNull();
+        UpdateSecretOptions.SanitizePathArgument(input).Should().BeNull();
     }
 
     [Fact]
     public void SetDataDir_with_escaped_trailing_quote_writes_clean_path()
     {
         // Reproduces the installer bug: the mangled 'D:\Jenkins"' must be stored as 'D:\Jenkins',
-        // not 'D:\Jenkins"' (which serialised as "D:\\Jenkins"").
+        // not 'D:\Jenkins"' (which serialised as "D:\\Jenkins""). A full path on this platform, as one is required.
+        var dir = OperatingSystem.IsWindows() ? "D:\\Jenkins" : "/srv/Jenkins";
         var code = RunCommand(
-            ["update-secret", "--silent", "--set-data-dir", "D:\\Jenkins\""],
+            ["update-secret", "--silent", "--set-data-dir", dir + "\""],
             _tempDir);
 
         code.Should().Be(0);
         ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Agent")
-            .GetProperty("DataDirectory").GetString().Should().Be("D:\\Jenkins");
+            .GetProperty("DataDirectory").GetString().Should().Be(dir);
+    }
+
+    [Theory]
+    [InlineData("Jenkins")]
+    [InlineData("..\\Jenkins")]
+    [InlineData("C:Jenkins")]
+    public void SetDataDir_refuses_a_relative_path_and_writes_nothing(string dir)
+    {
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, "{}");
+        var code = 0;
+
+        var stderr = CaptureStderr(() => code = RunCommand(["update-secret", "--silent", "--set-data-dir", dir], _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain(ConfigKeys.Agent.DataDirectoryPath).And.Contain("full path");
+        File.ReadAllText(configPath).Should().Be("{}");
     }
 
     // ─── Upgrade mode ─────────────────────────────────────────────────────────
@@ -463,7 +486,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("101")]
     [InlineData("000")]
     public void ParseMitigations_accepts_three_binary_digits(string value) =>
-        UpdateSecretCommand.ParseMitigations(value)?.ToString().Should().Be(value);
+        UpdateSecretOptions.ParseMitigations(value)?.ToString().Should().Be(value);
 
     [Theory]
     [InlineData("true")]
@@ -471,7 +494,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("11")]
     [InlineData("1112")]
     public void ParseMitigations_rejects_a_malformed_value(string value) =>
-        CaptureStderr(() => UpdateSecretCommand.ParseMitigations(value).Should().BeNull())
+        CaptureStderr(() => UpdateSecretOptions.ParseMitigations(value).Should().BeNull())
             .Should().Contain("--mitigations").And.Contain("each 0 or 1").And.NotContain($"'{value}'");
 
     // An unset installer property reaches the custom action as "" - every [PROPERTY] expansion is quoted
@@ -480,10 +503,10 @@ public class UpdateSecretCommandTests : IDisposable
     // they share one body now, and this is the property that made sharing it worthwhile.
     public static TheoryData<string, Func<string?, object?>> UnsetEnumOptions => new()
     {
-        { "mode", v => UpdateSecretCommand.ParseMode(v) },
-        { "dpapi-scope", v => UpdateSecretCommand.ParseDpapiScope(v) },
-        { "method", v => UpdateSecretCommand.ParseMethod(v) },
-        { "mitigations", v => UpdateSecretCommand.ParseMitigations(v) }
+        { "mode", v => UpdateSecretOptions.ParseMode(v) },
+        { "dpapi-scope", v => UpdateSecretOptions.ParseDpapiScope(v) },
+        { "method", v => UpdateSecretOptions.ParseMethod(v) },
+        { "mitigations", v => UpdateSecretOptions.ParseMitigations(v) }
     };
 
     // Console.Error is process-wide, so every capture must restore it even when the assertion inside
@@ -739,13 +762,13 @@ public class UpdateSecretCommandTests : IDisposable
     {
         // --custom-args consumes "--h": it is the value, not a request for usage. Before, WantsHelp scanned
         // every argument, so this printed usage and exited 0 without updating anything.
-        UpdateSecretCommand.ParseArgs(["update-secret", "--merge", "--custom-args", "--h"])!
-            .CustomArgs.Should().Be("--h");
+        UpdateSecretOptions.ParseArgs(["update-secret", "--merge", "--custom-args", "--h"])!
+            .Fields.CustomArguments.Should().Be("--h");
 
         var (_, stdout, _) = CaptureBoth(() => RunCommand(
             ["update-secret", "--silent", "--merge", "--custom-args", "--h"], _tempDir));
 
-        stdout.Should().NotContain(UpdateSecretCommand.UsageText);
+        stdout.Should().NotContain(UpdateSecretOptions.UsageText);
     }
 
     [Theory]
@@ -759,30 +782,47 @@ public class UpdateSecretCommandTests : IDisposable
             ["update-secret", "--silent", option, token], _tempDir));
 
         code.Should().Be(0);
-        stdout.Should().Contain(UpdateSecretCommand.UsageText);
+        stdout.Should().Contain(UpdateSecretOptions.UsageText);
     }
 
     [Fact]
     public void A_help_token_as_a_secret_is_a_value_not_help()
     {
-        UpdateSecretCommand.ParseArgs(["update-secret", "--secret", "--h"])!.SecretArg.Should().Be("--h");
+        UpdateSecretOptions.ParseArgs(["update-secret", "--secret", "--h"])!.SecretArg.Should().Be("--h");
 
         var (_, stdout, _) = CaptureBoth(() => RunCommand(
             ["update-secret", "--silent", "--merge", "--secret", "--h"], _tempDir));
 
-        stdout.Should().NotContain(UpdateSecretCommand.UsageText);
+        stdout.Should().NotContain(UpdateSecretOptions.UsageText);
     }
 
     [Fact]
     public void An_alias_option_consumes_its_value_for_help_detection_too()
     {
         // --cu is the alias of --custom-args, resolved the same way the parser resolves it.
-        var alias = UpdateSecretCommand.Aliases["--custom-args"];
+        var alias = UpdateSecretOptions.Aliases["--custom-args"];
 
         var (_, stdout, _) = CaptureBoth(() => RunCommand(
             ["update-secret", "--silent", "--merge", alias, "--h"], _tempDir));
 
-        stdout.Should().NotContain(UpdateSecretCommand.UsageText);
+        stdout.Should().NotContain(UpdateSecretOptions.UsageText);
+    }
+
+    // #166 B12: a refused resource limit fails the run, names the option and writes nothing.
+    [Theory]
+    [InlineData("--priority-class", "Realtime", "priority-class")]
+    [InlineData("--job-memory-limit-mb", "63", "job-memory-limit-mb")]
+    [InlineData("--job-memory-limit-mb", "lots", "job-memory-limit-mb")]
+    [InlineData("--cpu-rate-percent", "101", "cpu-rate-percent")]
+    [InlineData("--cpu-rate-percent", "-5", "cpu-rate-percent")]
+    public void A_refused_resource_limit_fails_the_run_and_writes_nothing(string option, string value, string named)
+    {
+        var (code, _, stderr) = CaptureBoth(() => RunCommand(
+            [UpdateSecretCommand.Name, "--merge", option, value], _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain(named);
+        File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse();
     }
 
     private static (int Code, string Stdout, string Stderr) CaptureBoth(Func<int> action)

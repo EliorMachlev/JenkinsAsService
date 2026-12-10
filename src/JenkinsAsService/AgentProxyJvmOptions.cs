@@ -157,9 +157,9 @@ internal static class AgentProxyJvmOptions
             if (conflicts.Count > 0)
             {
                 warnings.Add(
-                    $"{group.Setting}: {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} already sets "
+                    $"{group.Setting}: {ConfigKeys.Agent.JvmArgumentsPath} already sets "
                     + string.Join(", ", conflicts.Select(n => "-D" + n))
-                    + $"; the flags {group.Setting} derives are not added ({ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} wins).");
+                    + $"; the flags {group.Setting} derives are not added ({ConfigKeys.Agent.JvmArgumentsPath} wins).");
                 proxyGroupDropped |= ReferenceEquals(group, proxyGroup);
                 continue;
             }
@@ -185,8 +185,8 @@ internal static class AgentProxyJvmOptions
     private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind, bool proxyGroupDropped,
         HashSet<string> userNames, List<string> warnings)
     {
-        const string setting = ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ProxyUsername;
-        const string optIn = ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.PassProxyCredentials;
+        const string setting = ConfigKeys.Connection.ProxyUsernamePath;
+        const string optIn = ConfigKeys.Agent.PassProxyCredentialsPath;
 
         if (!settings.Agent.PassProxyCredentials)
         {
@@ -213,8 +213,8 @@ internal static class AgentProxyJvmOptions
         {
             // The operator routes the agent through a proxy of their own choosing; credentials meant for
             // Connection:Proxy must not be presented to it.
-            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} "
-                         + "sets its own proxy flags and the credentials belong to Connection:Proxy.");
+            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.JvmArgumentsPath} "
+                         + $"sets its own proxy flags and the credentials belong to {ConfigKeys.Connection.ProxyPath}.");
             return false;
         }
 
@@ -223,8 +223,8 @@ internal static class AgentProxyJvmOptions
                 .Any(a => a.Equals(ProxyCredentialsAgentOption, StringComparison.Ordinal));
         if (ownCredentials)
         {
-            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} "
-                         + $"or {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.CustomArguments} already supplies proxy credentials (yours win).");
+            warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.JvmArgumentsPath} "
+                         + $"or {ConfigKeys.Agent.CustomArgumentsPath} already supplies proxy credentials (yours win).");
             return false;
         }
 
@@ -233,7 +233,7 @@ internal static class AgentProxyJvmOptions
             // The agent connects to the controller directly, and remoting's authenticator is not scoped to the
             // proxy: the credentials would go to the controller (or whatever challenges it) instead.
             warnings.Add($"{setting}: not passed to the agent, because the controller host is loopback or matched by "
-                         + $"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}, so the agent does not use the "
+                         + $"{ConfigKeys.Connection.ProxyBypassPath}, so the agent does not use the "
                          + "proxy and the credentials would be offered to the controller instead.");
             return false;
         }
@@ -281,7 +281,7 @@ internal static class AgentProxyJvmOptions
     // ─── Trust store (#129) ────────────────────────────────────────────────────
 
     internal static JvmPropertyGroup TrustStore() => new(
-        ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseWindowsTrustStore,
+        ConfigKeys.Agent.UseWindowsTrustStorePath,
         [new(TrustStoreTypeName, WindowsTrustStoreType), new(TrustStoreName, NoTrustStoreFile)],
         TrustStoreOwned);
 
@@ -295,7 +295,7 @@ internal static class AgentProxyJvmOptions
     /// <exception cref="InvalidOperationException">An explicit address that does not parse.</exception>
     internal static JvmPropertyGroup? Proxy(string? proxy, string? bypass, List<string> warnings, out ExplicitProxyKind? kind)
     {
-        const string setting = ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseConnectionProxy;
+        const string setting = ConfigKeys.Agent.UseConnectionProxyPath;
         kind = null;
 
         switch (ProxyResolver.ClassifyMode(proxy))
@@ -347,7 +347,7 @@ internal static class AgentProxyJvmOptions
             default:
                 // The scheme is not a secret, and naming it is what tells the operator why nothing happened.
                 warnings.Add($"{setting}: the JVM has no proxy flag for a '{uri.Scheme}' proxy, so the agent is given "
-                             + $"none; set them in {ConfigKeys.Agent.Name}:{ConfigKeys.Agent.JvmArguments} if needed.");
+                             + $"none; set them in {ConfigKeys.Agent.JvmArgumentsPath} if needed.");
                 return null;
         }
     }
@@ -389,7 +389,7 @@ internal static class AgentProxyJvmOptions
             {
                 // A host pattern is not a secret, and without it the operator cannot tell which entry to fix. A
                 // user:password@ part is, so it is cut the way Connection:Proxy's own messages cut it.
-                warnings.Add($"{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.ProxyBypass}: entry "
+                warnings.Add($"{ConfigKeys.Connection.ProxyBypassPath}: entry "
                              + $"'{ControllerUrl.WithoutUserInfo(entry)}' cannot be expressed in the JVM's nonProxyHosts "
                              + "(a host pattern; a '*' is allowed only at the start or end, or alone), so the agent "
                              + "proxies that host.");
@@ -425,17 +425,10 @@ internal static class AgentProxyJvmOptions
     // ─── Conflict detection ────────────────────────────────────────────────────
 
     /// <summary>The <c>-D</c> property name of a JVM argument (<c>-Dname=value</c> or <c>-Dname</c>), else null.</summary>
-    internal static string? PropertyName(string argument)
-    {
-        if (!argument.StartsWith("-D", StringComparison.Ordinal) || argument.Length <= 2)
-        {
-            return null;
-        }
-
-        var equals = argument.IndexOf('=', StringComparison.Ordinal);
-        var name = equals < 0 ? argument[2..] : argument[2..equals];
-        return name.Length == 0 ? null : name;
-    }
+    internal static string? PropertyName(string argument) =>
+        AgentJvmOptions.OptionKey(argument) is { } key && key.StartsWith(AgentJvmOptions.SystemPropertyPrefix, StringComparison.Ordinal)
+            ? key[AgentJvmOptions.SystemPropertyPrefix.Length..]
+            : null;
 
     private static HashSet<string> UserPropertyNames(IEnumerable<string> jvmArguments) =>
         new(jvmArguments.Select(PropertyName).OfType<string>(), StringComparer.Ordinal);

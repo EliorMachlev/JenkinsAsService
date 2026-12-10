@@ -19,6 +19,12 @@ public sealed class HttpJarDownloader : IJarDownloader
     /// </summary>
     private const int StreamBufferBytes = 81920;
 
+    /// <summary>How long the jar's body may deliver nothing before the download is abandoned and retried.</summary>
+    internal static readonly TimeSpan DefaultBodyIdleTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long the jar's body may take in all (a jar is a few MB, so this allows a very slow link).</summary>
+    internal static readonly TimeSpan DefaultBodyTotalTimeout = TimeSpan.FromMinutes(10);
+
     /// <summary>Named <see cref="System.Net.Http.HttpClient"/> key. Referenced by <c>Program.cs</c> when
     /// registering the client (with resilience + optional cert pinning), so both sides stay in sync.</summary>
     public const string ClientName = "JarDownloader";
@@ -31,6 +37,12 @@ public sealed class HttpJarDownloader : IJarDownloader
         _httpFactory = httpFactory;
         _logger = logger;
     }
+
+    /// <summary>Test seam: <see cref="DefaultBodyIdleTimeout"/>.</summary>
+    internal TimeSpan BodyIdleTimeout { get; init; } = DefaultBodyIdleTimeout;
+
+    /// <summary>Test seam: <see cref="DefaultBodyTotalTimeout"/>.</summary>
+    internal TimeSpan BodyTotalTimeout { get; init; } = DefaultBodyTotalTimeout;
 
     /// <summary>Whether the request may be answered from cache, or must return the body.</summary>
     private enum FetchMode
@@ -52,6 +64,7 @@ public sealed class HttpJarDownloader : IJarDownloader
     {
         var paths = new JarCachePaths(destinationPath);
         var jarUri = BuildJarUri(jenkinsUri);
+        RemoveStaleTemps(paths);
 
         // Deliberately not "Downloading …": this runs before the conditional GET, so at this point no
         // download is known to be needed. The old wording appeared on every start and made a working cache
@@ -101,7 +114,7 @@ public sealed class HttpJarDownloader : IJarDownloader
 
         response.EnsureSuccessStatusCode();
 
-        var bytesWritten = await StreamToFile(response, paths, ct);
+        var bytesWritten = await StreamToFile(response, paths, BodyIdleTimeout, BodyTotalTimeout, ct);
         SaveValidator(response, paths);
         var hash = await SaveHash(paths, ct);
 
@@ -143,26 +156,92 @@ public sealed class HttpJarDownloader : IJarDownloader
     // Stream to a temp file then atomically move it into place, so a failure mid-download (network drop,
     // cancellation) can never leave a truncated agent.jar behind the still-valid previous validator — which
     // would 304 on the next start and launch a corrupt jar.
-    private static async Task<long> StreamToFile(HttpResponseMessage response, JarCachePaths paths, CancellationToken ct)
+    // CreateNew on a name of its own: an existing file is never truncated or written through (a link planted at the
+    // name would redirect the write), and the move only ever publishes what this download wrote.
+    private static async Task<long> StreamToFile(HttpResponseMessage response, JarCachePaths paths, TimeSpan idle,
+        TimeSpan total, CancellationToken ct)
     {
+        var temp = paths.NewTemp();
         try
         {
             long length;
-            await using (var fs = new FileStream(paths.Temp, FileMode.Create, FileAccess.Write, FileShare.None,
+            await using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                              StreamBufferBytes, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                await response.Content.CopyToAsync(fs, ct);
+                await using (var body = await response.Content.ReadAsStreamAsync(ct))
+                {
+                    await CopyBody(body, fs, idle, total, ct);
+                }
+
                 length = fs.Length;
             }
 
-            File.Move(paths.Temp, paths.Jar, overwrite: true);
+            File.Move(temp, paths.Jar, overwrite: true);
             return length;
         }
         catch
         {
-            // Best-effort cleanup of the partial download; a leftover .tmp is harmless (never used).
-            TryDelete(paths.Temp);
+            // Best-effort cleanup of the partial download; one left behind is removed by the next download.
+            TryDelete(temp);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Copies the body under timeouts of its own. The request's timeouts (the resilience handler's) end once the
+    /// headers are in, because the body is read with <see cref="HttpCompletionOption.ResponseHeadersRead"/>: a
+    /// controller or proxy that stalls mid-body would otherwise hold the bring-up, and so the whole watchdog, until
+    /// the service stops. A timeout is a <see cref="TimeoutException"/>, which the bring-up retries; only
+    /// <paramref name="ct"/> (the stop) ends it as a cancellation.
+    /// </summary>
+    internal static async Task CopyBody(Stream source, Stream destination, TimeSpan idle, TimeSpan total, CancellationToken ct)
+    {
+        using var totalCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        totalCts.CancelAfter(total);
+        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(totalCts.Token);
+        var buffer = new byte[StreamBufferBytes];
+        try
+        {
+            while (true)
+            {
+                // Re-armed per chunk: the idle limit is for no progress at all, not for a slow but moving download.
+                idleCts.CancelAfter(idle);
+                var read = await source.ReadAsync(buffer, idleCts.Token);
+                if (read == 0)
+                {
+                    return;
+                }
+
+                await destination.WriteAsync(buffer.AsMemory(0, read), idleCts.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException(totalCts.IsCancellationRequested
+                ? $"The {JarFilename} download did not finish within {total.TotalSeconds:0}s."
+                : $"The {JarFilename} download stalled: no data for {idle.TotalSeconds:0}s.");
+        }
+    }
+
+    // Partial downloads a crash or power loss left behind. Files only: a folder at the old fixed name is no longer in
+    // the way and is left alone. Best effort - one that cannot be deleted now is tried again next start.
+    private static void RemoveStaleTemps(JarCachePaths paths)
+    {
+        if (!Directory.Exists(paths.Directory))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var stale in Directory.EnumerateFiles(paths.Directory, JarCachePaths.TempPattern))
+            {
+                TryDelete(stale);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The download that follows reports a real problem with the folder.
         }
     }
 

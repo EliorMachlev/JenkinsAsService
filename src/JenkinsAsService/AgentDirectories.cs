@@ -1,5 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Security.Principal;
+
 namespace JenkinsAsService;
 
 /// <summary>
@@ -16,6 +18,14 @@ internal static class AgentDirectories
 
     // Invalid in a Windows path whatever the host OS (the tests run on Linux too, where only NUL is invalid).
     private static readonly char[] InvalidPathChars = ['"', '<', '>', '|', '*', '?'];
+
+    /// <summary>What a folder setting accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string FolderFormat = "a folder under the data directory (e.g. temp) or a fully qualified path "
+        + "(e.g. D:\\agent\\temp), without \" < > | * ? and without .. climbing out of the data directory";
+
+    /// <summary>What a file setting accepts, in words, with <paramref name="example"/> as the relative example.</summary>
+    internal static string FileFormat(string example) => $"a file under the data directory (e.g. {example}) or a fully "
+        + "qualified path, without \" < > | * ? and without .. climbing out of the data directory";
 
     /// <summary>
     /// Whether <paramref name="value"/> is usable: empty, a fully qualified path (<c>D:\cache</c>,
@@ -104,9 +114,9 @@ internal static class AgentDirectories
     internal static bool MayClean(string tempDirectory, string dataDirectory, IEnumerable<string?> inUse,
         IEnumerable<string?>? owned = null)
     {
-        var temp = Normalize(tempDirectory);
-        var data = Normalize(dataDirectory);
-        if (!IsStrictlyInside(temp, data) || IsLinkedBelow(tempDirectory, dataDirectory))
+        var temp = PathRules.Normalize(tempDirectory);
+        var data = PathRules.Normalize(dataDirectory);
+        if (!PathRules.IsStrictlyInside(temp, data) || IsLinkedBelow(tempDirectory, dataDirectory))
         {
             return false;
         }
@@ -122,7 +132,7 @@ internal static class AgentDirectories
 
         foreach (var other in inUse.OfType<string>())
         {
-            var lexical = Normalize(other);
+            var lexical = PathRules.Normalize(other);
             var real = FinalPath(other);
             if (real is null || Overlaps(lexical, temp) || Overlaps(real, realTemp) || FileIdentity.IsAtOrBelow(real, realTemp))
             {
@@ -134,7 +144,7 @@ internal static class AgentDirectories
         // folder with .m2): a temp folder inside it would empty part of that tree.
         foreach (var other in (owned ?? []).OfType<string>())
         {
-            var lexical = Normalize(other);
+            var lexical = PathRules.Normalize(other);
             var real = FinalPath(other);
             if (real is null || Overlaps(temp, lexical) || Overlaps(realTemp, real) || FileIdentity.IsAtOrBelow(realTemp, real))
             {
@@ -148,14 +158,14 @@ internal static class AgentDirectories
     // An in-use folder at or below the temp folder would lose its contents. The reverse is fine: a temp folder
     // inside the work directory empties only itself.
     private static bool Overlaps(string other, string temp) =>
-        string.Equals(other, temp, StringComparison.OrdinalIgnoreCase) || IsStrictlyInside(other, temp);
+        string.Equals(other, temp, StringComparison.OrdinalIgnoreCase) || PathRules.IsStrictlyInside(other, temp);
 
     /// <summary>
     /// <paramref name="path"/> with every junction or symbolic link on it, at any level, replaced by its final
-    /// target (normalized like <see cref="Normalize"/>), or null when a link cannot be resolved. The part from the
+    /// target (normalized like <see cref="PathRules.Normalize"/>), or null when a link cannot be resolved. The part from the
     /// first missing folder on is kept as written: nothing exists there for a link to redirect.
     /// </summary>
-    internal static string? FinalPath(string path) => Resolved(path, 0) is { } resolved ? Normalize(resolved) : null;
+    internal static string? FinalPath(string path) => Resolved(path, 0) is { } resolved ? PathRules.Normalize(resolved) : null;
 
     // Windows gives up after 63 reparse points; a deeper chain is a loop (a link into a folder below itself).
     private const int MaxLinkDepth = 63;
@@ -215,21 +225,40 @@ internal static class AgentDirectories
     // Containment above is lexical. A junction or symlink at the temp folder, or at any folder between it and the
     // data directory, would make it name some other directory (a shared one, say) whose contents Clean would
     // then delete: enumerating the root follows the link. So any link on that stretch disqualifies it.
-    private static bool IsLinkedBelow(string path, string root)
-    {
-        var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        for (var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-             current is not null && current.Length > top.Length;
-             current = Path.GetDirectoryName(current))
-        {
-            var info = new DirectoryInfo(current);
-            if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null))
-            {
-                return true;
-            }
-        }
+    private static bool IsLinkedBelow(string path, string root) => IsLinkedBelow(path, root, IsLink);
 
-        return false;
+    /// <summary>
+    /// <see cref="IsLinkedBelow(string, string)"/> with the per-folder test passed in, so a test can make it fail.
+    /// A folder that cannot be examined (access denied on its attributes or its link target, say) counts as a
+    /// link: cleanup is optional, and an exception here would otherwise stop the service starting.
+    /// </summary>
+    internal static bool IsLinkedBelow(string path, string root, Func<string, bool> isLink)
+    {
+        try
+        {
+            var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            for (var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                 current is not null && current.Length > top.Length;
+                 current = Path.GetDirectoryName(current))
+            {
+                if (isLink(current))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return true;
+        }
+    }
+
+    private static bool IsLink(string folder)
+    {
+        var info = new DirectoryInfo(folder);
+        return info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null);
     }
 
     /// <summary>
@@ -254,9 +283,12 @@ internal static class AgentDirectories
             return 0;
         }
 
+        // Read once: every folder of the tree is checked against it.
+        SecurityIdentifier? serviceIdentity = null;
         if (OperatingSystem.IsWindows())
         {
-            if (!ServiceFolderAcl.IsOwnedByService(info))
+            serviceIdentity = ServiceFolderAcl.CurrentUser();
+            if (!ServiceFolderAcl.IsOwnedByService(info, serviceIdentity))
             {
                 warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder is not owned by SYSTEM, Administrators or " +
                     "the service account, so it is not emptied. Delete it and let the service re-create it.");
@@ -275,7 +307,7 @@ internal static class AgentDirectories
         string? listingError = null;
         try
         {
-            skipped = DeleteContents(info, cancellationToken);
+            skipped = DeleteContents(info, serviceIdentity, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -297,20 +329,121 @@ internal static class AgentDirectories
         return skipped;
     }
 
+    private const string AsideMarker = ".old-";
+
+    /// <summary>
+    /// Moves what is in <paramref name="tempDirectory"/> out of the way: the folder is renamed to a sibling
+    /// <c>&lt;name&gt;.old-&lt;8 hex digits&gt;</c> and an empty one takes its place, so the agent can start at once and
+    /// the old tree is deleted later (<see cref="RemoveAside"/>). Returns false when the move is refused (a build
+    /// process still holds something open inside it); the caller then empties the folder in place instead.
+    /// <paramref name="aside"/> is null when there was nothing to move.
+    /// </summary>
+    internal static bool TrySetAside(string tempDirectory, out string? aside)
+    {
+        aside = null;
+        var info = new DirectoryInfo(tempDirectory);
+        if (!info.Exists || !info.EnumerateFileSystemInfos().Any())
+        {
+            return true;
+        }
+
+        var target = Path.Join(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(info.FullName)),
+            info.Name + AsideMarker + Guid.NewGuid().ToString("N")[..AsideSuffixLength]);
+        try
+        {
+            info.MoveTo(target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        Directory.CreateDirectory(tempDirectory);
+        aside = target;
+        return true;
+    }
+
+    private const int AsideSuffixLength = 8;
+
+    /// <summary>
+    /// The folders <see cref="TrySetAside"/> left next to <paramref name="tempDirectory"/> - from this run's move or
+    /// from a run that stopped before it finished deleting. Matches the exact name shape only, never a look-alike.
+    /// </summary>
+    internal static IReadOnlyList<string> FindAside(string tempDirectory)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(tempDirectory));
+        var parent = Path.GetDirectoryName(full);
+        if (parent is null || !Directory.Exists(parent))
+        {
+            return [];
+        }
+
+        var prefix = Path.GetFileName(full) + AsideMarker;
+        return [.. Directory.EnumerateDirectories(parent, prefix + "*")
+            .Where(d => IsAsideName(Path.GetFileName(d), prefix))];
+    }
+
+    private static bool IsAsideName(string name, string prefix) =>
+        name.Length == prefix.Length + AsideSuffixLength
+        && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        && name[prefix.Length..].All(Uri.IsHexDigit);
+
+    /// <summary>
+    /// Deletes a folder <see cref="FindAside"/> found, with what is in it. A link is removed as itself and never
+    /// entered; the folder is held open (<see cref="DirectoryGuard"/>) from before it is inspected until it is
+    /// emptied. What cannot be deleted (in use, not owned by the service) is reported through
+    /// <paramref name="warn"/> and left for the next start.
+    /// </summary>
+    internal static void RemoveAside(string aside, Action<string>? warn, CancellationToken cancellationToken)
+    {
+        var info = new DirectoryInfo(aside);
+        int skipped;
+        using (var guard = DirectoryGuard.Open(aside))
+        {
+            if (guard is null)
+            {
+                warn?.Invoke($"{aside} could not be opened to delete the temp files an earlier run left in it.");
+                return;
+            }
+
+            if (guard.IsLink)
+            {
+                skipped = -1;
+            }
+            else
+            {
+                skipped = Clean(aside, warn, cancellationToken);
+            }
+        }
+
+        if (skipped <= 0)
+        {
+            try
+            {
+                info.Delete(); // empty, or a link: removed as itself
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                warn?.Invoke($"{aside} could not be removed: {ex.Message}");
+            }
+        }
+    }
+
     // The entries of the top folder; a listing failure there propagates (reported as "could not be listed").
-    private static int DeleteContents(DirectoryInfo directory, CancellationToken cancellationToken)
+    private static int DeleteContents(DirectoryInfo directory, SecurityIdentifier? serviceIdentity,
+        CancellationToken cancellationToken)
     {
         var skipped = 0;
         foreach (var entry in directory.EnumerateFileSystemInfos())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            skipped += TryDelete(entry, cancellationToken) ? 0 : 1;
+            skipped += TryDelete(entry, serviceIdentity, cancellationToken) ? 0 : 1;
         }
 
         return skipped;
     }
 
-    private static bool TryDelete(FileSystemInfo entry, CancellationToken cancellationToken)
+    private static bool TryDelete(FileSystemInfo entry, SecurityIdentifier? serviceIdentity, CancellationToken cancellationToken)
     {
         try
         {
@@ -318,7 +451,7 @@ internal static class AgentDirectories
             // other reparse point; a non-empty one fails the delete below and is left.
             var isLink = entry.LinkTarget is not null || entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
             if (entry is DirectoryInfo directory && !isLink
-                && OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(directory))
+                && OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(directory, serviceIdentity))
             {
                 return false;
             }
@@ -331,7 +464,7 @@ internal static class AgentDirectories
                 entry.Attributes &= ~FileAttributes.ReadOnly;
             }
 
-            if (entry is DirectoryInfo folder && !isLink && DeleteContents(folder, cancellationToken) > 0)
+            if (entry is DirectoryInfo folder && !isLink && DeleteContents(folder, serviceIdentity, cancellationToken) > 0)
             {
                 return false;
             }
@@ -349,12 +482,4 @@ internal static class AgentDirectories
         Path.IsPathFullyQualified(path)
         || (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && SeparatorChars.Contains(path[2]))
         || path.StartsWith(@"\\", StringComparison.Ordinal);
-
-    private static string Normalize(string path) =>
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)).Replace('/', '\\');
-
-    private static bool IsStrictlyInside(string path, string root) =>
-        path.Length > root.Length + 1
-        && path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
-        && path[root.Length] == '\\';
 }

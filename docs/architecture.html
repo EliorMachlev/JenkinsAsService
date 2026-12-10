@@ -57,16 +57,19 @@
 &#x2502;   &#x251C;&#x2500;&#x2500; JenkinsAsService/              # .NET 10 Worker Service (net10.0-windows)
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; Program.cs                 # CLI dispatch, Serilog, host/DI, OTel, pre-flight validation
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; JenkinsAgentWorker.cs      # BackgroundService — lifecycle, supervision loop, metrics
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; AgentCommandLine.cs        # AgentLaunchInputs + the java command line and launch files
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; AgentConnectionSecrets.cs  # Agent/proxy/HTTP secrets + headers, resolved once, redaction patterns
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ServiceSettings.cs         # Config POCOs (Connection/Secret/Agent/Hardening/Logging/Recovery)
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; TelemetrySettings.cs       # OpenTelemetry config POCO
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ConfigKeys.cs              # Central section/key name constants
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ServiceSettingsValidator.cs, ControllerUrl.cs, JavaPathResolver.cs, AgentArgumentParser.cs,
-&#x2502;   &#x2502;   &#x2502;                              # AgentTransport.cs, DataPaths.cs — pure policy units
+&#x2502;   &#x2502;   &#x2502;                              # AgentTransport.cs, DataPaths.cs, PathRules.cs — pure policy units
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; AgentJvmOptions.cs, JavaRuntimeVersion.cs, HeapDumpDirectory.cs
 &#x2502;   &#x2502;   &#x2502;                              # Native JVM settings (heap, OOM, encoding per JDK)
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; LogLevelController.cs      # Hosted service — live Logging:DebugMode toggle
-&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ISecretResolver.cs / SecretResolver.cs, SecretWriter.cs,
-&#x2502;   &#x2502;   &#x2502;   ServiceSettingsNormalizer.cs, UpdateSecretCommand.cs, UpdateSecretVerifier.cs, InteractiveConfigPrompts.cs,
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ISecretResolver.cs / SecretResolver.cs / CachingSecretResolver.cs, SecretWriter.cs,
+&#x2502;   &#x2502;   &#x2502;   ServiceSettingsNormalizer.cs, UpdateSecretCommand.cs, UpdateSecretOptions.cs, UpdateSecretPreflight.cs,
+&#x2502;   &#x2502;   &#x2502;   UpdateSecretVerifier.cs, InteractiveConfigPrompts.cs,
 &#x2502;   &#x2502;   &#x2502;   ImpersonationRunner.cs, TpmSecretProtector.cs, AgentSecretFile.cs,
 &#x2502;   &#x2502;   &#x2502;   SecretRedactor.cs                             # Encoded-form scrubbing for logs
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; IJarDownloader.cs / HttpJarDownloader.cs      # Conditional GET + SHA-256 jar cache
@@ -91,7 +94,9 @@
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; DataDirectoryAcl.cs, GrantDataAccessCommand.cs,   # data-folder ACL grant, and
 &#x2502;   &#x2502;   &#x2502;   ServiceRecoveryConfigurator.cs,               # the SCM failure actions - both
 &#x2502;   &#x2502;   &#x2502;   ConfigureRecoveryCommand.cs                   # EXE custom actions, not WiX util:
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ServiceExitStatus.cs                          # exit code 1 on a failed self-stop, for SCM recovery
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; CliCommands.cs                                # the verb table (tested by reflection)
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; CliOptionParser.cs                            # shared help/parse/run prologue and option walk
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; InstalledConfig.cs                            # defensive read of an installed config
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; UninstallCleanup.cs, SecretPurger.cs,         # the 'purge' verb (uninstall CA):
 &#x2502;   &#x2502;   &#x2502;   SecretStoreNames.cs,                      # env-var / credential names, shared with the writer
@@ -165,7 +170,9 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
           <li><code>INFO: ...</code> &rarr; <code>LogInformation</code></li>
           <li><code>WARNING: ...</code> &rarr; <code>LogWarning</code></li>
           <li><code>SEVERE: ...</code> &rarr; <code>LogError</code></li>
-          <li>Everything else &rarr; <code>LogInformation</code> (or <code>LogDebug</code> in debug mode)</li>
+          <li>The JVM writes the level in its own locale, so the German, Japanese and Simplified Chinese names (<code>WARNUNG:</code>, <code>SCHWERWIEGEND:</code>, <code>&#x8b66;&#x544a;:</code>, <code>&#x91cd;&#x5927;:</code>, <code>&#x4e25;&#x91cd;:</code>, &hellip;) route the same way (<code>JavaLogLevel</code>; OpenJDK 21 translates the levels for those three locales only)</li>
+          <li>The date/class header line of a two-line <code>java.util.logging</code> record (<code>JavaLogHeader</code>) &rarr; <code>LogDebug</code>, and with debug off it is neither redacted nor logged</li>
+          <li>Everything else, such as stack-trace lines &rarr; <code>LogInformation</code> (or <code>LogDebug</code> while debug logging is on, which follows a live <code>DebugMode</code> change)</li>
         </ul>
       </li>
     </ul>
@@ -199,7 +206,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
       <li><strong>Unreachable controller:</strong> retried forever in bring-up without incrementing the crash counter &mdash; outages never cause a permanent give-up.</li>
       <li><strong>Exit signal:</strong> the launcher captures its exit <code>TaskCompletionSource</code> in a local (not a shared field), so a late exit from a killed process can't complete a newer process's signal and trigger a spurious restart.</li>
       <li><strong>Shutdown gate:</strong> every pass through the loop top checks <code>_stopping</code>/cancellation and kills (idempotently) before returning. This reaps an agent that bring-up started <em>after</em> <code>StopAsync</code>'s own kill ran (which was a no-op while nothing was running yet), so a stop during bring-up can't orphan a freshly launched <code>java.exe</code>. The loop also snapshots the agent handle per iteration &mdash; <code>StopAsync</code> runs on another thread and nulls the shared field.</li>
-      <li><strong>Backoff:</strong> 10s &rarr; 20s &rarr; 40s &rarr; 80s &rarr; ... capped at 300s.</li>
+      <li><strong>Backoff:</strong> 10s &rarr; 20s &rarr; 40s &rarr; 80s &rarr; ... capped at 300s. It also paces restarts after a crash before stability, by the consecutive crash count (<code>ComputeCrashDelaySeconds</code>), so an agent that dies on start is not relaunched in a tight loop; an agent that had been stable is restarted at once.</li>
       <li><strong>Auto-transport fallback:</strong> on a fast crash in <code>Auto</code> mode, the next bring-up toggles WebSocket &harr; direct-TCP. <code>Auto</code> also launches the agent with <code>-noReconnect</code> so a failed handshake exits the process instead of the agent retrying one transport internally forever &mdash; that exit is what lets the fallback fire.</li>
       <li><strong>SEVERE counter:</strong> <code>_severeCount</code> is <code>Interlocked.Increment</code>-ed per SEVERE line; read and reset via <code>Interlocked.Exchange</code> on each exit, and cleared by <code>KillAgent</code> so a deliberate kill doesn't carry lines into the next run's report.</li>
     </ul>
@@ -241,7 +248,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
 
     <h2 id="http-resilience">HTTP Resilience</h2>
 
-    <p>The <code>HttpClient</code> used by <code>HttpJarDownloader</code> is registered as a named client (<code>"JarDownloader"</code>) with <code>AddStandardResilienceHandler()</code> from <code>Microsoft.Extensions.Http.Resilience</code>. This provides automatic retry, circuit breaker, and timeout. Separate from the watchdog's recovery loop.</p>
+    <p>The <code>HttpClient</code> used by <code>HttpJarDownloader</code> is registered as a named client (<code>"JarDownloader"</code>) with <code>AddStandardResilienceHandler()</code> from <code>Microsoft.Extensions.Http.Resilience</code>. This provides automatic retry, circuit breaker, and timeout. Those end with the response headers (the body is streamed with <code>ResponseHeadersRead</code>), so <code>HttpJarDownloader.CopyBody</code> reads the body under its own linked-token limits: 60&nbsp;s without data, 10 minutes in all; either is a <code>TimeoutException</code> the bring-up retries. Separate from the watchdog's recovery loop.</p>
 
     <h2 id="constants">Constants</h2>
 
@@ -322,7 +329,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
           </tr>
           <tr>
             <td><code>ISecretResolver</code></td>
-            <td><code>SecretResolver</code> (TPM/DPAPI/CredMgr/EnvVar/plaintext)</td>
+            <td><code>CachingSecretResolver</code> over <code>SecretResolver</code> (TPM/DPAPI/CredMgr/EnvVar/plaintext); one instance, also used by the jar download client</td>
           </tr>
           <tr>
             <td><code>IAgentProcessLauncher</code></td>
@@ -402,7 +409,7 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
             <td>200 download + ETag/SHA-256 save, 304 skip, If-None-Match, orphan-etag guard, 500 leaves old jar intact, mid-stream failure can't corrupt the jar (atomic temp-file move), 304 with a tampered cached jar forces an unconditional re-download</td>
           </tr>
           <tr>
-            <td><code>SecretResolverTests</code> / <code>SecretWriterTests</code> / <code>SecretWriterMergeTests</code></td>
+            <td><code>SecretResolverTests</code> / <code>CachingSecretResolverTests</code> / <code>SecretWriterTests</code> / <code>SecretWriterMergeTests</code></td>
             <td>Per-mode round-trips (DPAPI machine/user, unprotected), missing env var/credential errors, nested-config preservation, wrong-typed existing fields fall back instead of crashing, and <code>--merge</code> applying only the fields supplied</td>
           </tr>
           <tr>

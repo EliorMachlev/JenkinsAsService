@@ -139,7 +139,7 @@ public class InstallerMitigationAuthoringTests
     [Fact]
     public void JENKINS_MITIGATIONS_stays_Secure_with_its_empty_value_restore()
     {
-        var package = Load("Package.wxs");
+        var package = RepoFiles.Installer("Package.wxs");
 
         var property = package.Descendants(Wix + "Property").Single(p => (string?)p.Attribute("Id") == Mitigations);
         ((string?)property.Attribute("Secure")).Should().Be("yes");
@@ -153,7 +153,7 @@ public class InstallerMitigationAuthoringTests
     [Fact]
     public void The_checkboxes_have_no_Property_row_so_a_cleared_digit_can_render_cleared()
     {
-        Load("Package.wxs").Descendants(Wix + "Property")
+        RepoFiles.Installer("Package.wxs").Descendants(Wix + "Property")
             .Select(p => (string?)p.Attribute("Id"))
             .Should().NotIntersectWith(Boxes);
     }
@@ -161,7 +161,7 @@ public class InstallerMitigationAuthoringTests
     [Fact]
     public void The_advanced_merge_still_runs_on_fresh_install_only()
     {
-        var row = Load("Package.wxs").Descendants(Wix + "Custom")
+        var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "Custom")
             .Single(c => (string?)c.Attribute("Action") == "WriteAdvanced3");
 
         ((string?)row.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED");
@@ -198,7 +198,7 @@ public class InstallerMitigationAuthoringTests
 
     private static void PressNext(Dictionary<string, string> props)
     {
-        var next = Load("ConfigDialog.wxs").Descendants(Wix + "Dialog")
+        var next = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog")
             .Single(d => (string?)d.Attribute("Id") == "AdvancedOptionsDlg")
             .Elements(Wix + "Control").Single(c => (string?)c.Attribute("Id") == "Next");
 
@@ -219,7 +219,7 @@ public class InstallerMitigationAuthoringTests
     }
 
     private static IEnumerable<XElement> SeedRows() =>
-        Load("Package.wxs").Descendants(Wix + "SetProperty")
+        RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
             .Where(s => ((string?)s.Attribute("Action"))?.StartsWith("SeedMitigation", StringComparison.Ordinal) == true);
 
     // [PROP] substitution - all the Formatted syntax the Next rows use.
@@ -227,22 +227,4 @@ public class InstallerMitigationAuthoringTests
         Regex.Replace(value, @"\[([A-Za-z_][A-Za-z0-9_.]*)\]", m => props.GetValueOrDefault(m.Groups[1].Value, ""));
 
     private static bool IsSet(IReadOnlyDictionary<string, string> props, string name) =>
-        !string.IsNullOrEmpty(props.GetValueOrDefault(name));
-
-    private static XDocument Load(string file)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.Combine(dir.FullName, "src", "JenkinsAsService.Installer", file);
-            if (File.Exists(candidate))
-            {
-                return XDocument.Load(candidate);
-            }
-
-            dir = dir.Parent;
-        }
-
-        throw new FileNotFoundException($"Could not find src/JenkinsAsService.Installer/{file} above the test binary.");
-    }
-}
+        !string.IsNullOrEmpty(props.GetValueOrDefault(name));}

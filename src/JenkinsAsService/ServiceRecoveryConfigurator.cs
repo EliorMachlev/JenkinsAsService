@@ -14,7 +14,9 @@ namespace JenkinsAsService;
 /// <para>
 /// The outer half of the recovery story — the in-process watchdog handles a crashed <em>agent</em>, these
 /// handle a crashed or given-up <em>service</em>. That is why <c>JenkinsAgentWorker</c> calls
-/// <c>StopApplication()</c> on give-up rather than just returning: SCM must see a stopped service to act.
+/// <c>StopApplication()</c> on give-up rather than just returning: SCM must see a stopped service to act. A give-up
+/// is a clean stop, which SCM only counts as a failure because the actions are also enabled for non-crash failures
+/// (fFailureActionsOnNonCrashFailures) and the stop reports a non-zero exit code (<see cref="ServiceExitStatus"/>).
 /// </para>
 /// <para>Set through the SCM API rather than by WiX; see the installer .wixproj for why neither WiX route works.
 /// The lifecycle settings follow for the same reason and one more: the config file is their source of truth,
@@ -60,7 +62,7 @@ public static class ServiceRecoveryConfigurator
                 if (missing.Count > 0)
                 {
                     log?.Invoke(
-                        $"Error: Service:Dependencies names a service that does not exist: {string.Join(", ", missing)}. "
+                        $"Error: {ConfigKeys.Service.DependenciesPath} names a service that does not exist: {string.Join(", ", missing)}. "
                         + "Nothing was changed.");
                     return false;
                 }
@@ -69,7 +71,7 @@ public static class ServiceRecoveryConfigurator
             ConfigureWindows(serviceName, lifecycle);
             log?.Invoke(
                 $"Configured '{serviceName}' to restart on each of the first {RestartAttempts} failures " +
-                $"({RestartDelayMs / 1000}s apart).");
+                $"({RestartDelayMs / 1000}s apart), including a stop with a failure exit code.");
             if (lifecycle is not null)
             {
                 log?.Invoke(DescribeLifecycle(lifecycle));
@@ -157,6 +159,7 @@ public static class ServiceRecoveryConfigurator
         }
 
         ApplyFailureActions(service);
+        ApplyFailureActionsFlag(service);
 
         if (lifecycle is not null)
         {
@@ -204,6 +207,20 @@ public static class ServiceRecoveryConfigurator
         }
     }
 
+    /// <summary>
+    /// Without this flag SCM runs the failure actions only when the process dies without reporting SERVICE_STOPPED.
+    /// The service gives up by stopping cleanly with a non-zero exit code, which counts as a failure only with it set.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static void ApplyFailureActionsFlag(NativeMethods.ServiceHandle service)
+    {
+        var flag = new NativeMethods.ServiceFailureActionsFlag { FailureActionsOnNonCrashFailures = true };
+        if (!NativeMethods.ChangeServiceConfig2(service, NativeMethods.ServiceConfigFailureActionsFlag, ref flag))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "ChangeServiceConfig2 (failure actions flag) failed.");
+        }
+    }
+
     [SupportedOSPlatform("windows")]
     private static void ApplyLifecycle(NativeMethods.ServiceHandle service, ServiceLifecycleOptions lifecycle)
     {
@@ -245,6 +262,7 @@ public static class ServiceRecoveryConfigurator
         internal const int ServiceStart = 0x0010;
         internal const int ServiceConfigFailureActions = 2;
         internal const int ServiceConfigDelayedAutoStartInfo = 3;
+        internal const int ServiceConfigFailureActionsFlag = 4;
         internal const int ServiceConfigPreshutdownInfo = 7;
         internal const int ScActionRestart = 1;
         internal const uint ServiceNoChange = 0xFFFFFFFF;
@@ -280,6 +298,12 @@ public static class ServiceRecoveryConfigurator
             [MarshalAs(UnmanagedType.Bool)] internal bool DelayedAutostart;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ServiceFailureActionsFlag
+        {
+            [MarshalAs(UnmanagedType.Bool)] internal bool FailureActionsOnNonCrashFailures;
+        }
+
         [DllImport("advapi32.dll", EntryPoint = "OpenSCManagerW", SetLastError = true, CharSet = CharSet.Unicode)]
         internal static extern ServiceHandle OpenSCManager(string? machineName, string? databaseName, int access);
 
@@ -300,6 +324,11 @@ public static class ServiceRecoveryConfigurator
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool ChangeServiceConfig2(
             ServiceHandle service, int infoLevel, ref ServiceDelayedAutoStartInfo info);
+
+        [DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfig2W", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool ChangeServiceConfig2(
+            ServiceHandle service, int infoLevel, ref ServiceFailureActionsFlag info);
 
         [DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfigW", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]

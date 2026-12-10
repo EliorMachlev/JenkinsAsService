@@ -176,7 +176,7 @@ public class InstallerUrlPrecheckAuthoringTests
     {
         // ControlEvent.Condition holds 255 characters; a longer one is an ICE03 warning, which is how the
         // colon-digit test came to be split over two rows.
-        foreach (var publish in Load("ConfigDialog.wxs").Descendants(Wix + "Publish"))
+        foreach (var publish in RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Publish"))
         {
             (((string?)publish.Attribute("Condition"))?.Length ?? 0).Should().BeLessThanOrEqualTo(255,
                 (string?)publish.Attribute("Value"));
@@ -254,22 +254,4 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     private static XElement Dialog(string id) =>
-        Load("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => (string?)d.Attribute("Id") == id);
-
-    private static XDocument Load(string file)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.Join(dir.FullName, "src", "JenkinsAsService.Installer", file);
-            if (File.Exists(candidate))
-            {
-                return XDocument.Load(candidate);
-            }
-
-            dir = dir.Parent;
-        }
-
-        throw new FileNotFoundException($"Could not find src/JenkinsAsService.Installer/{file} above the test binary.");
-    }
-}
+        RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => (string?)d.Attribute("Id") == id);}

@@ -64,6 +64,7 @@
       <li>When <code>agent.log</code> exceeds 10MB, it rolls to <code>agent_001.log</code>, <code>agent_002.log</code>, etc.</li>
       <li>Number of retained files is configurable via <code>RetainedLogs</code> (default: 3). Oldest files are permanently deleted (skips recycle bin).</li>
       <li>Logs are appended across restarts &mdash; never wiped</li>
+      <li>Writes are buffered and reach the file within a second (all of it on a normal stop), so a tail can lag by that much; only a process killed outright can lose that last second. Warnings and errors also go to the <a href="#windows-event-log">Event Log</a> at once.</li>
     </ul>
 
     <h3 id="windows-event-log">Windows Event Log</h3>
@@ -142,6 +143,16 @@
             <td>Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.)</td>
           </tr>
           <tr>
+            <td><code>'Connection:JnlpUrl' uses http: the JNLP file the agent fetches from it ... travels unencrypted and can be read or altered. Consider HTTPS.</code></td>
+            <td>Warning</td>
+            <td>The JNLP file names the endpoint the agent connects to and can carry the secret. Use an <code>https</code> JNLP URL. (Not blocked.)</td>
+          </tr>
+          <tr>
+            <td><code>'Secret:Mode' is EnvironmentVariable: ... which every local user and every process can read.</code></td>
+            <td>Warning</td>
+            <td>Machine environment variables are readable by every local user. Switch to <code>Dpapi</code>, <code>Tpm</code> or <code>CredentialManager</code> with <code>update-secret</code>. (Not blocked.)</td>
+          </tr>
+          <tr>
             <td><code>Connectivity test to &lt;host&gt;:&lt;port&gt; timed out</code> / <code>failed</code></td>
             <td>Warning</td>
             <td>Controller unreachable &mdash; check firewall, DNS, the port, and that Jenkins is running.</td>
@@ -189,7 +200,7 @@
 
     <ul>
       <li><strong>HTTP error during download</strong> &mdash; verify <code>Connection:Url</code> and that the controller serves <code>/jnlpJars/agent.jar</code>. The download is retried by the supervision loop with backoff; it never counts toward <code>MaxRetries</code>.</li>
-      <li><strong>Download hangs</strong> &mdash; network or proxy. The named <code>HttpClient</code> has a standard resilience handler (retry, circuit breaker, timeout), so a genuine hang shows up as repeated timeout warnings rather than a stuck service.</li>
+      <li><strong>Download hangs</strong> &mdash; network or proxy. The named <code>HttpClient</code> has a standard resilience handler (retry, circuit breaker, timeout) up to the response headers, and the body is read under limits of its own (no data for 60&nbsp;s, or 10 minutes in all: <code>The agent.jar download stalled</code> / <code>did not finish</code>), so a genuine hang shows up as repeated timeout warnings rather than a stuck service.</li>
       <li><strong>Repeated full downloads instead of 304s</strong> &mdash; the cached jar failed its SHA-256 check (tampered, or truncated by something outside the service) and was deliberately re-fetched, or the controller sends no <code>ETag</code>. Check what else writes to the <code>agent\</code> cache directory; nothing else should.</li>
       <li><strong>TLS failure with a pin configured</strong> &mdash; <code>Connection:ControllerCertThumbprint</code> replaces chain trust for this download. After a controller certificate renewal the pin must be updated, or the download fails while everything else looks healthy.</li>
       <li><strong>Behind a proxy: the jar downloads but the node never comes online</strong> &mdash; the classic symptom of configuring one side only. The Java agent's own long-lived connection is the <em>JVM's</em>: it follows <code>Connection:Proxy</code> only with <code>Agent:UseConnectionProxy</code> on, which a fresh install writes but an upgraded config keeps off. Turn it on (<code>update-secret --silent --merge --use-connection-proxy true</code>) or pass the flags by hand in <code>Agent:JvmArguments</code>. The startup log line <em>"Agent JVM: ... proxy from Connection:Proxy on/off"</em> says which applies, and any warning about a dropped flag group names the conflicting <code>-D</code> property.</li>
@@ -249,7 +260,10 @@
 
     <p>Applied during installation by the <code>ConfigureRecovery</code> custom action &mdash; no manual configuration needed. Verify or re-apply it at any time:</p>
     <pre data-lang="powershell"><code>sc.exe qfailure Jenkins
+sc.exe qfailureflag Jenkins
 &amp; "$env:ProgramFiles\Jenkins\JenkinsAsService.exe" configure-recovery</code></pre>
+    <p><code>qfailureflag</code> should read <code>TRUE</code>: the service gives up (and stops on an invalid configuration) by stopping cleanly with exit code&nbsp;1, and SCM runs the actions for such a stop only with that flag set. An install configured before the flag existed reads <code>FALSE</code> until <code>configure-recovery</code> or a repair re-applies it.</p>
+    <p>In the System event log such a stop shows as event <strong>7023</strong> (&ldquo;terminated with the following error: Incorrect function&rdquo; &mdash; that is exit code&nbsp;1, not a real Win32 error) followed by <strong>7031</strong> naming the restart; the reason is in the Application log under source <code>JenkinsAsService</code>. The third action repeats for every later failure, so a configuration that stays invalid is retried every 10&nbsp;seconds until it is fixed. A service built before this fix stopped on an invalid configuration <em>before</em> it reached the Service Control Manager, which logged it as a start failure (7000/7009, &ldquo;did not respond to the start or control request in a timely fashion&rdquo;) and did not restart it.</p>
     <p>Re-applying is safe and idempotent, and a repair (<code>msiexec /f</code>) does it for you.</p>
 
     <h2 id="service-runs-as-localsystem">Service is running as LocalSystem</h2>

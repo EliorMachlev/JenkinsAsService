@@ -116,10 +116,9 @@ For environments where MSI installation isn't possible, download the `.7z` archi
 # Least-privilege virtual service account (matches the MSI default). Use obj= LocalSystem only if required.
 sc.exe create Jenkins binPath= "D:\Jenkins\JenkinsAsService.exe" start= auto obj= "NT SERVICE\Jenkins"
 
-# The two steps the MSI does for you. Both are idempotent, and both need the service to exist first:
-# the virtual account's SID is created by sc.exe create, so an earlier ACL grant cannot resolve it.
+# The two steps the MSI does for you. Both are idempotent; configure-recovery needs the service to exist.
 .\JenkinsAsService.exe configure-recovery                                  # restart on the first 3 failures
-.\JenkinsAsService.exe grant-data-access --account "NT SERVICE\Jenkins"    # make the data folder writable
+.\JenkinsAsService.exe grant-data-access --account "NT SERVICE\Jenkins"    # give the data folder its own DACL
 
 sc.exe start Jenkins
 ```
@@ -163,7 +162,7 @@ The per-architecture `.msi` packages are still published for deployment tools th
 >
 > It also removes the **secret from its store** — the TPM key, Credential Manager entry, or machine environment variable, per `Secret:Mode` — so nothing usable is left behind. A Credential Manager entry written with `--impersonate` belongs to that user's vault and must be removed while logged on as them (`cmdkey /delete:JenkinsAsService/AgentSecret`); the purge tells you if it hit this.
 >
-> For a manual install there is no MSI to run the cleanup, hence the `purge` call above. It honours a relocated `Agent:DataDirectory` and refuses to delete a drive root or a system folder.
+> For a manual install there is no MSI to run the cleanup, hence the `purge` call above. It honours a relocated `Agent:DataDirectory`, refuses to delete a drive root, a system folder or a data directory that is a link, and never follows a link inside the tree.
 
 ## Configuration
 
@@ -185,7 +184,7 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 | `Secret:ViaFile` | No | `true` | Pass the secret as `-secret @<file>` (ACL-restricted) instead of inline, keeping it out of the process table |
 | `Agent:JavaPath` | No | `JAVA_HOME` | Path to JDK `bin` folder |
 | `Agent:CustomArguments` | No | *(empty)* | Extra `java.exe` args (supports quoted values and escaped quotes) |
-| `Agent:DataDirectory` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\` |
+| `Agent:DataDirectory` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\`. Must be a full path (env vars expanded); a relative one is refused |
 | `Agent:UseWindowsTrustStore` | No | `false` (fresh install `true`) | Agent JVM trusts the service identity's current-user Windows root store (`-Djavax.net.ssl.trustStoreType=Windows-ROOT`), not the computer store |
 | `Agent:UseConnectionProxy` | No | `false` (fresh install `true`) | Agent JVM gets proxy flags derived from `Connection:Proxy` / `ProxyBypass` |
 | `Agent:PassProxyCredentials` | No | `false` | Opt-in: also hand the proxy credentials to the agent JVM (off the process table, but a JVM system property) |
@@ -211,7 +210,7 @@ JenkinsAsService.exe update-secret --secret "your-secret" --url "https://jenkins
 | `Unprotected` | Plaintext | Returned as-is |
 | `Dpapi` | Base64 DPAPI ciphertext | `ProtectedData.Unprotect` (machine-scoped, non-portable) |
 | `Tpm` | Base64 RSA ciphertext | `RSACng` decrypt via the TPM Platform Crypto Provider (non-exportable, machine-bound key) |
-| `EnvironmentVariable` | Env var name | Reads machine-level environment variable (default: `JENKINS_SECRET`) |
+| `EnvironmentVariable` | Env var name | Reads machine-level environment variable (default: `JENKINS_SECRET`). Every local user can read it; the service warns at startup |
 | `CredentialManager` | Target name | Reads from Windows Credential Manager |
 
 ### OpenTelemetry
@@ -258,9 +257,10 @@ The watchdog is event-driven — it awaits the process exit signal, not a pollin
 
 1. On 60s of stability, reset the crash counter
 2. On a **crash** (real exit before stability): log the exit code + SEVERE count, kill, and in `Auto` transport mode toggle WebSocket ↔ direct-TCP for the next attempt
-3. Count the crash; if consecutive crashes exceed `Recovery:MaxRetries`, call `StopApplication()` so the service stops (rather than leaving a dead agent behind a `RUNNING` service)
+3. Count the crash; if consecutive crashes exceed `Recovery:MaxRetries`, call `StopApplication()` so the service stops (rather than leaving a dead agent behind a `RUNNING` service), reporting exit code 1 so SCM treats the stop as a failure
+4. Otherwise go back to bring-up, after the same backoff by consecutive crashes (`Watchdog: waiting Ns before restarting the agent...`), so an agent that dies on start is not relaunched in a tight loop; an agent that had been stable is restarted at once
 
-The MSI installer configures Windows-level service recovery automatically: first, second, and third failures all restart the service after 10 seconds, with the failure counter resetting daily — so a crash-loop give-up is itself recovered by SCM.
+The MSI installer configures Windows-level service recovery automatically: first, second, and third failures all restart the service after 10 seconds, with the failure counter resetting daily — so a crash-loop give-up is itself recovered by SCM. Every stop the service makes on its own because it failed (a give-up, an invalid config, a missing work folder) exits with code 1, and the recovery actions are enabled for such non-crash failures too (`sc.exe qfailureflag Jenkins` reads `TRUE`); a stop you request exits 0 and is left alone.
 
 ## Troubleshooting
 
@@ -279,6 +279,8 @@ Log messages the service emits, by severity. **Errors** stop the service (or the
 | `Watchdog: Failed to download or start the agent — will retry` | Error | Jar download or process launch failed — check the jar URL, disk permissions, and Java. Retried automatically with backoff. |
 | `Watchdog: Max retries (N) exceeded — the agent keeps crashing. Stopping the service.` | Error | A persistent crash-loop hit `Recovery:MaxRetries`; the service stops itself so Windows Service Recovery restarts it. Enable `DebugMode` and inspect the exit codes. |
 | `Connection:Url uses http — agent secret will be sent unencrypted. Consider HTTPS.` | Warning | Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.) |
+| `'Connection:JnlpUrl' uses http: the JNLP file ... travels unencrypted and can be read or altered.` | Warning | The JNLP file names the endpoint and can carry the secret. Use an `https` JNLP URL. (Not blocked.) |
+| `'Secret:Mode' is EnvironmentVariable: ... every local user and every process can read.` | Warning | Switch to `Dpapi`, `Tpm` or `CredentialManager` with `update-secret`. (Not blocked.) |
 | `Connectivity test to <host>:<port> timed out` / `failed` | Warning | Controller unreachable — check firewall, DNS, the port, and that Jenkins is running. |
 | `Watchdog: Jenkins unreachable — will keep retrying.` | Warning | Controller down during (re)connect. Retried indefinitely with backoff; does **not** count toward `MaxRetries`. |
 | `Watchdog: Agent emitted N SEVERE event(s) before exiting.` | Warning | The agent logged SEVERE lines before dying — check the controller logs and that `AgentName`/`Secret` match the node exactly. |

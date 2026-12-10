@@ -24,6 +24,7 @@ public sealed class SupervisionLoopTests : IDisposable
     private readonly IConnectivityChecker _connectivity = Substitute.For<IConnectivityChecker>();
     private readonly ISecretResolver _secretResolver = Substitute.For<ISecretResolver>();
     private readonly IHostApplicationLifetime _lifetime = Substitute.For<IHostApplicationLifetime>();
+    private readonly ServiceExitStatus _exitStatus = new();
 
     public SupervisionLoopTests()
     {
@@ -60,6 +61,56 @@ public sealed class SupervisionLoopTests : IDisposable
         _lifetime.DidNotReceive().StopApplication();
 
         await StopQuietly(worker);
+        _exitStatus.Failed.Should().BeFalse("a requested stop exits 0, or SCM recovery would restart a stopped service");
+    }
+
+    [Fact]
+    public async Task Agent_that_crashes_before_stability_is_restarted_only_after_a_backoff()
+    {
+        var first = new FakeAgentProcess();
+        var second = new FakeAgentProcess();
+        _launcher.Enqueue(first, second);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 1, backoffMaxSec: 1);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var sw = Stopwatch.StartNew();
+        first.SignalExit(exitCode: 1);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        sw.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(800),
+            "an agent that dies before the stability window must not be relaunched in a tight loop");
+        logger.Messages.Should().Contain(m => m.Contains("waiting 1s before restarting the agent"));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Agent_that_crashes_after_stability_is_restarted_at_once()
+    {
+        var first = new FakeAgentProcess();
+        var second = new FakeAgentProcess();
+        _launcher.Enqueue(first, second);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 50, backoffBaseSec: 1, backoffMaxSec: 1);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await WaitUntil(() => worker.CurrentRunReachedStabilityForTests);
+
+        first.SignalExit(exitCode: 1);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        logger.Messages.Should().NotContain(m => m.Contains("before restarting the agent"),
+            "a crash after a stable run is an isolated failure, restarted without a wait");
+
+        await StopQuietly(worker);
     }
 
     [Fact]
@@ -76,6 +127,7 @@ public sealed class SupervisionLoopTests : IDisposable
         // crash 1, 2, then crash 3 > MaxRetries(2) → give up and stop the host.
         await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
         _launcher.StartCount.Should().Be(3, "three crashes are needed to exceed a MaxRetries of 2");
+        _exitStatus.ExitCode.Should().Be(ServiceExitStatus.FailureExitCode, "SCM recovery acts only on a non-zero exit code");
 
         await StopQuietly(worker);
     }
@@ -142,7 +194,7 @@ public sealed class SupervisionLoopTests : IDisposable
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _connectivity.Check(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(_ => gate.Task);
-        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns("S3ntinel-Pr0xy-Pa55");
+        _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("S3ntinel-Pr0xy-Pa55");
         _launcher.Enqueue(new FakeAgentProcess());
 
         var worker = CreateWorker(maxRetries: 0, configure: s =>
@@ -595,6 +647,52 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stop_that_disposes_the_agent_while_its_exit_is_read_is_not_a_failure()
+    {
+        // The agent exits on its own; the loop passes its _stopping check, and while it reads the exit code a stop
+        // begins and kills and disposes the agent. The read must not throw (which logged "Service failed") and the
+        // exit must be classified as the stop, not counted as a crash.
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var agent = new FakeAgentProcess();
+        _launcher.Enqueue(agent, new FakeAgentProcess());
+
+        var worker = CreateWorker(maxRetries: 5, logger: logger);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        Task? stop = null;
+        var disposedInWindow = false;
+        agent.OnExitCodeRead = () =>
+        {
+            agent.OnExitCodeRead = null;
+            stop = Task.Run(() => worker.StopAsync(CancellationToken.None));
+            disposedInWindow = SpinWait.SpinUntil(() => agent.WasDisposed, TimeSpan.FromSeconds(5));
+        };
+
+        agent.SignalExit(exitCode: 1);
+        await WaitUntil(() => stop is not null);
+        await stop!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        disposedInWindow.Should().BeTrue("the stop disposed the agent while the loop was reading its exit");
+        logger.Messages.Should().NotContain(m => m.Contains("Service failed"), "a disposed agent's exit is not a fault");
+        logger.Messages.Should().NotContain(m => m.Contains("Crash"), "the exit was the stop");
+        _launcher.StartCount.Should().Be(1, "no recovery start after a deliberate stop");
+        _exitStatus.Failed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void An_exit_code_that_cannot_be_read_is_reported_as_unknown()
+    {
+        var agent = new FakeAgentProcess();
+        agent.SignalExit(exitCode: 3);
+        agent.Dispose();
+
+        JenkinsAgentWorker.ReadExitCode(agent).Should().Be(-1);
+    }
+
+    [Fact]
     public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
@@ -609,7 +707,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task Derived_agent_flags_and_the_proxy_argument_file_precede_the_operators_JvmArguments()
     {
         const string sentinel = "S3ntinel-Pr0xy-Pa55";
-        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns(sentinel);
+        _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns(sentinel);
         var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx256m", configure: s =>
         {
             s.Connection.Proxy = "proxy:3128";
@@ -647,7 +745,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Fact]
     public async Task Without_the_opt_in_no_proxy_credentials_reach_the_agent_command_line()
     {
-        _secretResolver.ResolveProxyPassword(Arg.Any<ServiceSettings>()).Returns("S3ntinel-Pr0xy-Pa55");
+        _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("S3ntinel-Pr0xy-Pa55");
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
             s.Connection.Proxy = "proxy:3128";
@@ -839,6 +937,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
         _launcher.StartCount.Should().Be(0, "retrying cannot bring a missing volume back");
         Directory.Exists(Path.Combine(_dataDir, DataPaths.WorkFolderName)).Should().BeFalse("the service must not paper over it");
+        _exitStatus.Failed.Should().BeTrue("a restart by SCM recovery re-checks for the volume");
         logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
@@ -983,13 +1082,33 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Fact]
+    public async Task A_run_the_pre_flight_already_failed_starts_nothing_and_stops_the_host()
+    {
+        // Program marks the failure and still runs the host under SCM (a process that exits before connecting is a
+        // start failure, which SCM never recovers from); the worker must then only stop, and log nothing more.
+        _exitStatus.MarkFailed();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        _connectivity.ReceivedCalls().Should().BeEmpty("no bring-up runs on a configuration the pre-flight refused");
+        _exitStatus.Failed.Should().BeTrue();
+        logger.Exceptions.Should().BeEmpty("the pre-flight already logged the reason");
+
+        await StopQuietly(worker);
+    }
+
     [Theory]
     [InlineData(ConfigKeys.Agent.LoggingConfigPath, AgentSecretFile.WebSocketHeadersFileName)]
     [InlineData(ConfigKeys.Connection.CaCertificatePath, AgentSecretFile.CertificateArgsFileName)]
     public async Task An_input_naming_a_launch_file_stops_the_service_before_it_is_deleted(string setting, string launchFile)
     {
         var path = Path.Combine(_dataDir, launchFile);
-        WriteCertificate(path);
+        TestCertificates.WritePem(path);
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
@@ -1007,6 +1126,7 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
 
         _launcher.StartCount.Should().Be(0);
+        _exitStatus.Failed.Should().BeTrue("a non-transient failure stops the service with a failure exit code");
         File.Exists(path).Should().BeTrue("the launch-file clean-up must not run over a configured input");
         logger.Exceptions.Should().Contain(e => e.Message.Contains(setting, StringComparison.Ordinal) && e.Message.Contains(launchFile, StringComparison.Ordinal));
 
@@ -1017,7 +1137,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task Debug_mode_never_overwrites_a_ca_certificate_at_the_generated_config_path()
     {
         var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
-        WriteCertificate(path);
+        TestCertificates.WritePem(path);
         var before = File.ReadAllText(path);
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
@@ -1065,6 +1185,87 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task The_agents_endpoint_is_probed_while_the_controller_probe_is_still_running()
+    {
+        // The controller's probe answers only once the endpoint's has started: run one after the other, the
+        // endpoint would never be probed and the agent never started.
+        var endpointProbed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _connectivity.Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => endpointProbed.Task.WaitAsync(call.Arg<CancellationToken>()));
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                endpointProbed.TrySetResult();
+                return Task.CompletedTask;
+            });
+        _launcher.Enqueue(new FakeAgentProcess());
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Connection.Direct = "agents.corp:50000";
+            s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task When_both_probes_fail_the_controllers_failure_is_reported()
+    {
+        // The endpoint fails first in time; the controller's failure is still the one named.
+        _connectivity.Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Delay(50);
+                throw new InvalidOperationException("controller probe failed");
+            });
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint probe failed")));
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            s.Connection.Direct = "agents.corp:50000";
+            s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins unreachable", StringComparison.Ordinal)));
+
+        logger.Messages.First(m => m.Contains("Jenkins unreachable", StringComparison.Ordinal))
+            .Should().Contain("controller probe failed");
+        _launcher.StartCount.Should().Be(0);
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData("agent.log", "service's own log")]
+    [InlineData("agent_002.clef", "service's own log")]
+    [InlineData("agent/logs/remoting.log", "agent.jar cache folder")]
+    [InlineData("heapdumps/remoting.log", "heap-dump folder")]
+    [InlineData("work/remoting/jarCache/remoting.log", "remoting's jar cache")]
+    public async Task A_remoting_log_among_files_the_service_manages_is_refused(string log, string named)
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.RemotingLogFile = log);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        logger.Exceptions.Should().Contain(e =>
+            e.Message.Contains(ConfigKeys.Agent.RemotingLogFilePath, StringComparison.Ordinal)
+            && e.Message.Contains(named, StringComparison.Ordinal));
+        Directory.Exists(Path.Combine(_dataDir, "agent", "logs")).Should().BeFalse("the folder is refused before it is created");
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task Debug_mode_never_overwrites_a_remoting_log_at_the_generated_config_path()
     {
         var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
@@ -1086,6 +1287,101 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Fact]
+    public async Task Debug_mode_creates_its_logging_config_afresh_rather_than_writing_into_a_planted_one()
+    {
+        // A file someone else left at the name keeps their ownership and DACL when written in place, and they could
+        // then point a java.util.logging FileHandler anywhere the service account can write.
+        var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
+        File.WriteAllText(path, "handlers=java.util.logging.FileHandler\n");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.DebugMode = true);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.ReadAllText(path).Should().Be(RemotingLog.DebugConfig);
+        _launcher.LastStartInfo!.ArgumentList.Should().ContainInOrder(RemotingLog.LoggingConfigOption, path);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.GetUnixFileMode(path).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task Debug_mode_replaces_a_link_at_the_generated_config_path_without_writing_through_it()
+    {
+        var target = Path.Combine(_dataDir, "elsewhere.properties");
+        File.WriteAllText(target, "untouched");
+        var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
+        try
+        {
+            File.CreateSymbolicLink(path, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.DebugMode = true);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        File.ReadAllText(target).Should().Be("untouched");
+        new FileInfo(path).LinkTarget.Should().BeNull();
+        File.ReadAllText(path).Should().Be(RemotingLog.DebugConfig);
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_logging_config_another_user_owns_stops_the_service_before_the_agent_starts()
+    {
+        // A java.util.logging configuration picks the handlers and the files they write, as the service account.
+        var path = Path.Combine(_dataDir, "logging.properties");
+        File.WriteAllText(path, ".level=INFO\n");
+        if (!ForeignOwner.TryGiveToUsers(path))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.LoggingConfig = "logging.properties");
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        _exitStatus.Failed.Should().BeTrue("a non-transient failure stops the service with a failure exit code");
+        logger.Exceptions.Should().Contain(e =>
+            e.Message.Contains(ConfigKeys.Agent.LoggingConfigPath, StringComparison.Ordinal)
+            && e.Message.Contains("not owned by", StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task A_logging_config_the_service_identity_owns_is_accepted()
+    {
+        // The refusal side is the test above (it needs an elevated run to hand the file to another owner); this
+        // pins that the operator's own file is not caught by ServiceFolderAcl.UntrustedOwnerProblem.
+        File.WriteAllText(Path.Combine(_dataDir, "logging.properties"), ".level=INFO\n");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.LoggingConfig = "logging.properties");
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        _launcher.LastStartInfo!.ArgumentList.Should()
+            .ContainInOrder(RemotingLog.LoggingConfigOption, Path.Combine(_dataDir, "logging.properties"));
+
+        await StopQuietly(worker);
+    }
+
     [Theory]
     [InlineData("caf\u00e9.pem", "", false)]
     [InlineData("caf\u00e9.pem", "UTF-8", true)]
@@ -1093,7 +1389,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task A_ca_certificate_path_goes_through_the_argument_file_charset_check(string name, string encoding, bool starts)
     {
         File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
-        WriteCertificate(Path.Combine(_dataDir, name));
+        TestCertificates.WritePem(Path.Combine(_dataDir, name));
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
@@ -1117,13 +1413,40 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
-    private static void WriteCertificate(string path)
+    /// <summary>C9: Program already read and validated the file for the jar download; the worker must not read it again.</summary>
+    [Fact]
+    public async Task A_ca_certificate_already_loaded_at_host_build_is_not_read_again()
     {
-        using var key = System.Security.Cryptography.RSA.Create(2048);
-        using var certificate = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=Test CA", key,
-                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)
-            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        File.WriteAllText(path, certificate.ExportCertificatePem());
+        File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
+        var path = Path.Combine(_dataDir, "ca.pem"); // deliberately never written: a second Load would throw
+        using var certificate = TestCertificates.SelfSigned("Preloaded CA");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Connection.CaCertificate = "ca.pem",
+            preloadedCaCertificate: new LoadedCaCertificate(path, certificate, ExtraCertificates: false));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await StopQuietly(worker);
+    }
+
+    /// <summary>C3: the old temp tree is moved aside before the agent starts and deleted once it is running.</summary>
+    [Fact]
+    public async Task The_old_temp_tree_is_deleted_in_the_background_after_the_agent_starts()
+    {
+        var temp = Path.Combine(_dataDir, "temp");
+        Directory.CreateDirectory(Path.Combine(temp, "left-by-an-earlier-run"));
+        File.WriteAllText(Path.Combine(temp, "left-by-an-earlier-run", "big.tmp"), "x");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.TempDirectory = "temp");
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await WaitUntil(() => !Directory.GetDirectories(_dataDir, "temp.old-*").Any());
+
+        Directory.GetFileSystemEntries(temp).Should().BeEmpty();
+
+        await StopQuietly(worker);
     }
 
     [Fact]
@@ -1151,7 +1474,8 @@ public sealed class SupervisionLoopTests : IDisposable
 
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
         string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,
-        int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<ServiceSettings>? configure = null)
+        int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<ServiceSettings>? configure = null,
+        LoadedCaCertificate? preloadedCaCertificate = null)
     {
         var settings = new ServiceSettings
         {
@@ -1171,7 +1495,9 @@ public sealed class SupervisionLoopTests : IDisposable
             _connectivity,
             _secretResolver,
             _launcher,
-            _lifetime);
+            _lifetime,
+            _exitStatus,
+            preloadedCaCertificate);
     }
 
     private static FakeAgentProcess ExitedProcess()

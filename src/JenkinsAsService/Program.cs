@@ -21,15 +21,18 @@ const string MitigationsKey = ConfigKeys.Hardening.ProcessMitigationsPath;
 const string ControllerCertThumbprintKey = ConfigKeys.Connection.ControllerCertThumbprintPath;
 const string ProxyKey = ConfigKeys.Connection.ProxyPath;
 const string ProxyBypassKey = ConfigKeys.Connection.ProxyBypassPath;
-const int DefaultRetainedLogs = 3;
-const string ServiceName = "Jenkins";
+const string ServiceName = ServiceLifecycle.ServiceName;
 const string JarDownloaderClientName = HttpJarDownloader.ClientName;
 const string EventLogSource = EventLogSourceInstaller.DefaultSource;
 const string EventLogName = EventLogSourceInstaller.DefaultLogName;
-const string TextLogFileName = "agent.log";
-const string CompactLogFileName = "agent.clef";
+const string TextLogFileName = DataPaths.TextLogFileName;
+const string CompactLogFileName = DataPaths.CompactLogFileName;
 const string JarFileName = AgentJar.FileName;
 const long FileSizeLimitBytes = 10 * 1024 * 1024;
+// The file sinks buffer (the agent's output is logged from its stdout/stderr reader threads, and an unbuffered sink
+// flushes to the OS per event) and write out at this interval; Log.CloseAndFlushAsync writes the rest on exit, so
+// only a process killed outright loses up to this much. Warnings and errors also reach the event log unbuffered.
+const int LogFlushIntervalSeconds = 1;
 const string TelemetrySectionName = ConfigKeys.TelemetrySection;
 const string LogOutputTemplate =
     "{ProcessId} | {Timestamp:yyyy-MM-dd HH:mm:ss} | {Level} | {Message:lj}{NewLine}{Exception}";
@@ -54,11 +57,15 @@ var bootConfig = new ConfigurationBuilder()
 var jenkinsSection = bootConfig.GetSection(ConfigSectionName);
 var debugMode = jenkinsSection.GetValue<bool>(DebugModeKey);
 var compactLog = jenkinsSection.GetValue<bool>(CompactLogKey);
-var retainedLogs = jenkinsSection.GetValue<int?>(RetainedLogsKey) ?? DefaultRetainedLogs;
+var retainedLogs = jenkinsSection.GetValue<int?>(RetainedLogsKey) ?? LoggingSettings.DefaultRetainedLogs;
 
 // Logs go to the writable data directory (separate from the read-only install folder), not next to
-// the binary. Resolved here so the file sink points at the same place the worker writes its artifacts.
-var dataDir = DataPaths.ResolveDataDirectory(jenkinsSection[DataDirectoryKey]);
+// the binary. Resolved here so the file sink points at the same place the worker writes its artifacts. A relative
+// value is refused by validation once the host is built; until then the default folder is used, so that refusal is
+// logged where an operator looks, rather than creating a folder under the working directory (System32 for a service).
+var configuredDataDir = jenkinsSection[DataDirectoryKey];
+var dataDir = DataPaths.ResolveDataDirectory(
+    DataPaths.DataDirectoryProblem(configuredDataDir) is null ? configuredDataDir : null);
 
 Log.Logger = BuildLogger(debugMode, compactLog, retainedLogs, dataDir);
 
@@ -87,16 +94,31 @@ try
 {
     var host = BuildHost(args, basePath);
 
+    // Resolved before RunAsync, which disposes the host and its services.
+    var exitStatus = host.Services.GetRequiredService<ServiceExitStatus>();
+
     if (!ValidateBoundSettings(host, basePath))
     {
-        return;
+        exitStatus.MarkFailed();
+
+        // Under SCM a process that exits before it connects is a *start* failure: SCM logs 7000/7009 ("did not
+        // respond in a timely fashion", which misnames the cause) and never runs the recovery actions. So the host
+        // still runs: the lifetime connects, the worker sees the mark and only stops, and the stop is reported with
+        // the failure exit code (7023, then 7031 and a restart). Measured on a real install (#166 B1).
+        if (!(OperatingSystem.IsWindows() && Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService()))
+        {
+            Environment.ExitCode = ServiceExitStatus.FailureExitCode;
+            return;
+        }
     }
 
     await host.RunAsync();
+    Environment.ExitCode = exitStatus.ExitCode;
 }
 catch (Exception ex)
 {
     Log.Fatal(ex, "Service terminated unexpectedly");
+    Environment.ExitCode = ServiceExitStatus.FailureExitCode;
 }
 finally
 {
@@ -145,7 +167,9 @@ static void ConfigureFileSink(LoggerConfiguration logConfig, bool compactLog, in
             rollingInterval: RollingInterval.Infinite,
             rollOnFileSizeLimit: true,
             fileSizeLimitBytes: FileSizeLimitBytes,
-            retainedFileCountLimit: retainedLogs);
+            retainedFileCountLimit: retainedLogs,
+            buffered: true,
+            flushToDiskInterval: TimeSpan.FromSeconds(LogFlushIntervalSeconds));
     }
     else
     {
@@ -155,6 +179,8 @@ static void ConfigureFileSink(LoggerConfiguration logConfig, bool compactLog, in
             rollOnFileSizeLimit: true,
             fileSizeLimitBytes: FileSizeLimitBytes,
             retainedFileCountLimit: retainedLogs,
+            buffered: true,
+            flushToDiskInterval: TimeSpan.FromSeconds(LogFlushIntervalSeconds),
             outputTemplate: LogOutputTemplate);
     }
 }
@@ -175,8 +201,10 @@ static IHost BuildHost(string[] args, string basePath)
     ConfigureServiceLifetime(builder, builder.Configuration.GetSection(ConfigSectionName));
     builder.Services.Configure<ServiceSettings>(builder.Configuration.GetSection(ConfigSectionName));
 
-    ConfigureJarDownloadClient(builder, builder.Configuration.GetSection(ConfigSectionName));
-    RegisterCoreServices(builder);
+    // One resolver for the jar client and the worker, so each protected password is unprotected once.
+    var secretResolver = new CachingSecretResolver();
+    ConfigureJarDownloadClient(builder, builder.Configuration.GetSection(ConfigSectionName), secretResolver);
+    RegisterCoreServices(builder, secretResolver);
     ConfigureTelemetry(builder);
 
     return builder.Build();
@@ -212,7 +240,8 @@ static void ConfigureServiceLifetime(HostApplicationBuilder builder, IConfigurat
 
 // The agent.jar client is the only outbound HTTP in the service, and the only place transport policy
 // (resilience, proxy, certificate pinning, extra CA trust, HTTP Basic credentials) is decided.
-static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig)
+static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig,
+    ISecretResolver secretResolver)
 {
     var jarClient = builder.Services.AddHttpClient(JarDownloaderClientName);
     jarClient.AddStandardResilienceHandler();
@@ -221,8 +250,15 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     var thumbprint = jenkinsConfig[ControllerCertThumbprintKey];
     var pinning = !string.IsNullOrWhiteSpace(thumbprint);
     var proxyMode = ProxyResolver.ClassifyMode(jenkinsConfig[ProxyKey]);
-    var caCertificate = pinning ? null : LoadJarCaCertificate(settings);
-    var credentials = ResolveHttpCredentials(settings);
+    // Each reported, not thrown: the worker refuses a bad one by name (see JarDownloadTrust.Optional).
+    var loadedCa = pinning ? null : JarDownloadTrust.Optional(() => LoadJarCaCertificate(settings), WarnJarInput);
+    var caCertificate = loadedCa?.Certificate;
+    if (loadedCa is not null)
+    {
+        builder.Services.AddSingleton(loadedCa); // the worker reuses it rather than reading the file again
+    }
+
+    var credentials = JarDownloadTrust.Optional(() => ResolveHttpCredentials(settings, secretResolver), WarnJarInput);
 
     if (!pinning && proxyMode == ProxyMode.System && caCertificate is null && credentials is null)
     {
@@ -237,7 +273,8 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     // Resolved eagerly so a malformed address fails at startup with a clear message, rather than on the
     // first download attempt where it would look like an unreachable controller.
     var proxy = ProxyResolver.Create(
-        jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey], ResolveProxyCredentials(jenkinsConfig, proxyMode));
+        jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey],
+        JarDownloadTrust.Optional(() => ResolveProxyCredentials(settings, proxyMode, secretResolver), WarnJarInput));
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
     // Everything replaces parts of the primary handler, so it is applied in ONE callback — calling
@@ -246,32 +283,36 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
         () => BuildJarHandler(proxyMode, proxy, pinning ? thumbprint : null, caCertificate, credentials));
 }
 
+static void WarnJarInput(string message) => Log.Warning("{Warning}", message);
+
 // Connection:CaCertificate (#121) for the jar download too, so it trusts the controller exactly as the agent's
 // -cert does. Pinning replaces chain trust altogether, so the caller skips this when a thumbprint is set. A value
 // the validator will refuse is left to it (it runs right after the host is built and names the problem).
-static X509Certificate2? LoadJarCaCertificate(ServiceSettings settings)
+static LoadedCaCertificate? LoadJarCaCertificate(ServiceSettings settings)
 {
     var value = settings.Connection.CaCertificate;
-    if (string.IsNullOrWhiteSpace(value) || !AgentDirectories.IsValid(value))
+    if (string.IsNullOrWhiteSpace(value) || !AgentDirectories.IsValid(value)
+        || DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is not null)
     {
         return null;
     }
 
+    // Compute, not Resolve: the same path the worker resolves, but reading a file in it needs no folder created.
     var path = AgentDirectories.Resolve(DataPaths.ComputeDataDirectory(settings.Agent.DataDirectory), value);
     if (path is null)
     {
         return null;
     }
 
-    var certificate = CaCertificateFile.Load(path, out _);
+    var certificate = CaCertificateFile.Load(path, out var extra);
     Log.Information("{Setting}: the {Jar} download also trusts {Subject}",
         ConfigKeys.Connection.CaCertificatePath, JarFileName, certificate.Subject);
-    return certificate;
+    return new LoadedCaCertificate(path, certificate, extra);
 }
 
 // Connection:HttpUsername/HttpPassword (#127) for the jar download, scoped to the controller's origin. The
 // password is unprotected with the agent secret's mode and lives only in the credential; it is never logged.
-static ICredentials? ResolveHttpCredentials(ServiceSettings settings)
+static ICredentials? ResolveHttpCredentials(ServiceSettings settings, ISecretResolver secretResolver)
 {
     if (string.IsNullOrWhiteSpace(settings.Connection.HttpUsername)
         || !Uri.TryCreate(settings.Connection.Url, UriKind.Absolute, out var controller))
@@ -279,20 +320,7 @@ static ICredentials? ResolveHttpCredentials(ServiceSettings settings)
         return null;
     }
 
-    string password;
-    try
-    {
-        password = new SecretResolver().ResolveHttpPassword(settings);
-    }
-    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
-                                   or System.ComponentModel.Win32Exception)
-    {
-        // Name the setting, not the cause: the inner message can quote a store or variable name.
-        throw new InvalidOperationException(
-            $"{ConfigKeys.Connection.HttpPasswordPath} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
-            + $"Supply it again with update-secret {ProtectedSetting.HttpPassword.SupplyOption}.");
-    }
-
+    var password = ResolveOrExplain(settings, ProtectedSetting.HttpPassword, secretResolver);
     if (AgentConnectionOptions.CheckHttpPassword(password) is not null)
     {
         return null; // The worker refuses it at start with the reason; the download simply goes without.
@@ -307,26 +335,33 @@ static ICredentials? ResolveHttpCredentials(ServiceSettings settings)
 // agent does. Only for an explicit proxy - anything else is a configuration ValidateBoundSettings rejects right
 // after the host is built, so it is not second-guessed here. The password is unprotected with the agent
 // secret's mode and lives only in the NetworkCredential; it is never logged.
-static NetworkCredential? ResolveProxyCredentials(IConfigurationSection jenkinsConfig, ProxyMode proxyMode)
+static NetworkCredential? ResolveProxyCredentials(ServiceSettings settings, ProxyMode proxyMode,
+    ISecretResolver secretResolver)
 {
-    var settings = jenkinsConfig.Get<ServiceSettings>() ?? new ServiceSettings();
     if (proxyMode != ProxyMode.Explicit || string.IsNullOrEmpty(settings.Connection.ProxyUsername)
         || string.IsNullOrWhiteSpace(settings.Connection.ProxyPassword))
     {
         return null;
     }
 
+    return new NetworkCredential(settings.Connection.ProxyUsername,
+        ResolveOrExplain(settings, ProtectedSetting.ProxyPassword, secretResolver));
+}
+
+// The plaintext of a protected setting the jar download needs. A failure names the setting and how to supply it
+// again, not the cause: the inner message can quote a store or variable name.
+static string ResolveOrExplain(ServiceSettings settings, ProtectedSetting setting, ISecretResolver secretResolver)
+{
     try
     {
-        return new NetworkCredential(settings.Connection.ProxyUsername, new SecretResolver().ResolveProxyPassword(settings));
+        return secretResolver.ResolveProtected(settings, setting);
     }
     catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException
                                    or System.ComponentModel.Win32Exception)
     {
-        // Name the setting, not the cause: the inner message can quote a store or variable name.
         throw new InvalidOperationException(
-            $"{ConfigKeys.Connection.ProxyPasswordPath} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
-            + "Supply it again with update-secret --proxy-password-env.");
+            $"{setting.Path} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
+            + $"Supply it again with update-secret {setting.SupplyOption}.");
     }
 }
 
@@ -377,12 +412,13 @@ static SocketsHttpHandler BuildJarHandler(ProxyMode proxyMode, IWebProxy? proxy,
     return handler;
 }
 
-static void RegisterCoreServices(HostApplicationBuilder builder)
+static void RegisterCoreServices(HostApplicationBuilder builder, ISecretResolver secretResolver)
 {
     builder.Services.AddSingleton<IJarDownloader, HttpJarDownloader>();
     builder.Services.AddSingleton<IConnectivityChecker, TcpConnectivityChecker>();
-    builder.Services.AddSingleton<ISecretResolver, SecretResolver>();
+    builder.Services.AddSingleton<ISecretResolver>(secretResolver);
     builder.Services.AddSingleton<IAgentProcessLauncher, AgentProcessLauncher>();
+    builder.Services.AddSingleton<ServiceExitStatus>();
     builder.Services.AddHostedService<LogLevelController>();
     builder.Services.AddHostedService<JenkinsAgentWorker>();
 
@@ -423,7 +459,7 @@ static void LogProxySelection(ProxyMode mode, Uri? address, bool authenticated)
     switch (mode)
     {
         case ProxyMode.Direct:
-            Log.Information("Proxy: bypassed for the {Jar} download (Connection:Proxy = direct)", JarFileName);
+            Log.Information($"Proxy: bypassed for the {{Jar}} download ({ConfigKeys.Connection.ProxyPath} = direct)", JarFileName);
             break;
         case ProxyMode.Explicit when address is not null:
             // Whether credentials are in use, never what they are. The address cannot carry userinfo: it is rejected.

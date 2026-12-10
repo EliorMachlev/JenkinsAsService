@@ -69,19 +69,11 @@ internal static class SecretPurger
         };
 
     /// <summary>
-    /// Removes the out-of-config <c>Connection:ProxyPassword</c>, which is stored with the agent secret's
-    /// <paramref name="mode"/> but under its own names (<see cref="SecretStoreNames.ProxyPasswordEnvironmentVariable"/>,
-    /// <see cref="SecretStoreNames.ProxyPasswordCredentialTarget"/>). Under TPM it is ciphertext in the config,
-    /// sealed by the agent secret's key, which <see cref="Purge"/> removes; like Unprotected and Dpapi it goes
-    /// with the config file.
-    /// </summary>
-    internal static SecretStoreOutcome PurgeProxyPassword(SecretMode mode, string? configuredValue, Action<string> report) =>
-        PurgeProtected(ProtectedSetting.ProxyPassword, mode, configuredValue, report);
-
-    /// <summary>
-    /// Removes the out-of-config material of any <see cref="ProtectedSetting"/> (the proxy password, the WebSocket
-    /// headers, the HTTP Basic password), as <see cref="PurgeProxyPassword"/> describes: only the pointer modes
-    /// keep it outside the config; <paramref name="configuredValue"/> is the stored pointer, else the default name.
+    /// Removes the out-of-config material of a <see cref="ProtectedSetting"/> (the proxy password, the WebSocket
+    /// headers, the HTTP Basic password), which is stored with the agent secret's <paramref name="mode"/> but under
+    /// the setting's own names. Only the pointer modes keep it outside the config; <paramref name="configuredValue"/>
+    /// is the stored pointer, else the default name. Under TPM it is ciphertext in the config, sealed by the agent
+    /// secret's key, which <see cref="Purge"/> removes; like Unprotected and Dpapi it goes with the config file.
     /// </summary>
     internal static SecretStoreOutcome PurgeProtected(ProtectedSetting setting, SecretMode mode, string? configuredValue,
         Action<string> report) =>

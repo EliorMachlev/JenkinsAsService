@@ -21,7 +21,8 @@ internal static class CaCertificateFile
 
     /// <summary>
     /// The certificate in <paramref name="path"/>. Throws <see cref="InvalidOperationException"/> naming
-    /// <c>Connection:CaCertificate</c> when the file is missing, out of range or not a certificate.
+    /// <c>Connection:CaCertificate</c> when the file is missing, (on Windows) not owned by SYSTEM, Administrators or
+    /// the service identity, out of range or not a certificate.
     /// <paramref name="extraCertificates"/> is true when a PEM holds more than one (remoting uses only the first).
     /// </summary>
     internal static X509Certificate2 Load(string path, out bool extraCertificates)
@@ -35,6 +36,12 @@ internal static class CaCertificateFile
             if (!info.Exists)
             {
                 throw new InvalidOperationException($"'{setting}': the file {path} does not exist.");
+            }
+
+            // The certificate decides what the agent and the jar download trust: whoever owns the file could swap it.
+            if (OperatingSystem.IsWindows() && ServiceFolderAcl.UntrustedOwnerProblem(setting, path) is { } owner)
+            {
+                throw new InvalidOperationException(owner);
             }
 
             if (info.Length >= MaxBytes)

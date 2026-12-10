@@ -15,15 +15,15 @@ public class InstallerNetworkAuthoringTests
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
     private const string Sentinel = "S3ntinel-Pr0xy-Pa55";
 
-    private static XDocument Package() => InstallerVerificationAuthoringTests.Load("Package.wxs");
-    private static XDocument Dialogs() => InstallerVerificationAuthoringTests.Load("ConfigDialog.wxs");
+    private static XDocument Package() => RepoFiles.Installer("Package.wxs");
+    private static XDocument Dialogs() => RepoFiles.Installer("ConfigDialog.wxs");
     private static string? Id(XElement e) => (string?)e.Attribute("Id");
 
     private static string Command(string action) =>
         (string)Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
 
-    private static UpdateSecretCommand.ParseState? Parse(string action, IReadOnlyDictionary<string, string> values) =>
-        UpdateSecretCommand.ParseArgs(InstallerVerificationAuthoringTests.Split(
+    private static UpdateSecretOptions.ParseState? Parse(string action, IReadOnlyDictionary<string, string> values) =>
+        UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(Command(action), p => values.GetValueOrDefault(p, ""))));
 
     // ─── Properties ─────────────────────────────────────────────────────
@@ -106,30 +106,30 @@ public class InstallerNetworkAuthoringTests
 
         var first = Parse("WriteNetwork1", values)!;
         first.Merge.Should().BeTrue();
-        first.Proxy.Should().Be("proxy.corp:3128");
-        first.ProxyBypass.Should().Be("*.corp.local");
-        first.UseConnectionProxy.Should().BeTrue();
-        first.UseWindowsTrustStore.Should().BeFalse();
+        first.Fields.Proxy.Should().Be("proxy.corp:3128");
+        first.Fields.ProxyBypass.Should().Be("*.corp.local");
+        first.Fields.UseConnectionProxy.Should().BeTrue();
+        first.Fields.UseWindowsTrustStore.Should().BeFalse();
 
         var second = Parse("WriteNetwork2", values)!;
         second.Merge.Should().BeTrue();
-        second.ProxyUsername.Should().Be(@"CORP\svc");
+        second.Fields.ProxyUsername.Should().Be(@"CORP\svc");
         second.ProxyPasswordArg.Should().Be(Sentinel);
-        second.PassProxyCredentials.Should().BeTrue();
+        second.Fields.PassProxyCredentials.Should().BeTrue();
     }
 
     [Fact]
     public void Unset_network_properties_change_nothing()
     {
         var first = Parse("WriteNetwork1", new Dictionary<string, string>())!;
-        first.Proxy.Should().BeNull();
-        first.UseConnectionProxy.Should().BeNull("empty keeps the fresh-install default instead of writing false");
-        first.UseWindowsTrustStore.Should().BeNull();
+        first.Fields.Proxy.Should().BeNull();
+        first.Fields.UseConnectionProxy.Should().BeNull("empty keeps the fresh-install default instead of writing false");
+        first.Fields.UseWindowsTrustStore.Should().BeNull();
 
         var second = Parse("WriteNetwork2", new Dictionary<string, string>())!;
-        second.ProxyUsername.Should().BeNull();
+        second.Fields.ProxyUsername.Should().BeNull();
         second.ProxyPasswordArg.Should().BeNull();
-        second.PassProxyCredentials.Should().BeFalse("an unticked opt-in is off");
+        second.Fields.PassProxyCredentials.Should().BeFalse("an unticked opt-in is off");
     }
 
     // ─── Network Options page ───────────────────────────────────────────
@@ -156,8 +156,57 @@ public class InstallerNetworkAuthoringTests
             ((string?)seed.Attribute("Sequence")).Should().Be("ui");
             var props = new Dictionary<string, string?> { [property] = incoming };
 
-            MsiCondition.Evaluate((string)seed.Attribute("Condition")!, props).Should().Be(ticked, $"{property}='{incoming}'");
+            Evaluate((string)seed.Attribute("Condition")!, props).Should().Be(ticked, $"{property}='{incoming}'");
         }
+    }
+
+    [Theory]
+    [InlineData(null, null, null, null, true)]
+    [InlineData("ca.pem", null, null, null, false)]
+    [InlineData("ca.pem", "", null, null, false)]
+    [InlineData("ca.pem", "1", null, null, false)]
+    [InlineData("ca.pem", "0", null, null, true)]
+    [InlineData("ca.pem", "False", null, null, true)]
+    [InlineData("ca.pem", "no", null, null, true)]
+    [InlineData("ca.pem", "OFF", null, null, true)]
+    [InlineData("ca.pem", null, "{GUID}", null, true)]
+    [InlineData("ca.pem", null, null, "00:00:00", true)]
+    public void A_ca_certificate_with_the_trust_store_left_on_is_refused_at_launch(
+        string? caCertificate, string? trustStore, string? upgrade, string? installed, bool allowed)
+    {
+        // A fresh install writes the trust store on and update-secret refuses the pair, which failed WriteAdvanced8
+        // and rolled the install back; an upgrade does not run WriteAdvanced8, so it is not refused there.
+        var condition = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
+            .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
+        var props = new Dictionary<string, string?>
+        {
+            ["JENKINS_CA_CERTIFICATE"] = caCertificate, ["JENKINS_WINDOWS_TRUST_STORE"] = trustStore,
+            ["WIX_UPGRADE_DETECTED"] = upgrade, ["Installed"] = installed,
+        };
+
+        Evaluate(condition, props).Should().Be(allowed);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("false")]
+    [InlineData("no")]
+    [InlineData("off")]
+    public void Every_value_the_launch_condition_accepts_is_one_the_wizard_and_update_secret_read_as_off(string off)
+    {
+        var condition = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
+            .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
+        condition.Should().Contain($"JENKINS_WINDOWS_TRUST_STORE ~= \"{off}\"");
+
+        var seed = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == "JAS_TRUST_STORE_BOX");
+        Evaluate((string)seed.Attribute("Condition")!,
+            new Dictionary<string, string?> { ["JENKINS_WINDOWS_TRUST_STORE"] = off }).Should().BeFalse("the box starts unticked");
+        var eight = Parse("WriteAdvanced8", new Dictionary<string, string>
+        {
+            ["JENKINS_CA_CERTIFICATE"] = "ca.pem", ["JENKINS_WINDOWS_TRUST_STORE"] = off,
+        });
+        eight!.Failed.Should().BeFalse();
+        eight.Fields.UseWindowsTrustStore.Should().BeFalse();
     }
 
     [Theory]
@@ -175,8 +224,8 @@ public class InstallerNetworkAuthoringTests
 
         RunNext(props);
 
-        UpdateSecretCommand.ParseOptionalBool(props["JENKINS_WINDOWS_TRUST_STORE"]).Should().Be(ticked);
-        UpdateSecretCommand.ParseOptionalBool(props["JENKINS_USE_CONNECTION_PROXY"]).Should().Be(ticked);
+        UpdateSecretOptions.ParseOptionalBool(props["JENKINS_WINDOWS_TRUST_STORE"]).Should().Be(ticked);
+        UpdateSecretOptions.ParseOptionalBool(props["JENKINS_USE_CONNECTION_PROXY"]).Should().Be(ticked);
         props["JENKINS_PROXY_USERNAME"].Should().Be("svc", "credentials stay with an explicit proxy");
     }
 
@@ -196,7 +245,7 @@ public class InstallerNetworkAuthoringTests
 
         props["JENKINS_PROXY_USERNAME"].Should().BeEmpty("update-secret would refuse them and fail the install");
         props["JENKINS_PROXY_PASSWORD"].Should().BeEmpty();
-        UpdateSecretCommand.ParseBool(props["JENKINS_PASS_PROXY_CREDENTIALS"]).Should().BeFalse(
+        UpdateSecretOptions.ParseBool(props["JENKINS_PASS_PROXY_CREDENTIALS"]).Should().BeFalse(
             "the opt-in ends with the credentials, or it re-arms for a later explicit proxy");
     }
 
@@ -254,7 +303,7 @@ public class InstallerNetworkAuthoringTests
     [Fact]
     public void The_bundle_forwards_the_settings_and_hides_the_password()
     {
-        var bundle = InstallerVerificationAuthoringTests.Load(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"));
+        var bundle = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"));
         string[] List(string name) => bundle.DescendantNodes().OfType<XProcessingInstruction>()
             .Single(pi => pi.Target == "define" && pi.Data.TrimStart().StartsWith(name, StringComparison.Ordinal))
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim()).ToArray();
@@ -280,7 +329,7 @@ public class InstallerNetworkAuthoringTests
         foreach (var publish in publishes)
         {
             var condition = (string?)publish.Attribute("Condition");
-            if (condition is null || MsiCondition.Evaluate(condition, props))
+            if (condition is null || Evaluate(condition, props))
             {
                 var value = (string)publish.Attribute("Value")!;
                 props[(string)publish.Attribute("Property")!] = value == "{}" ? "" : value;
@@ -288,61 +337,7 @@ public class InstallerNetworkAuthoringTests
         }
     }
 
-    /// <summary>
-    /// The subset of MSI condition syntax these rows use: NOT / AND / OR, parentheses, a bare property (true when
-    /// non-empty), and <c>=</c> / <c>~=</c> (case-insensitive) against a quoted string.
-    /// </summary>
-    private sealed class MsiCondition
-    {
-        private readonly List<string> _tokens;
-        private readonly IReadOnlyDictionary<string, string?> _props;
-        private int _pos;
-
-        private MsiCondition(string text, IReadOnlyDictionary<string, string?> props)
-        {
-            _tokens = [.. Regex.Matches(text, "~=|=|\\(|\\)|\"[^\"]*\"|[A-Za-z_%][A-Za-z0-9_.]*").Select(m => m.Value)];
-            _props = props;
-        }
-
-        internal static bool Evaluate(string text, IReadOnlyDictionary<string, string?> props)
-        {
-            var parser = new MsiCondition(text, props);
-            var result = parser.Or();
-            parser._pos.Should().Be(parser._tokens.Count, $"the whole condition '{text}' must be understood");
-            return result;
-        }
-
-        private string? Peek => _pos < _tokens.Count ? _tokens[_pos] : null;
-
-        private bool Or()
-        {
-            var value = And();
-            while (Peek == "OR") { _pos++; value = And() | value; }
-            return value;
-        }
-
-        private bool And()
-        {
-            var value = Unary();
-            while (Peek == "AND") { _pos++; value = Unary() & value; }
-            return value;
-        }
-
-        private bool Unary()
-        {
-            if (Peek == "NOT") { _pos++; return !Unary(); }
-            if (Peek == "(") { _pos++; var inner = Or(); _pos++; return inner; }
-
-            var name = _tokens[_pos++];
-            var actual = _props.GetValueOrDefault(name) ?? "";
-            if (Peek is "=" or "~=")
-            {
-                var comparison = _tokens[_pos++] == "~=" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                var literal = _tokens[_pos++].Trim('"');
-                return actual.Equals(literal, comparison);
-            }
-
-            return actual.Length > 0;
-        }
-    }
+    // The network rows' properties may be unset (null), which the shared evaluator reads as empty, as msiexec does.
+    private static bool Evaluate(string condition, IReadOnlyDictionary<string, string?> props) =>
+        MsiCondition.Evaluate(condition, name => props.GetValueOrDefault(name));
 }

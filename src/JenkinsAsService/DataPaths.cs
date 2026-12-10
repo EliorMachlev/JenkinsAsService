@@ -23,12 +23,32 @@ internal static class DataPaths
     /// <summary>Subfolder used as the Jenkins agent <c>-workDir</c> (remoting/, workspace/, build output).</summary>
     internal const string WorkFolderName = "work";
 
+    /// <summary>The service's own log in the data folder (text form); Serilog rolls it into <c>agent_NNN.log</c>.</summary>
+    internal const string TextLogFileName = "agent.log";
+
+    /// <summary>The service's own log in the data folder (<c>Logging:CompactLog</c> form), rolled like the text one.</summary>
+    internal const string CompactLogFileName = "agent.clef";
+
     /// <summary>
     /// Returns the absolute data directory (creating it best-effort): the configured value if set
     /// (environment variables expanded), otherwise <c>%ProgramData%\JenkinsAsService</c>.
     /// </summary>
     internal static string ResolveDataDirectory(string? configured) =>
         EnsureDirectory(ComputeDataDirectory(configured));
+
+    /// <summary>
+    /// Why <paramref name="configured"/> cannot be <c>Agent:DataDirectory</c>, or null when it can (empty means the
+    /// default). The value must be fully qualified once environment variables are expanded: a relative one resolves
+    /// against the working folder, which for a service is <c>C:\Windows\System32</c>, so the agent's data, logs and
+    /// workspaces would be written there. Also refuses the drive-relative <c>C:data</c> form.
+    /// </summary>
+    internal static string? DataDirectoryProblem(string? configured) =>
+        string.IsNullOrWhiteSpace(configured)
+        || Path.IsPathFullyQualified(Environment.ExpandEnvironmentVariables(configured.Trim()))
+            ? null
+            : $"'{ConfigKeys.Agent.DataDirectoryPath}' must be a full path, such as D:\\JenkinsData or "
+              + "%ProgramData%\\JenkinsAsService: a relative path would resolve against the service's working folder "
+              + "(C:\\Windows\\System32). Leave it empty for the default.";
 
     /// <summary>
     /// The data directory path, <em>without</em> creating it. Uninstall cleanup needs the location of a
@@ -56,9 +76,6 @@ internal static class DataPaths
     /// </summary>
     internal static string ComputeWorkDirectory(string dataDirectory) => Path.Combine(dataDirectory, WorkFolderName);
 
-    /// <summary>Returns <paramref name="dir"/>, creating it best-effort (see <see cref="EnsureDirectory"/>).</summary>
-    internal static string EnsureFolder(string dir) => EnsureDirectory(dir);
-
     /// <summary>Subfolder the agent JVM writes heap dumps into when <c>Agent:HeapDumpOnOutOfMemory</c> is on.
     /// Inside the data directory, so uninstall's purge removes it with the rest of the tree.</summary>
     internal const string HeapDumpFolderName = "heapdumps";
@@ -70,7 +87,11 @@ internal static class DataPaths
     /// <summary>The heap-dump subfolder, without creating it.</summary>
     internal static string HeapDumpFolderPath(string dataDirectory) => Path.Combine(dataDirectory, HeapDumpFolderName);
 
-    private static string EnsureDirectory(string dir)
+    /// <summary>
+    /// Returns <paramref name="dir"/>, creating it best-effort: a failure is swallowed, and the file operation that
+    /// needs the folder reports it.
+    /// </summary>
+    internal static string EnsureDirectory(string dir)
     {
         try
         {

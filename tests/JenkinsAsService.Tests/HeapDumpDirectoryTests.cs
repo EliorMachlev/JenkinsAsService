@@ -23,10 +23,56 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     [Fact]
     public void Prepare_creates_the_folder_under_the_data_directory()
     {
-        var dir = HeapDumpDirectory.Prepare(_dataDir);
+        var dir = HeapDumpDirectory.Prepare(_dataDir)!;
 
         dir.Should().Be(Path.Combine(_dataDir, DataPaths.HeapDumpFolderName));
         Directory.Exists(dir).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Prepare_refuses_a_linked_folder_and_leaves_its_target_alone()
+    {
+        var target = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(_dataDir)!, "elsewhere")).FullName;
+        var dump = Path.Combine(target, "java_pid1.hprof");
+        File.WriteAllText(dump, "dump");
+        Directory.CreateDirectory(_dataDir);
+        try
+        {
+            Directory.CreateSymbolicLink(DataPaths.HeapDumpFolderPath(_dataDir), target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var warnings = new List<string>();
+
+        HeapDumpDirectory.Prepare(_dataDir, warnings.Add).Should().BeNull("dumps are off when the folder is not trusted");
+        HeapDumpDirectory.Clear(_dataDir, warnings.Add);
+
+        warnings.Should().ContainSingle().Which.Should().Contain("link");
+        File.Exists(dump).Should().BeTrue("neither the prune nor the clear may follow the link");
+    }
+
+    [Fact]
+    public void Prepare_turns_dumps_off_for_a_folder_another_user_owns()
+    {
+        // A local user who created the folder before the service first ran can re-grant itself access to whatever
+        // lands there, whatever DACL the service sets: no dump (it holds the secret) may be written into it.
+        var dir = Directory.CreateDirectory(DataPaths.HeapDumpFolderPath(_dataDir)).FullName;
+        if (!ForeignOwner.TryGiveToUsers(dir))
+        {
+            return; // handing ownership to another principal needs elevation
+        }
+
+        var warnings = new List<string>();
+
+        HeapDumpDirectory.TrustProblem(dir).Should().Contain("not owned by");
+        HeapDumpDirectory.Prepare(_dataDir, warnings.Add).Should().BeNull("dumps are off when the folder is not trusted");
+
+        warnings.Should().ContainSingle().Which.Should().Contain("not owned by").And.Contain(dir);
+        new DirectoryInfo(dir).GetAccessControl().AreAccessRulesProtected.Should()
+            .BeFalse("an untrusted folder is refused, not restricted and then used");
     }
 
     [Fact]
@@ -103,7 +149,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
         }
 
         var warnings = new List<string>();
-        var dir = HeapDumpDirectory.Prepare(_dataDir, warnings.Add);
+        var dir = HeapDumpDirectory.Prepare(_dataDir, warnings.Add)!;
 
         warnings.Should().BeEmpty();
         var security = new DirectoryInfo(dir).GetAccessControl(AccessControlSections.Access);
@@ -138,7 +184,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     {
         // The folder is inside the data directory, so the recursive purge is what removes it - including when it
         // carries its own protected DACL. This pins that it is not placed anywhere purge would miss.
-        var dir = HeapDumpDirectory.Prepare(_dataDir);
+        var dir = HeapDumpDirectory.Prepare(_dataDir)!;
         File.WriteAllText(Path.Combine(dir, "java_pid42.hprof"), "dump");
         var basePath = Path.GetDirectoryName(_dataDir)!;
         var messages = new List<string>();

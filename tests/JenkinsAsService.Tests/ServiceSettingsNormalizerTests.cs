@@ -1,6 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService.Tests;
 
@@ -43,6 +44,33 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
+    public void Keys_spelled_in_another_case_keep_their_values_under_the_schema_spelling()
+    {
+        // The configuration binder is case-insensitive, so these are the settings the service runs with.
+        const string existing = """{"jenkins":{"connection":{"URL":"https://j:8443"},"SECRET":{"value":"keep-me"}}}""";
+
+        var (_, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
+        var merged = Merged(existing);
+
+        merged["Jenkins"]!["Connection"]!["Url"]!.GetValue<string>().Should().Be("https://j:8443");
+        merged["Jenkins"]!["Secret"]!["Value"]!.GetValue<string>().Should().Be("keep-me");
+        merged.ContainsKey("jenkins").Should().BeFalse("the key is canonicalised, not duplicated");
+        added.Should().NotContain(["Jenkins:Connection:Url", "Jenkins:Secret:Value"]);
+        removed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void An_exact_spelling_wins_over_a_variant_which_is_pruned()
+    {
+        const string existing = """{"Jenkins":{"Connection":{"url":"https://old:8443","Url":"https://new:8443"}}}""";
+
+        var (_, _, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
+
+        Merged(existing)["Jenkins"]!["Connection"]!["Url"]!.GetValue<string>().Should().Be("https://new:8443");
+        removed.Should().Equal("Jenkins:Connection:url");
+    }
+
+    [Fact]
     public void Prunes_unknown_key_within_a_known_section()
     {
         const string existing = """{"Jenkins":{"Secret":{"Value":"s","LegacyFlag":true}}}""";
@@ -80,12 +108,25 @@ public class ServiceSettingsNormalizerTests
     [Fact]
     public void Shipped_appsettings_reconciles_to_no_changes()
     {
-        var shipped = File.ReadAllText(FindShipped());
+        var shipped = File.ReadAllText(RepoFiles.ShippedAppSettings);
 
         var (_, added, removed) = ServiceSettingsNormalizer.NormalizeJson(shipped);
 
         added.Should().BeEmpty("the shipped appsettings.json must already equal the schema");
         removed.Should().BeEmpty("the shipped appsettings.json must not carry keys outside the schema");
+    }
+
+    // Keys match (above); so must values. The POCO is the one source of the defaults, and the shipped file differs
+    // from it only where a new configuration is meant to: Agent:Encoding.
+    [Fact]
+    public void Shipped_appsettings_holds_the_POCO_defaults()
+    {
+        var shipped = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings).Build()
+            .GetSection(ConfigKeys.Section).Get<ServiceSettings>();
+
+        var expected = new ServiceSettings();
+        expected.Agent.Encoding = SecretWriter.NewConfigEncoding;
+        shipped.Should().BeEquivalentTo(expected);
     }
 
     [Fact]
@@ -110,18 +151,6 @@ public class ServiceSettingsNormalizerTests
         mergedJson.Should().Be(existing);
         added.Should().BeEmpty();
         removed.Should().BeEmpty();
-    }
-
-    private static string FindShipped()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.Combine(dir.FullName, "src", "JenkinsAsService", "appsettings.json");
-            if (File.Exists(candidate)) return candidate;
-            dir = dir.Parent;
-        }
-        throw new FileNotFoundException("shipped appsettings.json not found from test base dir");
     }
 
     // Issue #82 acceptance: an install predating the setting must gain it at Full on upgrade, and an

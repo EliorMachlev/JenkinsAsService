@@ -28,6 +28,75 @@ internal static class RemotingLog
         "jenkins.slaves.level=FINE\n";
 
     /// <summary>
+    /// Creates the folder of the remoting log <paramref name="logPath"/> if needed and returns null, or returns why the
+    /// folder cannot hold the log. Remoting opens the log for writing as the service account and <see cref="Rotate"/>
+    /// moves and deletes in that folder, so a link there would send both wherever it points; inside
+    /// <paramref name="dataDirectory"/> every folder below it is checked, elsewhere the log's own folder. On Windows
+    /// an existing folder must also be owned by SYSTEM, Administrators or the service identity: its owner could
+    /// otherwise plant a link at the log's name. A folder the service creates gets the service-only DACL
+    /// (<see cref="ServiceFolderAcl"/>); a failure to set it is reported to <paramref name="warn"/>.
+    /// </summary>
+    internal static string? PrepareFolder(string logPath, string dataDirectory, Action<string>? warn = null)
+    {
+        var setting = ConfigKeys.Agent.RemotingLogFilePath;
+        var folder = Path.GetDirectoryName(Path.GetFullPath(logPath));
+        if (string.IsNullOrEmpty(folder))
+        {
+            return null;
+        }
+
+        var dataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
+        if (string.Equals(folder, dataRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return null; // the data folder itself: the service's own, and an operator may well have made it a link
+        }
+
+        try
+        {
+            // Inside the data folder every folder below it is checked; elsewhere the log's own folder only.
+            var insideData = folder.StartsWith(dataRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            for (var current = folder;
+                 current is not null && (insideData ? current.Length > dataRoot.Length : current == folder);
+                 current = Path.GetDirectoryName(current))
+            {
+                var info = new DirectoryInfo(current);
+                if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null))
+                {
+                    return $"'{setting}': the folder {current} is a link (junction or symbolic link), so the remoting " +
+                           "log would be written wherever it points. Use a real folder.";
+                }
+            }
+
+            // The topmost missing folder is the one the service creates, and so restricts.
+            string? created = null;
+            for (var current = folder; current is not null && !Directory.Exists(current); current = Path.GetDirectoryName(current))
+            {
+                created = current;
+            }
+
+            if (created is null)
+            {
+                return OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(new DirectoryInfo(folder))
+                    ? $"'{setting}': the folder {folder} is not owned by SYSTEM, Administrators or the service account, " +
+                      "so another user could redirect the remoting log. Make Administrators its owner or choose another folder."
+                    : null;
+            }
+
+            Directory.CreateDirectory(folder);
+            if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(created) is { } aclError)
+            {
+                warn?.Invoke($"'{setting}': could not restrict the new folder {created} to the service: {aclError}");
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return $"'{setting}': the folder {folder} cannot be prepared ({ex.Message}).";
+        }
+    }
+
+    /// <summary>
     /// Keeps the previous runs' logs before remoting truncates <paramref name="path"/>: <c>NAME.EXT</c> becomes
     /// <c>NAME.1.EXT</c>, <c>NAME.1.EXT</c> becomes <c>NAME.2.EXT</c>, and so on, so that at most
     /// <paramref name="retained"/> files exist counting the one about to be written (<c>Logging:RetainedLogs</c>,
@@ -96,15 +165,78 @@ internal static class RemotingLog
         return null;
     }
 
+    /// <summary>
+    /// The name of the first folder in <paramref name="folders"/> that holds <paramref name="logPath"/> at any depth,
+    /// or <see langword="null"/>. Each belongs to something that deletes or replaces what it finds there (the
+    /// <c>agent.jar</c> cache and its download temp files, remoting's jar cache, the pruned heap-dump folder), and
+    /// the log and its backups would sit among them. Compared as full paths, case-insensitively.
+    /// </summary>
+    internal static string? FolderClash(string logPath, IEnumerable<(string Name, string? Folder)> folders)
+    {
+        var log = PathRules.Normalize(logPath);
+        foreach (var (name, folder) in folders)
+        {
+            if (string.IsNullOrEmpty(folder))
+            {
+                continue;
+            }
+
+            if (PathRules.IsStrictlyInside(log, PathRules.Normalize(folder)))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="logPath"/> is one of the service's own log files in <paramref name="dataDirectory"/>:
+    /// <c>agent.log</c> or <c>agent.clef</c>, either form whatever <c>Logging:CompactLog</c> says now, or a file Serilog
+    /// rolls one into (<c>agent_001.log</c>, ...), which it writes and prunes. Remoting would truncate it, and
+    /// <see cref="Rotate"/> would move the file the service is writing.
+    /// </summary>
+    internal static bool IsServiceLog(string logPath, string dataDirectory)
+    {
+        var log = Path.GetFullPath(logPath);
+        if (Path.GetDirectoryName(log) is not { } logFolder || !PathRules.SamePath(logFolder, dataDirectory))
+        {
+            return false;
+        }
+
+        var fileName = Path.GetFileName(log);
+        foreach (var serviceLog in (string[])[DataPaths.TextLogFileName, DataPaths.CompactLogFileName])
+        {
+            var stem = Path.GetFileNameWithoutExtension(serviceLog);
+            var extension = Path.GetExtension(serviceLog);
+            if (fileName.Length < stem.Length + extension.Length
+                || !fileName.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
+                || !fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            // Serilog's roll suffix: nothing, or "_" and at least three digits.
+            var roll = fileName[stem.Length..^extension.Length];
+            if (roll.Length == 0 || (roll.Length >= 4 && roll[0] == '_' && roll[1..].All(char.IsAsciiDigit)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // log itself, or Numbered(log, n) for some n >= 1; both full paths.
     private static bool IsRotatedBy(string log, string file)
     {
-        if (string.Equals(log, file, StringComparison.OrdinalIgnoreCase))
+        if (PathRules.SamePath(log, file))
         {
             return true;
         }
 
-        if (!string.Equals(Path.GetDirectoryName(log), Path.GetDirectoryName(file), StringComparison.OrdinalIgnoreCase))
+        if (Path.GetDirectoryName(log) is not { } logFolder || Path.GetDirectoryName(file) is not { } fileFolder
+            || !PathRules.SamePath(logFolder, fileFolder))
         {
             return false;
         }

@@ -8,22 +8,9 @@ namespace JenkinsAsService.Tests;
 
 public class AgentSecretFileTests : IDisposable
 {
-    private const int TempDirSuffixLength = 8;
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Secret_");
 
-    public AgentSecretFileTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Secret_" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     [Fact]
     public void Write_persists_secret_verbatim_without_bom_or_newline()
@@ -44,6 +31,86 @@ public class AgentSecretFileTests : IDisposable
         var path = AgentSecretFile.Write(_tempDir, "second");
 
         File.ReadAllText(path).Should().Be("second");
+    }
+
+    [Fact]
+    public void Write_replaces_an_empty_folder_left_at_the_name()
+    {
+        // A folder at the secret file's name used to fail every agent start.
+        Directory.CreateDirectory(Path.Join(_tempDir, AgentSecretFile.FileName));
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.ReadAllText(path).Should().Be("s3cret");
+    }
+
+    [Fact]
+    public void Write_names_a_folder_with_content_in_the_way_and_leaves_it_alone()
+    {
+        var folder = Path.Join(_tempDir, AgentSecretFile.FileName);
+        var inside = Path.Join(folder, "keep.txt");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(inside, "keep");
+
+        var act = () => AgentSecretFile.Write(_tempDir, "s3cret");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*folder*")
+            .Which.Message.Should().NotContain("s3cret");
+        File.Exists(inside).Should().BeTrue("a folder the service did not make is not emptied");
+    }
+
+    [Fact]
+    public void Write_replaces_a_link_at_the_name_without_writing_through_it()
+    {
+        var target = Path.Join(_tempDir, "elsewhere.txt");
+        File.WriteAllText(target, "untouched");
+        try
+        {
+            File.CreateSymbolicLink(Path.Join(_tempDir, AgentSecretFile.FileName), target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.ReadAllText(target).Should().Be("untouched", "the secret must not land wherever a planted link points");
+        new FileInfo(path).LinkTarget.Should().BeNull();
+        File.ReadAllText(path).Should().Be("s3cret");
+    }
+
+    [Fact]
+    public void Write_replaces_a_directory_link_at_the_name_and_leaves_its_target_alone()
+    {
+        var target = Directory.CreateDirectory(Path.Join(_tempDir, "elsewhere")).FullName;
+        File.WriteAllText(Path.Join(target, "keep.txt"), "keep");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Join(_tempDir, AgentSecretFile.FileName), target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows needs Developer Mode or the privilege to create a symbolic link
+        }
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.ReadAllText(path).Should().Be("s3cret");
+        File.Exists(Path.Join(target, "keep.txt")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Write_on_unix_is_owner_only()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Windows restricts the file with a DACL instead; see Write_restricts_acl_to_system_and_admins
+        }
+
+        var path = AgentSecretFile.Write(_tempDir, "s3cret");
+
+        File.GetUnixFileMode(path).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     [Fact]
@@ -128,5 +195,9 @@ public class AgentSecretFileTests : IDisposable
         AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "sub", AgentSecretFile.FileName)).Should().BeNull();
         AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "logging.properties")).Should().BeNull();
         AgentSecretFile.LaunchFileAt(_tempDir, null).Should().BeNull();
+        AgentSecretFile.LaunchFileAt(_tempDir, _tempDir + "\\" + AgentSecretFile.FileName)
+            .Should().Be(AgentSecretFile.FileName, "either separator names the same file");
+        AgentSecretFile.LaunchFileAt(_tempDir + "/", _tempDir + "/" + AgentSecretFile.FileName)
+            .Should().Be(AgentSecretFile.FileName);
     }
 }

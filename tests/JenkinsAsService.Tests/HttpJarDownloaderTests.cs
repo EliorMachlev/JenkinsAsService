@@ -20,24 +20,11 @@ public class HttpJarDownloaderTests : IDisposable
     private const string HashFilename = "agent.jar.sha256";
     private const string ETagV1 = "\"v1\"";
     private const string LastModified = "Sat, 08 Aug 2026 07:59:27 GMT";
-    private const int TempDirSuffixLength = 8;
 
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JASJar_Test_");
     private readonly ILogger<HttpJarDownloader> _logger = Substitute.For<ILogger<HttpJarDownloader>>();
 
-    public HttpJarDownloaderTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JASJar_Test_" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private string JarPath => Path.Combine(_tempDir, JarFilename);
     private string ETagPath => Path.Combine(_tempDir, ETagFilename);
@@ -47,11 +34,13 @@ public class HttpJarDownloaderTests : IDisposable
     private static string Sha256Hex(string content) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
 
-    private HttpJarDownloader CreateDownloader(FakeHandler handler)
+    private HttpJarDownloader CreateDownloader(FakeHandler handler) => new(FactoryFor(handler), _logger);
+
+    private static IHttpClientFactory FactoryFor(FakeHandler handler)
     {
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(handler, disposeHandler: false));
-        return new HttpJarDownloader(factory, _logger);
+        return factory;
     }
 
     [Fact]
@@ -355,7 +344,7 @@ public class HttpJarDownloaderTests : IDisposable
         await act.Should().ThrowAsync<HttpRequestException>();
         File.ReadAllText(JarPath).Should().Be("GOODJAR", "a failed download must not overwrite the good jar");
         File.ReadAllText(ETagPath).Should().Be(ETagV1);
-        File.Exists(JarPath + ".tmp").Should().BeFalse("no partial temp file should be left behind");
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty("no partial temp file should be left behind");
     }
 
     [Fact]
@@ -373,11 +362,86 @@ public class HttpJarDownloaderTests : IDisposable
 
         var act = () => CreateDownloader(handler).Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
 
-        // StreamContent.CopyToAsync wraps the underlying IOException in HttpRequestException.
-        (await act.Should().ThrowAsync<HttpRequestException>()).WithInnerException<IOException>();
+        // The body is read from the content stream (under the download's own timeouts), so the read's IOException
+        // surfaces as is; the bring-up retries it like any other download failure.
+        await act.Should().ThrowAsync<IOException>();
         File.ReadAllText(JarPath).Should().Be("GOODJAR",
             "a truncated download must never replace the previous, complete jar");
-        File.Exists(JarPath + ".tmp").Should().BeFalse("the partial temp file must be cleaned up");
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty("the partial temp file must be cleaned up");
+    }
+
+    [Fact]
+    public async Task Download_is_not_blocked_by_a_folder_at_the_old_temp_name_and_removes_stale_partials()
+    {
+        // Earlier versions streamed into a fixed agent.jar.tmp: a folder planted at that name failed every start.
+        Directory.CreateDirectory(JarPath + ".tmp");
+        var stale = Path.Combine(_tempDir, "agent.jar.0123456789abcdef0123456789abcdef.tmp");
+        File.WriteAllText(stale, "PARTIAL");
+        var handler = new FakeHandler(_ =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("JARBYTES")) };
+            resp.Headers.ETag = new EntityTagHeaderValue(ETagV1);
+            return resp;
+        });
+
+        await CreateDownloader(handler).Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        File.ReadAllText(JarPath).Should().Be("JARBYTES");
+        File.Exists(stale).Should().BeFalse("a partial download a crash left behind is removed by the next one");
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Download_that_stalls_mid_body_fails_as_a_timeout_and_leaves_no_partial_jar()
+    {
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new StallingStream(Encoding.UTF8.GetBytes("PART"), dripDelay: null)),
+        });
+        var downloader = new HttpJarDownloader(FactoryFor(handler), _logger) { BodyIdleTimeout = TimeSpan.FromMilliseconds(200) };
+
+        var act = () => downloader.Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        // Not an OperationCanceledException: the bring-up retries a timeout, but lets a cancellation end the service.
+        (await act.Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("stalled");
+        File.Exists(JarPath).Should().BeFalse();
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty("the partial temp file must be cleaned up");
+    }
+
+    [Fact]
+    public async Task Download_that_trickles_past_the_overall_limit_fails_as_a_timeout()
+    {
+        // Every chunk arrives well inside the idle limit, so only the overall limit can end it.
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new StallingStream([], dripDelay: TimeSpan.FromMilliseconds(20))),
+        });
+        var downloader = new HttpJarDownloader(FactoryFor(handler), _logger)
+        {
+            BodyIdleTimeout = TimeSpan.FromSeconds(30),
+            BodyTotalTimeout = TimeSpan.FromMilliseconds(300),
+        };
+
+        var act = () => downloader.Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("did not finish");
+        File.Exists(JarPath).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Download_stalled_mid_body_still_ends_as_a_cancellation_when_the_service_stops()
+    {
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new StallingStream(Encoding.UTF8.GetBytes("PART"), dripDelay: null)),
+        });
+        var downloader = new HttpJarDownloader(FactoryFor(handler), _logger) { BodyIdleTimeout = TimeSpan.FromSeconds(30) };
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        var act = () => downloader.Download(new Uri(JenkinsUrl), _tempDir, stop.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        File.Exists(JarPath).Should().BeFalse();
     }
 
     private sealed class FakeHandler : HttpMessageHandler
@@ -388,6 +452,50 @@ public class HttpJarDownloaderTests : IDisposable
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(_responder(request));
+    }
+
+    // Yields its data, then either never answers again (dripDelay null) or one byte per dripDelay, forever; honours
+    // the read's token, as the HTTP response stream does.
+    private sealed class StallingStream : Stream
+    {
+        private readonly byte[] _data;
+        private readonly TimeSpan? _dripDelay;
+        private int _position;
+
+        public StallingStream(byte[] data, TimeSpan? dripDelay)
+        {
+            _data = data;
+            _dripDelay = dripDelay;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position < _data.Length)
+            {
+                var toCopy = Math.Min(buffer.Length, _data.Length - _position);
+                _data.AsMemory(_position, toCopy).CopyTo(buffer);
+                _position += toCopy;
+                return toCopy;
+            }
+
+            await Task.Delay(_dripDelay ?? Timeout.InfiniteTimeSpan, cancellationToken);
+            buffer.Span[0] = (byte)'x';
+            return 1;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _position; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     // Yields a few bytes then throws, to simulate a network drop partway through the body.

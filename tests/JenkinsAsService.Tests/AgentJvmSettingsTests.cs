@@ -1,5 +1,4 @@
 // Copyright (c) 2024 All rights reserved
-using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -15,18 +14,9 @@ namespace JenkinsAsService.Tests;
 [Collection(ConsoleCollection.Name)]
 public sealed class AgentJvmSettingsTests : IDisposable
 {
-    private readonly string _tempDir =
-        Path.Combine(Path.GetTempPath(), "JAS_Jvm_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempDirectory _tempDir = new("JAS_Jvm_");
 
-    public AgentJvmSettingsTests() => Directory.CreateDirectory(_tempDir);
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     // ─── Binding and defaults ────────────────────────────────────────────────
 
@@ -37,7 +27,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
         { "Jenkins": { "Agent": { "MaxHeap": "1g", "ExitOnOutOfMemory": true, "HeapDumpOnOutOfMemory": true, "Encoding": "windows-1252" } } }
         """;
 
-        var agent = Bind(json).Agent;
+        var agent = TestSettings.Bind(json).Agent;
 
         agent.MaxHeap.Should().Be("1g");
         agent.ExitOnOutOfMemory.Should().BeTrue();
@@ -59,7 +49,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void The_shipped_appsettings_json_defaults_a_new_config_to_utf8()
     {
-        var agent = new ConfigurationBuilder().AddJsonFile(FindRepoFile("src", "JenkinsAsService", "appsettings.json"))
+        var agent = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings)
             .Build().GetSection(ConfigKeys.Section).Get<ServiceSettings>()!.Agent;
 
         agent.Encoding.Should().Be("UTF-8");
@@ -105,7 +95,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [InlineData("", "-Xmx9t", "Agent:Encoding")]
     public void A_malformed_value_fails_startup_naming_the_setting_not_the_value(string maxHeap, string encoding, string setting)
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Agent.MaxHeap = maxHeap;
         settings.Agent.Encoding = encoding;
 
@@ -120,12 +110,12 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void Valid_and_empty_values_pass_startup_validation()
     {
-        var settings = ValidSettings();
+        var settings = TestSettings.Valid();
         settings.Agent.MaxHeap = "512m";
         settings.Agent.Encoding = "UTF-8";
         ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
 
-        ((Action)(() => ServiceSettingsValidator.Validate(ValidSettings()))).Should().NotThrow();
+        ((Action)(() => ServiceSettingsValidator.Validate(TestSettings.Valid()))).Should().NotThrow();
     }
 
     // ─── Config writer ───────────────────────────────────────────────────────
@@ -187,26 +177,26 @@ public sealed class AgentJvmSettingsTests : IDisposable
         var parsed = Parse("--max-heap", "1g", "--exit-on-oom", "true", "--heap-dump-on-oom", "1", "--encoding", "UTF-8");
 
         parsed.Should().NotBeNull();
-        parsed!.MaxHeap.Should().Be("1g");
-        parsed.ExitOnOutOfMemory.Should().BeTrue();
-        parsed.HeapDumpOnOutOfMemory.Should().BeTrue();
-        parsed.Encoding.Should().Be("UTF-8");
+        parsed!.Fields.MaxHeap.Should().Be("1g");
+        parsed.Fields.ExitOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.HeapDumpOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.Encoding.Should().Be("UTF-8");
     }
 
     [Fact]
     public void The_short_aliases_are_stable()
     {
-        UpdateSecretCommand.Aliases["--max-heap"].Should().Be("--max");
-        UpdateSecretCommand.Aliases["--exit-on-oom"].Should().Be("--e");
-        UpdateSecretCommand.Aliases["--heap-dump-on-oom"].Should().Be("--hd", "chosen, so --help keeps --h");
-        UpdateSecretCommand.Aliases["--encoding"].Should().Be("--en");
-        UpdateSecretCommand.Aliases["--help"].Should().Be("--h");
+        UpdateSecretOptions.Aliases["--max-heap"].Should().Be("--max");
+        UpdateSecretOptions.Aliases["--exit-on-oom"].Should().Be("--e");
+        UpdateSecretOptions.Aliases["--heap-dump-on-oom"].Should().Be("--hd", "chosen, so --help keeps --h");
+        UpdateSecretOptions.Aliases["--encoding"].Should().Be("--en");
+        UpdateSecretOptions.Aliases["--help"].Should().Be("--h");
 
         var parsed = Parse("--max", "512m", "--e", "1", "--hd", "0", "--en", "UTF-8");
-        parsed!.MaxHeap.Should().Be("512m");
-        parsed.ExitOnOutOfMemory.Should().BeTrue();
-        parsed.HeapDumpOnOutOfMemory.Should().BeFalse();
-        parsed.Encoding.Should().Be("UTF-8");
+        parsed!.Fields.MaxHeap.Should().Be("512m");
+        parsed.Fields.ExitOnOutOfMemory.Should().BeTrue();
+        parsed.Fields.HeapDumpOnOutOfMemory.Should().BeFalse();
+        parsed.Fields.Encoding.Should().Be("UTF-8");
     }
 
     [Fact]
@@ -214,12 +204,12 @@ public sealed class AgentJvmSettingsTests : IDisposable
     {
         // Empty is what an untouched installer field sends: not applied. "default" is the way to write the JVM default.
         var unset = Parse("--max-heap", "", "--encoding", "");
-        unset!.MaxHeap.Should().BeNull();
-        unset.Encoding.Should().BeNull();
+        unset!.Fields.MaxHeap.Should().BeNull();
+        unset.Fields.Encoding.Should().BeNull();
 
         var cleared = Parse("--max-heap", "default", "--encoding", "DEFAULT");
-        cleared!.MaxHeap.Should().BeEmpty();
-        cleared.Encoding.Should().BeEmpty();
+        cleared!.Fields.MaxHeap.Should().BeEmpty();
+        cleared.Fields.Encoding.Should().BeEmpty();
     }
 
     [Theory]
@@ -236,7 +226,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void The_help_text_documents_every_option()
     {
-        UpdateSecretCommand.UsageText.Should().Contain("--max, --max-heap")
+        UpdateSecretOptions.UsageText.Should().Contain("--max, --max-heap")
             .And.Contain("--e, --exit-on-oom")
             .And.Contain("--hd, --heap-dump-on-oom")
             .And.Contain("--en, --encoding");
@@ -276,34 +266,9 @@ public sealed class AgentJvmSettingsTests : IDisposable
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
-    private static UpdateSecretCommand.ParseState? Parse(params string[] options) =>
-        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
-
-    private static ServiceSettings ValidSettings() => new()
-    {
-        Connection = new() { Url = "https://jenkins.example.com:8443" },
-        Secret = new() { Value = "secret" }
-    };
-
-    private static ServiceSettings Bind(string json) =>
-        new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build()
-            .GetSection(ConfigKeys.Section).Get<ServiceSettings>() ?? new ServiceSettings();
+    private static UpdateSecretOptions.ParseState? Parse(params string[] options) =>
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. options]);
 
     private void WriteJson(string json) => File.WriteAllText(SecretWriter.ConfigPath(_tempDir), json);
 
-    private AgentSettings ReadAgent() => Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Agent;
-
-    private static string FindRepoFile(params string[] segments)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var candidate = Path.Join([dir.FullName, .. segments]);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        throw new FileNotFoundException(string.Join('/', segments));
-    }
-}
+    private AgentSettings ReadAgent() => TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Agent;}

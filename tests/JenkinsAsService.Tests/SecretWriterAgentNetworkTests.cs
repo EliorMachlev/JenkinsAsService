@@ -12,21 +12,9 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
 {
     private const string Url = "https://jenkins:8443";
     private const string Sentinel = "S3ntinel-Pr0xy-Pa55";
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Net_");
 
-    public SecretWriterAgentNetworkTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Net_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private string ConfigPath => Path.Combine(_tempDir, "appsettings.json");
 
@@ -144,6 +132,19 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
         connection.GetProperty("ProxyUsername").GetString().Should().BeEmpty();
         connection.GetProperty("ProxyPassword").GetString().Should().BeEmpty();
         Jenkins().GetProperty("Agent").GetProperty("PassProxyCredentials").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_cleared_password_is_stored_empty_rather_than_protected()
+    {
+        // As for the other protected settings: nothing is left to resolve. Protected, the empty value was a pointer
+        // in this mode, to a variable that setting it empty had removed, so the service could not start.
+        Seed("{\"Jenkins\":{\"Connection\":{\"Proxy\":\"http://p:3128\",\"ProxyUsername\":\"u\",\"ProxyPassword\":\"x\"},"
+             + "\"Secret\":{\"Value\":\"VAR\",\"Mode\":\"EnvironmentVariable\"}}}");
+
+        SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { ProxyPassword = "" });
+
+        Jenkins().GetProperty("Connection").GetProperty("ProxyPassword").GetString().Should().BeEmpty();
     }
 
     [Fact]

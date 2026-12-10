@@ -56,27 +56,27 @@ public class CliAliasesTests
     [Fact]
     public void Mitigations_owns_dash_dash_m_in_update_secret()
     {
-        UpdateSecretCommand.Aliases["--mitigations"].Should().Be("--m");
-        UpdateSecretCommand.Aliases["--mode"].Should().Be("--mo");
-        UpdateSecretCommand.Aliases["--method"].Should().Be("--me");
+        UpdateSecretOptions.Aliases["--mitigations"].Should().Be("--m");
+        UpdateSecretOptions.Aliases["--mode"].Should().Be("--mo");
+        UpdateSecretOptions.Aliases["--method"].Should().Be("--me");
     }
 
     [Fact]
     public void Service_lifecycle_options_get_their_aliases_without_moving_any_other()
     {
         // Appended to the table, so every earlier alias is where it was; these are the ones they take.
-        UpdateSecretCommand.Aliases["--stop-timeout"].Should().Be("--st");
-        UpdateSecretCommand.Aliases["--delayed-auto-start"].Should().Be("--del");
-        UpdateSecretCommand.Aliases["--dependencies"].Should().Be("--dep");
-        UpdateSecretCommand.Aliases["--debug"].Should().Be("--de");
-        UpdateSecretCommand.Aliases["--dpapi-scope"].Should().Be("--d");
-        UpdateSecretCommand.Aliases["--silent"].Should().Be("--si");
+        UpdateSecretOptions.Aliases["--stop-timeout"].Should().Be("--st");
+        UpdateSecretOptions.Aliases["--delayed-auto-start"].Should().Be("--del");
+        UpdateSecretOptions.Aliases["--dependencies"].Should().Be("--dep");
+        UpdateSecretOptions.Aliases["--debug"].Should().Be("--de");
+        UpdateSecretOptions.Aliases["--dpapi-scope"].Should().Be("--d");
+        UpdateSecretOptions.Aliases["--silent"].Should().Be("--si");
     }
 
     [Fact]
     public void Every_alias_is_unique_and_never_shadows_a_long_option()
     {
-        foreach (var aliases in new[] { UpdateSecretCommand.Aliases, GrantDataAccessCommand.Aliases, ConfigureRecoveryCommand.Aliases })
+        foreach (var aliases in new[] { UpdateSecretOptions.Aliases, GrantDataAccessCommand.Aliases, ConfigureRecoveryCommand.Aliases })
         {
             aliases.All.Values.Should().OnlyHaveUniqueItems();
             aliases.All.Values.Should().NotIntersectWith(aliases.All.Keys);
@@ -87,9 +87,9 @@ public class CliAliasesTests
     public void Update_secret_usage_text_lists_every_alias()
     {
         // The usage text spells aliases out by hand; this is what stops it drifting from the table.
-        foreach (var (option, alias) in UpdateSecretCommand.Aliases.All)
+        foreach (var (option, alias) in UpdateSecretOptions.Aliases.All)
         {
-            UpdateSecretCommand.UsageText.Should().Contain($"{alias}, {option}");
+            UpdateSecretOptions.UsageText.Should().Contain($"{alias}, {option}");
         }
     }
 
@@ -99,10 +99,10 @@ public class CliAliasesTests
         var args = new[] { UpdateSecretCommand.Name, "--m", "011", "--si" };
         var original = args.ToArray();
 
-        var parsed = UpdateSecretCommand.ParseArgs(args);
+        var parsed = UpdateSecretOptions.ParseArgs(args);
 
         parsed.Should().NotBeNull();
-        parsed!.Mitigations.Should().Be(new MitigationMask(false, true, true));
+        parsed!.Fields.ProcessMitigations.Should().Be(new MitigationMask(false, true, true));
         parsed.Silent.Should().BeTrue();
         args.Should().Equal(original, "the argument array belongs to the caller");
     }
@@ -124,12 +124,12 @@ public class CliAliasesTests
     {
         foreach (var option in new[] { "--secret", "--secret-file", "--secret-env" })
         {
-            UpdateSecretCommand.Aliases.All.Should().NotContainKey(option);
-            UpdateSecretCommand.UsageText.Should().NotContain($", {option} ", "the usage text must not advertise one");
+            UpdateSecretOptions.Aliases.All.Should().NotContainKey(option);
+            UpdateSecretOptions.UsageText.Should().NotContain($", {option} ", "the usage text must not advertise one");
         }
 
         // And no other option inherited the prefixes they used to own.
-        UpdateSecretCommand.Aliases.All.Values.Should().NotContain(["--s", "--se", "--sec"]);
+        UpdateSecretOptions.Aliases.All.Values.Should().NotContain(["--s", "--se", "--sec"]);
     }
 
     [Theory]
@@ -138,7 +138,7 @@ public class CliAliasesTests
     [InlineData("--sec")]
     public void Update_secret_rejects_the_former_secret_aliases_as_unknown(string alias)
     {
-        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, alias, "value"]).Should().BeNull();
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, alias, "value"]).Should().BeNull();
     }
 
     [Fact]
@@ -159,16 +159,16 @@ public class CliAliasesTests
     public void Skip_verification_has_the_chosen_alias_not_the_allocated_one()
     {
         // The allocator would have given --sk, one keystroke from the reserved --s of the --secret* family.
-        UpdateSecretCommand.Aliases["--skip-verification-steps"].Should().Be("--svs");
-        UpdateSecretCommand.Aliases.Resolve("--svs").Should().Be("--skip-verification-steps");
-        UpdateSecretCommand.Aliases.All.Values.Should().NotContain("--sk");
-        UpdateSecretCommand.ParseArgs([UpdateSecretCommand.Name, "--sk"]).Should().BeNull("--sk is not an option");
+        UpdateSecretOptions.Aliases["--skip-verification-steps"].Should().Be("--svs");
+        UpdateSecretOptions.Aliases.Resolve("--svs").Should().Be("--skip-verification-steps");
+        UpdateSecretOptions.Aliases.All.Values.Should().NotContain("--sk");
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--sk"]).Should().BeNull("--sk is not an option");
     }
 
     [Fact]
     public void Skip_verification_is_listed_in_the_usage_text()
     {
-        UpdateSecretCommand.UsageText.Should().Contain("--svs, --skip-verification-steps");
+        UpdateSecretOptions.UsageText.Should().Contain("--svs, --skip-verification-steps");
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public class CliAliasesTests
 
         foreach (var (option, alias) in expected)
         {
-            UpdateSecretCommand.Aliases[option].Should().Be(alias, option);
+            UpdateSecretOptions.Aliases[option].Should().Be(alias, option);
         }
     }
 

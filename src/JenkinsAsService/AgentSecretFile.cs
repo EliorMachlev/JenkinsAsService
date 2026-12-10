@@ -2,7 +2,6 @@
 
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 
 namespace JenkinsAsService;
@@ -55,9 +54,7 @@ internal static class AgentSecretFile
             return null;
         }
 
-        var full = Path.GetFullPath(path);
-        return LaunchFileNames.FirstOrDefault(name =>
-            string.Equals(full, Path.GetFullPath(Path.Join(directory, name)), StringComparison.OrdinalIgnoreCase));
+        return LaunchFileNames.FirstOrDefault(name => PathRules.SamePath(path, Path.Join(directory, name)));
     }
 
     /// <summary>
@@ -69,8 +66,9 @@ internal static class AgentSecretFile
     internal static string Write(string directory, string secret) => Write(directory, FileName, secret);
 
     /// <summary>
-    /// The same ACL-restricted write under another name - used for the java argument file that carries the proxy
-    /// credentials (<see cref="ProxyCredentialsFileName"/>), which needs exactly the secret file's protection.
+    /// The same ACL-restricted write under another name - used for the other launch argument files, which carry
+    /// credentials and need exactly the secret file's protection, and for the generated remoting logging
+    /// configuration (<see cref="RemotingLog.DebugConfigFileName"/>), which nobody else may be able to edit.
     /// <para>
     /// On Windows the file is <em>created</em> with its protected DACL, before a byte is written: a file created
     /// first and restricted afterwards inherits the data folder's ACEs in between (that folder keeps inheritance
@@ -85,14 +83,67 @@ internal static class AgentSecretFile
         // UTF-8 without BOM: a BOM would be read by the agent as part of the secret and break the handshake.
         var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(secret);
 
-        if (!OperatingSystem.IsWindows())
+        try
         {
-            File.WriteAllBytes(path, bytes);
+            // A DACL given at creation applies only to a NEW file: truncating an existing one keeps its old DACL.
+            // The previous file is ours (we hold Modify on it), so it is removed and the file created afresh. A
+            // folder or link left at the name is cleared too, rather than blocking every start or being followed.
+            ClearPath(path);
+            using var stream = OperatingSystem.IsWindows()
+                ? new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None,
+                    bufferSize: 4096, FileOptions.None, RestrictedSecurity())
+                : new FileStream(path, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                });
+            stream.Write(bytes);
             return path;
         }
+        catch (Exception ex) when (ServiceAcl.IsAclException(ex) || ex is InvalidOperationException)
+        {
+            Delete(path);
+            // The path is not a secret, and the operator needs it to find what is in the way.
+            throw new InvalidOperationException(
+                $"Could not create the ACL-restricted launch file '{path}': {ex.Message}", ex);
+        }
+    }
 
-        WriteRestricted(path, bytes);
-        return path;
+    /// <summary>
+    /// Removes whatever is at <paramref name="path"/> so a new file can be created there: a file, a link of any
+    /// kind (the link itself, never its target) or an empty folder. A folder with something in it is not
+    /// emptied - it was not made by the service - and fails with a message that says what is in the way.
+    /// </summary>
+    /// <exception cref="IOException">A folder that is not empty is at the path, or the entry could not be removed.</exception>
+    internal static void ClearPath(string path)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+
+        var isLink = attributes.HasFlag(FileAttributes.ReparsePoint) || new FileInfo(path).LinkTarget is not null;
+        if (!attributes.HasFlag(FileAttributes.Directory) || (isLink && !OperatingSystem.IsWindows()))
+        {
+            // A file, or (outside Windows) a link of either kind: unlinked, never followed.
+            File.Delete(path);
+            return;
+        }
+
+        if (!isLink && Directory.EnumerateFileSystemEntries(path).Any())
+        {
+            throw new IOException("A folder that is not empty is in the way of the file; remove the folder.");
+        }
+
+        // An empty folder, or a junction / directory symbolic link, which RemoveDirectory removes as itself.
+        Directory.Delete(path, recursive: false);
     }
 
     /// <summary>Best-effort deletion of the secret file. Never throws.</summary>
@@ -121,61 +172,19 @@ internal static class AgentSecretFile
     }
 
     [SupportedOSPlatform("windows")]
-    private static void WriteRestricted(string path, byte[] bytes)
-    {
-        try
-        {
-            // A DACL given at creation applies only to a NEW file: truncating an existing one keeps its old DACL.
-            // The previous file is ours (we hold Modify on it), so it is removed and the file created afresh.
-            File.Delete(path);
-            using var stream = new FileInfo(path).Create(
-                FileMode.CreateNew, FileSystemRights.Write, FileShare.None, bufferSize: 4096, FileOptions.None,
-                RestrictedSecurity());
-            stream.Write(bytes);
-        }
-        catch (Exception ex) when (
-            ex is IOException
-                or UnauthorizedAccessException
-                or IdentityNotMappedException
-                or System.Security.SecurityException
-                or InvalidOperationException)
-        {
-            Delete(path);
-            // The path is not a secret, and the operator needs it to find what is in the way.
-            throw new InvalidOperationException(
-                $"Could not create the ACL-restricted agent secret file '{path}': {ex.Message}", ex);
-        }
-    }
-
-    [SupportedOSPlatform("windows")]
     private static FileSecurity RestrictedSecurity()
     {
-        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-        var security = new FileSecurity();
-        // No inheritance: only the explicit grants below apply, from the moment the file exists.
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
+        // No inheritance: only SYSTEM, Administrators and the writer apply, from the moment the file exists.
         // NB: do NOT reassign the owner here. This file is created at runtime by the low-privilege
         // service account (NT SERVICE\Jenkins), which owns it. Setting the owner to Administrators
         // requires SeRestorePrivilege (or Administrators membership) that the service account lacks.
         // The protected DACL below already isolates the secret; owner staying as the trusted service
         // account is acceptable.
-
-        security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
-
+        //
         // The writing identity (the service account) rewrites this file on every agent (re)start and
         // deletes it at shutdown, so it needs Modify - not just Read. A low-privilege virtual account
         // (e.g. NT SERVICE\Jenkins) is not in Administrators, so without an explicit write/delete grant
         // the replace on the first watchdog restart fails with UnauthorizedAccessException.
-        using var current = WindowsIdentity.GetCurrent();
-        if (current.User is not null && current.User != system && current.User != admins)
-        {
-            security.AddAccessRule(new FileSystemAccessRule(current.User, FileSystemRights.Modify, AccessControlType.Allow));
-        }
-
-        return security;
+        return ServiceAcl.ProtectedFile(ServiceAcl.CurrentUserUnlessPrivileged(), FileSystemRights.Modify);
     }
 }

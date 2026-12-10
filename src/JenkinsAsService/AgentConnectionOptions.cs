@@ -52,6 +52,9 @@ internal static partial class AgentConnectionOptions
     internal static ConnectionMethod TransportMethod(ConnectionSettings connection) =>
         EndpointOf(connection) == AgentEndpoint.Url ? connection.Method : ConnectionMethod.Https;
 
+    /// <summary>What <c>Connection:Direct</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string DirectFormat = "HOST:PORT (or [IPv6]:PORT) with a port of 1-65535";
+
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:Direct</c>: empty, or <c>HOST:PORT</c> /
     /// <c>[IPv6]:PORT</c> with both halves (remoting's <c>HostPort</c>; there is no controller to fill one in).
@@ -63,9 +66,12 @@ internal static partial class AgentConnectionOptions
             return true;
         }
 
-        var text = value.Trim();
-        return AgentRemotingOptions.IsValidTunnel(text) && !text.StartsWith(':') && !text.EndsWith(':');
+        return AgentRemotingOptions.ParseHostPort(value) is { Host.Length: > 0, Port: not null };
     }
+
+    /// <summary>What <c>Connection:InstanceIdentity</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string InstanceIdentityFormat =
+        "the controller's instance identity: the base64 RSA public key shown at /instance-identity/ (one line, no spaces)";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:InstanceIdentity</c>: empty, or the base64 of an
@@ -98,6 +104,10 @@ internal static partial class AgentConnectionOptions
         }
     }
 
+    /// <summary>What <c>Connection:JnlpUrl</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string JnlpUrlFormat =
+        "an absolute http(s) URL without credentials, e.g. https://ci.example.com:8443/computer/NAME/jenkins-agent.jnlp";
+
     /// <summary>Whether <paramref name="value"/> is a usable <c>Connection:JnlpUrl</c>: empty, or an absolute
     /// <c>http(s)</c> URL with a host and no user info (credentials belong in <c>HttpUsername</c>/<c>HttpPassword</c>).</summary>
     internal static bool IsValidJnlpUrl(string? value)
@@ -112,6 +122,9 @@ internal static partial class AgentConnectionOptions
                && !string.IsNullOrEmpty(uri.Host)
                && string.IsNullOrEmpty(uri.UserInfo);
     }
+
+    /// <summary>What <c>Connection:HttpUsername</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string HttpUsernameFormat = "a user name without ':' or control characters";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:HttpUsername</c>: empty, or a name without a
@@ -150,10 +163,8 @@ internal static partial class AgentConnectionOptions
     /// </summary>
     internal static (string? Value, string Setting) EffectiveEncoding(IEnumerable<string> userJvmArguments, string? encoding)
     {
-        const string key = "-D" + AgentJvmOptions.FileEncodingProperty;
-        var user = userJvmArguments.LastOrDefault(a => string.Equals(AgentJvmOptions.OptionKey(a), key, StringComparison.Ordinal));
-        return user is not null
-            ? (user.Length > key.Length ? user[(key.Length + 1)..] : "", ConfigKeys.Agent.JvmArgumentsPath)
+        return AgentJvmOptions.LastPropertyValue(userJvmArguments, AgentJvmOptions.FileEncodingProperty) is { } user
+            ? (user, ConfigKeys.Agent.JvmArgumentsPath)
             : (encoding, ConfigKeys.Agent.EncodingPath);
     }
 
@@ -300,7 +311,7 @@ internal static partial class AgentConnectionOptions
         {
             return $"'{ConfigKeys.Connection.CaCertificatePath}' cannot be used with '{ConfigKeys.Connection.JnlpUrlPath}': " +
                    "remoting re-reads its -cert options there in a form that cannot name a file. Use " +
-                   $"'{ConfigKeys.Connection.Name}:{ConfigKeys.Connection.Url}', or 'Agent:UseWindowsTrustStore'.";
+                   $"'{ConfigKeys.Connection.UrlPath}', or '{ConfigKeys.Agent.UseWindowsTrustStorePath}'.";
         }
 
         return null;

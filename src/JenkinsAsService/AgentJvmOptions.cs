@@ -70,6 +70,9 @@ internal static partial class AgentJvmOptions
     private const long MinimumHeapBytes = 2L * 1024 * 1024;
 
     private const string XxPrefix = "-XX:";
+
+    /// <summary>What a system property option starts with: <c>-Dname=value</c>.</summary>
+    internal const string SystemPropertyPrefix = "-D";
     private const string MaxHeapSizeXx = "MaxHeapSize";
 
     /// <summary>The setting value that makes the CLI write an empty (JVM default) value; empty itself means "unset".</summary>
@@ -77,7 +80,8 @@ internal static partial class AgentJvmOptions
 
     /// <param name="agent">The native settings.</param>
     /// <param name="javaMajor">The detected JDK major version, or null when unknown.</param>
-    /// <param name="heapDumpDirectory">Where heap dumps go, when <c>Agent:HeapDumpOnOutOfMemory</c> is on.</param>
+    /// <param name="heapDumpDirectory">Where heap dumps go, when <c>Agent:HeapDumpOnOutOfMemory</c> is on. Without one
+    /// no dump is enabled: the JVM would write it to its working directory, which builds can read.</param>
     /// <param name="userJvmArguments">The parsed <c>Agent:JvmArguments</c>.</param>
     /// <param name="tempDirectory">The resolved <c>Agent:TempDirectory</c>, or null to keep the JVM default.</param>
     /// <param name="homeDirectory">The resolved <c>Agent:HomeDirectory</c>, or null to keep the JVM default.</param>
@@ -113,13 +117,10 @@ internal static partial class AgentJvmOptions
             Add(ConfigKeys.Agent.ExitOnOutOfMemoryPath, ExitOnOutOfMemoryOption);
         }
 
-        if (agent.HeapDumpOnOutOfMemory)
+        if (agent.HeapDumpOnOutOfMemory && !string.IsNullOrWhiteSpace(heapDumpDirectory))
         {
             Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpOnOutOfMemoryOption);
-            if (!string.IsNullOrWhiteSpace(heapDumpDirectory))
-            {
-                Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
-            }
+            Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
         }
 
         if (!string.IsNullOrWhiteSpace(tempDirectory))
@@ -206,14 +207,28 @@ internal static partial class AgentJvmOptions
             return string.Equals(name, MaxHeapSizeXx, StringComparison.Ordinal) ? MaxHeapOption : XxPrefix + name;
         }
 
-        if (option.StartsWith("-D", StringComparison.Ordinal) && option.Length > 2)
+        if (option.StartsWith(SystemPropertyPrefix, StringComparison.Ordinal) && option.Length > SystemPropertyPrefix.Length)
         {
             var equals = option.IndexOf('=', StringComparison.Ordinal);
-            return equals > 2 ? option[..equals] : equals < 0 ? option : null;
+            return equals > SystemPropertyPrefix.Length ? option[..equals] : equals < 0 ? option : null;
         }
 
         return null;
     }
+
+    /// <summary>
+    /// The value of the last <c>-D</c><paramref name="property"/> in <paramref name="arguments"/> (the JVM keeps the
+    /// last of repeated properties): empty for a bare <c>-Dname</c> or <c>-Dname=</c>, null when there is none.
+    /// </summary>
+    internal static string? LastPropertyValue(IEnumerable<string> arguments, string property)
+    {
+        var key = SystemPropertyPrefix + property;
+        var last = arguments.LastOrDefault(a => string.Equals(OptionKey(a), key, StringComparison.Ordinal));
+        return last is null ? null : last.Length > key.Length ? last[(key.Length + 1)..] : "";
+    }
+
+    /// <summary>What <c>Agent:MaxHeap</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string MaxHeapFormat = "a whole number followed by k, m, g or t (e.g. 512m or 1g), at least 2m";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:MaxHeap</c>: empty (JVM default), or a whole
@@ -244,6 +259,10 @@ internal static partial class AgentJvmOptions
         // Above this the shift overflows a long; no machine has that much memory anyway.
         return amount <= long.MaxValue >> shift && amount << shift >= MinimumHeapBytes;
     }
+
+    /// <summary>What <c>Agent:Encoding</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string EncodingFormat =
+        "a charset name such as UTF-8 (letters, digits and . : _ + -, starting with a letter or digit)";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:Encoding</c>: empty (JVM default), or a Java

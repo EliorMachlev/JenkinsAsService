@@ -15,17 +15,8 @@ public sealed class SecretResolver : ISecretResolver
     public string Resolve(ServiceSettings settings) =>
         ResolveValue(settings.Secret.Value, settings.Secret.Mode, settings.Secret.DpapiScope, ConfigKeys.Secret.ValuePath);
 
-    public string ResolveProxyPassword(ServiceSettings settings) =>
-        ResolveProtected(settings, ProtectedSetting.ProxyPassword);
-
-    public string ResolveWebSocketHeaders(ServiceSettings settings) =>
-        ResolveProtected(settings, ProtectedSetting.WebSocketHeaders);
-
-    public string ResolveHttpPassword(ServiceSettings settings) =>
-        ResolveProtected(settings, ProtectedSetting.HttpPassword);
-
     /// <summary>The plaintext of <paramref name="setting"/>, unprotected with the agent secret's mode; "" when unset.</summary>
-    internal static string ResolveProtected(ServiceSettings settings, ProtectedSetting setting)
+    public string ResolveProtected(ServiceSettings settings, ProtectedSetting setting)
     {
         var stored = setting.StoredValue(settings.Connection);
         return string.IsNullOrWhiteSpace(stored)

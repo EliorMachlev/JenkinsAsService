@@ -34,6 +34,33 @@ public static class EventLogSourceInstaller
         return EnsureWindows(source, logName);
     }
 
+    /// <summary>
+    /// Writes <paramref name="message"/> to the Application log as an error from <see cref="DefaultSource"/>, best
+    /// effort: only when the source already exists (the installer creates it while elevated), and never throwing,
+    /// because not being able to log must not change a command's outcome. The CLI verbs the MSI runs as EXE custom
+    /// actions use it, since their console output never reaches the MSI log. No-op on non-Windows.
+    /// </summary>
+    internal static void TryWriteError(string message)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            if (EventLog.SourceExists(DefaultSource))
+            {
+                EventLog.WriteEntry(DefaultSource, message, EventLogEntryType.Error);
+            }
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or UnauthorizedAccessException or ArgumentException)
+        {
+            // Not elevated, or the log is unavailable: the caller's stderr already has it.
+        }
+    }
+
     [SupportedOSPlatform("windows")]
     private static bool EnsureWindows(string source, string logName)
     {

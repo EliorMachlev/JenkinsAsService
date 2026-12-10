@@ -1,29 +1,20 @@
 // Copyright (c) 2024 All rights reserved
+using System.Security.AccessControl;
 using System.Security.Cryptography; // NOSONAR — ProtectedData is from a NuGet package; standalone analysis can't resolve it
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService.Tests;
 
 public class SecretWriterTests : IDisposable
 {
     private const int TempDirSuffixLength = 8;
-    private readonly string _tempDir;
+    private readonly TempDirectory _tempDir = new("JAS_Test_");
 
-    public SecretWriterTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "JAS_Test_" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength]);
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     private JsonElement Jenkins() => ReadConfig().RootElement.GetProperty("Jenkins");
 
@@ -64,6 +55,26 @@ public class SecretWriterTests : IDisposable
         var jenkins = Jenkins();
         jenkins.GetProperty("Secret").GetProperty("DpapiScope").GetString().Should().Be("Machine");
         jenkins.GetProperty("Connection").GetProperty("ControllerCertThumbprint").GetString().Should().Be("AB:CD:EF");
+    }
+
+    // Every key a fresh write does not take from its arguments is the POCO default, apart from the documented
+    // fresh-install choices - so the writer cannot drift from the defaults the service binds.
+    [Fact]
+    public void A_fresh_write_holds_the_POCO_defaults_apart_from_the_fresh_install_choices()
+    {
+        SecretWriter.WriteConfig(_tempDir, "plain-secret", SecretMode.Unprotected, "https://jenkins:8443", null, null);
+
+        var written = new ConfigurationBuilder()
+            .AddJsonFile(SecretWriter.ConfigPath(_tempDir)).Build()
+            .GetSection(ConfigKeys.Section).Get<ServiceSettings>();
+
+        var expected = new ServiceSettings();
+        expected.Connection.Url = "https://jenkins:8443";
+        expected.Secret.Value = "plain-secret";
+        expected.Agent.Encoding = SecretWriter.NewConfigEncoding;
+        expected.Agent.UseWindowsTrustStore = SecretWriter.FreshInstallUseWindowsTrustStore;
+        expected.Agent.UseConnectionProxy = SecretWriter.FreshInstallUseConnectionProxy;
+        written.Should().BeEquivalentTo(expected);
     }
 
     [Fact]
@@ -237,6 +248,44 @@ public class SecretWriterTests : IDisposable
         SecretWriter.SetDataDirectory(_tempDir, @"C:\Data");
 
         Jenkins().GetProperty("Agent").GetProperty("DataDirectory").GetString().Should().Be(@"C:\Data");
+    }
+
+    [Fact]
+    public void A_write_for_a_virtual_service_account_creates_the_config_under_the_protected_DACL()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // DACLs are Windows-only
+        }
+
+        // The installer's default identity, before its service exists: the name cannot be translated yet.
+        var account = @"NT SERVICE\JasNoSuchService" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength];
+
+        SecretWriter.WriteConfig(_tempDir, "my-secret", SecretMode.Unprotected, "https://jenkins:8443", null, null,
+            serviceAccount: account);
+
+        var security = new FileInfo(Path.Join(_tempDir, "appsettings.json")).GetAccessControl();
+        security.AreAccessRulesProtected.Should().BeTrue("the secret must not sit under the folder's inherited ACL");
+        var sids = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Select(r => ((SecurityIdentifier)r.IdentityReference).Value).ToList();
+        sids.Should().Contain(AccountSid.Resolve(account).Value);
+        sids.Should().NotContain(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null).Value);
+        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_write_for_an_unresolvable_service_account_is_refused_before_anything_is_written()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // DACLs are Windows-only
+        }
+
+        var act = () => SecretWriter.WriteConfig(_tempDir, "my-secret", SecretMode.Unprotected, "https://jenkins:8443",
+            null, null, serviceAccount: @"JasNoSuchDomain\JasNoSuchUser");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*--service-account*");
+        Directory.GetFiles(_tempDir).Should().BeEmpty("a config written anyway would hold the secret under the inherited ACL");
     }
 
     private JsonDocument ReadConfig()

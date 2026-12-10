@@ -130,13 +130,14 @@ public class ProxyCredentialTests
     [Fact]
     public void Empty_password_resolves_to_empty()
     {
-        new SecretResolver().ResolveProxyPassword(new ServiceSettings()).Should().BeEmpty();
+        new SecretResolver().ResolveProtected(new ServiceSettings(), ProtectedSetting.ProxyPassword).Should().BeEmpty();
     }
 
     [Fact]
     public void Dpapi_protected_password_round_trips_through_the_writer_and_resolver()
     {
-        var stored = SecretWriter.ProcessProxyPassword(Sentinel, SecretMode.Dpapi, DpapiScope.Machine, serviceAccount: null);
+        var stored = SecretWriter.ProcessProtected(
+            ProtectedSetting.ProxyPassword, Sentinel, SecretMode.Dpapi, DpapiScope.Machine, serviceAccount: null);
         stored.Should().NotContain(Sentinel, "the password is encrypted at rest");
 
         var settings = new ServiceSettings
@@ -144,7 +145,7 @@ public class ProxyCredentialTests
             Connection = new() { ProxyPassword = stored },
             Secret = new() { Mode = SecretMode.Dpapi, DpapiScope = DpapiScope.Machine }
         };
-        new SecretResolver().ResolveProxyPassword(settings).Should().Be(Sentinel);
+        new SecretResolver().ResolveProtected(settings, ProtectedSetting.ProxyPassword).Should().Be(Sentinel);
     }
 
     [Fact]
@@ -156,7 +157,7 @@ public class ProxyCredentialTests
             Secret = new() { Mode = SecretMode.Dpapi }
         };
 
-        var act = () => new SecretResolver().ResolveProxyPassword(settings);
+        var act = () => new SecretResolver().ResolveProtected(settings, ProtectedSetting.ProxyPassword);
         act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:ProxyPassword*not valid Base64*");
     }
 
@@ -210,7 +211,7 @@ public class ProxyCredentialTests
     [InlineData(SecretMode.Tpm)]
     public void Purge_leaves_an_in_config_password_to_the_config_deletion(SecretMode mode)
     {
-        SecretPurger.PurgeProxyPassword(mode, "whatever", _ => { }).Should().Be(SecretStoreOutcome.InConfigFile);
+        SecretPurger.PurgeProtected(ProtectedSetting.ProxyPassword, mode, "whatever", _ => { }).Should().Be(SecretStoreOutcome.InConfigFile);
     }
 
     [Fact]
@@ -219,7 +220,7 @@ public class ProxyCredentialTests
         var name = "JAS_TEST_PROXY_PW_" + Guid.NewGuid().ToString("N")[..8];
         // Process scope is not what the purge reads (machine scope), so an absent machine variable is the
         // outcome this can assert without elevation: a clean no-op, not a failure.
-        SecretPurger.PurgeProxyPassword(SecretMode.EnvironmentVariable, name, _ => { })
+        SecretPurger.PurgeProtected(ProtectedSetting.ProxyPassword, SecretMode.EnvironmentVariable, name, _ => { })
             .Should().BeOneOf(SecretStoreOutcome.AlreadyAbsent, SecretStoreOutcome.Removed);
     }
 }

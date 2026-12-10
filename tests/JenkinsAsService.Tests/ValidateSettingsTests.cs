@@ -5,6 +5,75 @@ namespace JenkinsAsService.Tests;
 
 public class ValidateSettingsTests
 {
+    [Theory]
+    [InlineData(SecretMode.Dpapi)]
+    [InlineData(SecretMode.Tpm)]
+    [InlineData(SecretMode.CredentialManager)]
+    [InlineData(SecretMode.Unprotected)]
+    public void Only_the_environment_variable_mode_carries_a_secret_mode_warning(SecretMode mode)
+    {
+        ServiceSettingsValidator.SecretModeWarning(mode).Should().BeNull();
+    }
+
+    [Fact]
+    public void The_environment_variable_mode_warning_names_the_setting_and_who_can_read_it()
+    {
+        var warning = ServiceSettingsValidator.SecretModeWarning(SecretMode.EnvironmentVariable);
+
+        warning.Should().Contain(ConfigKeys.Secret.ModePath).And.Contain("every local user");
+    }
+
+    [Fact]
+    public void The_environment_variable_mode_still_validates()
+    {
+        // A warning, not a refusal: existing installs rely on the mode.
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "JENKINS_AGENT_SECRET", Mode = SecretMode.EnvironmentVariable },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData("http://jenkins:8080/computer/a/jenkins-agent.jnlp", true)]
+    [InlineData(" HTTP://jenkins:8080/computer/a/jenkins-agent.jnlp ", true)]
+    [InlineData("https://jenkins:8443/computer/a/jenkins-agent.jnlp", false)]
+    [InlineData("", false)]
+    public void Only_a_plain_http_jnlp_url_is_warned_about(string jnlpUrl, bool warned)
+    {
+        var warning = ServiceSettingsValidator.JnlpUrlWarning(new ConnectionSettings { JnlpUrl = jnlpUrl });
+
+        if (warned)
+        {
+            warning.Should().Contain(ConfigKeys.Connection.JnlpUrlPath).And.Contain("unencrypted");
+        }
+        else
+        {
+            warning.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public void A_relative_data_directory_is_refused_by_setting_name()
+    {
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "secret" },
+            Agent = new() { DataDirectory = "jenkins-data" },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{ConfigKeys.Agent.DataDirectoryPath}*full path*")
+            .Which.Message.Should().NotContain("jenkins-data");
+    }
+
     [Fact]
     public void Throws_when_url_is_empty()
     {

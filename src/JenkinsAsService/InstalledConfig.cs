@@ -28,10 +28,19 @@ internal static class InstalledConfig
                 .Build()
                 .GetSection(ConfigKeys.Section);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException)
         {
+            // InvalidDataException: ConfigurationBuilder wraps a malformed JSON file's JsonException in it.
             onError?.Invoke($"Could not read {ConfigKeys.FileName} ({ex.Message}).");
             return null;
         }
     }
+
+    /// <summary>
+    /// The mode a stored <c>Secret:Mode</c> names, matched case-insensitively as the service's configuration binder
+    /// matches it, or <see langword="null"/> when it is empty or names no mode.
+    /// </summary>
+    internal static SecretMode? ParseSecretMode(string? value) =>
+        Enum.TryParse<SecretMode>(value, ignoreCase: true, out var mode) && Enum.IsDefined(mode) ? mode : null;
 }

@@ -10,8 +10,8 @@ namespace JenkinsAsService;
 /// </summary>
 internal static class ProxyCredentialRules
 {
-    private const string UsernameSetting = ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ProxyUsername;
-    private const string PasswordSetting = ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ProxyPassword;
+    private const string UsernameSetting = ConfigKeys.Connection.ProxyUsernamePath;
+    private const string PasswordSetting = ConfigKeys.Connection.ProxyPasswordPath;
 
     // RFC 7617: the user-id of HTTP Basic cannot contain a colon (the password can; remoting splits on the first).
     private const char UserPasswordSeparator = ':';
@@ -36,7 +36,7 @@ internal static class ProxyCredentialRules
 
         if (ProxyResolver.ClassifyMode(proxy) != ProxyMode.Explicit)
         {
-            return $"{UsernameSetting} / {PasswordSetting} need an explicit Connection:Proxy (host:port or a URL); "
+            return $"{UsernameSetting} / {PasswordSetting} need an explicit {ConfigKeys.Connection.ProxyPath} (host:port or a URL); "
                    + "they are not used with the system proxy (empty) or 'direct'.";
         }
 

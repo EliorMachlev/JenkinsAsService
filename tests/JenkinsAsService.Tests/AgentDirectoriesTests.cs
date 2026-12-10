@@ -133,6 +133,29 @@ public sealed class AgentDirectoriesTests : IDisposable
         AgentDirectories.MayClean(Path.Join(_data, "own", "tmp"), _data, []).Should().BeTrue("an ordinary folder stays eligible");
     }
 
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(System.Security.SecurityException))]
+    public void A_folder_that_cannot_be_examined_for_links_counts_as_linked(Type failure)
+    {
+        // Access denied on a folder's attributes or link target must skip the optional cleanup, not stop the start.
+        var temp = Path.Join(_data, "agent", "temp");
+
+        AgentDirectories.IsLinkedBelow(temp, _data, _ => throw (Exception)Activator.CreateInstance(failure)!)
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public void Folders_that_examine_as_plain_are_not_linked()
+    {
+        var examined = new List<string>();
+
+        AgentDirectories.IsLinkedBelow(Path.Join(_data, "agent", "temp"), _data, f => { examined.Add(f); return false; })
+            .Should().BeFalse();
+        examined.Should().HaveCount(2, "the temp folder and the folder between it and the data directory");
+    }
+
     [Fact]
     public void A_temp_folder_an_in_use_folder_reaches_through_a_link_is_never_emptied()
     {

@@ -66,7 +66,7 @@ internal sealed class LogLevelController : IHostedService, IDisposable
             // Logged at Warning so it is visible in the Event Log too: a level change explains a sudden
             // change in log volume, and an operator reading the file later needs to know when it happened.
             _logger.LogWarning(
-                "Logging:DebugMode changed to {DebugMode} — log level is now {Level}. No restart required.",
+                $"{ConfigKeys.Logging.DebugModePath} changed to {{DebugMode}} — log level is now {{Level}}. No restart required.",
                 debugMode, level);
         }
     }

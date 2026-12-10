@@ -139,7 +139,7 @@
          alone (the system proxy on a fresh install); "system" or "direct" may be given explicitly. The proxy
          credentials are Connection:ProxyUsername / ProxyPassword and need an explicit proxy, or update-secret
          fails the install. The password is Hidden, like the agent secret, and reaches update-secret on the
-         WriteNetwork2 command line (HideTarget) - the same accepted trade-off as WriteConfig (see below);
+         WriteNetwork2 command line (HideTarget) - the same handling as WriteConfig (see below);
          update-secret protects it with the agent secret's mode before it is written.
          JENKINS_WINDOWS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY are Agent:UseWindowsTrustStore /
          UseConnectionProxy. NO default and no empty-value restore: empty means "not specified", which keeps the
@@ -156,6 +156,15 @@
          Refuse both up front; the update-secret environment-variable option has no such limit. -->
     <!-- MSI condition strings cannot contain a quote, so the character comes from a property. -->
     <Property Id="JAS_DOUBLE_QUOTE" Value="&quot;" />
+    <!-- A relative folder from the msiexec command line (#166 B3): Windows Installer resolves it in CostFinalize and
+         fails there with error 1606, "Could not access network location relative\data", before any custom action can
+         say what is wrong. LaunchConditions runs first. A full path has a drive (":\") or is a UNC path ("\\"); this is a
+         one-sided check, and update-secret and grant-data-access still refuse what it lets through. Unset is fine: the
+         default folders apply, or InstallLocation.wxs recovered the previous install's absolute ones. -->
+    <Launch Condition="Installed OR NOT DATAFOLDER OR DATAFOLDER &gt;&lt; &quot;:\&quot; OR DATAFOLDER &lt;&lt; &quot;\\&quot;"
+            Message="DATAFOLDER must be a full path, such as D:\JenkinsData, or a UNC path. A relative path cannot be used." />
+    <Launch Condition="Installed OR NOT INSTALLFOLDER OR INSTALLFOLDER &gt;&lt; &quot;:\&quot; OR INSTALLFOLDER &lt;&lt; &quot;\\&quot;"
+            Message="INSTALLFOLDER must be a full path, such as C:\Program Files\Jenkins. A relative path cannot be used." />
     <Launch Condition="Installed OR NOT (JENKINS_PROXY_PASSWORD &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_PROXY_PASSWORD &gt;&gt; &quot;\&quot;)"
             Message="The proxy password cannot contain a double quote or end with a backslash when set through the installer. Set it afterwards with: JenkinsAsService.exe update-secret --proxy-password-env NAME." />
     <!-- The user name travels the same way: 'svc"x"' would arrive as svcx, which the rules accept, so the wrong name
@@ -167,6 +176,10 @@
          path. A folder needs neither (update-secret drops a trailing separator anyway), so refuse both up front. -->
     <Launch Condition="Installed OR NOT (JENKINS_JAR_CACHE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_JAR_CACHE &gt;&gt; &quot;\&quot; OR JENKINS_TEMP_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_TEMP_DIR &gt;&gt; &quot;\&quot; OR JENKINS_HOME_DIR &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_HOME_DIR &gt;&gt; &quot;\&quot;)"
             Message="The jar cache, temp and home folders cannot contain a double quote or end with a backslash. Remove the trailing backslash (C:\agent\temp, not C:\agent\temp\)." />
+    <!-- JENKINS_JAVA_PATH has no such condition, on purpose (#166): it is the LAST argument of WriteConfig, so
+         update-secret's SanitizePathArgument repairs the trailing backslash that would otherwise escape the closing
+         quote, nothing follows it to be swallowed, and a double quote cannot be part of a Windows path, so the
+         java.exe check refuses whatever survives with a message instead of installing a wrong value. Keep it last. -->
     <!-- The typed paths and the Basic-auth pair travel quoted on WriteAdvanced8/9 and WriteNetwork3, so refuse the
          same two characters. -->
     <Launch Condition="Installed OR NOT (JENKINS_CA_CERTIFICATE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_CA_CERTIFICATE &gt;&gt; &quot;\&quot; OR JENKINS_REMOTING_LOG &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_REMOTING_LOG &gt;&gt; &quot;\&quot; OR JENKINS_LOGGING_CONFIG &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_LOGGING_CONFIG &gt;&gt; &quot;\&quot;)"
@@ -175,6 +188,15 @@
             Message="The HTTP Basic user name and password cannot contain a double quote or end with a backslash when set through the installer. Set them afterwards with: JenkinsAsService.exe update-secret --merge --basic-auth-user NAME --basic-auth-password-env VAR." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
+    <!-- update-secret refuses a CA certificate while the Windows trust store is on, and a fresh install writes the
+         store on unless told otherwise, so JENKINS_CA_CERTIFICATE alone used to fail at WriteAdvanced8 and roll the
+         whole install back. Refuse it up front instead. The off values are the ones the wizard seed above reads as
+         off (and update-secret as false). Not on an upgrade: WriteAdvanced8 does not run there, so the property is
+         ignored. In the wizard the property comes from the command line (no page sets it), so this refuses before
+         the first page; ticking the box afterwards trips the same condition in the execute sequence, still before
+         anything is changed. -->
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CA_CERTIFICATE OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;0&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;false&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;no&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;off&quot;"
+            Message="JENKINS_CA_CERTIFICATE needs the agent's Windows trust store off: also set JENKINS_WINDOWS_TRUST_STORE=0 (and leave that box unticked in the wizard), or import the CA into the Windows trust store instead." />
     <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property
          (empty = unchecked = off). Ticked, the proxy credentials are also handed to the agent JVM, where they are
          a system property; see AgentSettings.PassProxyCredentials for the exposure that opt-in accepts. -->
@@ -307,11 +329,13 @@
     <!-- ─── Custom Action: call installed exe to write appsettings.json ───
          The secret is formatted into the deferred command line here. This is a known MSI trade-off: an EXE
          custom action receives no CustomActionData, so a secret cannot be handed to it off the command line.
-         It is mitigated by (a) JENKINS_SECRET being Hidden (kept out of the property table in logs) and
-         (b) Impersonate="no" — the CA runs as SYSTEM, so the process command line is not readable by non-admin
-         local users. Residual exposure is a verbose MSI log (/l*v) on the installing machine. Scripted installs
-         that must avoid even that should call update-secret directly with the secret-env or secret-file input
-         options (which take the secret from an env var or a self-deleting file instead of the command line).
+         It is mitigated by (a) JENKINS_SECRET being Hidden (kept out of the property table in logs),
+         (b) HideTarget, which keeps the formatted command line out of a verbose MSI log (/l*v), and
+         (c) Impersonate="no" — the CA runs as SYSTEM, so the process command line is not readable by non-admin
+         local users. The cost of (b) is that the log no longer shows this command line when diagnosing a failed
+         install; the reason is in the Application event log instead (below). Scripted installs that would rather
+         not put the secret on any command line can call update-secret directly with the secret-env or
+         secret-file input options (which take the secret from an env var or a self-deleting file).
          This is also where the URL and Java path are VERIFIED before they are written (see update-secret):
          a failure exits 1 and, Return being the default check, fails and rolls back the install. The reason
          goes to stderr, which an EXE custom action loses, and to the Application event log (source
@@ -325,7 +349,7 @@
     <CustomAction Id="WriteConfig"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent "[JasSkipVerificationArg]" --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" --thumbprint "[JENKINS_THUMBPRINT]" --service-account "[SERVICE_ACCOUNT]" --java-path "[JENKINS_JAVA_PATH]"'
-                  Execute="deferred" Impersonate="no" />
+                  Execute="deferred" Impersonate="no" HideTarget="yes" />
 
     <!-- Second CA: persist the data directory. Kept separate because folding the data-dir flag into the
          command above would exceed the MSI 255-char custom-action Target limit. An EXE custom action's
@@ -380,7 +404,8 @@
          255-character reason. Unset text fields arrive as "" and are not applied; an unticked box writes false.
          WriteAdvanced6 also checks Connection:Tunnel against the Connection:Method WriteAdvanced1 wrote (remoting
          refuses -tunnel with -webSocket), so that pair fails here, naming both, instead of at service start.
-         Each folder is quoted; the launch condition by JENKINS_WINDOWS_TRUST_STORE keeps a trailing backslash out. -->
+         WriteAdvanced7 quotes each folder; the jar cache / temp / home Launch Condition near the top of this file
+         (not the CA certificate / trust store one) keeps a double quote and a trailing backslash out of them. -->
     <CustomAction Id="WriteAdvanced6"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --internal-dir "[JENKINS_INTERNAL_DIR]" --fail-if-workdir-missing "[JENKINS_FAIL_IF_WORKDIR_MISSING]" --no-reconnect-after "[JENKINS_NO_RECONNECT_AFTER]" --tunnel "[JENKINS_TUNNEL]"'
@@ -438,11 +463,12 @@
          SYSTEM (Impersonate="no") so it can write the read-only Program Files config regardless of the service
          identity, and inspects only the raw Secret:Value string (no decryption). Core args only, to stay under
          the MSI 255-char CA Target limit; they are used only if no secret is present (repair path), which is
-         also the only time the URL is verified here: a preserved config writes nothing new, so checks nothing. -->
+         also the only time the URL is verified here: a preserved config writes nothing new, so checks nothing.
+         HideTarget for the same reason as WriteConfig: the formatted command line carries JENKINS_SECRET. -->
     <CustomAction Id="UpgradeConfig"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" "[JasSkipVerificationArg]"'
-                  Execute="deferred" Impersonate="no" />
+                  Execute="deferred" Impersonate="no" HideTarget="yes" />
 
     <!-- Replace util:PermissionEx and util:ServiceConfig, which are unusable across architectures - see
          the .wixproj. Return is left at the default (check) for both: the ACL is what lets the service

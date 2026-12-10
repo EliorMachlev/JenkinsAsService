@@ -114,6 +114,26 @@ public sealed class AgentRemotingOptionsTests
     public void Invalid_tunnels(string value, string because) =>
         AgentRemotingOptions.IsValidTunnel(value).Should().BeFalse(because);
 
+    [Theory]
+    [InlineData("tunnel.example.com:50000", "tunnel.example.com", 50000)]
+    [InlineData(" tunnel.example.com: ", "tunnel.example.com", null)]
+    [InlineData(":50000", "", 50000)]
+    [InlineData("10.0.0.5:1", "10.0.0.5", 1)]
+    [InlineData("[2001:db8::1]:65535", "2001:db8::1", 65535)]
+    public void A_host_and_port_split_as_remoting_reads_them(string value, string host, int? port) =>
+        AgentRemotingOptions.ParseHostPort(value).Should().Be(new AgentRemotingOptions.HostPort(host, port));
+
+    [Theory]
+    [InlineData("jenkins:50000", "jenkins", 50000)]
+    [InlineData(" [::1]:50000 ", "::1", 50000)]
+    public void The_direct_endpoint_probed_is_the_one_validated(string direct, string host, int port) =>
+        JenkinsAgentWorker.DirectTarget(direct).Should().Be((host, port));
+
+    [Fact]
+    public void A_direct_endpoint_without_a_port_is_not_probed() =>
+        FluentActions.Invoking(() => JenkinsAgentWorker.DirectTarget("jenkins:"))
+            .Should().Throw<ArgumentException>().WithMessage($"*{ConfigKeys.Connection.DirectPath}*");
+
     [Fact]
     public void Custom_arguments_override_the_work_directory_options_last_one_winning()
     {
@@ -124,6 +144,32 @@ public sealed class AgentRemotingOptionsTests
         ]);
 
         overrides.Should().Be(new AgentRemotingOptions.CustomOverrides("second", "meta", "cache", true));
+    }
+
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("D:/agent/work", "meta", "../cache")]
+    [InlineData("work", ".", null)]
+    [InlineData(null, "a-very-long-internal-folder-name-that-remoting-accepts-though-the-service-setting-does-not", null)]
+    public void Usable_custom_work_directory_options_pass(string? workDir, string? internalDir, string? jarCache) =>
+        AgentRemotingOptions.OverridesProblem(new AgentRemotingOptions.CustomOverrides(workDir, internalDir, jarCache, false))
+            .Should().BeNull("remoting accepts them, so the service must too");
+
+    [Theory]
+    [InlineData(null, "a/b", null, "-internalDir")]
+    [InlineData(null, @"C:\meta", null, "-internalDir")]
+    [InlineData(null, "me\0ta", null, "-internalDir")]
+    [InlineData("wo\0rk", null, null, "-workDir")]
+    [InlineData("wo\trk", null, null, "-workDir")]
+    [InlineData(null, null, "ca\0che", "-jar-cache")]
+    public void A_malformed_custom_work_directory_option_is_refused_naming_the_setting_and_option(
+        string? workDir, string? internalDir, string? jarCache, string option)
+    {
+        var problem = AgentRemotingOptions.OverridesProblem(
+            new AgentRemotingOptions.CustomOverrides(workDir, internalDir, jarCache, false));
+
+        problem.Should().NotBeNull().And.Contain(ConfigKeys.Agent.CustomArgumentsPath).And.Contain(option);
+        problem.Should().NotContain("\0").And.NotContain("\t", "the value is not echoed");
     }
 
     [Fact]

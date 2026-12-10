@@ -10,6 +10,12 @@ namespace JenkinsAsService;
 /// Reconciles an existing appsettings.json against the current POCO schema: adds any schema key that
 /// is absent (at its default), preserves the value of every key that is present, and prunes any key or
 /// top-level section the schema does not define. Pure and deterministic — no I/O, no secret handling.
+/// <para>
+/// Keys are matched case-insensitively, as the configuration binder matches them: a hand-edited <c>"jenkins"</c> or
+/// <c>"URL"</c> is the setting the service reads, so its value is kept (under the schema's spelling) rather than
+/// pruned and replaced by the default - which for <c>Connection:Url</c> or <c>Secret:Value</c> would lose it. An exact
+/// match wins over a variant spelling; any other spelling of the same key is pruned.
+/// </para>
 /// </summary>
 internal static class ServiceSettingsNormalizer
 {
@@ -54,6 +60,9 @@ internal static class ServiceSettingsNormalizer
         return (merged.ToJsonString(OutputOptions), added, removed);
     }
 
+    /// <summary>The schema of <paramref name="poco"/> as JSON: every key at its default, enums as their names.</summary>
+    internal static JsonObject Defaults<T>(T poco) => SerializeDefaults(poco);
+
     private static JsonObject SerializeDefaults<T>(T poco) =>
         JsonNode.Parse(JsonSerializer.Serialize(poco, SchemaOptions))!.AsObject();
 
@@ -63,14 +72,20 @@ internal static class ServiceSettingsNormalizer
         List<string> added, List<string> removed)
     {
         var result = new JsonObject();
+        var used = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (key, schemaValue) in schema)
         {
             var path = prefix.Length == 0 ? key : prefix + ":" + key;
+            var existingKey = FindKey(existing, key);
+            if (existingKey is not null)
+            {
+                used.Add(existingKey);
+            }
 
             if (schemaValue is JsonObject schemaChild)
             {
-                if (existing[key] is JsonObject existingChild)
+                if (existingKey is not null && existing[existingKey] is JsonObject existingChild)
                 {
                     result[key] = Reconcile(schemaChild, existingChild, path, added, removed);
                 }
@@ -78,15 +93,15 @@ internal static class ServiceSettingsNormalizer
                 {
                     result[key] = (JsonObject)schemaChild.DeepClone();
                     RecordAddedLeaves(schemaChild, path, added);
-                    if (existing.ContainsKey(key))
+                    if (existingKey is not null)
                     {
                         removed.Add(path); // existing had a non-object where the schema wants a section
                     }
                 }
             }
-            else if (existing.ContainsKey(key))
+            else if (existingKey is not null)
             {
-                result[key] = existing[key]?.DeepClone(); // preserve existing value verbatim
+                result[key] = existing[existingKey]?.DeepClone(); // preserve existing value verbatim
             }
             else
             {
@@ -97,13 +112,33 @@ internal static class ServiceSettingsNormalizer
 
         foreach (var (key, _) in existing)
         {
-            if (!schema.ContainsKey(key))
+            if (!used.Contains(key))
             {
                 removed.Add(prefix.Length == 0 ? key : prefix + ":" + key);
             }
         }
 
         return result;
+    }
+
+    // The existing key that holds the schema's `key`: the exact spelling if present, else the first that differs
+    // only in case. Null when there is none.
+    private static string? FindKey(JsonObject existing, string key)
+    {
+        if (existing.ContainsKey(key))
+        {
+            return key;
+        }
+
+        foreach (var (candidate, _) in existing)
+        {
+            if (string.Equals(candidate, key, StringComparison.OrdinalIgnoreCase))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     private static void RecordAddedLeaves(JsonObject subtree, string prefix, List<string> added)

@@ -2,11 +2,13 @@
 
 using System.Net;
 using System.Security;
+using System.Security.AccessControl;
 using System.Security.Cryptography; // NOSONAR — ProtectedData is from a NuGet package; standalone analysis can't resolve it
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AdysTech.CredentialManager;
+using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService;
 
@@ -37,14 +39,22 @@ public static class SecretWriter
     /// with the same null-means-unchanged rule, as <see cref="MergeConfig"/>, so an option given on a full
     /// write is applied rather than parsed and dropped. Its <see cref="ConfigMergeFields.DpapiScope"/> is
     /// ignored in favour of <paramref name="dpapiScope"/>, which the secret was actually protected with.
-    /// When <paramref name="serviceAccount"/> is supplied, the written file's ACL is hardened so that
-    /// only SYSTEM, Administrators and that account can read it (removes inherited Users access).
+    /// When <paramref name="serviceAccount"/> is supplied, the file is written with a protected DACL so that
+    /// only SYSTEM, Administrators and that account can read it (no inherited Users access), from the moment
+    /// it holds the secret. An account that cannot be resolved, or a DACL that cannot be set, refuses the
+    /// write (<see cref="InvalidOperationException"/>) before anything is stored.
     /// </summary>
     public static void WriteConfig(string basePath, string secret, SecretMode mode,
         string server, string? agentName, string? javaPath,
         DpapiScope dpapiScope = DpapiScope.Machine, string? controllerCertThumbprint = null,
         string? serviceAccount = null, ConfigMergeFields? optionalFields = null)
     {
+        // Resolved first, so an account that cannot be resolved refuses the write before the secret is stored
+        // anywhere (a pointer store such as an environment variable included).
+        var security = OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(serviceAccount)
+            ? ConfigAclHardener.SecurityFor(serviceAccount)
+            : null;
+
         var configSecret = ProcessSecret(secret, mode, dpapiScope, serviceAccount);
         var configPath = ConfigPath(basePath);
 
@@ -62,7 +72,7 @@ public static class SecretWriter
         var discardsCredentials = optionalFields?.Proxy is { } newProxy && ProxyCredentialRules.ProxyDiscardsCredentials(newProxy);
         foreach (var setting in ProtectedSetting.All)
         {
-            var replaced = optionalFields is not null && optionalFields.Protected(setting) is not null;
+            var replaced = optionalFields is not null && setting.SuppliedValue(optionalFields) is not null;
             if (!replaced && !(setting == ProtectedSetting.ProxyPassword && discardsCredentials))
             {
                 Reprotect(setting, jenkins, existingJenkins, mode, dpapiScope, Protect);
@@ -71,24 +81,18 @@ public static class SecretWriter
 
         if (optionalFields is not null)
         {
-            ApplyFields(jenkins, optionalFields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null },
-                Protect);
+            ApplyFields(jenkins, WithoutWriteParameters(optionalFields), Protect);
         }
 
-        WriteRoot(configPath, existingRoot, jenkins);
+        WriteRoot(configPath, existingRoot, jenkins, security);
 
-        if (!string.IsNullOrWhiteSpace(serviceAccount))
-        {
-            ConfigAclHardener.Harden(configPath, serviceAccount);
-        }
-
-        // Emit every schema key on a fresh install. BuildJenkinsSection only sets the keys this writer knows,
-        // so newer POCO keys and the whole Telemetry section would
-        // otherwise be absent until an MSI upgrade ran the reconcile. Reconcile here to the same POCO schema
+        // Emit every schema key on a fresh install. BuildJenkinsSection covers the whole Jenkins schema, but not
+        // the Telemetry section, which would otherwise be absent until an MSI upgrade ran the reconcile, and it
+        // does not prune what the operator's file holds outside the schema. Reconcile here to the same POCO schema
         // the upgrade path uses, so fresh-install output matches upgrade output and can't drift as the schema
         // grows. Adds missing keys at their defaults; the secret is an in-schema value (preserved verbatim),
-        // and File.Replace keeps the hardened DACL just applied.
-        NormalizeConfig(basePath);
+        // and the rewrite is made under the hardened DACL just applied.
+        NormalizeConfig(configPath, security);
     }
 
     /// <summary>
@@ -121,7 +125,7 @@ public static class SecretWriter
     /// Surgically merges the supplied optional fields into the <c>Jenkins</c> section of appsettings.json,
     /// creating any missing sub-section. Every field not supplied (null) — and every other top-level
     /// section, plus the already-written secret — is preserved verbatim. Used by the installer's advanced
-    /// custom actions. The file's existing ACL is preserved (File.WriteAllText truncates in place).
+    /// custom actions. The file's existing ACL is preserved (<see cref="ConfigFileWriter"/> replaces it in place).
     /// </summary>
     public static void MergeConfig(string basePath, ConfigMergeFields fields)
     {
@@ -135,6 +139,93 @@ public static class SecretWriter
         WriteRoot(configPath, existingRoot, jenkins);
     }
 
+    // WriteConfig takes these from its own parameters (the scope the secret was protected with, the server, the
+    // agent name, the Java path), so the optional fields never override them.
+    private static ConfigMergeFields WithoutWriteParameters(ConfigMergeFields fields) =>
+        fields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null };
+
+    // What PreviewSettings holds in place of a protected value supplied for the write: present, never the value.
+    private const string PreviewPlaceholder = "(protected)";
+
+    /// <summary>
+    /// The settings the service would bind after a write of <paramref name="fields"/>: a full write
+    /// (<see cref="WriteConfig"/>, which gives a brand-new config its fresh-install defaults) or a merge
+    /// (<see cref="MergeConfig"/>), applied to the file as it is now exactly as those methods apply them, but in
+    /// memory. Nothing is written and no secret is stored: a protected value supplied in <paramref name="fields"/>
+    /// is previewed as a placeholder (present, or empty when cleared), and a stored one keeps its stored form. The
+    /// cross-field rules a write can break are judged against this, so they see what will be written.
+    /// <para>
+    /// A file that cannot be read is previewed as if there were no config yet (the supplied values and the write's
+    /// defaults alone), as such a file is overwritten. A value of the wrong type in the file costs only its own
+    /// section, previewed at its defaults: the service refuses that config at start whatever this write does.
+    /// </para>
+    /// </summary>
+    internal static ServiceSettings PreviewSettings(string basePath, ConfigMergeFields fields, bool fullWrite)
+    {
+        JsonObject? existingJenkins;
+        try
+        {
+            existingJenkins = ReadExistingRoot(ConfigPath(basePath))?[ConfigSectionName] as JsonObject;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            existingJenkins = null;
+        }
+
+        return Bind(Preview(existingJenkins));
+
+        JsonObject Preview(JsonObject? existing)
+        {
+            var jenkins = fullWrite
+                ? BuildJenkinsSection(configSecret: "", SecretMode.Unprotected, server: "", agentName: null,
+                    javaPath: null, DpapiScope.Machine, controllerCertThumbprint: null, existing)
+                : (JsonObject?)existing?.DeepClone() ?? new JsonObject();
+            ApplyFields(jenkins, fullWrite ? WithoutWriteParameters(fields) : fields, (_, _) => PreviewPlaceholder);
+            return jenkins;
+        }
+
+        static ServiceSettings Bind(JsonObject jenkins)
+        {
+            var json = new JsonObject { [ConfigSectionName] = jenkins }.ToJsonString();
+            var section = new ConfigurationBuilder()
+                .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                .Build()
+                .GetSection(ConfigSectionName);
+            try
+            {
+                return section.Get<ServiceSettings>() ?? new ServiceSettings();
+            }
+            catch (InvalidOperationException)
+            {
+                // A value the binder cannot convert: bind section by section, so it costs only its own section.
+                var defaults = new ServiceSettings();
+                return new ServiceSettings
+                {
+                    Connection = BindOr(section, ConfigKeys.Connection.Name, defaults.Connection),
+                    Secret = BindOr(section, ConfigKeys.Secret.Name, defaults.Secret),
+                    Agent = BindOr(section, ConfigKeys.Agent.Name, defaults.Agent),
+                    Hardening = BindOr(section, ConfigKeys.Hardening.Name, defaults.Hardening),
+                    Logging = BindOr(section, ConfigKeys.Logging.Name, defaults.Logging),
+                    Remoting = BindOr(section, ConfigKeys.Remoting.Name, defaults.Remoting),
+                    Recovery = BindOr(section, ConfigKeys.Recovery.Name, defaults.Recovery),
+                    Service = BindOr(section, ConfigKeys.Service.Name, defaults.Service),
+                };
+            }
+        }
+
+        static T BindOr<T>(IConfigurationSection jenkins, string name, T fallback)
+        {
+            try
+            {
+                return jenkins.GetSection(name).Get<T>() ?? fallback;
+            }
+            catch (InvalidOperationException)
+            {
+                return fallback;
+            }
+        }
+    }
+
     /// <summary>
     /// A merged protected value (proxy password, WebSocket headers, HTTP password) is protected exactly like the agent secret already in the file: with its
     /// <c>Secret:Mode</c> and <c>Secret:DpapiScope</c>. Refused when the file states no valid mode, rather than
@@ -144,8 +235,7 @@ public static class SecretWriter
     private static string ProtectWithConfiguredMode(JsonObject jenkins, ProtectedSetting setting, string plain)
     {
         var secret = ExistingObject(jenkins, ConfigKeys.Secret.Name);
-        if (!Enum.TryParse<SecretMode>(ExistingString(secret, ConfigKeys.Secret.Mode), ignoreCase: true, out var mode)
-            || !Enum.IsDefined(mode))
+        if (InstalledConfig.ParseSecretMode(ExistingString(secret, ConfigKeys.Secret.Mode)) is not { } mode)
         {
             throw new InvalidOperationException(
                 $"{setting.Path} can only be merged into a config that already has a valid "
@@ -275,9 +365,6 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyBypass] = bypass;
         if (fields.ProxyUsername is { } proxyUsername)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyUsername] = proxyUsername;
-        if (fields.ProxyPassword is { } proxyPassword)
-            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.ProxyPassword] =
-                protect(ProtectedSetting.ProxyPassword, proxyPassword);
         if (fields.UseWindowsTrustStore is { } trustStore)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.UseWindowsTrustStore] = trustStore;
         if (fields.UseConnectionProxy is { } connectionProxy)
@@ -330,9 +417,9 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.JnlpUrl] = jnlpUrl;
         if (fields.HttpUsername is { } httpUsername)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.HttpUsername] = httpUsername;
-        foreach (var setting in (ProtectedSetting[])[ProtectedSetting.WebSocketHeaders, ProtectedSetting.HttpPassword])
+        foreach (var setting in ProtectedSetting.All)
         {
-            if (fields.Protected(setting) is { } plain)
+            if (setting.SuppliedValue(fields) is { } plain)
             {
                 GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] =
                     plain.Length == 0 ? "" : protect(setting, plain);
@@ -364,14 +451,18 @@ public static class SecretWriter
     /// <summary>
     /// Reconciles appsettings.json to the current schema (adds missing keys at their POCO defaults,
     /// prunes keys/sections the schema no longer defines) via <see cref="ServiceSettingsNormalizer"/>.
-    /// Rewrites the file only when something changed, atomically via a temp file + <c>File.Replace</c>,
-    /// which preserves the destination file's DACL — so the hardened ACL survives. Never reads, resolves,
+    /// Rewrites the file only when something changed, atomically through <see cref="ConfigFileWriter"/>
+    /// (a unique temp file + <c>File.Replace</c>, which preserves the destination file's DACL — so the
+    /// hardened ACL survives). Never reads, resolves,
     /// or rewrites the secret value (it is an in-schema key, preserved by the reconcile). Returns the
     /// dotted paths added and removed, for the caller to log.
     /// </summary>
-    public static (IReadOnlyList<string> added, IReadOnlyList<string> removed) NormalizeConfig(string basePath)
+    public static (IReadOnlyList<string> added, IReadOnlyList<string> removed) NormalizeConfig(string basePath) =>
+        NormalizeConfig(ConfigPath(basePath), security: null);
+
+    private static (IReadOnlyList<string> added, IReadOnlyList<string> removed) NormalizeConfig(
+        string configPath, FileSecurity? security)
     {
-        var configPath = ConfigPath(basePath);
         var existingJson = File.Exists(configPath) ? File.ReadAllText(configPath) : "{}";
 
         var (merged, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existingJson);
@@ -381,35 +472,7 @@ public static class SecretWriter
             return (added, removed); // nothing changed — leave the file (and its ACL/ordering) untouched
         }
 
-        if (File.Exists(configPath))
-        {
-            // Atomic replace: File.Replace keeps the destination's security descriptor (DACL), so the
-            // ConfigAclHardener-applied ACL is preserved across the rewrite.
-            var tempPath = configPath + ".tmp";
-            File.WriteAllText(tempPath, merged, Encoding.UTF8);
-            try
-            {
-                File.Replace(tempPath, configPath, null);
-            }
-            catch
-            {
-                // Don't orphan the temp file if the replace itself fails.
-                try
-                {
-                    File.Delete(tempPath);
-                }
-                catch (Exception deleteEx) when (deleteEx is IOException or UnauthorizedAccessException)
-                {
-                    // best-effort cleanup — surface the original failure
-                }
-
-                throw;
-            }
-        }
-        else
-        {
-            File.WriteAllText(configPath, merged, Encoding.UTF8);
-        }
+        ConfigFileWriter.Write(configPath, merged, security);
 
         return (added, removed);
     }
@@ -439,7 +502,10 @@ public static class SecretWriter
     }
 
     // Rebuilds the root: every non-Jenkins top-level section is preserved, the Jenkins section replaced.
-    private static void WriteRoot(string configPath, JsonObject? existingRoot, JsonObject jenkins)
+    // Whole or not at all, through ConfigFileWriter: an in-place truncate-and-write that fails half way would
+    // leave a config the service cannot parse, with the secret gone.
+    private static void WriteRoot(string configPath, JsonObject? existingRoot, JsonObject jenkins,
+        FileSecurity? security = null)
     {
         var root = new JsonObject();
         if (existingRoot != null)
@@ -458,7 +524,7 @@ public static class SecretWriter
         var options = new JsonSerializerOptions { WriteIndented = true };
         // basePath is the trusted application base directory; filename is a constant — no traversal vector.
         // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine
-        File.WriteAllText(configPath, root.ToJsonString(options), Encoding.UTF8);
+        ConfigFileWriter.Write(configPath, root.ToJsonString(options), security);
     }
 
     private static string ProcessSecret(string secret, SecretMode mode, DpapiScope dpapiScope,
@@ -471,13 +537,6 @@ public static class SecretWriter
         SecretMode.Unprotected => secret,
         _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown SecretMode.")
     };
-
-    /// <summary>
-    /// The stored form of <c>Connection:ProxyPassword</c>: the agent secret's protection, applied with the proxy
-    /// password's own pointer-store names so the two never overwrite each other. Internal for the tests.
-    /// </summary>
-    internal static string ProcessProxyPassword(string password, SecretMode mode, DpapiScope dpapiScope,
-        string? serviceAccount) => ProcessProtected(ProtectedSetting.ProxyPassword, password, mode, dpapiScope, serviceAccount);
 
     /// <summary>
     /// The stored form of a <see cref="ProtectedSetting"/>: the agent secret's protection, applied with that
@@ -514,114 +573,89 @@ public static class SecretWriter
         }
     }
 
-    // Builds the nested Jenkins section (Connection / Secret / Agent / Hardening / Logging / Recovery / Service),
-    // preserving any existing values in sub-sections this writer does not explicitly set.
-    private static JsonObject BuildJenkinsSection(string configSecret, SecretMode mode,
+    // Builds the nested Jenkins section, preserving existing values and repairing mistyped ones. The keys come from
+    // the POCO schema (ServiceSettingsNormalizer.Defaults), the same source the upgrade's reconcile uses, so a
+    // setting added to ServiceSettings is carried here without a second list to keep in step (D2). Only what
+    // differs from "keep the existing value, else the default" is spelled out in the overrides.
+    internal static JsonObject BuildJenkinsSection(string configSecret, SecretMode mode,
         string server, string? agentName, string? javaPath, DpapiScope dpapiScope,
         string? controllerCertThumbprint, JsonObject? existingJenkins)
     {
-        var conn = ExistingObject(existingJenkins, ConfigKeys.Connection.Name);
-        var secret = ExistingObject(existingJenkins, ConfigKeys.Secret.Name);
-        var agent = ExistingObject(existingJenkins, ConfigKeys.Agent.Name);
-        var hardening = ExistingObject(existingJenkins, ConfigKeys.Hardening.Name);
-        var logging = ExistingObject(existingJenkins, ConfigKeys.Logging.Name);
-        var recovery = ExistingObject(existingJenkins, ConfigKeys.Recovery.Name);
-        var remoting = ExistingObject(existingJenkins, ConfigKeys.Remoting.Name);
-        var service = ExistingObject(existingJenkins, ConfigKeys.Service.Name);
+        var fresh = existingJenkins is null;
+        string Existing(string section, string key) =>
+            ExistingString(ExistingObject(existingJenkins, section), key);
 
-        return new JsonObject
+        // path -> value, for the keys this method (not the operator's earlier config) decides.
+        var overrides = new Dictionary<string, Func<JsonNode?>>(StringComparer.Ordinal)
         {
-            [ConfigKeys.Connection.Name] = new JsonObject
-            {
-                [ConfigKeys.Connection.Url] = server,
-                [ConfigKeys.Connection.Method] = ExistingMethod(conn),
-                [ConfigKeys.Connection.AgentName] = agentName ?? ExistingString(conn, ConfigKeys.Connection.AgentName),
-                [ConfigKeys.Connection.ControllerCertThumbprint] =
-                    controllerCertThumbprint ?? ExistingString(conn, ConfigKeys.Connection.ControllerCertThumbprint),
-                // Preserved: a full write (rotating the secret, say) used to drop Proxy/ProxyBypass back to their
-                // defaults here, because the section is rebuilt from the keys listed. The proxy password is the
-                // stored form; ReprotectProxyPassword handles a change of Secret:Mode.
-                [ConfigKeys.Connection.Proxy] = ExistingString(conn, ConfigKeys.Connection.Proxy),
-                [ConfigKeys.Connection.ProxyBypass] = ExistingString(conn, ConfigKeys.Connection.ProxyBypass),
-                [ConfigKeys.Connection.ProxyUsername] = ExistingString(conn, ConfigKeys.Connection.ProxyUsername),
-                [ConfigKeys.Connection.ProxyPassword] = ExistingString(conn, ConfigKeys.Connection.ProxyPassword),
-                [ConfigKeys.Connection.Tunnel] = ExistingString(conn, ConfigKeys.Connection.Tunnel),
-                [ConfigKeys.Connection.CaCertificate] = ExistingString(conn, ConfigKeys.Connection.CaCertificate),
-                // Stored forms, like the proxy password; Reprotect handles a change of Secret:Mode.
-                [ConfigKeys.Connection.WebSocketHeaders] = ExistingString(conn, ConfigKeys.Connection.WebSocketHeaders),
-                [ConfigKeys.Connection.Direct] = ExistingString(conn, ConfigKeys.Connection.Direct),
-                [ConfigKeys.Connection.InstanceIdentity] = ExistingString(conn, ConfigKeys.Connection.InstanceIdentity),
-                [ConfigKeys.Connection.JnlpUrl] = ExistingString(conn, ConfigKeys.Connection.JnlpUrl),
-                [ConfigKeys.Connection.HttpUsername] = ExistingString(conn, ConfigKeys.Connection.HttpUsername),
-                [ConfigKeys.Connection.HttpPassword] = ExistingString(conn, ConfigKeys.Connection.HttpPassword)
-            },
-            [ConfigKeys.Secret.Name] = new JsonObject
-            {
-                [ConfigKeys.Secret.Value] = configSecret,
-                [ConfigKeys.Secret.Mode] = mode.ToString(),
-                [ConfigKeys.Secret.DpapiScope] = dpapiScope.ToString(),
-                [ConfigKeys.Secret.ViaFile] = ExistingValue(secret, ConfigKeys.Secret.ViaFile, true)
-            },
-            [ConfigKeys.Agent.Name] = new JsonObject
-            {
-                [ConfigKeys.Agent.JavaPath] = javaPath ?? ExistingString(agent, ConfigKeys.Agent.JavaPath),
-                [ConfigKeys.Agent.CustomArguments] = ExistingString(agent, ConfigKeys.Agent.CustomArguments),
-                [ConfigKeys.Agent.JvmArguments] = ExistingString(agent, ConfigKeys.Agent.JvmArguments),
-                [ConfigKeys.Agent.DataDirectory] = ExistingString(agent, ConfigKeys.Agent.DataDirectory),
-                [ConfigKeys.Agent.MaxHeap] = ExistingString(agent, ConfigKeys.Agent.MaxHeap),
-                [ConfigKeys.Agent.ExitOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.ExitOnOutOfMemory, false),
-                [ConfigKeys.Agent.HeapDumpOnOutOfMemory] = ExistingValue(agent, ConfigKeys.Agent.HeapDumpOnOutOfMemory, false),
-                [ConfigKeys.Agent.Encoding] = ExistingEncoding(existingJenkins, agent),
-                [ConfigKeys.Agent.InternalDir] = ExistingString(agent, ConfigKeys.Agent.InternalDir),
-                [ConfigKeys.Agent.FailIfWorkDirIsMissing] = ExistingValue(agent, ConfigKeys.Agent.FailIfWorkDirIsMissing, false),
-                [ConfigKeys.Agent.NoReconnectAfter] = ExistingString(agent, ConfigKeys.Agent.NoReconnectAfter),
-                [ConfigKeys.Agent.JarCacheDirectory] = ExistingString(agent, ConfigKeys.Agent.JarCacheDirectory),
-                [ConfigKeys.Agent.TempDirectory] = ExistingString(agent, ConfigKeys.Agent.TempDirectory),
-                [ConfigKeys.Agent.HomeDirectory] = ExistingString(agent, ConfigKeys.Agent.HomeDirectory),
-                [ConfigKeys.Agent.RemotingLogFile] = ExistingString(agent, ConfigKeys.Agent.RemotingLogFile),
-                [ConfigKeys.Agent.LoggingConfig] = ExistingString(agent, ConfigKeys.Agent.LoggingConfig),
-                [ConfigKeys.Agent.PriorityClass] = ExistingPriority(agent),
-                [ConfigKeys.Agent.JobMemoryLimitMb] = ExistingValue(agent, ConfigKeys.Agent.JobMemoryLimitMb, 0),
-                [ConfigKeys.Agent.CpuRatePercent] = ExistingValue(agent, ConfigKeys.Agent.CpuRatePercent, 0),
-                // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
-                // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
-                // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
-                [ConfigKeys.Agent.UseWindowsTrustStore] = ExistingValue(agent, ConfigKeys.Agent.UseWindowsTrustStore,
-                    existingJenkins is null ? FreshInstallUseWindowsTrustStore : new AgentSettings().UseWindowsTrustStore),
-                [ConfigKeys.Agent.UseConnectionProxy] = ExistingValue(agent, ConfigKeys.Agent.UseConnectionProxy,
-                    existingJenkins is null ? FreshInstallUseConnectionProxy : new AgentSettings().UseConnectionProxy),
-                // Opt-in everywhere, fresh installs included: see AgentSettings.PassProxyCredentials.
-                [ConfigKeys.Agent.PassProxyCredentials] = ExistingValue(agent, ConfigKeys.Agent.PassProxyCredentials,
-                    new AgentSettings().PassProxyCredentials)
-            },
-            [ConfigKeys.Hardening.Name] = new JsonObject
-            {
-                [ConfigKeys.Hardening.SanitizeEnvironment] = ExistingValue(hardening, ConfigKeys.Hardening.SanitizeEnvironment, true),
-                [ConfigKeys.Hardening.AllowedEnvironmentVariables] = ExistingString(hardening, ConfigKeys.Hardening.AllowedEnvironmentVariables),
-                [ConfigKeys.Hardening.ProcessMitigations] = ExistingMitigations(hardening)
-            },
-            [ConfigKeys.Logging.Name] = new JsonObject
-            {
-                [ConfigKeys.Logging.DebugMode] = ExistingValue(logging, ConfigKeys.Logging.DebugMode, false),
-                [ConfigKeys.Logging.CompactLog] = ExistingValue(logging, ConfigKeys.Logging.CompactLog, false),
-                [ConfigKeys.Logging.RetainedLogs] = ExistingValue(logging, ConfigKeys.Logging.RetainedLogs, 3)
-            },
-            // Preserved whole: every key of it is the operator's tuning, none is written by this method.
-            [ConfigKeys.Remoting.Name] = remoting?.DeepClone() ?? new JsonObject(),
-            [ConfigKeys.Recovery.Name] = new JsonObject
-            {
-                [ConfigKeys.Recovery.MaxRetries] = ExistingValue(recovery, ConfigKeys.Recovery.MaxRetries, 0)
-            },
-            // Preserved like the rest: a full write (rotating the secret) must not reset the dependencies or the
-            // stop timeout an operator chose, which the next configure-recovery would then push to the SCM.
-            [ConfigKeys.Service.Name] = new JsonObject
-            {
-                [ConfigKeys.Service.StopTimeoutSeconds] = ExistingValue(
-                    service, ConfigKeys.Service.StopTimeoutSeconds, ServiceLifecycle.DefaultStopTimeoutSeconds),
-                [ConfigKeys.Service.DelayedAutoStart] = ExistingValue(service, ConfigKeys.Service.DelayedAutoStart, false),
-                [ConfigKeys.Service.Dependencies] = ExistingString(service, ConfigKeys.Service.Dependencies)
-            }
+            [ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.Url] = () => server,
+            [ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.AgentName] =
+                () => agentName ?? Existing(ConfigKeys.Connection.Name, ConfigKeys.Connection.AgentName),
+            [ConfigKeys.Connection.Name + ":" + ConfigKeys.Connection.ControllerCertThumbprint] =
+                () => controllerCertThumbprint ?? Existing(ConfigKeys.Connection.Name, ConfigKeys.Connection.ControllerCertThumbprint),
+            [ConfigKeys.Secret.Name + ":" + ConfigKeys.Secret.Value] = () => configSecret,
+            [ConfigKeys.Secret.Name + ":" + ConfigKeys.Secret.Mode] = () => mode.ToString(),
+            [ConfigKeys.Secret.Name + ":" + ConfigKeys.Secret.DpapiScope] = () => dpapiScope.ToString(),
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.JavaPath] =
+                () => javaPath ?? Existing(ConfigKeys.Agent.Name, ConfigKeys.Agent.JavaPath),
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.Encoding] =
+                () => ExistingEncoding(existingJenkins, ExistingObject(existingJenkins, ConfigKeys.Agent.Name)),
+            // A brand-new config (no Jenkins section yet) gets the fresh-install defaults; an existing one keeps
+            // its value, or the POCO default (off) when it predates the key - the same answer the upgrade's
+            // reconcile gives, so re-running update-secret never flips what an existing agent trusts or proxies.
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseWindowsTrustStore] = () => ExistingValue(
+                ExistingObject(existingJenkins, ConfigKeys.Agent.Name), ConfigKeys.Agent.UseWindowsTrustStore,
+                fresh ? FreshInstallUseWindowsTrustStore : new ServiceSettings().Agent.UseWindowsTrustStore),
+            [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseConnectionProxy] = () => ExistingValue(
+                ExistingObject(existingJenkins, ConfigKeys.Agent.Name), ConfigKeys.Agent.UseConnectionProxy,
+                fresh ? FreshInstallUseConnectionProxy : new ServiceSettings().Agent.UseConnectionProxy),
+            [ConfigKeys.Hardening.Name + ":" + ConfigKeys.Hardening.ProcessMitigations] =
+                () => ExistingMitigations(ExistingObject(existingJenkins, ConfigKeys.Hardening.Name)),
         };
+
+        var result = new JsonObject();
+        foreach (var (sectionName, sectionSchema) in ServiceSettingsNormalizer.Defaults(new ServiceSettings()))
+        {
+            if (sectionSchema is not JsonObject schema)
+            {
+                continue; // a top-level scalar: ServiceSettings has none
+            }
+
+            var existing = ExistingObject(existingJenkins, sectionName);
+            var section = new JsonObject();
+            foreach (var (key, defaultNode) in schema)
+            {
+                section[key] = overrides.TryGetValue(sectionName + ":" + key, out var value)
+                    ? value()
+                    : PreservedOrDefault(existing, key, defaultNode);
+            }
+
+            result[sectionName] = section;
+        }
+
+        return result;
+    }
+
+    // The existing value of `key` when it is of the schema default's type, else the default - what a key the
+    // existing config lacks (or holds a mistyped value for) binds to. An enum is a string with a non-empty default.
+    private static JsonNode? PreservedOrDefault(JsonObject? existing, string key, JsonNode? defaultNode)
+    {
+        if (defaultNode is not JsonValue defaultValue)
+        {
+            return defaultNode?.DeepClone();
+        }
+
+        switch (defaultValue.GetValueKind())
+        {
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+                return ExistingValue(existing, key, defaultValue.GetValue<bool>());
+            case JsonValueKind.Number:
+                return ExistingValue(existing, key, defaultValue.GetValue<int>());
+            default:
+                var text = ExistingString(existing, key);
+                return text.Length == 0 ? defaultValue.GetValue<string>() : text;
+        }
     }
 
     private static JsonObject? ExistingObject(JsonObject? existing, string key) =>
@@ -652,18 +686,12 @@ public static class SecretWriter
     private static string ExistingEncoding(JsonObject? existingJenkins, JsonObject? agent) =>
         existingJenkins is null ? NewConfigEncoding : ExistingString(agent, ConfigKeys.Agent.Encoding);
 
-    // Preserve an existing Agent:PriorityClass, else Normal (so the enum binds to a valid value).
-    private static string ExistingPriority(JsonObject? agent)
+    // Preserve an existing enum setting (Connection:Method, Agent:PriorityClass) as written, else write the
+    // default's name, so the enum binds to a valid value.
+    private static string ExistingEnum<T>(JsonObject? existing, string key, T fallback) where T : struct, Enum
     {
-        var value = ExistingString(agent, ConfigKeys.Agent.PriorityClass);
-        return string.IsNullOrEmpty(value) ? nameof(AgentPriority.Normal) : value;
-    }
-
-    // Preserve an existing Connection:Method, else default to Auto (so the enum binds to a valid value).
-    private static string ExistingMethod(JsonObject? connection)
-    {
-        var value = ExistingString(connection, ConfigKeys.Connection.Method);
-        return string.IsNullOrEmpty(value) ? nameof(ConnectionMethod.Auto) : value;
+        var value = ExistingString(existing, key);
+        return string.IsNullOrEmpty(value) ? fallback.ToString() : value;
     }
 
     private static string ExistingString(JsonObject? existing, string key)
@@ -794,15 +822,6 @@ public sealed record ConfigMergeFields
             .Append(HttpPassword is null ? "null" : SecretRedactor.Replacement);
         return true;
     }
-
-    /// <summary>The plaintext supplied for <paramref name="setting"/>, or null when it is left unchanged.</summary>
-    internal string? Protected(ProtectedSetting setting) => setting.Key switch
-    {
-        ConfigKeys.Connection.ProxyPassword => ProxyPassword,
-        ConfigKeys.Connection.WebSocketHeaders => WebSocketHeaders,
-        ConfigKeys.Connection.HttpPassword => HttpPassword,
-        _ => null,
-    };
 
     // Agent JVM runtime (issues #130/#131). An empty MaxHeap/Encoding is a real value here (the JVM default);
     // the CLI maps its "default" keyword to it, since an empty option value means "unset" there.

@@ -59,33 +59,19 @@ internal sealed class AgentJobObject : IDisposable
             return null;
         }
 
-        // The limits first, then (if Windows refuses them) the breakaway flag alone, so a refused limit never
-        // costs the graceful stop its job.
-        var extendedSet = false;
-        if (limits.Priority != AgentPriority.Normal || limits.MemoryLimitMb > 0)
+        // The breakaway flag alone, then each limit on top of it, so a refused limit never costs the graceful stop
+        // its job, nor the other limit.
+        if (!ApplyExtendedLimits(limits, set => SetExtendedLimits(job, set), out var basicError, out limitError))
         {
-            var extended = ExtendedLimits(limits);
-            extendedSet = NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformationClass,
-                ref extended, Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>());
-            if (!extendedSet)
-            {
-                limitError = "Agent:PriorityClass / Agent:JobMemoryLimitMb not applied: " +
-                             new Win32Exception(Marshal.GetLastWin32Error()).Message;
-            }
-        }
-
-        var basic = ExtendedLimits(AgentJobLimits.None);
-        if (!extendedSet && !NativeMethods.SetInformationJobObject(job,
-                NativeMethods.JobObjectExtendedLimitInformationClass, ref basic,
-                Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>()))
-        {
-            error = $"SetInformationJobObject failed: {new Win32Exception(Marshal.GetLastWin32Error()).Message}";
+            error = $"SetInformationJobObject failed: {basicError}";
             job.Dispose();
             return null;
         }
 
         if (limits.CpuRatePercent > 0)
         {
+            // A hard cap on the whole job, java.exe included: busy builds can use all of it and delay remoting's ping
+            // replies. Kept hard (not weight-based) because the setting promises a percentage; the risk is documented.
             var rate = new NativeMethods.JobObjectCpuRateControlInformation
             {
                 ControlFlags = NativeMethods.JobObjectCpuRateControlEnable | NativeMethods.JobObjectCpuRateControlHardCap,
@@ -95,7 +81,7 @@ internal sealed class AgentJobObject : IDisposable
             if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectCpuRateControlInformationClass,
                     ref rate, Marshal.SizeOf<NativeMethods.JobObjectCpuRateControlInformation>()))
             {
-                var cpuError = "Agent:CpuRatePercent not applied: " +
+                var cpuError = $"{ConfigKeys.Agent.CpuRatePercentPath} not applied: " +
                                new Win32Exception(Marshal.GetLastWin32Error()).Message;
                 limitError = limitError is null ? cpuError : $"{limitError}; {cpuError}";
             }
@@ -121,6 +107,61 @@ internal sealed class AgentJobObject : IDisposable
         return new AgentJobObject(job);
     }
 
+    /// <summary>
+    /// Sets the job's extended limits through <paramref name="trySet"/>, which applies one whole limit set and
+    /// returns null, or why Windows refused it. First the breakaway flag alone: false, with <paramref name="error"/>,
+    /// when even that is refused. Then <c>Agent:PriorityClass</c> and <c>Agent:JobMemoryLimitMb</c> one at a time,
+    /// each call carrying what was accepted before it (a set replaces the job's limits), so a refused priority does
+    /// not cost the memory cap or the reverse. After a refusal the accepted set is applied again, in case the failed
+    /// call changed anything. <paramref name="limitError"/> names each refused setting with the reason.
+    /// </summary>
+    internal static bool ApplyExtendedLimits(AgentJobLimits limits, Func<AgentJobLimits, string?> trySet,
+        out string? error, out string? limitError)
+    {
+        limitError = null;
+        var applied = AgentJobLimits.None;
+        error = trySet(applied);
+        if (error is not null)
+        {
+            return false;
+        }
+
+        var refused = new List<string>();
+        if (limits.Priority != AgentPriority.Normal)
+        {
+            applied = Add(applied with { Priority = limits.Priority }, ConfigKeys.Agent.PriorityClassPath);
+        }
+
+        if (limits.MemoryLimitMb > 0)
+        {
+            applied = Add(applied with { MemoryLimitMb = limits.MemoryLimitMb }, ConfigKeys.Agent.JobMemoryLimitMbPath);
+        }
+
+        limitError = refused.Count == 0 ? null : string.Join("; ", refused);
+        return true;
+
+        AgentJobLimits Add(AgentJobLimits next, string setting)
+        {
+            if (trySet(next) is not { } reason)
+            {
+                return next;
+            }
+
+            refused.Add($"{setting} not applied: {reason}");
+            trySet(applied);
+            return applied;
+        }
+    }
+
+    private static string? SetExtendedLimits(SafeFileHandle job, AgentJobLimits limits)
+    {
+        var info = ExtendedLimits(limits);
+        return NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectExtendedLimitInformationClass,
+            ref info, Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>())
+            ? null
+            : new Win32Exception(Marshal.GetLastWin32Error()).Message;
+    }
+
     /// <summary>The extended limits for <paramref name="limits"/>, always with breakaway allowed.</summary>
     private static NativeMethods.JobObjectExtendedLimitInformation ExtendedLimits(AgentJobLimits limits)
     {
@@ -138,7 +179,7 @@ internal sealed class AgentJobObject : IDisposable
         if (limits.MemoryLimitMb > 0)
         {
             flags |= NativeMethods.JobObjectLimitJobMemory;
-            jobMemory = (UIntPtr)(ulong)(limits.MemoryLimitMb * 1024L * 1024L);
+            jobMemory = JobMemoryLimitBytes(limits.MemoryLimitMb, nuint.MaxValue);
         }
 
         return new NativeMethods.JobObjectExtendedLimitInformation
@@ -151,6 +192,14 @@ internal sealed class AgentJobObject : IDisposable
             JobMemoryLimit = jobMemory,
         };
     }
+
+    /// <summary>
+    /// <paramref name="memoryLimitMb"/> in bytes, saturated at <paramref name="maxBytes"/> (the largest pointer-sized
+    /// value) rather than wrapped: in a 32-bit process 4096 MB would otherwise truncate to 0. The validator already
+    /// refuses a cap the process cannot apply; this keeps a value that slipped past it from becoming no memory at all.
+    /// </summary>
+    internal static nuint JobMemoryLimitBytes(int memoryLimitMb, ulong maxBytes) =>
+        (nuint)Math.Min((ulong)memoryLimitMb * 1024UL * 1024UL, maxBytes);
 
     /// <summary>The most memory the job ever had committed, in bytes; null when it cannot be read.</summary>
     internal long? PeakJobMemoryUsed

@@ -23,6 +23,11 @@ internal static partial class AgentRemotingOptions
     internal const string JarCacheOption = "-jar-cache";
     internal const string TunnelOption = "-tunnel";
     internal const string WorkDirOption = "-workDir";
+    internal const string UrlOption = "-url";
+    internal const string SecretOption = "-secret";
+    internal const string NameOption = "-name";
+    internal const string WebSocketOption = "-webSocket";
+    internal const string NoReconnectOption = "-noReconnect";
 
     /// <summary>Longest accepted <c>Agent:InternalDir</c>: a folder name, not a path.</summary>
     private const int MaxInternalDirLength = 64;
@@ -32,12 +37,18 @@ internal static partial class AgentRemotingOptions
     /// <summary>The internal folder name remoting uses when <c>-internalDir</c> is not given.</summary>
     internal const string DefaultInternalDir = "remoting";
 
+    /// <summary>Remoting's jar cache inside its internal folder when no <c>-jar-cache</c> is given.</summary>
+    internal const string DefaultJarCacheFolderName = "jarCache";
+
     /// <summary>
     /// The folder name remoting will use under the work directory for <paramref name="value"/>: the trimmed
     /// value, or <see cref="DefaultInternalDir"/> when it is empty. Assumes <see cref="IsValidInternalDir"/>.
     /// </summary>
     internal static string EffectiveInternalDir(string? value) =>
         string.IsNullOrWhiteSpace(value) ? DefaultInternalDir : value.Trim();
+
+    /// <summary>What <c>Agent:InternalDir</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string InternalDirFormat = "one folder name of letters, digits and . _ - (not . or ..), at most 64 characters";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:InternalDir</c>: empty (remoting's default,
@@ -56,6 +67,10 @@ internal static partial class AgentRemotingOptions
         var name = value.Trim();
         return name.Length <= MaxInternalDirLength && InternalDirPattern().IsMatch(name) && name.Trim('.').Length > 0;
     }
+
+    /// <summary>What <c>Agent:NoReconnectAfter</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string NoReconnectAfterFormat = "a duration of at least one minute: a whole number with a unit "
+        + "(ns, ms, s, m, h or d, e.g. 10m) or ISO-8601 (e.g. PT10M)";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:NoReconnectAfter</c>: empty (remoting reconnects
@@ -126,28 +141,57 @@ internal static partial class AgentRemotingOptions
     internal sealed record CustomOverrides(string? WorkDir, string? InternalDir, string? JarCache, bool FailIfWorkDirIsMissing);
 
     internal static CustomOverrides OverridesIn(IReadOnlyList<string> customArguments) => new(
-        LastValue(customArguments, WorkDirOption),
-        LastValue(customArguments, InternalDirOption),
-        LastValue(customArguments, JarCacheOption),
+        AgentArgumentParser.LastOptionValue(customArguments, WorkDirOption),
+        AgentArgumentParser.LastOptionValue(customArguments, InternalDirOption),
+        AgentArgumentParser.LastOptionValue(customArguments, JarCacheOption),
         customArguments.Any(a => string.Equals(a, FailIfWorkDirIsMissingOption, StringComparison.Ordinal)));
 
-    // "-option value", or "-option=value" (taken too, to err on the side of protecting a folder).
-    private static string? LastValue(IReadOnlyList<string> args, string option)
+    /// <summary>
+    /// Why the work-directory options of <c>Agent:CustomArguments</c> cannot be used, naming the setting and the
+    /// option, or null when they can. The service resolves them itself (<see cref="OverridesIn"/>) to check and
+    /// protect the folders the agent really uses, so a malformed one used to surface as a path error naming no
+    /// setting. An <c>-internalDir</c> must pass remoting's own mask, which the agent would otherwise refuse on
+    /// every launch (it is looser than <c>Agent:InternalDir</c>, so values remoting accepts are not refused here);
+    /// a <c>-workDir</c> or <c>-jar-cache</c> must be a path that can be resolved. The value is not echoed.
+    /// </summary>
+    internal static string? OverridesProblem(CustomOverrides overrides)
     {
-        string? value = null;
-        for (var i = 0; i < args.Count; i++)
+        if (overrides.InternalDir is { } internalDir && !InternalDirPattern().IsMatch(internalDir))
         {
-            if (string.Equals(args[i], option, StringComparison.Ordinal) && i + 1 < args.Count)
+            return $"'{ConfigKeys.Agent.CustomArgumentsPath}' sets {InternalDirOption} to a value remoting refuses: it " +
+                   "must be one folder name of letters, digits and . _ - only. Correct or remove it.";
+        }
+
+        foreach (var (option, value) in new[] { (WorkDirOption, overrides.WorkDir), (JarCacheOption, overrides.JarCache) })
+        {
+            if (value is not null && !IsResolvablePath(value))
             {
-                value = args[++i];
-            }
-            else if (args[i].StartsWith(option + "=", StringComparison.Ordinal))
-            {
-                value = args[i][(option.Length + 1)..];
+                return $"'{ConfigKeys.Agent.CustomArgumentsPath}' sets {option} to a path that cannot be resolved (it " +
+                       "holds a control character, or is not a path at all). Correct or remove it.";
             }
         }
 
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        return null;
+    }
+
+    // Control characters cannot be in a Windows file name; GetFullPath refuses what else no path can hold. Only the
+    // string is examined: the base is any fully qualified folder, and nothing is touched on disk.
+    private static bool IsResolvablePath(string value)
+    {
+        if (value.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        try
+        {
+            Path.GetFullPath(value, AppContext.BaseDirectory);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -161,19 +205,28 @@ internal static partial class AgentRemotingOptions
               $"'{ConfigKeys.Connection.MethodPath}' = WebSocket. Clear it, or use Auto or Https."
             : null;
 
+    /// <summary>What <c>Connection:Tunnel</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    internal const string TunnelFormat = "HOST:PORT, HOST: or :PORT (or [IPv6]:PORT), with a port of 1-65535";
+
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Connection:Tunnel</c>: empty (no tunnel), or remoting's
     /// <c>HOST:PORT</c>, <c>HOST:</c> or <c>:PORT</c> (the missing half comes from the controller, as without a
     /// tunnel), or <c>[IPv6]:PORT</c>. HOST is a DNS name or an IP address; PORT is 1-65535.
     /// </summary>
-    internal static bool IsValidTunnel(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return true;
-        }
+    internal static bool IsValidTunnel(string? value) =>
+        string.IsNullOrWhiteSpace(value) || ParseHostPort(value) is not null;
 
-        var text = value.Trim();
+    /// <summary>A host and port as remoting writes them; <see cref="Host"/> is empty and <see cref="Port"/> null when missing.</summary>
+    internal readonly record struct HostPort(string Host, int? Port);
+
+    /// <summary>
+    /// Remoting's <c>HOST:PORT</c>, <c>HOST:</c>, <c>:PORT</c> or <c>[IPv6]:PORT</c> (surrounding spaces ignored), the
+    /// IPv6 host without its brackets; null when it is none of these. HOST is a DNS name or an IP address; PORT is
+    /// 1-65535. The one parse behind <c>Connection:Tunnel</c> and <c>Connection:Direct</c>, checked and used.
+    /// </summary>
+    internal static HostPort? ParseHostPort(string text)
+    {
+        text = text.Trim();
         if (text.StartsWith('['))
         {
             // Remoting requires the port after a bracketed IPv6 host.
@@ -181,29 +234,42 @@ internal static partial class AgentRemotingOptions
             return end > 1
                    && Uri.CheckHostName(text[1..end]) == UriHostNameType.IPv6
                    && text.Length > end + 1 && text[end + 1] == ':'
-                   && IsPort(text[(end + 2)..]);
+                   && ParsePort(text[(end + 2)..]) is { } bracketedPort
+                ? new HostPort(text[1..end], bracketedPort)
+                : null;
         }
 
         var separator = text.LastIndexOf(':');
         if (separator < 0)
         {
-            return false;
+            return null;
         }
 
         var host = text[..separator];
         var port = text[(separator + 1)..];
         if (host.Length == 0 && port.Length == 0)
         {
-            return false; // ":" alone changes nothing; most likely a value that lost both halves.
+            return null; // ":" alone changes nothing; most likely a value that lost both halves.
         }
 
-        return (host.Length == 0 || Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4)
-               && (port.Length == 0 || IsPort(port));
+        if (host.Length > 0 && Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4))
+        {
+            return null;
+        }
+
+        if (port.Length == 0)
+        {
+            return new HostPort(host, null);
+        }
+
+        return ParsePort(port) is { } number ? new HostPort(host, number) : null;
     }
 
-    private static bool IsPort(string text) =>
+    private static int? ParsePort(string text) =>
         text.Length is > 0 and <= 5 && text.All(char.IsAsciiDigit)
-        && int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture) is > 0 and <= MaxPort;
+        && int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture) is var port and > 0 and <= MaxPort
+            ? port
+            : null;
 
     [GeneratedRegex(@"^[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex InternalDirPattern();

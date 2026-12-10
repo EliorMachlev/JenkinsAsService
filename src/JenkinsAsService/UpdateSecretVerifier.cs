@@ -1,6 +1,5 @@
 // Copyright (c) 2024 All rights reserved
 
-using System.Diagnostics;
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -151,9 +150,9 @@ internal sealed class UpdateSecretVerifier
         {
             // TcpConnectivityChecker's own message names the host and port (never the userinfo) and the reason.
             var what = viaProxy
-                ? $"the proxy {host}:{port} that Connection:Proxy reaches the controller at '{shown}' through"
+                ? $"the proxy {host}:{port} that {ConfigKeys.Connection.ProxyPath} reaches the controller at '{shown}' through"
                 : $"the controller at '{shown}'";
-            var how = viaProxy ? "" : ", made directly because Connection:Proxy routes this host through no proxy";
+            var how = viaProxy ? "" : $", made directly because {ConfigKeys.Connection.ProxyPath} routes this host through no proxy";
             return new VerificationFailure(VerifiedValue.Url,
                 $"--url: {what} is not reachable ({ex.Message}). This is a TCP connect with a "
                 + $"{_timeoutMs} ms timeout{how}; at install time it runs as SYSTEM, and the controller or proxy may "
@@ -184,28 +183,8 @@ internal sealed class UpdateSecretVerifier
         }
     }
 
-    // Best effort: the source is created by EventLogSourceInstaller.Ensure, which the silent path calls first
-    // while it still runs elevated. Not being able to log must never change the command's outcome.
-    private static void WriteToEventLog(string message)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        try
-        {
-            if (EventLog.SourceExists(EventLogSourceInstaller.DefaultSource))
-            {
-                EventLog.WriteEntry(EventLogSourceInstaller.DefaultSource,
-                    $"update-secret verification failed; nothing was written. {message}", EventLogEntryType.Error);
-            }
-        }
-        catch (Exception ex) when (ex is System.Security.SecurityException or InvalidOperationException
-                                       or System.ComponentModel.Win32Exception or UnauthorizedAccessException
-                                       or ArgumentException)
-        {
-            // Not elevated, or the log is unavailable: stderr already has it.
-        }
-    }
+    // The source is created by EventLogSourceInstaller.Ensure, which the silent path calls first while it still
+    // runs elevated.
+    private static void WriteToEventLog(string message) =>
+        EventLogSourceInstaller.TryWriteError($"update-secret verification failed; nothing was written. {message}");
 }
