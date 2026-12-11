@@ -203,9 +203,11 @@ internal static class AgentProxyJvmOptions
     internal const string NoProxyVariableLower = "no_proxy";
 
     /// <summary>
-    /// The host of <paramref name="url"/> in the case it is written in, without IPv6 brackets: remoting compares
-    /// <c>NO_PROXY</c> entries with <c>String.endsWith</c> against <c>java.net.URL.getHost()</c>, which keeps the
-    /// case of the URL, while <see cref="Uri.Host"/> lower-cases it. Null when the URL has no host.
+    /// The host of <paramref name="url"/> as it is written, without IPv6 brackets: remoting compares <c>NO_PROXY</c>
+    /// entries with <c>String.endsWith</c> against <c>java.net.URL.getHost()</c>, which keeps the URL's text, while
+    /// <see cref="Uri.Host"/> lower-cases a name and expands a short IPv4 form (<c>127.1</c> becomes
+    /// <c>127.0.0.1</c>, which remoting's strict IP check does not recognise as the same host). Null when the URL
+    /// has no host.
     /// </summary>
     internal static string? HostAsWritten(string? url)
     {
@@ -214,19 +216,23 @@ internal static class AgentProxyJvmOptions
             return null;
         }
 
-        // An IP literal is compared by address, not text, so the normalized form serves.
+        // A full IPv6 literal is compared by address, not text, so the normalized form serves.
         if (uri.HostNameType == UriHostNameType.IPv6)
         {
             return uri.Host.Trim('[', ']');
         }
 
         // The host as written: the authority without user info and port (ControllerUrl's own slicing, so the
-        // scheme is never searched). Anything Uri normalized beyond case (an IDN, say) falls back to Uri.Host.
+        // scheme is never searched). An IPv4 host is kept as written whatever Uri made of it; a name Uri normalized
+        // beyond case (an IDN, say) falls back to Uri.Host.
         var authority = ControllerUrl.Authority(uri.OriginalString.Trim(), out _);
         var written = authority[(authority.LastIndexOf('@') + 1)..];
         var colon = written.IndexOf(':', StringComparison.Ordinal);
         written = colon >= 0 ? written[..colon] : written;
-        return written.Equals(uri.Host, StringComparison.OrdinalIgnoreCase) ? written : uri.Host;
+        return uri.HostNameType == UriHostNameType.IPv4 && written.Length > 0
+               || written.Equals(uri.Host, StringComparison.OrdinalIgnoreCase)
+            ? written
+            : uri.Host;
     }
 
     /// <summary>

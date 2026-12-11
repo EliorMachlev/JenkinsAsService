@@ -90,7 +90,8 @@ public sealed class AgentCommandLineTests : IDisposable
         var psi = Create(viaFile: true, noProxyHost: "Jenkins.example", sanitize: sanitize).Build(ConnectionMethod.WebSocket);
 
         psi.Environment.Where(e => e.Key.Equals(AgentProxyJvmOptions.NoProxyVariable, StringComparison.OrdinalIgnoreCase))
-            .Should().ContainSingle().Which.Value.Should().EndWith("Jenkins.example");
+            .Should().ContainSingle().Which.Value!.Split(',', '|').Select(e => e.Trim())
+            .Should().Contain("Jenkins.example", "an inherited value may already name the host anywhere in its list");
     }
 
     [Fact]

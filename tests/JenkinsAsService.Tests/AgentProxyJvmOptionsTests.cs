@@ -326,6 +326,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("https://jenkins.corp.example:8443", "jenkins.corp.example", "jenkins.corp.example")]
     [InlineData("http://localhost:8080", "", "localhost")]
     [InlineData("http://127.0.0.1:8080", "", "127.0.0.1")]
+    [InlineData("http://127.1:8080", "", "127.1")]
     [InlineData("http://[fd00::1]:8080", "*", "fd00::1")]
     [InlineData("http://H:8080", "h", "H")]
     [InlineData("http://Http.Corp:8080/jenkins/", "*.corp", "Http.Corp")]
