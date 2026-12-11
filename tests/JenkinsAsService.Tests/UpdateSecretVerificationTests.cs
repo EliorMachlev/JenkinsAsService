@@ -657,7 +657,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     {
         // The controller was down; the operator brings it up and presses Enter.
         var checker = Substitute.For<IConnectivityChecker>();
-        checker.Check(default!, default, default, default).ReturnsForAnyArgs(
+        checker.Check(default!, default, default, TestContext.Current.CancellationToken).ReturnsForAnyArgs(
             Task.FromException(new InvalidOperationException("down")), Task.CompletedTask);
 
         var result = InteractiveConfigPrompts.VerifyWithRetry(new UpdateSecretVerifier(checker, 100),

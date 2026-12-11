@@ -113,7 +113,7 @@ public class JarDownloadTrustHandshakeTests
         {
             using var http = ClientTrusting(anchor);
 
-            var body = await http.GetStringAsync($"https://localhost:{port}/");
+            var body = await http.GetStringAsync($"https://localhost:{port}/", TestContext.Current.CancellationToken);
 
             body.Should().Be("ok");
         }
@@ -134,7 +134,7 @@ public class JarDownloadTrustHandshakeTests
         {
             using var http = ClientTrusting(anchor);
 
-            (await http.GetStringAsync($"https://localhost:{port}/")).Should().Be("ok");
+            (await http.GetStringAsync($"https://localhost:{port}/", TestContext.Current.CancellationToken)).Should().Be("ok");
         }
         finally
         {
@@ -153,7 +153,7 @@ public class JarDownloadTrustHandshakeTests
         {
             using var http = ClientTrusting(stranger);
 
-            var act = async () => await http.GetStringAsync($"https://localhost:{port}/");
+            var act = async () => await http.GetStringAsync($"https://localhost:{port}/", TestContext.Current.CancellationToken);
 
             await act.Should().ThrowAsync<HttpRequestException>();
         }

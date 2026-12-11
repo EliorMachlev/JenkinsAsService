@@ -17,7 +17,7 @@ Run from repo root. Always use PowerShell 7 (`pwsh`). Locked restore is enforced
 # Restore (locked mode — fails if lock files are stale)
 dotnet restore -p:RestoreLockedMode=true
 
-# Test (xUnit — run before claiming anything works)
+# Test (xunit.v3 on Microsoft.Testing.Platform, opted in by global.json "test.runner" — run before claiming anything works)
 dotnet test -c Release
 
 # Publish optimized self-contained exe (x64; swap win-x86 / win-arm64 for the others).
