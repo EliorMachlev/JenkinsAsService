@@ -99,6 +99,12 @@ internal sealed class AgentCommandLine
             psi.Environment[TmpVariable] = tempDir;
         }
 
+        // After the sanitizer too, so a sanitized environment still carries it (#119).
+        if (_inputs.JvmPlan.NoProxyHost is { } noProxyHost)
+        {
+            SetNoProxy(psi.Environment, noProxyHost);
+        }
+
         LogLaunchCommand(psi);
         return psi;
     }
@@ -307,6 +313,27 @@ internal sealed class AgentCommandLine
         }
 
         return jvm;
+    }
+
+    /// <summary>
+    /// Adds the controller host to the agent's <c>NO_PROXY</c>, keeping an inherited value's entries. Remoting reads
+    /// <c>no_proxy</c> before <c>NO_PROXY</c>; the names are one variable on Windows, but every spelling is folded
+    /// into one here so the block never carries two that disagree.
+    /// </summary>
+    internal static void SetNoProxy(IDictionary<string, string?> environment, string host)
+    {
+        var names = environment.Keys
+            .Where(k => k.Equals(AgentProxyJvmOptions.NoProxyVariable, StringComparison.OrdinalIgnoreCase)).ToList();
+        var existing = names
+            .OrderBy(k => k.Equals(AgentProxyJvmOptions.NoProxyVariableLower, StringComparison.Ordinal) ? 0 : 1)
+            .Select(k => environment[k])
+            .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        foreach (var name in names)
+        {
+            environment.Remove(name);
+        }
+
+        environment[AgentProxyJvmOptions.NoProxyVariable] = AgentProxyJvmOptions.MergeNoProxy(existing, host);
     }
 
     // Logs the full java command line at Debug level for diagnostics, with the resolved secret redacted.

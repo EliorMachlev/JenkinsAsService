@@ -17,9 +17,10 @@ public sealed class AgentCommandLineTests : IDisposable
 
     public void Dispose() => _dataDir.Dispose();
 
-    private AgentCommandLine Create(bool viaFile)
+    private AgentCommandLine Create(bool viaFile, string? noProxyHost = null, bool sanitize = false)
     {
         var settings = new ServiceSettings();
+        settings.Hardening.SanitizeEnvironment = sanitize;
         settings.Connection.Url = "https://jenkins.example:8443/";
         settings.Connection.HttpUsername = "bauser";
         settings.Secret.ViaFile = viaFile;
@@ -34,7 +35,7 @@ public sealed class AgentCommandLineTests : IDisposable
         var folders = new AgentFolderResolver(settings, dataDir, agentDir, workDir,
             new AgentRemotingOptions.CustomOverrides(null, null, null, false), NullLogger.Instance);
         var inputs = new AgentLaunchInputs(dataDir, agentDir, workDir, @"C:\jdk\bin\java.exe", 21, "node-1", folders,
-            [], [], null, null, null, AgentEndpoint.Url, ConnectionMethod.Auto, new AgentJvmPlan([], false, []));
+            [], [], null, null, null, AgentEndpoint.Url, ConnectionMethod.Auto, new AgentJvmPlan([], false, [], noProxyHost));
         return new AgentCommandLine(settings, inputs, secrets, NullLogger.Instance);
     }
 
@@ -77,5 +78,48 @@ public sealed class AgentCommandLineTests : IDisposable
 
         psi.ArgumentList[psi.ArgumentList.IndexOf(AgentRemotingOptions.SecretOption) + 1].Should().Be(AgentSecret);
         File.Exists(Path.Join(_dataDir, AgentSecretFile.FileName)).Should().BeFalse();
+    }
+
+    // ─── NO_PROXY (#119) ────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_bypassed_controller_host_reaches_the_agent_environment_even_when_sanitized(bool sanitize)
+    {
+        var psi = Create(viaFile: true, noProxyHost: "Jenkins.example", sanitize: sanitize).Build(ConnectionMethod.WebSocket);
+
+        psi.Environment.Where(e => e.Key.Equals(AgentProxyJvmOptions.NoProxyVariable, StringComparison.OrdinalIgnoreCase))
+            .Should().ContainSingle().Which.Value!.Split(',', '|').Select(e => e.Trim())
+            .Should().Contain("Jenkins.example", "an inherited value may already name the host anywhere in its list");
+    }
+
+    [Fact]
+    public void Without_a_bypassed_controller_the_environment_is_left_alone()
+    {
+        var inherited = Environment.GetEnvironmentVariable(AgentProxyJvmOptions.NoProxyVariable);
+        var psi = Create(viaFile: true).Build(ConnectionMethod.WebSocket);
+
+        psi.Environment.TryGetValue(AgentProxyJvmOptions.NoProxyVariable, out var value);
+        value.Should().Be(inherited);
+    }
+
+    [Fact]
+    public void SetNoProxy_folds_every_spelling_into_one_and_keeps_the_inherited_entries()
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            [AgentProxyJvmOptions.NoProxyVariableLower] = "build.corp,.internal",
+            [AgentProxyJvmOptions.NoProxyVariable] = "ignored.corp",
+            ["PATH"] = "x",
+        };
+
+        AgentCommandLine.SetNoProxy(environment, "jenkins.corp");
+
+        environment.Should().BeEquivalentTo(new Dictionary<string, string?>
+        {
+            [AgentProxyJvmOptions.NoProxyVariable] = "build.corp,.internal,jenkins.corp",
+            ["PATH"] = "x",
+        }, "remoting reads no_proxy first, so its value is the one the agent was using");
     }
 }

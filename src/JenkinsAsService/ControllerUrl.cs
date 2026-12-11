@@ -109,7 +109,7 @@ internal static class ControllerUrl
     }
 
     // The authority of a URL as written: after "scheme://", up to the first '/', '?' or '#'.
-    private static string Authority(string url, out int start)
+    internal static string Authority(string url, out int start)
     {
         var schemeIdx = url.IndexOf("://", StringComparison.Ordinal);
         start = schemeIdx >= 0 ? schemeIdx + 3 : 0;

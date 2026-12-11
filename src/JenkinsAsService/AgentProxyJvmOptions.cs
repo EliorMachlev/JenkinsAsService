@@ -27,7 +27,14 @@ internal sealed record JvmPropertyGroup(string Setting, IReadOnlyList<JvmSystemP
 /// file, never on the command line). Only with <c>Agent:PassProxyCredentials</c> opted in.
 /// </param>
 /// <param name="Warnings">Conflicts and settings that could not be expressed for the JVM. Never contain a secret.</param>
-internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings);
+/// <param name="NoProxyHost">
+/// The controller host, as written in <c>Connection:Url</c>, to add to the agent's <c>NO_PROXY</c> (#119), or null.
+/// Set when the derived http proxy flags reach the agent and the JVM would bypass the proxy for the controller:
+/// remoting's WebSocket transport proxies an <c>http://</c> controller from <c>http.proxyHost</c> unless <c>NO_PROXY</c>
+/// exempts the host as well as <c>http.nonProxyHosts</c>, so without it a bypassed controller is proxied anyway.
+/// </param>
+internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings,
+    string? NoProxyHost = null);
 
 /// <summary>
 /// Turns the native agent settings (<c>Agent:UseWindowsTrustStore</c>, <c>Agent:UseConnectionProxy</c> with
@@ -80,6 +87,10 @@ internal static class AgentProxyJvmOptions
     private const int DefaultHttpProxyPort = 80;
     private const int DefaultSocksProxyPort = 1080;
     private const char NonProxySeparator = '|';
+
+    /// <summary>Remoting's <c>NO_PROXY</c> separator; it falls back to <see cref="NonProxySeparator"/> only for a
+    /// value with no comma.</summary>
+    private const char NoProxySeparator = ',';
     private const char Wildcard = '*';
 
     private static readonly HashSet<string> TrustStoreOwned = new(StringComparer.Ordinal)
@@ -167,11 +178,82 @@ internal static class AgentProxyJvmOptions
             arguments.AddRange(group.Properties.Select(p => p.ToArgument()));
         }
 
+        // The http proxy flags reach the agent, and whether the JVM then goes to the controller directly: both
+        // the credentials and NO_PROXY depend on them.
+        var httpProxyFlagsReachAgent = proxyKind == ExplicitProxyKind.Http && !proxyGroupDropped;
+        var controllerBypassed = ControllerBypassesProxy(settings.Connection.Url, settings.Connection.ProxyBypass);
+
         var passCredentials = hasProxyCredentials
             && settings.Agent.UseConnectionProxy
-            && CredentialsReachAgent(settings, proxyKind, proxyGroupDropped, userNames, warnings);
+            && CredentialsReachAgent(settings, proxyKind, httpProxyFlagsReachAgent, proxyGroupDropped, controllerBypassed,
+                userNames, warnings);
 
-        return new AgentJvmPlan(arguments, passCredentials, warnings);
+        var noProxyHost = httpProxyFlagsReachAgent && controllerBypassed ? HostAsWritten(settings.Connection.Url) : null;
+
+        return new AgentJvmPlan(arguments, passCredentials, warnings, noProxyHost);
+    }
+
+    // ─── NO_PROXY (#119) ───────────────────────────────────────────────────────
+
+    /// <summary>The agent environment variable remoting's <c>NoProxyEvaluator</c> reads (after <c>no_proxy</c>;
+    /// Windows environment names are case-insensitive, so the two are one variable there).</summary>
+    internal const string NoProxyVariable = "NO_PROXY";
+
+    /// <summary>The spelling of <see cref="NoProxyVariable"/> remoting reads first.</summary>
+    internal const string NoProxyVariableLower = "no_proxy";
+
+    /// <summary>
+    /// The host of <paramref name="url"/> as it is written, without IPv6 brackets: remoting compares <c>NO_PROXY</c>
+    /// entries with <c>String.endsWith</c> against <c>java.net.URL.getHost()</c>, which keeps the URL's text, while
+    /// <see cref="Uri.Host"/> lower-cases a name and expands a short IPv4 form (<c>127.1</c> becomes
+    /// <c>127.0.0.1</c>, which remoting's strict IP check does not recognise as the same host). Null when the URL
+    /// has no host.
+    /// </summary>
+    internal static string? HostAsWritten(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+        {
+            return null;
+        }
+
+        // A full IPv6 literal is compared by address, not text, so the normalized form serves.
+        if (uri.HostNameType == UriHostNameType.IPv6)
+        {
+            return uri.Host.Trim('[', ']');
+        }
+
+        // The host as written: the authority without user info and port (ControllerUrl's own slicing, so the
+        // scheme is never searched). An IPv4 host is kept as written whatever Uri made of it; a name Uri normalized
+        // beyond case (an IDN, say) falls back to Uri.Host.
+        var authority = ControllerUrl.Authority(uri.OriginalString.Trim(), out _);
+        var written = authority[(authority.LastIndexOf('@') + 1)..];
+        var colon = written.IndexOf(':', StringComparison.Ordinal);
+        written = colon >= 0 ? written[..colon] : written;
+        return uri.HostNameType == UriHostNameType.IPv4 && written.Length > 0
+               || written.Equals(uri.Host, StringComparison.OrdinalIgnoreCase)
+            ? written
+            : uri.Host;
+    }
+
+    /// <summary>
+    /// <paramref name="existing"/> (an inherited <c>NO_PROXY</c>, if the environment kept one) with
+    /// <paramref name="host"/> added in remoting's syntax: entries split on <c>,</c>, else on <c>|</c>, so the
+    /// separator the value already uses is kept. Unchanged when it already names the host.
+    /// </summary>
+    internal static string MergeNoProxy(string? existing, string host)
+    {
+        if (string.IsNullOrWhiteSpace(existing))
+        {
+            return host;
+        }
+
+        var value = existing.Trim();
+        var separator = !value.Contains(NoProxySeparator, StringComparison.Ordinal) && value.Contains(NonProxySeparator, StringComparison.Ordinal)
+            ? NonProxySeparator
+            : NoProxySeparator;
+        return value.Split(separator, StringSplitOptions.TrimEntries).Contains(host, StringComparer.Ordinal)
+            ? value
+            : value + separator + host;
     }
 
     /// <summary>
@@ -182,7 +264,8 @@ internal static class AgentProxyJvmOptions
     /// are withheld - with a warning - wherever passing them would do nothing or send them somewhere other than
     /// <c>Connection:Proxy</c>, including a controller the agent reaches without the proxy.
     /// </summary>
-    private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind, bool proxyGroupDropped,
+    private static bool CredentialsReachAgent(ServiceSettings settings, ExplicitProxyKind? kind,
+        bool httpProxyFlagsReachAgent, bool proxyGroupDropped, bool controllerBypassed,
         HashSet<string> userNames, List<string> warnings)
     {
         const string setting = ConfigKeys.Connection.ProxyUsernamePath;
@@ -190,7 +273,7 @@ internal static class AgentProxyJvmOptions
 
         if (!settings.Agent.PassProxyCredentials)
         {
-            if (kind == ExplicitProxyKind.Http && !proxyGroupDropped)
+            if (httpProxyFlagsReachAgent)
             {
                 warnings.Add($"{setting}: not passed to the agent because {optIn} is off; the agent reaches the proxy "
                              + $"without credentials (the jar download still uses them). Turn {optIn} on to pass them, "
@@ -228,7 +311,7 @@ internal static class AgentProxyJvmOptions
             return false;
         }
 
-        if (ControllerBypassesProxy(settings.Connection.Url, settings.Connection.ProxyBypass))
+        if (controllerBypassed)
         {
             // The agent connects to the controller directly, and remoting's authenticator is not scoped to the
             // proxy: the credentials would go to the controller (or whatever challenges it) instead.
