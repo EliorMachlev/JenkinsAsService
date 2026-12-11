@@ -120,21 +120,21 @@
       },
       "Serilog.Sinks.EventLog": {
         "type": "Direct",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "lpIxqFqRxt6/8NtadrQOlTHaBdQRKxbSdyn0kD5YIX2sohTtxN890AUFullyFTABanrBeMAlZcPnrgyLQOZFew==",
+        "requested": "[4.0.0, )",
+        "resolved": "4.0.0",
+        "contentHash": "Cmfr5v407xVc0GA0Sk+RQCCBNvxvwY1lV5/k2bqLi3ksTvLx/KbGTVM2rA5Z/e2ZEZ12HOCvBviQ9Er9GsMjXQ==",
         "dependencies": {
-          "Serilog": "4.4.2",
-          "System.Diagnostics.EventLog": "10.0.16"
+          "Serilog": "4.0.0",
+          "System.Diagnostics.EventLog": "8.0.0"
         }
       },
       "Serilog.Sinks.File": {
         "type": "Direct",
-        "requested": "[8.0.0, )",
-        "resolved": "8.0.0",
-        "contentHash": "qqLAP6BHLoOLsrwC/zsAFu/D60EyCUNyeYKtXkfF1nP6wVcJIlWRrE8hSZhpjeRrHgpL53lB+BSd1iKgITJ6AA==",
+        "requested": "[7.0.0, )",
+        "resolved": "7.0.0",
+        "contentHash": "fKL7mXv7qaiNBUC71ssvn/dU0k9t0o45+qm2XgKAlSt19xF+ijjxyA3R6HmCgfKEKwfcfkwWjayuQtRueZFkYw==",
         "dependencies": {
-          "Serilog": "4.4.2"
+          "Serilog": "4.2.0"
         }
       },
       "System.Security.Cryptography.ProtectedData": {
