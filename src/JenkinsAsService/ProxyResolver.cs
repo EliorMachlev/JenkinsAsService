@@ -55,6 +55,12 @@ internal static class ProxyResolver
     private const int DefaultSocksPort = 1080;
 
     /// <summary>
+    /// The hosts an explicit proxy never sees: the JVM's own <c>http.nonProxyHosts</c> default, which the agent keeps
+    /// (<see cref="AgentProxyJvmOptions.LocalNonProxyHosts"/>), so the download and the agent take the same route.
+    /// </summary>
+    internal static readonly string[] LoopbackBypass = AgentProxyJvmOptions.LocalNonProxyHosts.Split('|');
+
+    /// <summary>
     /// Classifies the configured value: empty/whitespace &rarr; <see cref="ProxyMode.System"/>,
     /// <c>direct</c>/<c>none</c> (case-insensitive) &rarr; <see cref="ProxyMode.Direct"/>, anything else
     /// &rarr; <see cref="ProxyMode.Explicit"/>.
@@ -128,15 +134,17 @@ internal static class ProxyResolver
             return null; // System: inherit the handler default. Direct: the caller clears UseProxy instead.
         }
 
-        var result = new WebProxy(ParseAddress(proxy!)) { BypassProxyOnLocal = true, Credentials = credentials };
-
-        var entries = ParseBypassList(bypass);
-        if (entries.Length > 0)
+        // Not BypassProxyOnLocal: .NET's "local" also means any dotless host (http://jenkins:8080) and any host in the
+        // machine's DNS domain, while the agent JVM's nonProxyHosts keeps only loopback direct. With it, the jar
+        // download and the reachability probe went straight to such a controller while the agent went through the
+        // proxy, so a start looked healthy up to the agent's own connection. Loopback is listed explicitly instead,
+        // the same three entries the JVM gets (AgentProxyJvmOptions.LocalNonProxyHosts).
+        return new WebProxy(ParseAddress(proxy!))
         {
-            result.BypassList = [.. entries.Select(ToBypassRegex)];
-        }
-
-        return result;
+            BypassProxyOnLocal = false,
+            Credentials = credentials,
+            BypassList = [.. ParseBypassList(bypass).Concat(LoopbackBypass).Select(ToBypassRegex)],
+        };
     }
 
     /// <summary>

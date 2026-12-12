@@ -57,14 +57,30 @@ public class ProxyResolverTests
     }
 
     [Fact]
-    public void An_explicit_proxy_produces_a_webproxy_that_bypasses_local()
+    public void An_explicit_proxy_produces_a_webproxy_that_bypasses_loopback_only()
     {
         var proxy = ProxyResolver.Create("proxy.example.com:8080", null);
 
         proxy.Should().BeOfType<WebProxy>();
         var web = (WebProxy)proxy!;
         web.Address.Should().Be(new Uri("http://proxy.example.com:8080/"));
-        web.BypassProxyOnLocal.Should().BeTrue();
+        web.IsBypassed(new Uri("https://localhost:8443/")).Should().BeTrue();
+        web.IsBypassed(new Uri("http://127.0.0.1:8080/")).Should().BeTrue();
+        web.IsBypassed(new Uri("http://[::1]:8080/")).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("http://jenkins:8080/")]          // dotless: .NET's BypassProxyOnLocal called this local
+    [InlineData("https://ci.example.com:8443/")]
+    public void The_download_proxies_what_the_agent_jvm_proxies(string controllerUrl)
+    {
+        // The agent JVM's nonProxyHosts keeps only loopback (and ProxyBypass) direct; the jar download and its
+        // reachability probe must take the same route, or a start looks healthy until the agent connects.
+        var proxy = ProxyResolver.Create("proxy.example.com:8080", null)!;
+
+        AgentProxyJvmOptions.ControllerBypassesProxy(controllerUrl, null).Should().BeFalse();
+        proxy.IsBypassed(new Uri(controllerUrl)).Should().BeFalse();
+        ProxyResolver.ReachabilityTarget(new Uri(controllerUrl), proxy).ViaProxy.Should().BeTrue();
     }
 
     [Theory]
@@ -109,7 +125,7 @@ public class ProxyResolverTests
     {
         var proxy = (WebProxy)ProxyResolver.Create("proxy:8080", "*.corp.local;jenkins.internal")!;
 
-        proxy.BypassList.Should().HaveCount(2);
+        proxy.BypassList.Should().HaveCount(2 + ProxyResolver.LoopbackBypass.Length);
         proxy.IsBypassed(new Uri("https://jenkins.corp.local:8443")).Should().BeTrue();
         proxy.IsBypassed(new Uri("https://ci.example.com:8443")).Should().BeFalse();
     }
@@ -139,7 +155,7 @@ public class ProxyResolverTests
     [Fact]
     public void ReachabilityTarget_is_the_controller_when_it_is_loopback()
     {
-        // The download's WebProxy has BypassProxyOnLocal set.
+        // Loopback is on the download's bypass list, as it is in the agent JVM's nonProxyHosts.
         ProxyResolver.ReachabilityTarget(new Uri("https://localhost:8443/"), ProxyResolver.ForReachability("proxy:3128", null))
             .Should().Be(("localhost", 8443, false));
     }

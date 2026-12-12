@@ -80,7 +80,7 @@ internal static class AgentProxyJvmOptions
 
     /// <summary>
     /// The JDK's own <c>http.nonProxyHosts</c> default. Setting the property replaces it, so it is appended to keep
-    /// loopback direct, matching the jar download's <c>BypassProxyOnLocal</c>.
+    /// loopback direct, matching the jar download's bypass list (<see cref="ProxyResolver.LoopbackBypass"/>).
     /// </summary>
     internal const string LocalNonProxyHosts = "localhost|127.*|[::1]";
 

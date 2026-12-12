@@ -682,7 +682,7 @@
         </tbody>
       </table>
     </div>
-    <p><code>Connection:ProxyBypass</code> lists hosts that skip an explicit proxy &mdash; semicolon- or comma-separated, with <code>*</code> wildcards, e.g. <code>*.corp.local;jenkins.internal</code>. Local addresses always bypass. The chosen proxy is logged at startup, so a misrouted download is visible in the first few lines of <code>agent.log</code>.</p>
+    <p><code>Connection:ProxyBypass</code> lists hosts that skip an explicit proxy &mdash; semicolon- or comma-separated, with <code>*</code> wildcards, e.g. <code>*.corp.local;jenkins.internal</code>. Loopback (<code>localhost</code>, <code>127.*</code>, <code>[::1]</code>) always bypasses, the same list the agent JVM keeps direct; a dotless or same-domain host does not unless listed. The chosen proxy is logged at startup, so a misrouted download is visible in the first few lines of <code>agent.log</code>.</p>
     <div class="callout callout-warning">
       <div class="callout-title">The agent's own connection needs <code>Agent:UseConnectionProxy</code></div>
       <p>The Java agent's long-lived connection to the controller is the <strong>JVM's</strong>. With <code>Agent:UseConnectionProxy</code> on (the fresh-install default) the service derives the JVM's proxy flags from these same settings. With it off (an upgraded config keeps it off) the agent ignores them, and a node whose jar downloads succeed but which never comes online is the classic symptom.</p>
