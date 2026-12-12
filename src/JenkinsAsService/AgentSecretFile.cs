@@ -83,12 +83,14 @@ internal static class AgentSecretFile
         // UTF-8 without BOM: a BOM would be read by the agent as part of the secret and break the handshake.
         var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(secret);
 
+        var created = false;
         try
         {
             // A DACL given at creation applies only to a NEW file: truncating an existing one keeps its old DACL.
             // The previous file is ours (we hold Modify on it), so it is removed and the file created afresh. A
             // folder or link left at the name is cleared too, rather than blocking every start or being followed.
             ClearPath(path);
+            BeforeCreateForTests.Value?.Invoke(path);
             using var stream = OperatingSystem.IsWindows()
                 ? new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None,
                     bufferSize: 4096, FileOptions.None, RestrictedSecurity())
@@ -99,17 +101,28 @@ internal static class AgentSecretFile
                     Share = FileShare.None,
                     UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
                 });
+            created = true;
             stream.Write(bytes);
             return path;
         }
         catch (Exception ex) when (ServiceAcl.IsAclException(ex) || ex is InvalidOperationException)
         {
-            Delete(path);
+            // Only a file this call created. Whatever made CreateNew fail (an entry that appeared at the name after
+            // ClearPath) or stopped ClearPath is not ours to delete, and the message names its path.
+            if (created)
+            {
+                Delete(path);
+            }
+
             // The path is not a secret, and the operator needs it to find what is in the way.
             throw new InvalidOperationException(
                 $"Could not create the ACL-restricted launch file '{path}': {ex.Message}", ex);
         }
     }
+
+    // Runs between ClearPath and the create, so a test can put an entry at the name as a racing process would.
+    // Flow-local: no other test's write sees it.
+    internal static readonly AsyncLocal<Action<string>?> BeforeCreateForTests = new();
 
     /// <summary>
     /// Removes whatever is at <paramref name="path"/> so a new file can be created there: a file, a link of any
