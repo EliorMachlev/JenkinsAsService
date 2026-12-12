@@ -581,6 +581,30 @@ public class UpdateSecretCommandTests : IDisposable
             .GetProperty("ControllerCertThumbprint").GetString().Should().Be(thumbprint);
     }
 
+    [Fact]
+    public void The_url_prompt_shows_a_stored_url_without_its_credentials()
+    {
+        // A config from before credentials in the URL were refused can still hold them; the prompt printed them.
+        var output = new StringWriter();
+        var originalIn = Console.In;
+        var originalOut = Console.Out;
+        Console.SetIn(new StringReader("\n"));
+        Console.SetOut(output);
+        string? server;
+        try
+        {
+            server = InteractiveConfigPrompts.PromptServer(null, "https://ops:SENTINEL-pw@jenkins:8443/");
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+            Console.SetOut(originalOut);
+        }
+
+        output.ToString().Should().Contain("jenkins:8443").And.NotContain("SENTINEL-pw").And.NotContain("ops:");
+        server.Should().Be("https://ops:SENTINEL-pw@jenkins:8443/", "Enter keeps the stored value; verification refuses it");
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     private JsonDocument ReadConfig()

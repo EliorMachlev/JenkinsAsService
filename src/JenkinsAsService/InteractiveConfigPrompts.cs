@@ -17,7 +17,8 @@ internal static class InteractiveConfigPrompts
             return argServer;
         }
 
-        var def = string.IsNullOrWhiteSpace(existingServer) ? "" : $" [{existingServer}]";
+        // Shown without its userinfo, as everywhere a URL is shown: an earlier config may still hold user:pass@.
+        var def = string.IsNullOrWhiteSpace(existingServer) ? "" : $" [{ControllerUrl.WithoutUserInfo(existingServer)}]";
         Console.Write($"Jenkins URL (with port){def}: ");
         var input = Console.ReadLine()?.Trim();
         var server = string.IsNullOrWhiteSpace(input) ? existingServer : input;
