@@ -197,6 +197,21 @@ public class InstallerExternalDllExeProtectionAuthoringTests
         ((string?)row.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED");
     }
 
+    [Fact]
+    public void Every_scriptable_JENKINS_property_is_in_the_installation_guide()
+    {
+        // JENKINS_EDEP was the one silent-install property the guide's tables left out. The radio and the
+        // checkboxes are wizard controls, not settings: JENKINS_EDEP is what a script passes.
+        var guide = File.ReadAllText(RepoFiles.Find("docs", "installation.html"));
+
+        var missing = RepoFiles.Installer("Package.wxs").Descendants(Wix + "Property")
+            .Select(p => (string)p.Attribute("Id")!)
+            .Where(id => id.StartsWith("JENKINS_", StringComparison.Ordinal) && id != Mode && !Boxes.Contains(id))
+            .Where(id => !guide.Contains($"<td><code>{id}</code></td>", StringComparison.Ordinal));
+
+        missing.Should().BeEmpty();
+    }
+
     // ─── Simulation ───
 
     private static Dictionary<string, string> Seed(string? incoming)
