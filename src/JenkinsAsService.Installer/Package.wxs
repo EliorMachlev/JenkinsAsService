@@ -46,6 +46,11 @@
          reproduces current behaviour. Bool fields use "1" (checked) / "" (unchecked) from checkboxes. -->
     <Property Id="JENKINS_METHOD" Value="$(var.JasDefaultMethod)" Secure="yes" />
     <Property Id="JENKINS_DPAPI_SCOPE" Value="$(var.JasDefaultDpapiScope)" Secure="yes" />
+    <!-- JENKINS_VIA_FILE / JENKINS_SANITIZE_ENV default ON, so they are NOT checkbox properties: an unset
+         property forwarded by the bundle arrives empty, and an empty checkbox property is "unchecked", which
+         silently turned both protections off on every .exe install. Empty is restored to 1 below, 0 / false /
+         no / off turns one off, and the wizard's boxes are the UI-only JAS_VIA_FILE_BOX / JAS_SANITIZE_ENV_BOX,
+         seeded below and written back as 1 or 0 by Next - the same shape as the trust-store box. -->
     <Property Id="JENKINS_VIA_FILE" Value="1" Secure="yes" />
     <Property Id="JENKINS_CUSTOM_ARGS" Secure="yes" />
     <Property Id="JENKINS_ALLOWED_ENV" Secure="yes" />
@@ -218,10 +223,11 @@
          nothing on the bundle side ever could.
          Restored before CostFinalize, so both the wizard and the custom actions see the real value, and with
          Sequence="both" because a silent install executes only the execute table.
-         DELIBERATELY NOT DONE FOR THE CHECKBOX PROPERTIES (JENKINS_VIA_FILE, JENKINS_SANITIZE_ENV,
-         JENKINS_DEBUG, JENKINS_COMPACT_LOG): there empty is a real value, "unchecked", and restoring a
-         default would make a cleared checkbox impossible to express. Nor for DATAFOLDER, a directory whose
-         empty case is what lets InstallLocation.wxs recover the previous install's path. -->
+         DELIBERATELY NOT DONE FOR THE CHECKBOX PROPERTIES (JENKINS_DEBUG, JENKINS_COMPACT_LOG and the other
+         opt-in boxes): there empty is a real value, "unchecked", and also their default, so nothing is lost.
+         JENKINS_VIA_FILE and JENKINS_SANITIZE_ENV default on and are therefore restored here; their boxes are
+         separate UI-only properties (see above). Nor for DATAFOLDER, a directory whose empty case is what lets
+         InstallLocation.wxs recover the previous install's path. -->
     <SetProperty Id="JENKINS_SECRET_MODE" Value="$(var.JasDefaultSecretMode)" Before="CostFinalize"
                  Sequence="both" Condition="NOT JENKINS_SECRET_MODE" />
     <SetProperty Id="JENKINS_METHOD" Value="$(var.JasDefaultMethod)" Before="CostFinalize"
@@ -234,6 +240,10 @@
                  Sequence="both" Condition="NOT JENKINS_MAX_RETRIES" />
     <SetProperty Id="JENKINS_EDEP" Value="$(var.JasDefaultEdep)" Before="CostFinalize"
                  Sequence="both" Condition="NOT JENKINS_EDEP" />
+    <SetProperty Id="JENKINS_VIA_FILE" Value="1" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_VIA_FILE" />
+    <SetProperty Id="JENKINS_SANITIZE_ENV" Value="1" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_SANITIZE_ENV" />
     <!-- For SERVICE_ACCOUNT this is also the ONLY source of the default (no Property-table value), applied
          after InstallLocation.wxs has recovered a recorded account. -->
     <SetProperty Id="SERVICE_ACCOUNT" Value="$(var.JasDefaultServiceAccount)" Before="CostFinalize"
@@ -280,6 +290,11 @@
                  Condition="NOT (JENKINS_WINDOWS_TRUST_STORE ~= &quot;0&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;false&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;no&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;off&quot;)" />
     <SetProperty Id="JAS_AGENT_PROXY_BOX" Action="SeedAgentProxyBox" Value="1" Before="CostFinalize" Sequence="ui"
                  Condition="NOT (JENKINS_USE_CONNECTION_PROXY ~= &quot;0&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;false&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;no&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;off&quot;)" />
+    <!-- The Security / Advanced Options boxes for the two default-on protections, seeded the same way. -->
+    <SetProperty Id="JAS_VIA_FILE_BOX" Action="SeedViaFileBox" Value="1" Before="CostFinalize" Sequence="ui"
+                 Condition="NOT (JENKINS_VIA_FILE ~= &quot;0&quot; OR JENKINS_VIA_FILE ~= &quot;false&quot; OR JENKINS_VIA_FILE ~= &quot;no&quot; OR JENKINS_VIA_FILE ~= &quot;off&quot;)" />
+    <SetProperty Id="JAS_SANITIZE_ENV_BOX" Action="SeedSanitizeEnvBox" Value="1" Before="CostFinalize" Sequence="ui"
+                 Condition="NOT (JENKINS_SANITIZE_ENV ~= &quot;0&quot; OR JENKINS_SANITIZE_ENV ~= &quot;false&quot; OR JENKINS_SANITIZE_ENV ~= &quot;no&quot; OR JENKINS_SANITIZE_ENV ~= &quot;off&quot;)" />
 
     <!-- Prefill the Java Path field from JAVA_HOME so the wizard shows the detected JDK and how it was found.
          UI sequence only and gated on an empty value, so a silent install that sets no explicit java path

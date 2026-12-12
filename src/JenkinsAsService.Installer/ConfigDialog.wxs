@@ -169,9 +169,11 @@
           </RadioButtonGroup>
         </Control>
 
-        <!-- Pass secret to the agent via an ACL-restricted file instead of the command line -->
+        <!-- Pass secret to the agent via an ACL-restricted file instead of the command line. The box is UI-only
+             (JAS_VIA_FILE_BOX, seeded by Package.wxs) and Next writes 1 or 0 into JENKINS_VIA_FILE: for a
+             default-on setting an empty property must not mean "off". -->
         <Control Id="ViaFileCheck" Type="CheckBox" X="20" Y="217" Width="330" Height="16"
-                 Property="JENKINS_VIA_FILE" CheckBoxValue="1"
+                 Property="JAS_VIA_FILE_BOX" CheckBoxValue="1"
                  Text="Pass secret to agent via file (keeps it off the process table)" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
@@ -180,7 +182,9 @@
           <Publish Event="NewDialog" Value="JenkinsConfigDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Event="NewDialog" Value="AdvancedOptionsDlg" />
+          <Publish Property="JENKINS_VIA_FILE" Value="1" Order="1" Condition="JAS_VIA_FILE_BOX" />
+          <Publish Property="JENKINS_VIA_FILE" Value="0" Order="2" Condition="NOT JAS_VIA_FILE_BOX" />
+          <Publish Event="NewDialog" Value="AdvancedOptionsDlg" Order="3" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -237,12 +241,12 @@
 
         <!-- Allowed env vars: only meaningful when the child environment is being sanitized, so grey it out
              whenever the Sanitize checkbox below is cleared. The Disable/Enable conditions re-evaluate as the
-             JENKINS_SANITIZE_ENV property toggles. Sanitize defaults on, so the field starts enabled. -->
+             JAS_SANITIZE_ENV_BOX property toggles. Sanitize defaults on, so the field starts enabled. -->
         <Control Id="EnvLabel" Type="Text" X="15" Y="83" Width="130" Height="13" NoPrefix="yes"
                  Text="Allowed Env Vars:"
-                 DisableCondition="NOT JENKINS_SANITIZE_ENV" EnableCondition="JENKINS_SANITIZE_ENV" />
+                 DisableCondition="NOT JAS_SANITIZE_ENV_BOX" EnableCondition="JAS_SANITIZE_ENV_BOX" />
         <Control Id="EnvEdit" Type="Edit" X="150" Y="81" Width="205" Height="16" Property="JENKINS_ALLOWED_ENV"
-                 DisableCondition="NOT JENKINS_SANITIZE_ENV" EnableCondition="JENKINS_SANITIZE_ENV" />
+                 DisableCondition="NOT JAS_SANITIZE_ENV_BOX" EnableCondition="JAS_SANITIZE_ENV_BOX" />
 
         <!-- Services the agent needs started first (Jenkins:Service:Dependencies), e.g. a VPN client or a
              mapped-drive helper. Separated by ; or commas. Written by WriteAdvanced5 and applied by
@@ -295,9 +299,10 @@
                  EnableCondition="JENKINS_EDEP_MODE = &quot;Custom&quot;" />
 
         <!-- Checkboxes -->
-        <!-- Sanitize shares its row with delayed start (Jenkins:Service:DelayedAutoStart), so its text is shorter. -->
+        <!-- Sanitize shares its row with delayed start (Jenkins:Service:DelayedAutoStart), so its text is shorter.
+             UI-only like the via-file box: Next writes 1 or 0 into JENKINS_SANITIZE_ENV. -->
         <Control Id="SanitizeCheck" Type="CheckBox" X="15" Y="149" Width="165" Height="16"
-                 Property="JENKINS_SANITIZE_ENV" CheckBoxValue="1"
+                 Property="JAS_SANITIZE_ENV_BOX" CheckBoxValue="1"
                  Text="Sanitize child environment" />
         <Control Id="DelayedStartCheck" Type="CheckBox" X="185" Y="149" Width="170" Height="16"
                  Property="JENKINS_DELAYED_AUTO_START" CheckBoxValue="1"
@@ -392,7 +397,9 @@
                    Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND NOT JENKINS_EDEP_REMOTE AND NOT JENKINS_EDEP_LOWLABEL AND NOT JENKINS_EDEP_SYS32" />
           <Publish Property="JENKINS_EDEP" Value="All" Order="9"
                    Condition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;" />
-          <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="10" />
+          <Publish Property="JENKINS_SANITIZE_ENV" Value="1" Order="10" Condition="JAS_SANITIZE_ENV_BOX" />
+          <Publish Property="JENKINS_SANITIZE_ENV" Value="0" Order="11" Condition="NOT JAS_SANITIZE_ENV_BOX" />
+          <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="12" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
