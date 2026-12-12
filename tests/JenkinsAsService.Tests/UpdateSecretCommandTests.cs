@@ -481,21 +481,24 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("111")]
-    [InlineData("011")]
-    [InlineData("101")]
-    [InlineData("000")]
-    public void ParseMitigations_accepts_three_binary_digits(string value) =>
-        UpdateSecretOptions.ParseMitigations(value)?.ToString().Should().Be(value);
+    [InlineData("All")]
+    [InlineData("BlockLowLabelDlls, PreferSystem32Dlls")]
+    [InlineData("BlockRemoteDlls, PreferSystem32Dlls")]
+    [InlineData("Off")]
+    public void ParseExternalDllExeProtection_accepts_the_named_form(string value) =>
+        UpdateSecretOptions.ParseExternalDllExeProtection(value)?.ToString().Should().Be(value);
 
     [Theory]
     [InlineData("true")]
     [InlineData("Full")]
-    [InlineData("11")]
-    [InlineData("1112")]
-    public void ParseMitigations_rejects_a_malformed_value(string value) =>
-        CaptureStderr(() => UpdateSecretOptions.ParseMitigations(value).Should().BeNull())
-            .Should().Contain("--mitigations").And.Contain("each 0 or 1").And.NotContain($"'{value}'");
+    [InlineData("111")]
+    [InlineData("011")]
+    [InlineData("7")]
+    [InlineData("BlockRemoteDlls,")]
+    [InlineData("None")]
+    public void ParseExternalDllExeProtection_rejects_anything_but_the_named_form(string value) =>
+        CaptureStderr(() => UpdateSecretOptions.ParseExternalDllExeProtection(value).Should().BeNull())
+            .Should().Contain("--external-dll-exe-protection").And.Contain("BlockRemoteDlls").And.NotContain($"'{value}'");
 
     // An unset installer property reaches the custom action as "" - every [PROPERTY] expansion is quoted
     // for exactly that reason - so empty must mean "leave it alone" and must NOT write a parse error into
@@ -506,7 +509,7 @@ public class UpdateSecretCommandTests : IDisposable
         { "mode", v => UpdateSecretOptions.ParseMode(v) },
         { "dpapi-scope", v => UpdateSecretOptions.ParseDpapiScope(v) },
         { "method", v => UpdateSecretOptions.ParseMethod(v) },
-        { "mitigations", v => UpdateSecretOptions.ParseMitigations(v) }
+        { "external-dll-exe-protection", v => UpdateSecretOptions.ParseExternalDllExeProtection(v) }
     };
 
     // Console.Error is process-wide, so every capture must restore it even when the assertion inside
@@ -564,12 +567,13 @@ public class UpdateSecretCommandTests : IDisposable
         { "--mode", "Dapi" },
         { "--dpapi-scope", "Machyne" },
         { "--method", "Carrier-Pigeon" },
-        { "--mitigations", "AllowNetworkImage" },
+        { "--external-dll-exe-protection", "AllowNetworkImage" },
         { "--via-file", "maybe" },
         { "--sanitize-env", "sometimes" },
         { "--debug", "loud" },
         { "--compact-log", "ish" },
         { "--retained-logs", "several" },
+        { "--retained-logs", "0" },
         { "--max-retries", "fifty" },
         { "--stop-timeout", "601" },
         { "--delayed-auto-start", "later" },
@@ -636,11 +640,11 @@ public class UpdateSecretCommandTests : IDisposable
 
     public static TheoryData<string[]> SentinelFailures => new()
     {
-        // Rejected parser values (the shared ParseOrFail / ParseEnumOption / ParseMitigations messages).
+        // Rejected parser values (the shared ParseOrFail / ParseEnumOption / ParseExternalDllExeProtection messages).
         new[] { "--silent", "--merge", "--mode", Sentinel },
         new[] { "--silent", "--merge", "--dpapi-scope", Sentinel },
         new[] { "--silent", "--merge", "--method", Sentinel },
-        new[] { "--silent", "--merge", "--mitigations", Sentinel },
+        new[] { "--silent", "--merge", "--external-dll-exe-protection", Sentinel },
         new[] { "--silent", "--merge", "--via-file", Sentinel },
         new[] { "--silent", "--merge", "--max-retries", Sentinel },
         new[] { "--silent", "--merge", "--max-heap", Sentinel },
@@ -694,24 +698,24 @@ public class UpdateSecretCommandTests : IDisposable
             .Should().NotBeNull().And.NotContain(Sentinel);
     }
 
-    // ─── Legacy level names are a hard failure on the command line ────────────
+    // ─── An earlier build's format is a hard failure on the command line ──────
 
     [Theory]
     [InlineData("Full")]
     [InlineData("AllowNetworkImages")]
-    [InlineData("Off")]
+    [InlineData("011")]
     public void A_legacy_level_name_on_the_command_line_is_rejected(string value)
     {
-        // Migrated when READ from a stored config; a new command line (or msiexec JENKINS_MITIGATIONS) must
-        // state the digits. Rejection fails the custom action instead of installing a guess.
+        // Migrated when READ from a stored config; a new command line (or msiexec JENKINS_EDEP) must
+        // state the names. Rejection fails the custom action instead of installing a guess.
         var code = RunCommand(
-            ["update-secret", "--silent", "--merge", "--mitigations", value], _tempDir);
+            ["update-secret", "--silent", "--merge", "--external-dll-exe-protection", value], _tempDir);
 
         code.Should().Be(1);
         File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse();
     }
 
-    // ─── --mitigations (and the other optional fields) on a full write ─────────
+    // ─── --external-dll-exe-protection (and the other optional fields) on a full write ─────────
 
     [Fact]
     public void Silent_full_write_applies_mitigations()
@@ -719,12 +723,12 @@ public class UpdateSecretCommandTests : IDisposable
         // Used to be parsed and then silently dropped outside --merge.
         var code = RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443",
-             "--mode", "Unprotected", "--mitigations", "011"],
+             "--mode", "Unprotected", "--external-dll-exe-protection", "blocklowlabeldlls,PreferSystem32Dlls"],
             _tempDir);
 
         code.Should().Be(0);
         ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Hardening")
-            .GetProperty("ProcessMitigations").GetString().Should().Be("011");
+            .GetProperty("ExternalDllExeProtection").GetString().Should().Be("BlockLowLabelDlls, PreferSystem32Dlls");
     }
 
     [Fact]
@@ -746,7 +750,7 @@ public class UpdateSecretCommandTests : IDisposable
     public void Silent_full_write_without_mitigations_keeps_the_existing_value()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            "{\"Jenkins\":{\"Hardening\":{\"ProcessMitigations\":\"101\"}}}");
+            "{\"Jenkins\":{\"Hardening\":{\"ExternalDllExeProtection\":\"BlockRemoteDlls, PreferSystem32Dlls\"}}}");
 
         var code = RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected"],
@@ -754,7 +758,21 @@ public class UpdateSecretCommandTests : IDisposable
 
         code.Should().Be(0);
         ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Hardening")
-            .GetProperty("ProcessMitigations").GetString().Should().Be("101");
+            .GetProperty("ExternalDllExeProtection").GetString().Should().Be("BlockRemoteDlls, PreferSystem32Dlls");
+    }
+
+    [Fact]
+    public void Silent_full_write_refuses_an_unreadable_stored_mitigation_value()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            "{\"Jenkins\":{\"Hardening\":{\"ExternalDllExeProtection\":\"SENTINEL-mit\"}}}");
+
+        var stderr = CaptureStderr(() => RunCommand(
+            ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected"],
+            _tempDir).Should().Be(1));
+
+        stderr.Should().Contain("Hardening:ExternalDllExeProtection").And.NotContain("SENTINEL-mit");
+        File.ReadAllText(Path.Combine(_tempDir, "appsettings.json")).Should().Contain("SENTINEL-mit", "nothing was written");
     }
 
     [Fact]

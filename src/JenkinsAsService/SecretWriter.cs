@@ -33,8 +33,8 @@ public static class SecretWriter
 
     /// <summary>
     /// Processes the secret based on mode, then writes appsettings.json.
-    /// Preserves existing fields (CustomArguments, DebugMode, CompactLog, MaxRetries, ProcessMitigations, ...)
-    /// if the file exists, and otherwise writes their defaults (<c>"111"</c> for ProcessMitigations).
+    /// Preserves existing fields (CustomArguments, DebugMode, CompactLog, MaxRetries, ExternalDllExeProtection, ...)
+    /// if the file exists, and otherwise writes their defaults (<c>"All"</c> for ExternalDllExeProtection).
     /// <paramref name="optionalFields"/> then overrides any of them that were supplied - the same fields,
     /// with the same null-means-unchanged rule, as <see cref="MergeConfig"/>, so an option given on a full
     /// write is applied rather than parsed and dropped. Its <see cref="ConfigMergeFields.DpapiScope"/> is
@@ -156,33 +156,13 @@ public static class SecretWriter
     /// cross-field rules a write can break are judged against this, so they see what will be written.
     /// <para>
     /// A file that cannot be read is previewed as if there were no config yet (the supplied values and the write's
-    /// defaults alone), as such a file is overwritten. A value of the wrong type in the file costs only its own
-    /// section, previewed at its defaults: the service refuses that config at start whatever this write does.
+    /// defaults alone), as such a file is overwritten. A value of the wrong type costs only its own section here,
+    /// previewed at its defaults; the write itself is refused on it first (<see cref="PreviewTypeProblems"/>).
     /// </para>
     /// </summary>
     internal static ServiceSettings PreviewSettings(string basePath, ConfigMergeFields fields, bool fullWrite)
     {
-        JsonObject? existingJenkins;
-        try
-        {
-            existingJenkins = ReadExistingRoot(ConfigPath(basePath))?[ConfigSectionName] as JsonObject;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            existingJenkins = null;
-        }
-
-        return Bind(Preview(existingJenkins));
-
-        JsonObject Preview(JsonObject? existing)
-        {
-            var jenkins = fullWrite
-                ? BuildJenkinsSection(configSecret: "", SecretMode.Unprotected, server: "", agentName: null,
-                    javaPath: null, DpapiScope.Machine, controllerCertThumbprint: null, existing)
-                : (JsonObject?)existing?.DeepClone() ?? new JsonObject();
-            ApplyFields(jenkins, fullWrite ? WithoutWriteParameters(fields) : fields, (_, _) => PreviewPlaceholder);
-            return jenkins;
-        }
+        return Bind(PreviewJenkins(PreviewExistingRoot(basePath), fields, fullWrite));
 
         static ServiceSettings Bind(JsonObject jenkins)
         {
@@ -224,6 +204,54 @@ public static class SecretWriter
                 return fallback;
             }
         }
+    }
+
+    /// <summary>
+    /// Every value of the wrong type (<see cref="ConfigValueTypes"/>) in the config as a write of
+    /// <paramref name="fields"/> would leave it: in its <c>Jenkins</c> section as previewed by
+    /// <see cref="PreviewSettings"/>, and in its <c>Telemetry</c> section, which writes keep as it is. A write keeps a
+    /// mistyped value rather than replacing it with a default, so this is how such a value is refused before
+    /// anything is written. One that this write replaces is not reported.
+    /// </summary>
+    internal static IReadOnlyList<ConfigValueTypes.Problem> PreviewTypeProblems(string basePath, ConfigMergeFields fields,
+        bool fullWrite)
+    {
+        var existingRoot = PreviewExistingRoot(basePath);
+        var root = new JsonObject
+        {
+            [ConfigSectionName] = PreviewJenkins(existingRoot, fields, fullWrite),
+            [ConfigKeys.TelemetrySection] = existingRoot?[ConfigKeys.TelemetrySection]?.DeepClone(),
+        };
+        var configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(root.ToJsonString())))
+            .Build();
+        return ConfigValueTypes.Check(configuration);
+    }
+
+    // The config file as a preview starts from. One that cannot be read is previewed as if there were none, as such
+    // a file is overwritten.
+    private static JsonObject? PreviewExistingRoot(string basePath)
+    {
+        try
+        {
+            return ReadExistingRoot(ConfigPath(basePath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    // The Jenkins section a full write or a merge of `fields` would leave, in memory.
+    private static JsonObject PreviewJenkins(JsonObject? existingRoot, ConfigMergeFields fields, bool fullWrite)
+    {
+        var existing = existingRoot?[ConfigSectionName] as JsonObject;
+        var jenkins = fullWrite
+            ? BuildJenkinsSection(configSecret: "", SecretMode.Unprotected, server: "", agentName: null,
+                javaPath: null, DpapiScope.Machine, controllerCertThumbprint: null, existing)
+            : (JsonObject?)existing?.DeepClone() ?? new JsonObject();
+        ApplyFields(jenkins, fullWrite ? WithoutWriteParameters(fields) : fields, (_, _) => PreviewPlaceholder);
+        return jenkins;
     }
 
     /// <summary>
@@ -332,8 +360,12 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Hardening.Name)[ConfigKeys.Hardening.SanitizeEnvironment] = sanitize;
         if (fields.AllowedEnvironmentVariables is { } allowed)
             GetOrCreate(jenkins, ConfigKeys.Hardening.Name)[ConfigKeys.Hardening.AllowedEnvironmentVariables] = allowed;
-        if (fields.ProcessMitigations is { } mitigations)
-            GetOrCreate(jenkins, ConfigKeys.Hardening.Name)[ConfigKeys.Hardening.ProcessMitigations] = mitigations.ToString();
+        if (fields.ExternalDllExeProtection is { } mitigations)
+        {
+            var hardening = GetOrCreate(jenkins, ConfigKeys.Hardening.Name);
+            hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = mitigations.ToString();
+            hardening.Remove(ConfigKeys.Hardening.LegacyProcessMitigations);
+        }
         if (fields.DebugMode is { } debug)
             GetOrCreate(jenkins, ConfigKeys.Logging.Name)[ConfigKeys.Logging.DebugMode] = debug;
         if (fields.CompactLog is { } compact)
@@ -573,7 +605,8 @@ public static class SecretWriter
         }
     }
 
-    // Builds the nested Jenkins section, preserving existing values and repairing mistyped ones. The keys come from
+    // Builds the nested Jenkins section, preserving existing values - a mistyped one as written, for the type check
+    // before the write to refuse (never silently replaced by its default). The keys come from
     // the POCO schema (ServiceSettingsNormalizer.Defaults), the same source the upgrade's reconcile uses, so a
     // setting added to ServiceSettings is carried here without a second list to keep in step (D2). Only what
     // differs from "keep the existing value, else the default" is spelled out in the overrides.
@@ -609,8 +642,8 @@ public static class SecretWriter
             [ConfigKeys.Agent.Name + ":" + ConfigKeys.Agent.UseConnectionProxy] = () => ExistingValue(
                 ExistingObject(existingJenkins, ConfigKeys.Agent.Name), ConfigKeys.Agent.UseConnectionProxy,
                 fresh ? FreshInstallUseConnectionProxy : new ServiceSettings().Agent.UseConnectionProxy),
-            [ConfigKeys.Hardening.Name + ":" + ConfigKeys.Hardening.ProcessMitigations] =
-                () => ExistingMitigations(ExistingObject(existingJenkins, ConfigKeys.Hardening.Name)),
+            [ConfigKeys.Hardening.Name + ":" + ConfigKeys.Hardening.ExternalDllExeProtection] =
+                () => ExistingEdep(ExistingObject(existingJenkins, ConfigKeys.Hardening.Name)),
         };
 
         var result = new JsonObject();
@@ -636,8 +669,8 @@ public static class SecretWriter
         return result;
     }
 
-    // The existing value of `key` when it is of the schema default's type, else the default - what a key the
-    // existing config lacks (or holds a mistyped value for) binds to. An enum is a string with a non-empty default.
+    // The existing value of `key`, else the default - what a key the existing config lacks binds to. A value not of
+    // the default's type is kept as written (ExistingValue). An enum is a string with a non-empty default.
     private static JsonNode? PreservedOrDefault(JsonObject? existing, string key, JsonNode? defaultNode)
     {
         if (defaultNode is not JsonValue defaultValue)
@@ -661,20 +694,30 @@ public static class SecretWriter
     private static JsonObject? ExistingObject(JsonObject? existing, string key) =>
         existing?[key] as JsonObject;
 
-    // Preserve an existing Hardening:ProcessMitigations, else write the all-on mask. A level name written
-    // by the previous build (Full / AllowNetworkImages / Off) is migrated to the digits with the same
-    // effect - through the same helper the service uses at startup, so the two cannot disagree - rather
-    // than reset to 111. Anything else that is not three 0/1 digits is replaced with 111, so a full write
-    // repairs a value nothing can read instead of preserving it.
-    private static string ExistingMitigations(JsonObject? hardening)
+    // Preserve an existing Hardening:ExternalDllExeProtection (or its earlier name, ProcessMitigations) in its canonical named form, else write All. A value an
+    // earlier build wrote (three digits, or a level name) is migrated to the names with the same effect - through
+    // the same helper the service uses at startup, so the two cannot disagree. Anything else is kept as written, so
+    // the write is refused on it (PreviewTypeProblems) instead of silently resetting it.
+    private static JsonNode? ExistingEdep(JsonObject? hardening)
     {
-        var value = ExistingString(hardening, ConfigKeys.Hardening.ProcessMitigations);
-        if (MitigationMask.TryParse(value, out var mask) || MitigationMask.TryFromLegacyName(value, out mask))
+        var key = hardening is not null && !hardening.ContainsKey(ConfigKeys.Hardening.ExternalDllExeProtection)
+                  && hardening.ContainsKey(ConfigKeys.Hardening.LegacyProcessMitigations)
+            ? ConfigKeys.Hardening.LegacyProcessMitigations
+            : ConfigKeys.Hardening.ExternalDllExeProtection;
+        if (hardening?[key] is { } kept && kept is JsonObject or JsonArray)
         {
-            return mask.ToString();
+            return kept.DeepClone();
         }
 
-        return MitigationMask.All.ToString();
+        var value = ExistingString(hardening, key);
+        if (value.Length == 0)
+        {
+            return ExternalDllExeProtectionMask.All.ToString();
+        }
+
+        return ExternalDllExeProtectionMask.TryParse(value, out var mask) || ExternalDllExeProtectionMask.TryFromLegacy(value, out mask)
+            ? mask.ToString()
+            : value;
     }
 
     /// <summary>The <c>Agent:Encoding</c> a new configuration is written with (issue #130).</summary>
@@ -694,44 +737,56 @@ public static class SecretWriter
         return string.IsNullOrEmpty(value) ? fallback.ToString() : value;
     }
 
-    private static string ExistingString(JsonObject? existing, string key)
+    // A number or true/false where text is expected binds as its text ("CustomArguments": 123 is "123"), so it is
+    // kept as that text rather than dropped. A list or object binds as nothing, so it reads as empty.
+    private static string ExistingString(JsonObject? existing, string key) => existing?[key] switch
     {
-        try
-        {
-            return existing?[key]?.GetValue<string>() ?? "";
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
-        {
-            // Wrong JSON type for this key in a hand-edited config — fall back rather than crash the write.
-            return "";
-        }
-    }
+        JsonValue value when value.TryGetValue<string>(out var text) => text,
+        JsonValue value when value.GetValueKind() is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False
+            => value.ToJsonString(),
+        _ => "",
+    };
 
-    private static T ExistingValue<T>(JsonObject? existing, string key, T fallback) where T : struct
+    // The existing value of `key` as a T (the binder's "60" and "true" included), or `fallback` when the key is absent
+    // or null. A value that is present but not a T ("three" for a number, 7.5, a list) is kept exactly as written,
+    // never replaced by the default: the type check before every write (UpdateSecretPreflight.CheckTypesBeforeWrite)
+    // refuses it by name, as the service does at start.
+    private static JsonNode? ExistingValue<T>(JsonObject? existing, string key, T fallback) where T : struct
     {
-        try
+        var node = existing?[key];
+        if (node is null)
         {
-            var node = existing?[key];
-            if (node is JsonValue value && value.TryGetValue<string>(out var text))
+            return ToNode(fallback);
+        }
+
+        if (node is JsonValue value)
+        {
+            if (value.GetValueKind() is not JsonValueKind.String && value.TryGetValue<T>(out var typed))
             {
-                // The configuration binder accepts "60" and "true" for a number/bool; GetValue<T> does not.
+                return ToNode(typed);
+            }
+
+            if (value.TryGetValue<string>(out var text))
+            {
                 try
                 {
-                    return (T)Convert.ChangeType(text.Trim(), typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+                    return ToNode((T)Convert.ChangeType(text.Trim(), typeof(T), System.Globalization.CultureInfo.InvariantCulture));
                 }
                 catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
                 {
-                    return fallback;
+                    // Not a T: kept as written, below.
                 }
             }
+        }
 
-            return node?.GetValue<T>() ?? fallback;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+        return node.DeepClone();
+
+        static JsonNode ToNode(T v) => v switch
         {
-            // e.g. "RetainedLogs": "three" in a hand-edited config — use the fallback instead of throwing.
-            return fallback;
-        }
+            bool b => JsonValue.Create(b),
+            int i => JsonValue.Create(i),
+            _ => throw new NotSupportedException($"{typeof(T).Name} is not a settings value type."),
+        };
     }
 
     private static string ProtectDpapi(string secret, DpapiScope scope)
@@ -791,7 +846,7 @@ public sealed record ConfigMergeFields
     public string? CustomArguments { get; init; }
     public bool? SanitizeEnvironment { get; init; }
     public string? AllowedEnvironmentVariables { get; init; }
-    public MitigationMask? ProcessMitigations { get; init; }
+    public ExternalDllExeProtectionMask? ExternalDllExeProtection { get; init; }
     public bool? DebugMode { get; init; }
     public bool? CompactLog { get; init; }
     public int? RetainedLogs { get; init; }

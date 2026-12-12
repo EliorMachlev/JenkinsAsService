@@ -3,7 +3,7 @@
 namespace JenkinsAsService;
 
 /// <summary>
-/// Short spellings for a command's long options: <c>--m</c> for <c>--mitigations</c>. The long form is
+/// Short spellings for a command's long options: <c>--u</c> for <c>--url</c>. The long form is
 /// never removed - the MSI custom actions and existing scripts use it - so an alias only adds a spelling.
 /// <para>
 /// The rule is the shortest unused prefix of the option name, hyphens ignored: the first letter if no
@@ -81,7 +81,7 @@ internal sealed class CliAliases
         }
     }
 
-    /// <summary>The alias for a long option, e.g. <c>--m</c> for <c>--mitigations</c>.</summary>
+    /// <summary>The alias for a long option, e.g. <c>--u</c> for <c>--url</c>.</summary>
     internal string this[string longOption] => _aliasByOption[longOption];
 
     /// <summary>Every long option with its alias, in allocation order.</summary>

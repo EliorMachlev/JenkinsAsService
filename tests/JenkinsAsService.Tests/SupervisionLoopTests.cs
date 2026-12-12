@@ -693,17 +693,6 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
-    {
-        var logger = new CapturingLogger<JenkinsAgentWorker>();
-
-        _ = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 987_654);
-
-        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Service.StopTimeoutSecondsPath))
-            .Which.Should().NotContain("987654");
-    }
-
-    [Fact]
     public async Task Derived_agent_flags_and_the_proxy_argument_file_precede_the_operators_JvmArguments()
     {
         const string sentinel = "S3ntinel-Pr0xy-Pa55";

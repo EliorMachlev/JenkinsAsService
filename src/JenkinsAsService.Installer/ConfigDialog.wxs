@@ -253,46 +253,46 @@
         <Control Id="DepsEdit" Type="Edit" X="150" Y="98" Width="205" Height="16"
                  Property="JENKINS_SERVICE_DEPENDENCIES" />
 
-        <!-- Process hardening: Full or Custom, and when Custom the three image-load mitigations become
+        <!-- External DLL/EXE protection: Full or Custom, and when Custom the three image-load protections become
              individually selectable. They are three independent decisions, not points on a dial: the
              policies are inherited by java.exe and everything the build spawns beneath it, and Windows
              offers no way to withhold one from a child that the service holds, so each is a separate
              question about what the SERVICE takes.
              The boxes start TICKED (Custom starts from Full, so Custom then Next with nothing touched is
-             still 111, never a silent 000) and disabled until Custom is chosen. An incoming
-             JENKINS_MITIGATIONS from the msiexec command line pre-selects Custom and the matching boxes -
-             see the SeedMitigation* rows in Package.wxs - so the wizard reproduces it instead of
-             overwriting it. Full means "all three" regardless of what the boxes show: JENKINS_MITIGATIONS
+             still All, never a silent Off) and disabled until Custom is chosen. An incoming
+             JENKINS_EDEP from the msiexec command line pre-selects Custom and the matching boxes -
+             see the SeedEdep* rows in Package.wxs - so the wizard reproduces it instead of
+             overwriting it. Full means "all three" regardless of what the boxes show: JENKINS_EDEP
              is composed on Next (see the Publish rows on that button), not read from the boxes directly,
-             so an operator who clears two boxes and then goes back to Full still gets 111.
-             MITIGATIONS_MODE is UI-only and never reaches a custom action; the three digits are what the
+             so an operator who clears two boxes and then goes back to Full still gets All.
+             EDEP_MODE is UI-only and never reaches a custom action; the named value is what the
              exe is given. -->
-        <Control Id="MitigationLabel" Type="Text" X="15" Y="117" Width="118" Height="13" NoPrefix="yes"
-                 Text="Process Hardening:" />
-        <Control Id="MitigationGroup" Type="RadioButtonGroup" X="136" Y="115" Width="219" Height="16"
-                 Property="JENKINS_MITIGATIONS_MODE">
-          <RadioButtonGroup Property="JENKINS_MITIGATIONS_MODE">
+        <Control Id="EdepLabel" Type="Text" X="15" Y="117" Width="118" Height="13" NoPrefix="yes"
+                 Text="Ext. DLL/EXE Protection:" />
+        <Control Id="EdepGroup" Type="RadioButtonGroup" X="136" Y="115" Width="219" Height="16"
+                 Property="JENKINS_EDEP_MODE">
+          <RadioButtonGroup Property="JENKINS_EDEP_MODE">
             <RadioButton Value="Full" X="0" Y="0" Width="90" Height="16" Text="Full (recommended)" />
             <RadioButton Value="Custom" X="95" Y="0" Width="70" Height="16" Text="Custom" />
           </RadioButtonGroup>
         </Control>
 
-        <!-- One row, three boxes, in the digit order the value is written in: no-remote, no-low-label,
-             prefer-System32. Only the first has build-visible consequences (a build step that loads tooling
+        <!-- One row, three boxes, in the order the names are written in: BlockRemoteDlls, BlockLowLabelDlls,
+             PreferSystem32Dlls. Only the first has build-visible consequences (a build step that loads tooling
              or a native DLL from a UNC path or mapped drive fails under the service), which is the reason
              this page offers them separately at all. -->
         <Control Id="MitRemoteCheck" Type="CheckBox" X="24" Y="132" Width="108" Height="16"
-                 Property="JENKINS_MIT_REMOTE" CheckBoxValue="1" Text="Block network DLLs"
-                 DisableCondition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;"
-                 EnableCondition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
+                 Property="JENKINS_EDEP_REMOTE" CheckBoxValue="1" Text="Block network DLLs"
+                 DisableCondition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;"
+                 EnableCondition="JENKINS_EDEP_MODE = &quot;Custom&quot;" />
         <Control Id="MitLowLabelCheck" Type="CheckBox" X="136" Y="132" Width="112" Height="16"
-                 Property="JENKINS_MIT_LOWLABEL" CheckBoxValue="1" Text="Block low-integrity"
-                 DisableCondition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;"
-                 EnableCondition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
+                 Property="JENKINS_EDEP_LOWLABEL" CheckBoxValue="1" Text="Block low-integrity"
+                 DisableCondition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;"
+                 EnableCondition="JENKINS_EDEP_MODE = &quot;Custom&quot;" />
         <Control Id="MitSys32Check" Type="CheckBox" X="252" Y="132" Width="103" Height="16"
-                 Property="JENKINS_MIT_SYS32" CheckBoxValue="1" Text="Prefer System32"
-                 DisableCondition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;"
-                 EnableCondition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
+                 Property="JENKINS_EDEP_SYS32" CheckBoxValue="1" Text="Prefer System32"
+                 DisableCondition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;"
+                 EnableCondition="JENKINS_EDEP_MODE = &quot;Custom&quot;" />
 
         <!-- Checkboxes -->
         <!-- Sanitize shares its row with delayed start (Jenkins:Service:DelayedAutoStart), so its text is shorter. -->
@@ -328,7 +328,7 @@
                  Text="Skip verifying the URL and Java path (controller offline or proxy-only)" />
 
         <!-- Agent JVM runtime: Agent:MaxHeap (-Xmx; free text, so a malformed size is refused by update-secret
-             and fails the install, like a malformed JENKINS_MITIGATIONS on a silent one) and the two opt-in
+             and fails the install, like a malformed JENKINS_EDEP on a silent one) and the two opt-in
              OutOfMemoryError boxes. Both boxes start cleared: empty is "unchecked" and also the ServiceSettings
              default, so neither needs a Property row. Applied by WriteAdvanced4. The rows above were
              tightened by a few units each to make room for this one. -->
@@ -363,29 +363,36 @@
           <Publish Event="NewDialog" Value="SecurityOptionsDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <!-- JENKINS_MITIGATIONS is composed HERE rather than by a SetProperty custom action, because the
+          <!-- JENKINS_EDEP is composed HERE rather than by a SetProperty custom action, because the
                sequenced ones run before CostFinalize - long before this dialog is drawn - and would compose
-               the digits from the boxes' initial state instead of the operator's. A ControlEvent fires on
+               the value from the boxes' initial state instead of the operator's. A ControlEvent fires on
                the click, which is the first moment the answer exists.
-               One ordered publish per bit, each writing 0 or 1, then a single concatenation. Two rows per
-               bit rather than eight rows enumerating the combinations: a fourth mitigation would add two
-               more rows here instead of doubling them. An unticked MSI checkbox leaves its property EMPTY,
-               not "0", which is why the negative row is needed at all - without it the value would collapse
-               from "101" to "11" and be rejected as malformed.
-               Full ignores the boxes entirely and writes 111, so clearing two boxes and then going back to
-               Full still installs the fully hardened service. InstallerMitigationAuthoringTests evaluates
+               One row per combination of the boxes, each writing the canonical named value: MSI formatted
+               text cannot join a list without leaving stray commas, and an unticked checkbox leaves its
+               property EMPTY. All three ticked writes All, none writes Off - never an empty value, which
+               would read as All.
+               Full ignores the boxes entirely and writes All, so clearing two boxes and then going back to
+               Full still installs the fully hardened service. InstallerExternalDllExeProtectionAuthoringTests evaluates
                these rows together with the seeding rows for all eight masks. -->
-          <Publish Property="JAS_MIT_B1" Value="1" Order="1" Condition="JENKINS_MIT_REMOTE" />
-          <Publish Property="JAS_MIT_B1" Value="0" Order="2" Condition="NOT JENKINS_MIT_REMOTE" />
-          <Publish Property="JAS_MIT_B2" Value="1" Order="3" Condition="JENKINS_MIT_LOWLABEL" />
-          <Publish Property="JAS_MIT_B2" Value="0" Order="4" Condition="NOT JENKINS_MIT_LOWLABEL" />
-          <Publish Property="JAS_MIT_B3" Value="1" Order="5" Condition="JENKINS_MIT_SYS32" />
-          <Publish Property="JAS_MIT_B3" Value="0" Order="6" Condition="NOT JENKINS_MIT_SYS32" />
-          <Publish Property="JENKINS_MITIGATIONS" Value="[JAS_MIT_B1][JAS_MIT_B2][JAS_MIT_B3]" Order="7"
-                   Condition="JENKINS_MITIGATIONS_MODE = &quot;Custom&quot;" />
-          <Publish Property="JENKINS_MITIGATIONS" Value="111" Order="8"
-                   Condition="JENKINS_MITIGATIONS_MODE &lt;&gt; &quot;Custom&quot;" />
-          <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="9" />
+          <Publish Property="JENKINS_EDEP" Value="All" Order="1"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND JENKINS_EDEP_REMOTE AND JENKINS_EDEP_LOWLABEL AND JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="BlockRemoteDlls, BlockLowLabelDlls" Order="2"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND JENKINS_EDEP_REMOTE AND JENKINS_EDEP_LOWLABEL AND NOT JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="BlockRemoteDlls, PreferSystem32Dlls" Order="3"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND JENKINS_EDEP_REMOTE AND NOT JENKINS_EDEP_LOWLABEL AND JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="BlockRemoteDlls" Order="4"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND JENKINS_EDEP_REMOTE AND NOT JENKINS_EDEP_LOWLABEL AND NOT JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="BlockLowLabelDlls, PreferSystem32Dlls" Order="5"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND NOT JENKINS_EDEP_REMOTE AND JENKINS_EDEP_LOWLABEL AND JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="BlockLowLabelDlls" Order="6"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND NOT JENKINS_EDEP_REMOTE AND JENKINS_EDEP_LOWLABEL AND NOT JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="PreferSystem32Dlls" Order="7"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND NOT JENKINS_EDEP_REMOTE AND NOT JENKINS_EDEP_LOWLABEL AND JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="Off" Order="8"
+                   Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND NOT JENKINS_EDEP_REMOTE AND NOT JENKINS_EDEP_LOWLABEL AND NOT JENKINS_EDEP_SYS32" />
+          <Publish Property="JENKINS_EDEP" Value="All" Order="9"
+                   Condition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;" />
+          <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="10" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />

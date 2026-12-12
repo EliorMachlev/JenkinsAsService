@@ -54,9 +54,11 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Mitigations_owns_dash_dash_m_in_update_secret()
+    public void External_dll_exe_protection_is_edep_and_the_retired_dash_dash_m_stays_unallocated()
     {
-        UpdateSecretOptions.Aliases["--mitigations"].Should().Be("--m");
+        UpdateSecretOptions.Aliases["--external-dll-exe-protection"].Should().Be("--edep");
+        UpdateSecretOptions.Aliases.All.Values.Should().NotContain("--m", "an old script's --m must not reach another option");
+        UpdateSecretOptions.Aliases.Resolve("--m").Should().Be("--m");
         UpdateSecretOptions.Aliases["--mode"].Should().Be("--mo");
         UpdateSecretOptions.Aliases["--method"].Should().Be("--me");
     }
@@ -96,13 +98,13 @@ public class CliAliasesTests
     [Fact]
     public void Update_secret_resolves_aliases_without_rewriting_the_callers_arguments()
     {
-        var args = new[] { UpdateSecretCommand.Name, "--m", "011", "--si" };
+        var args = new[] { UpdateSecretCommand.Name, "--edep", "BlockLowLabelDlls,PreferSystem32Dlls", "--si" };
         var original = args.ToArray();
 
         var parsed = UpdateSecretOptions.ParseArgs(args);
 
         parsed.Should().NotBeNull();
-        parsed!.Fields.ProcessMitigations.Should().Be(new MitigationMask(false, true, true));
+        parsed!.Fields.ExternalDllExeProtection.Should().Be(new ExternalDllExeProtectionMask(false, true, true));
         parsed.Silent.Should().BeTrue();
         args.Should().Equal(original, "the argument array belongs to the caller");
     }
@@ -178,7 +180,7 @@ public class CliAliasesTests
         // the allocation, so the option could be added without renaming anything anyone has typed.
         var expected = new Dictionary<string, string>
         {
-            ["--mitigations"] = "--m", ["--url"] = "--u", ["--mode"] = "--mo", ["--dpapi-scope"] = "--d",
+            ["--external-dll-exe-protection"] = "--edep", ["--url"] = "--u", ["--mode"] = "--mo", ["--dpapi-scope"] = "--d",
             ["--thumbprint"] = "--t", ["--service-account"] = "--ser", ["--set-data-dir"] = "--set",
             ["--agent-name"] = "--a", ["--java-path"] = "--j", ["--username"] = "--us", ["--method"] = "--me",
             ["--via-file"] = "--v", ["--custom-args"] = "--c", ["--sanitize-env"] = "--sa", ["--allowed-env"] = "--al",

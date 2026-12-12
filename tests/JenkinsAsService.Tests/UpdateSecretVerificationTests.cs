@@ -570,6 +570,39 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         File.ReadAllText(ConfigPath).Should().Be(original);
     }
 
+    // ─── A mistyped value already in the file ───────────────────────────────
+
+    private const string MistypedConfig =
+        """{ "Jenkins": { "Secret": { "Value": "live", "Mode": "Unprotected" }, "Logging": { "RetainedLogs": "three" } } }""";
+
+    [Theory]
+    [InlineData("--merge", "--debug", "1")]
+    [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected", "--svs")]
+    public void A_write_over_a_mistyped_value_is_refused_by_name_and_writes_nothing(params string[] args)
+    {
+        File.WriteAllText(ConfigPath, MistypedConfig);
+        var recorded = new List<string>();
+
+        var (code, _, stderr) = Run(["--silent", .. args], TestVerifiers.AlwaysReachable(recorded));
+
+        code.Should().Be(1);
+        File.ReadAllText(ConfigPath).Should().Be(MistypedConfig);
+        stderr.Should().Contain("'Logging:RetainedLogs' must be a whole number").And.Contain("Nothing was written")
+            .And.NotContain("three");
+        recorded.Should().ContainSingle().Which.Should().Contain("Logging:RetainedLogs");
+    }
+
+    [Fact]
+    public void A_merge_that_supplies_the_mistyped_value_replaces_it()
+    {
+        File.WriteAllText(ConfigPath, MistypedConfig);
+
+        Run(["--silent", "--merge", "--retained-logs", "5"], TestVerifiers.AlwaysReachable()).Code.Should().Be(0);
+
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath))!["Jenkins"]!["Logging"]!["RetainedLogs"]!
+            .GetValue<int>().Should().Be(5);
+    }
+
     [Fact]
     public void Set_data_dir_verifies_nothing()
     {

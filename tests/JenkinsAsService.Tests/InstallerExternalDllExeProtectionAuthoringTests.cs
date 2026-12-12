@@ -6,7 +6,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// Static checks on the wizard's process-mitigation authoring: the SeedMitigation* rows in Package.wxs and
+/// Static checks on the wizard's process-mitigation authoring: the SeedEdep* rows in Package.wxs and
 /// the Next-button Publish rows on AdvancedOptionsDlg in ConfigDialog.wxs.
 /// <para>
 /// No MSI is built or installed here - the dialog is never drawn by a <c>/quiet</c> CI job either, which is
@@ -18,13 +18,13 @@ namespace JenkinsAsService.Tests;
 /// right thing for all eight masks.
 /// </para>
 /// </summary>
-public class InstallerMitigationAuthoringTests
+public class InstallerExternalDllExeProtectionAuthoringTests
 {
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
 
-    private const string Mitigations = "JENKINS_MITIGATIONS";
-    private const string Mode = "JENKINS_MITIGATIONS_MODE";
-    private static readonly string[] Boxes = ["JENKINS_MIT_REMOTE", "JENKINS_MIT_LOWLABEL", "JENKINS_MIT_SYS32"];
+    private const string Edep = "JENKINS_EDEP";
+    private const string Mode = "JENKINS_EDEP_MODE";
+    private static readonly string[] Boxes = ["JENKINS_EDEP_REMOTE", "JENKINS_EDEP_LOWLABEL", "JENKINS_EDEP_SYS32"];
 
     public static TheoryData<string> AllMasks => new() { "000", "001", "010", "011", "100", "101", "110", "111" };
 
@@ -34,7 +34,7 @@ public class InstallerMitigationAuthoringTests
     [MemberData(nameof(AllMasks))]
     public void A_mask_passed_on_the_command_line_survives_the_wizard(string mask)
     {
-        var props = Seed(mask);
+        var props = Seed(Named(mask));
 
         props[Mode].Should().Be(mask == "111" ? "Full" : "Custom");
         for (var i = 0; i < Boxes.Length; i++)
@@ -44,7 +44,19 @@ public class InstallerMitigationAuthoringTests
 
         PressNext(props);
 
-        props[Mitigations].Should().Be(mask);
+        props[Edep].Should().Be(Named(mask));
+    }
+
+    [Theory]
+    [InlineData("blocklowlabeldlls,preferSystem32Dlls", "011")]   // either separator, any case
+    [InlineData("BlockRemoteDlls,BlockLowLabelDlls", "110")]
+    [InlineData("off", "000")]
+    public void Other_spellings_of_a_valid_value_also_survive_the_wizard(string incoming, string mask)
+    {
+        var props = Seed(incoming);
+        PressNext(props);
+
+        props[Edep].Should().Be(Named(mask));
     }
 
     [Theory]
@@ -58,7 +70,7 @@ public class InstallerMitigationAuthoringTests
         Boxes.Should().OnlyContain(b => IsSet(props, b));
 
         PressNext(props);
-        props[Mitigations].Should().Be("111");
+        props[Edep].Should().Be("All");
     }
 
     [Fact]
@@ -70,7 +82,7 @@ public class InstallerMitigationAuthoringTests
 
         PressNext(props);
 
-        props[Mitigations].Should().Be("111");
+        props[Edep].Should().Be("All");
     }
 
     [Theory]
@@ -94,12 +106,12 @@ public class InstallerMitigationAuthoringTests
 
         PressNext(props);
 
-        props[Mitigations].Should().Be(mask);
+        props[Edep].Should().Be(Named(mask));
     }
 
     [Theory]
-    [InlineData("000")]
-    [InlineData("011")]
+    [InlineData("Off")]
+    [InlineData("BlockLowLabelDlls, PreferSystem32Dlls")]
     public void Going_back_to_Full_writes_all_three_whatever_the_boxes_show(string incoming)
     {
         var props = Seed(incoming);
@@ -107,16 +119,17 @@ public class InstallerMitigationAuthoringTests
 
         PressNext(props);
 
-        props[Mitigations].Should().Be("111");
+        props[Edep].Should().Be("All");
     }
 
     [Theory]
     [InlineData("Full")]
-    [InlineData("AllowNetworkImages")]
-    [InlineData("11")]
+    [InlineData("011")]                                     // an earlier build's digits
+    [InlineData("PreferSystem32Dlls, BlockLowLabelDlls")]   // valid to the service, but not in canonical order
+    [InlineData("BlockRemote")]
     public void A_malformed_value_does_not_preselect_Custom(string incoming)
     {
-        // Explicit equality over the valid strings: a level name or a short string matches nothing.
+        // Explicit equality over the valid strings: anything else matches nothing.
         var props = Seed(incoming);
 
         props[Mode].Should().Be("Full");
@@ -137,17 +150,17 @@ public class InstallerMitigationAuthoringTests
     }
 
     [Fact]
-    public void JENKINS_MITIGATIONS_stays_Secure_with_its_empty_value_restore()
+    public void JENKINS_EDEP_stays_Secure_with_its_empty_value_restore()
     {
         var package = RepoFiles.Installer("Package.wxs");
 
-        var property = package.Descendants(Wix + "Property").Single(p => (string?)p.Attribute("Id") == Mitigations);
+        var property = package.Descendants(Wix + "Property").Single(p => (string?)p.Attribute("Id") == Edep);
         ((string?)property.Attribute("Secure")).Should().Be("yes");
 
         var restore = package.Descendants(Wix + "SetProperty").Single(
-            s => (string?)s.Attribute("Id") == Mitigations);
+            s => (string?)s.Attribute("Id") == Edep);
         ((string?)restore.Attribute("Sequence")).Should().Be("both");
-        ((string?)restore.Attribute("Condition")).Should().Be($"NOT {Mitigations}");
+        ((string?)restore.Attribute("Condition")).Should().Be($"NOT {Edep}");
     }
 
     [Fact]
@@ -174,15 +187,15 @@ public class InstallerMitigationAuthoringTests
         var props = new Dictionary<string, string>(StringComparer.Ordinal) { [Mode] = "Full" };
         if (incoming is not null)
         {
-            props[Mitigations] = incoming;
+            props[Edep] = incoming;
         }
 
-        // The empty-value restore (Sequence="both", NOT JENKINS_MITIGATIONS), then the UI seeding rows in
+        // The empty-value restore (Sequence="both", NOT JENKINS_EDEP), then the UI seeding rows in
         // authored order. The seeding conditions are order-independent with respect to the restore, which
         // the "" case above exercises.
-        if (!IsSet(props, Mitigations))
+        if (!IsSet(props, Edep))
         {
-            props[Mitigations] = "111";
+            props[Edep] = "All";
         }
 
         foreach (var row in SeedRows())
@@ -218,9 +231,13 @@ public class InstallerMitigationAuthoringTests
         }
     }
 
+    // A digit mask (BlockRemoteDlls, BlockLowLabelDlls, PreferSystem32Dlls) as the value the service reads.
+    private static string Named(string mask) =>
+        new ExternalDllExeProtectionMask(mask[0] == '1', mask[1] == '1', mask[2] == '1').ToString();
+
     private static IEnumerable<XElement> SeedRows() =>
         RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
-            .Where(s => ((string?)s.Attribute("Action"))?.StartsWith("SeedMitigation", StringComparison.Ordinal) == true);
+            .Where(s => ((string?)s.Attribute("Action"))?.StartsWith("SeedEdep", StringComparison.Ordinal) == true);
 
     // [PROP] substitution - all the Formatted syntax the Next rows use.
     private static string Format(string value, IReadOnlyDictionary<string, string> props) =>

@@ -98,7 +98,7 @@ internal static class ConfigureRecoveryCommand
     /// <summary>
     /// The SCM settings from <c>Jenkins:Service</c> in the installed config. Null (failure actions only) when the
     /// config cannot be read: a half-written file must not clear dependencies an operator set. A value that is
-    /// present but unusable - a malformed dependency list, a non-numeric timeout - is an error instead, so it
+    /// present but unusable - a malformed dependency list, a non-numeric or out-of-range timeout - is an error instead, so it
     /// fails the custom action rather than being silently ignored.
     /// </summary>
     internal static ServiceLifecycleOptions? ReadLifecycle(string basePath, Action<string> log, out string? error)
@@ -138,7 +138,7 @@ internal static class ConfigureRecoveryCommand
             return null;
         }
 
-        var lifecycle = ServiceLifecycle.FromSettings(settings, message => log($"Warning: {message}"), out var parseError);
+        var lifecycle = ServiceLifecycle.FromSettings(settings, out var parseError);
         if (lifecycle is null)
         {
             error = $"Error: {parseError} Nothing was changed.";

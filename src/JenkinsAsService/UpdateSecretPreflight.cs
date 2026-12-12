@@ -128,6 +128,34 @@ internal static class UpdateSecretPreflight
         }.OfType<string>());
 
     /// <summary>
+    /// Refuses a write that would leave a value of the wrong type in the config (<see cref="ConfigValueTypes"/>):
+    /// one already in the file that this write does not replace. A write used to replace such a value with its
+    /// default without a word; it now keeps what is in the file, and this refuses the write instead, naming every such
+    /// setting (never its value), so the install fails where the operator sees it rather than the service at start.
+    /// Runs on every write, as an existing value is judged whatever is being written.
+    /// </summary>
+    internal static bool CheckTypesBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
+        bool fullWrite)
+    {
+        var problems = SecretWriter.PreviewTypeProblems(basePath, args.Fields, fullWrite);
+        if (problems.Count == 0)
+        {
+            return true;
+        }
+
+        EventLogSourceInstaller.Ensure(EventLogSourceInstaller.DefaultSource, EventLogSourceInstaller.DefaultLogName);
+        var configPath = SecretWriter.ConfigPath(basePath);
+        foreach (var problem in problems)
+        {
+            var message = $"{problem.Message} Fix it in {configPath}, or supply it in this run.";
+            Console.Error.WriteLine($"Error: {message} Nothing was written.");
+            verifier.Record(message);
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// The cross-field rules a write can break, judged against the config as it will be after the write
     /// (<see cref="SecretWriter.PreviewSettings"/>: a full write or a merge, which differ in the defaults a
     /// brand-new config gets), so a combination the service or remoting refuses fails here, before anything is

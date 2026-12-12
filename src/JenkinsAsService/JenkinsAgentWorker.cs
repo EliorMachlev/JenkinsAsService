@@ -129,8 +129,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _lifetime = lifetime;
         _exitStatus = exitStatus;
         _basePath = AppContext.BaseDirectory;
-        _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.ResolveStopTimeoutSeconds(
-            _settings.Service.StopTimeoutSeconds, message => logger.LogWarning("{Warning}", message)));
+        _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.ClampStopTimeoutSeconds(_settings.Service.StopTimeoutSeconds));
 
         _meter = new Meter(MeterName, MeterVersion);
         _restartCounter = _meter.CreateCounter<long>(

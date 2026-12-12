@@ -15,7 +15,7 @@ namespace JenkinsAsService.Tests;
 /// <para>
 /// No MSI is built or shown: a <c>/quiet</c> CI job never draws a dialog either. What this does not prove is
 /// that msiexec processes the ControlEvent rows the way the table says, only that the table says the right
-/// thing - the same limit as <see cref="InstallerMitigationAuthoringTests"/>.
+/// thing - the same limit as <see cref="InstallerExternalDllExeProtectionAuthoringTests"/>.
 /// </para>
 /// </summary>
 public class InstallerUrlPrecheckAuthoringTests

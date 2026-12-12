@@ -62,6 +62,18 @@ internal static class ServiceSettingsValidator
         ValidateAgentLogging(settings.Agent);
         ValidateResourceLimits(settings.Agent);
         ValidateRemotingProperties(settings.Remoting);
+
+        if (!ServiceLifecycle.IsValidStopTimeoutSeconds(settings.Service.StopTimeoutSeconds))
+        {
+            throw new InvalidOperationException(ServiceLifecycle.StopTimeoutProblem);
+        }
+
+        if (!LoggingSettings.IsValidRetainedLogs(settings.Logging.RetainedLogs))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Logging.RetainedLogsPath}' must be {LoggingSettings.RetainedLogsFormat} " +
+                $"(default {LoggingSettings.DefaultRetainedLogs}).");
+        }
     }
 
 

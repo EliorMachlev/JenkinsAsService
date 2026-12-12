@@ -139,11 +139,15 @@ internal static class ConfigKeys
         internal const string Name = "Hardening";
         internal const string SanitizeEnvironment = "SanitizeEnvironment";
         internal const string AllowedEnvironmentVariables = "AllowedEnvironmentVariables";
-        internal const string ProcessMitigations = "ProcessMitigations";
+        internal const string ExternalDllExeProtection = "ExternalDllExeProtection";
+
+        /// <summary>The name earlier builds stored <see cref="ExternalDllExeProtection"/> under; moved on upgrade.</summary>
+        internal const string LegacyProcessMitigations = "ProcessMitigations";
 
         internal const string SanitizeEnvironmentPath = Name + ":" + SanitizeEnvironment;
         internal const string AllowedEnvironmentVariablesPath = Name + ":" + AllowedEnvironmentVariables;
-        internal const string ProcessMitigationsPath = Name + ":" + ProcessMitigations;
+        internal const string ExternalDllExeProtectionPath = Name + ":" + ExternalDllExeProtection;
+        internal const string LegacyProcessMitigationsPath = Name + ":" + LegacyProcessMitigations;
     }
 
     internal static class Logging

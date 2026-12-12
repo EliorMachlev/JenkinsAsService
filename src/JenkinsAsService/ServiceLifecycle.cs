@@ -34,23 +34,22 @@ internal static class ServiceLifecycle
     /// <summary>The SCM's limit on a service name (MAX_SERVICE_NAME_LENGTH is 256 characters).</summary>
     internal const int MaxServiceNameLength = 256;
 
-    /// <summary>
-    /// The stop timeout to use: <paramref name="configured"/> when it is in range, else the nearest bound with a
-    /// warning. Clamped rather than refused: this is how long a stop waits, and a bad value must not stop the
-    /// service from starting. The warning names the setting and the range, not the rejected value.
-    /// </summary>
-    internal static int ResolveStopTimeoutSeconds(int configured, Action<string>? warn = null)
-    {
-        if (configured is >= 0 and <= MaxStopTimeoutSeconds)
-        {
-            return configured;
-        }
+    /// <summary>Whether <paramref name="seconds"/> is a usable <c>Service:StopTimeoutSeconds</c>.</summary>
+    internal static bool IsValidStopTimeoutSeconds(int seconds) => seconds is >= 0 and <= MaxStopTimeoutSeconds;
 
-        var clamped = Math.Clamp(configured, 0, MaxStopTimeoutSeconds);
-        warn?.Invoke(
-            $"{ConfigKeys.Service.StopTimeoutSecondsPath} must be between 0 and {MaxStopTimeoutSeconds}; using {clamped}.");
-        return clamped;
-    }
+    /// <summary>The range of <c>Service:StopTimeoutSeconds</c>, for help and error text.</summary>
+    internal static readonly string StopTimeoutRange = $"a whole number from 0 to {MaxStopTimeoutSeconds}";
+
+    /// <summary>The refusal of an out-of-range <c>Service:StopTimeoutSeconds</c>. Names the setting, not the value.</summary>
+    internal static string StopTimeoutProblem =>
+        $"'{ConfigKeys.Service.StopTimeoutSecondsPath}' must be {StopTimeoutRange} (default {DefaultStopTimeoutSeconds}).";
+
+    /// <summary>
+    /// <paramref name="configured"/> held to the valid range. Not a fallback: an out-of-range value fails the start
+    /// (<see cref="ServiceSettingsValidator"/>). This only gives the host's shutdown timeout and the worker a sane
+    /// number while that refusal is being reported, since both are fixed before validation runs.
+    /// </summary>
+    internal static int ClampStopTimeoutSeconds(int configured) => Math.Clamp(configured, 0, MaxStopTimeoutSeconds);
 
     /// <summary>
     /// The host's <c>HostOptions.ShutdownTimeout</c>. It bounds the hosted services' StopAsync, and the Windows
@@ -107,11 +106,16 @@ internal static class ServiceLifecycle
 
     /// <summary>
     /// The SCM-level settings <c>configure-recovery</c> applies, from the bound section. Null with
-    /// <paramref name="error"/> set when the dependency list is malformed.
+    /// <paramref name="error"/> set when the stop timeout is out of range or the dependency list is malformed.
     /// </summary>
-    internal static ServiceLifecycleOptions? FromSettings(WindowsServiceSettings settings, Action<string>? warn,
-        out string? error)
+    internal static ServiceLifecycleOptions? FromSettings(WindowsServiceSettings settings, out string? error)
     {
+        if (!IsValidStopTimeoutSeconds(settings.StopTimeoutSeconds))
+        {
+            error = StopTimeoutProblem;
+            return null;
+        }
+
         var dependencies = TryParseDependencies(settings.Dependencies, out error);
         if (dependencies is null)
         {
@@ -120,7 +124,7 @@ internal static class ServiceLifecycle
         }
 
         return new ServiceLifecycleOptions(
-            ResolveStopTimeoutSeconds(settings.StopTimeoutSeconds, warn), settings.DelayedAutoStart, dependencies);
+            settings.StopTimeoutSeconds, settings.DelayedAutoStart, dependencies);
     }
 }
 

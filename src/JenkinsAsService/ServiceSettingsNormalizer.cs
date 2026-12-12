@@ -55,9 +55,44 @@ internal static class ServiceSettingsNormalizer
 
         var added = new List<string>();
         var removed = new List<string>();
+        RenameLegacyEdepKey(existing);
         var merged = Reconcile(schema, existing, prefix: "", added, removed);
+        MigrateEdepFormat(merged);
 
         return (merged.ToJsonString(OutputOptions), added, removed);
+    }
+
+    // Earlier builds stored Hardening:ExternalDllExeProtection as Hardening:ProcessMitigations. Moved before the
+    // reconcile, which would otherwise prune the old key and add the new one at its default - silently turning back
+    // on a protection the operator had switched off for their builds. When both are present the new one wins.
+    private static void RenameLegacyEdepKey(JsonObject existing)
+    {
+        if (existing[ConfigKeys.Section]?[ConfigKeys.Hardening.Name] is not JsonObject hardening
+            || hardening[ConfigKeys.Hardening.LegacyProcessMitigations] is not { } old)
+        {
+            return;
+        }
+
+        hardening.Remove(ConfigKeys.Hardening.LegacyProcessMitigations);
+        if (!hardening.ContainsKey(ConfigKeys.Hardening.ExternalDllExeProtection))
+        {
+            hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = old;
+        }
+    }
+
+    // Hardening:ExternalDllExeProtection in an earlier build's format (three digits, or a level name) is rewritten in the
+    // named form with the same effect, so an upgrade converts it once instead of the service warning at every start.
+    // Anything else is preserved verbatim like every other value; a malformed one fails the start, not the upgrade.
+    private static void MigrateEdepFormat(JsonObject merged)
+    {
+        if (merged[ConfigKeys.Section]?[ConfigKeys.Hardening.Name] is JsonObject hardening
+            && hardening[ConfigKeys.Hardening.ExternalDllExeProtection] is JsonValue value
+            && value.TryGetValue<string>(out var text)
+            && !ExternalDllExeProtectionMask.TryParse(text, out _)
+            && ExternalDllExeProtectionMask.TryFromLegacy(text, out var legacy))
+        {
+            hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = legacy.ToString();
+        }
     }
 
     /// <summary>The schema of <paramref name="poco"/> as JSON: every key at its default, enums as their names.</summary>

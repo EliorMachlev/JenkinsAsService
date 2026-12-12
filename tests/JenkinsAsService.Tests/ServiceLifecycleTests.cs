@@ -8,29 +8,31 @@ namespace JenkinsAsService.Tests;
 public sealed class ServiceLifecycleTests
 {
     [Theory]
-    [InlineData(0)]
-    [InlineData(10)]
-    [InlineData(ServiceLifecycle.MaxStopTimeoutSeconds)]
-    public void In_range_stop_timeout_is_used_as_is_without_a_warning(int seconds)
-    {
-        var warnings = new List<string>();
-
-        ServiceLifecycle.ResolveStopTimeoutSeconds(seconds, warnings.Add).Should().Be(seconds);
-        warnings.Should().BeEmpty();
-    }
+    [InlineData(0, true)]
+    [InlineData(10, true)]
+    [InlineData(ServiceLifecycle.MaxStopTimeoutSeconds, true)]
+    [InlineData(-1, false)]
+    [InlineData(ServiceLifecycle.MaxStopTimeoutSeconds + 1, false)]
+    public void Stop_timeout_is_valid_only_from_0_to_the_maximum(int seconds, bool valid) =>
+        ServiceLifecycle.IsValidStopTimeoutSeconds(seconds).Should().Be(valid);
 
     [Theory]
     [InlineData(-5, 0)]
+    [InlineData(30, 30)]
     [InlineData(123_456, ServiceLifecycle.MaxStopTimeoutSeconds)]
-    public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_names_the_setting_not_the_value(
-        int configured, int expected)
+    public void Clamp_holds_the_stop_timeout_to_the_range(int configured, int expected) =>
+        ServiceLifecycle.ClampStopTimeoutSeconds(configured).Should().Be(expected);
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(601)]
+    public void FromSettings_refuses_an_out_of_range_stop_timeout_naming_the_setting_not_the_value(int seconds)
     {
-        var warnings = new List<string>();
+        ServiceLifecycle.FromSettings(new WindowsServiceSettings { StopTimeoutSeconds = seconds }, out var error)
+            .Should().BeNull();
 
-        ServiceLifecycle.ResolveStopTimeoutSeconds(configured, warnings.Add).Should().Be(expected);
-
-        warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.Service.StopTimeoutSecondsPath)
-            .And.NotContain(configured.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        error.Should().Contain(ConfigKeys.Service.StopTimeoutSecondsPath)
+            .And.NotContain(seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -85,7 +87,7 @@ public sealed class ServiceLifecycleTests
     {
         var options = ServiceLifecycle.FromSettings(
             new WindowsServiceSettings { StopTimeoutSeconds = 30, DelayedAutoStart = true, Dependencies = "Tcpip" },
-            warn: null, out var error);
+            out var error);
 
         error.Should().BeNull();
         options!.StopTimeoutSeconds.Should().Be(30);
@@ -96,7 +98,7 @@ public sealed class ServiceLifecycleTests
     [Fact]
     public void FromSettings_names_the_setting_when_the_dependency_list_is_malformed()
     {
-        ServiceLifecycle.FromSettings(new WindowsServiceSettings { Dependencies = "a/b" }, warn: null, out var error)
+        ServiceLifecycle.FromSettings(new WindowsServiceSettings { Dependencies = "a/b" }, out var error)
             .Should().BeNull();
         error.Should().Contain("Service:Dependencies");
     }

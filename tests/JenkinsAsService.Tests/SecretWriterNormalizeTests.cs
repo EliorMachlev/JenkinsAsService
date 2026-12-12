@@ -90,14 +90,15 @@ public class SecretWriterNormalizeTests : IDisposable
     }
 
     [Fact]
-    public void A_mistyped_remoting_value_is_repaired_to_its_default()
+    public void A_mistyped_remoting_value_is_kept_as_written_not_replaced_by_its_default()
     {
         File.WriteAllText(ConfigPath, """{"Jenkins":{"Remoting":{"SocketTimeoutMs":"soon","FailOnSocketTimeout":"true"}}}""");
 
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
         var remoting = Jenkins().GetProperty("Remoting");
-        remoting.GetProperty(ConfigKeys.Remoting.SocketTimeoutMs).GetInt32().Should().Be(new RemotingSettings().SocketTimeoutMs);
+        remoting.GetProperty(ConfigKeys.Remoting.SocketTimeoutMs).GetString().Should().Be("soon",
+            "a write never replaces a mistyped value silently; update-secret refuses it before writing");
         remoting.GetProperty(ConfigKeys.Remoting.FailOnSocketTimeout).GetBoolean().Should().BeTrue(
             "the binder accepts \"true\" for a bool, so the value is kept, as ExistingValue does everywhere");
     }

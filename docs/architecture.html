@@ -89,7 +89,7 @@
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; AgentProcessLauncher.cs                       # IAgentProcessLauncher/IAgentProcess seam
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ConsoleCtrlSignal.cs, AgentJobObject.cs,       # graceful stop: CTRL+C to java.exe, and the
 &#x2502;   &#x2502;   &#x2502;   PreshutdownServiceLifetime.cs, ServiceLifecycle.cs # job tracking its tree; pre-shutdown; Jenkins:Service rules
-&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ProcessMitigations.cs, MitigationMask.cs, EnvironmentSanitizer.cs, ConfigAclHardener.cs,
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ExternalDllExeProtection.cs, ExternalDllExeProtectionMask.cs, EnvironmentSanitizer.cs, ConfigAclHardener.cs,
 &#x2502;   &#x2502;   &#x2502;   EventLogSourceInstaller.cs                    # Hardening
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; DataDirectoryAcl.cs, GrantDataAccessCommand.cs,   # data-folder ACL grant, and
 &#x2502;   &#x2502;   &#x2502;   ServiceRecoveryConfigurator.cs,               # the SCM failure actions - both
@@ -425,8 +425,8 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
             <td>Secret file write/overwrite/delete, ACL: inheritance broken, Users denied (incl. removing a seeded Users grant), writing identity keeps write+delete rights</td>
           </tr>
           <tr>
-            <td><code>CertificateThumbprintValidatorTests</code> / <code>ProcessMitigationsTests</code> / <code>DataPathsTests</code></td>
-            <td>Thumbprint normalization/pinning match, mitigation flag set per three-digit mask, legacy level-name migration, fail-closed default, data-directory resolution/expansion</td>
+            <td><code>CertificateThumbprintValidatorTests</code> / <code>ExternalDllExeProtectionTests</code> / <code>DataPathsTests</code></td>
+            <td>Thumbprint normalization/pinning match, mitigation flag set per named-switch list, legacy level-name migration, fail-closed default, data-directory resolution/expansion</td>
           </tr>
         </tbody>
       </table>

@@ -79,6 +79,7 @@ public static class UpdateSecretCommand
 
             if (!VerifyBeforeWrite(basePath, parsed, verifier, parsed.Url, parsed.JavaPath)
                 || !VerifyRouteBeforeWrite(basePath, parsed, verifier)
+                || !CheckTypesBeforeWrite(basePath, parsed, verifier, fullWrite: false)
                 || !CheckCombinationsBeforeWrite(basePath, parsed, verifier, fullWrite: false))
             {
                 return 1;
@@ -132,6 +133,7 @@ public static class UpdateSecretCommand
         // fail on a mistyped URL must not consume it. A blank URL is not checked here; it is reported as
         // missing below, after the secret, exactly as before.
         if ((!alreadyVerified && !VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
+            || !CheckTypesBeforeWrite(basePath, args, verifier, fullWrite: true)
             || !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
         {
             return 1;
@@ -313,7 +315,8 @@ public static class UpdateSecretCommand
     private static int RunInteractive(string basePath, ParseState args, UpdateSecretVerifier verifier, TextReader input)
     {
         // Before any prompt: a proxy-credential combination the service would refuse is not worth typing a secret for.
-        if (!CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
+        if (!CheckTypesBeforeWrite(basePath, args, verifier, fullWrite: true)
+            || !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
         {
             return 1;
         }
