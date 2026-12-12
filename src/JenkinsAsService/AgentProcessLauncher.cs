@@ -24,7 +24,10 @@ public interface IAgentProcess : IDisposable
     bool HasExited { get; }
     int ExitCode { get; }
 
-    /// <summary>Completes when the process exits (from natural death or <see cref="Kill"/>).</summary>
+    /// <summary>
+    /// Completes when the process exits (from natural death or <see cref="Kill"/>) and its remaining output has been
+    /// delivered, waiting at most <see cref="AgentProcessLauncher.OutputDrainTimeout"/> for the latter.
+    /// </summary>
     Task Exited { get; }
 
     /// <summary>Why a requested resource limit (<see cref="AgentJobLimits"/>) is not in force, or null when all are.</summary>
@@ -61,6 +64,14 @@ public interface IAgentProcess : IDisposable
 /// <summary>Production launcher backed by <see cref="System.Diagnostics.Process"/>.</summary>
 internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 {
+    /// <summary>
+    /// How long an exit waits for the last redirected output after the process is gone. <see cref="Process.Exited"/>
+    /// fires on the process handle, not at the end of the pipes, so the final lines (the ones saying why the agent
+    /// died) can still be in flight; the worker then counts SEVERE lines and disposes the process, which cancels the
+    /// readers. Bounded because a child that inherited the pipes (a build step, a daemon) keeps them open forever.
+    /// </summary>
+    internal static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(2);
+
     public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null)
     {
         var handle = new SystemAgentProcess(startInfo, onOutputLine, limits ?? AgentJobLimits.None);
@@ -87,6 +98,10 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         private readonly Process _process;
         private readonly AgentJobLimits _limits;
 
+        // Set once Start has begun reading output (or given up); an exit before that has nothing to drain yet.
+        private readonly TaskCompletionSource _readersStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         // How often a stop re-checks the job while it waits for the tree to drain.
         private static readonly TimeSpan TreePollInterval = TimeSpan.FromMilliseconds(250);
 
@@ -110,26 +125,55 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             _process.OutputDataReceived += OnDataReceived;
             _process.ErrorDataReceived += OnDataReceived;
             // Subscribe before Start so a fast-exiting process doesn't miss the event.
-            _process.Exited += (_, _) => _exitTcs.TrySetResult();
+            _process.Exited += (_, _) => _ = CompleteExitAsync();
+        }
+
+        private async Task CompleteExitAsync()
+        {
+            try
+            {
+                await _readersStarted.Task;
+
+                // Unlike Exited, WaitForExitAsync also waits for the redirected streams to reach end of file.
+                using var drain = new CancellationTokenSource(OutputDrainTimeout);
+                await _process.WaitForExitAsync(drain.Token);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or ObjectDisposedException)
+            {
+                // Pipes held open by a surviving child, or the process already disposed: report the exit anyway.
+            }
+            finally
+            {
+                _exitTcs.TrySetResult();
+            }
         }
 
         public void Start()
         {
-            // So java.exe inherits "process CTRL+C" rather than "ignore it"; see ConsoleCtrlSignal.
-            ConsoleCtrlSignal.StartChild(_process.Start);
-            // As early as possible, so the build processes the agent starts are inherited into the job. A
-            // failure only costs the graceful stop its view of orphans (and the limits); see AgentJobObject.
-            _job = AgentJobObject.TryCreateFor(_process, _limits, out var jobError, out var limitError);
-            JobLimitError = _job is null && _limits.Any ? $"no job object for the resource limits: {jobError}" : limitError;
+            try
+            {
+                // So java.exe inherits "process CTRL+C" rather than "ignore it"; see ConsoleCtrlSignal.
+                ConsoleCtrlSignal.StartChild(_process.Start);
+                // As early as possible, so the build processes the agent starts are inherited into the job. A
+                // failure only costs the graceful stop its view of orphans (and the limits); see AgentJobObject.
+                _job = AgentJobObject.TryCreateFor(_process, _limits, out var jobError, out var limitError);
+                JobLimitError = _job is null && _limits.Any ? $"no job object for the resource limits: {jobError}" : limitError;
+
+                _process.BeginOutputReadLine();
+                _process.BeginErrorReadLine();
+            }
+            finally
+            {
+                // An Exited that already fired waits on this, so the drain sees the readers that are now running.
+                _readersStarted.TrySetResult();
+            }
+
             // Defensive: if the process already exited between Start() and the subscription above
             // (extremely rare), fire the signal now so the watchdog doesn't wait.
             if (_process.HasExited)
             {
-                _exitTcs.TrySetResult();
+                _ = CompleteExitAsync();
             }
-
-            _process.BeginOutputReadLine();
-            _process.BeginErrorReadLine();
         }
 
         public int Id => _process.Id;

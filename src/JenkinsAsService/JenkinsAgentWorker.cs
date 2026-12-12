@@ -935,6 +935,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             // ── Real agent death ──
+            // HasExited can be true before Exited completes, which waits (bounded) for the last output lines: the
+            // ones that say why the agent died. Read the SEVERE count and dispose only after they are in.
+            await WaitForOutputDrain(agent, ct);
+
             var severeCount = Interlocked.Exchange(ref _severeCount, 0);
             if (severeCount > 0)
             {
@@ -1045,6 +1049,20 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _effectiveMethod = AgentTransport.Toggle(_effectiveMethod);
         _logger.LogWarning("Watchdog: {Previous} transport failed to stabilise — falling back to {Next}.",
             previous, _effectiveMethod);
+    }
+
+    /// <summary>Waits for <paramref name="agent"/>'s <see cref="IAgentProcess.Exited"/>, with a margin over the
+    /// launcher's own drain limit so a launcher that never completes it cannot stall the watchdog.</summary>
+    private static async Task WaitForOutputDrain(IAgentProcess agent, CancellationToken ct)
+    {
+        try
+        {
+            await agent.Exited.WaitAsync(AgentProcessLauncher.OutputDrainTimeout + TimeSpan.FromSeconds(1), ct);
+        }
+        catch (TimeoutException)
+        {
+            // Treated as exited all the same: HasExited said so.
+        }
     }
 
     /// <summary>

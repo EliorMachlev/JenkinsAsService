@@ -38,6 +38,42 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
+    public async Task Exited_completes_only_after_the_last_output_line_is_delivered()
+    {
+        // Process.Exited fires on the process handle, not at the end of the pipes. The worker counts SEVERE lines and
+        // disposes the process (cancelling the readers) as soon as Exited completes, so output still in flight - the
+        // agent's dying words - was lost or uncounted. Here the last line is written by a child a second after the
+        // parent has exited, which makes that window deterministic on every OS.
+        var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var agent = OperatingSystem.IsWindows()
+            ? Start("cmd.exe", ["/c", "start", "/b", "cmd", "/c", "ping -n 2 127.0.0.1 >nul & echo last"], received.Enqueue)
+            : Start("sh", ["-c", "(sleep 1; echo last) & exit 0"], received.Enqueue);
+
+        await agent.Exited.WaitAsync(Generous, TestContext.Current.CancellationToken);
+
+        received.Should().Contain("last");
+    }
+
+    [Fact]
+    public async Task Exited_is_not_held_up_by_a_child_that_keeps_the_output_pipe_open()
+    {
+        // A build step that outlives the agent inherits its stdout and keeps the pipe open: the drain is bounded.
+        using var agent = OperatingSystem.IsWindows()
+            ? Start("cmd", ["/c", "start /b ping -n 30 127.0.0.1 >nul & echo started"], _ => { })
+            : Start("sh", ["-c", "(sleep 15 >/dev/null &); echo started"], _ => { });
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            await agent.Exited.WaitAsync(Generous, TestContext.Current.CancellationToken);
+            clock.Elapsed.Should().BeLessThan(AgentProcessLauncher.OutputDrainTimeout + TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            agent.KillAll();
+        }
+    }
+
+    [Fact]
     public async Task Signalling_does_not_stop_this_process()
     {
         // The event reaches every process on the target's console, the sender included while attached. Reaching
