@@ -55,11 +55,13 @@ public static class SecretWriter
             ? ConfigAclHardener.SecurityFor(serviceAccount)
             : null;
 
-        var configSecret = ProcessSecret(secret, mode, dpapiScope, serviceAccount);
+        // Read before the secret is stored: a config file the write refuses must not leave the secret behind in a
+        // pointer store (an environment variable, Credential Manager, a TPM key).
         var configPath = ConfigPath(basePath);
-
         var existingRoot = ReadExistingRoot(configPath);
-        var existingJenkins = existingRoot?[ConfigSectionName]?.AsObject();
+        var existingJenkins = existingRoot?[ConfigSectionName] as JsonObject;
+
+        var configSecret = ProcessSecret(secret, mode, dpapiScope, serviceAccount);
         var jenkins = BuildJenkinsSection(
             configSecret, mode, server, agentName, javaPath, dpapiScope, controllerCertThumbprint, existingJenkins);
 
@@ -105,7 +107,7 @@ public static class SecretWriter
     {
         var configPath = ConfigPath(basePath);
         var existingRoot = ReadExistingRoot(configPath);
-        var existingJenkins = existingRoot?[ConfigSectionName]?.AsObject();
+        var existingJenkins = existingRoot?[ConfigSectionName] as JsonObject;
 
         var jenkins = existingJenkins is null
             ? new JsonObject()
@@ -156,7 +158,7 @@ public static class SecretWriter
     /// cross-field rules a write can break are judged against this, so they see what will be written.
     /// <para>
     /// A file that cannot be read is previewed as if there were no config yet (the supplied values and the write's
-    /// defaults alone), as such a file is overwritten. A value of the wrong type costs only its own section here,
+    /// defaults alone); the write itself refuses such a file first (<see cref="ConfigReadProblem"/>). A value of the wrong type costs only its own section here,
     /// previewed at its defaults; the write itself is refused on it first (<see cref="PreviewTypeProblems"/>).
     /// </para>
     /// </summary>
@@ -228,15 +230,15 @@ public static class SecretWriter
         return ConfigValueTypes.Check(configuration);
     }
 
-    // The config file as a preview starts from. One that cannot be read is previewed as if there were none, as such
-    // a file is overwritten.
+    // The config file as a preview starts from. One that cannot be read refuses the write itself
+    // (ConfigReadProblem, checked first); the preview treats it as if there were none, so it never throws.
     private static JsonObject? PreviewExistingRoot(string basePath)
     {
         try
         {
             return ReadExistingRoot(ConfigPath(basePath));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (InvalidOperationException)
         {
             return null;
         }
@@ -585,8 +587,40 @@ public static class SecretWriter
         _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown SecretMode.")
     };
 
+    // The service's own JSON configuration provider skips comments and accepts trailing commas, so a file it runs on
+    // is one every write must be able to read too. A repeated key is refused: which of its values the write would
+    // keep is a guess, and the write rewrites the file with only one of them.
+    private static readonly JsonDocumentOptions ConfigParseOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        AllowDuplicateProperties = false,
+    };
+
+    /// <summary>
+    /// Why the config file in <paramref name="basePath"/> cannot be the base of a write, or null when it can (it is
+    /// missing, empty, or a JSON object whose <c>Jenkins</c> section, if any, is an object). Every write refuses such a
+    /// file (<see cref="ReadExistingRoot"/>): it may hold the secret and settings the write could not carry over. The
+    /// message names the file, never its content.
+    /// </summary>
+    internal static string? ConfigReadProblem(string basePath)
+    {
+        try
+        {
+            ReadExistingRoot(ConfigPath(basePath));
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+    }
+
     // Read the full existing config root to preserve user-customized fields
-    // and any non-Jenkins top-level sections (e.g. Telemetry, Logging).
+    // and any non-Jenkins top-level sections (e.g. Telemetry, Logging). Null when there is no config yet (no file, or
+    // one holding only whitespace). A file that is there but cannot be read as a config refuses the write
+    // (InvalidOperationException naming the file, never its content): it used to be overwritten, which threw away
+    // the stored secret and every setting over a stray comma.
     private static JsonObject? ReadExistingRoot(string configPath)
     {
         if (!File.Exists(configPath))
@@ -594,16 +628,52 @@ public static class SecretWriter
             return null;
         }
 
+        string text;
         try
         {
-            return JsonNode.Parse(File.ReadAllText(configPath))?.AsObject();
+            text = File.ReadAllText(configPath);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Corrupt file — overwrite entirely
+            throw new InvalidOperationException(
+                $"The config file {configPath} could not be read ({ex.GetType().Name}). {UnreadableAdvice}", ex);
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
             return null;
         }
+
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(text, documentOptions: ConfigParseOptions);
+        }
+        catch (JsonException ex)
+        {
+            // The line only: the parser's message can quote the content, which may be the secret.
+            var where = ex.LineNumber is { } line ? $" (line {line + 1})" : "";
+            throw new InvalidOperationException(
+                $"The config file {configPath} could not be parsed{where}: it must be valid JSON, with no key repeated. {UnreadableAdvice}", ex);
+        }
+
+        if (node is not JsonObject root)
+        {
+            throw new InvalidOperationException(
+                $"The config file {configPath} does not hold a JSON object. {UnreadableAdvice}");
+        }
+
+        if (root[ConfigSectionName] is { } and not JsonObject)
+        {
+            throw new InvalidOperationException(
+                $"The '{ConfigSectionName}' section of the config file {configPath} is not a JSON object. {UnreadableAdvice}");
+        }
+
+        return root;
     }
+
+    private const string UnreadableAdvice =
+        "It was left as it is, as it may hold the secret and settings this write cannot carry over: fix or delete it, then run again.";
 
     // Builds the nested Jenkins section, preserving existing values - a mistyped one as written, for the type check
     // before the write to refuse (never silently replaced by its default). The keys come from

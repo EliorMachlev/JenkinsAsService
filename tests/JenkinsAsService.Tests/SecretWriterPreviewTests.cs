@@ -96,13 +96,40 @@ public class SecretWriterPreviewTests : IDisposable
     }
 
     [Fact]
-    public void A_corrupt_file_previews_as_no_config_at_all()
+    public void A_corrupt_file_previews_as_no_config_at_all_and_is_reported_as_unreadable()
     {
         WriteFile("{ not json");
 
         var settings = SecretWriter.PreviewSettings(_tempDir, new ConfigMergeFields(), fullWrite: true);
 
         settings.Agent.UseWindowsTrustStore.Should().Be(SecretWriter.FreshInstallUseWindowsTrustStore);
+        // The preview never throws, but the write is refused on the file first (CheckTypesBeforeWrite).
+        SecretWriter.ConfigReadProblem(_tempDir).Should().Contain(ConfigPath).And.Contain("could not be parsed");
+    }
+
+    [Theory]
+    [InlineData("{ // a comment\n \"Jenkins\": { \"Connection\": { \"Url\": \"https://jenkins.example:8443\" }, }, }")]
+    [InlineData("")]
+    [InlineData("  \r\n ")]
+    public void A_file_the_service_itself_reads_is_no_read_problem(string content)
+    {
+        WriteFile(content);
+
+        SecretWriter.ConfigReadProblem(_tempDir).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("{ \"Jenkins\": { \"Secret\": { \"Value\": \"s3cr3t-value\" ", "could not be parsed")]
+    [InlineData("[ \"s3cr3t-value\" ]", "does not hold a JSON object")]
+    [InlineData("{ \"Jenkins\": \"s3cr3t-value\" }", "section of the config file")]
+    [InlineData("{ \"Jenkins\": {}, \"Jenkins\": { \"Secret\": { \"Value\": \"s3cr3t-value\" } } }", "could not be parsed")]
+    public void A_file_no_write_can_start_from_is_named_but_its_content_never_echoed(string content, string reason)
+    {
+        WriteFile(content);
+
+        var problem = SecretWriter.ConfigReadProblem(_tempDir);
+
+        problem.Should().Contain(ConfigPath).And.Contain(reason).And.NotContain("s3cr3t-value");
     }
 
     [Fact]
@@ -121,5 +148,8 @@ public class SecretWriterPreviewTests : IDisposable
 
         settings.Connection.Tunnel.Should().Be("tunnel.example:50000");
         settings.Logging.RetainedLogs.Should().Be(LoggingSettings.DefaultRetainedLogs);
+        // Previewed at its default only so the other rules can be judged: the write is refused on it first.
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite: false)
+            .Should().ContainSingle(p => p.Key == ConfigKeys.Section + ":" + ConfigKeys.Logging.RetainedLogsPath);
     }
 }

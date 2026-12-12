@@ -132,11 +132,21 @@ internal static class UpdateSecretPreflight
     /// one already in the file that this write does not replace. A write used to replace such a value with its
     /// default without a word; it now keeps what is in the file, and this refuses the write instead, naming every such
     /// setting (never its value), so the install fails where the operator sees it rather than the service at start.
-    /// Runs on every write, as an existing value is judged whatever is being written.
+    /// Runs on every write, as an existing value is judged whatever is being written. A config file that cannot be
+    /// read at all (not JSON, not an object; <see cref="SecretWriter.ConfigReadProblem"/>) is refused here first,
+    /// before a --secret-file is consumed: the write used to replace it whole, stored secret and settings included.
     /// </summary>
     internal static bool CheckTypesBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
         bool fullWrite)
     {
+        if (SecretWriter.ConfigReadProblem(basePath) is { } readProblem)
+        {
+            EventLogSourceInstaller.Ensure(EventLogSourceInstaller.DefaultSource, EventLogSourceInstaller.DefaultLogName);
+            Console.Error.WriteLine($"Error: {readProblem} Nothing was written.");
+            verifier.Record(readProblem);
+            return false;
+        }
+
         var problems = SecretWriter.PreviewTypeProblems(basePath, args.Fields, fullWrite);
         if (problems.Count == 0)
         {

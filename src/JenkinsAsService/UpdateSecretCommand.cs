@@ -60,7 +60,19 @@ public static class UpdateSecretCommand
                 return 1;
             }
 
-            SecretWriter.SetDataDirectory(basePath, parsed.SetDataDir);
+            try
+            {
+                SecretWriter.SetDataDirectory(basePath, parsed.SetDataDir);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // A config file that cannot be read is refused, never replaced (it may hold the secret). The
+                // message names the file, never its content.
+                Console.Error.WriteLine($"Error: {ex.Message} Nothing was written.");
+                verifier.Record(ex.Message);
+                return 1;
+            }
+
             Console.WriteLine($"Data directory set to {parsed.SetDataDir}");
             return 0;
         }
@@ -301,7 +313,7 @@ public static class UpdateSecretCommand
                 return 0;
             case ConfigState.Unreadable:
                 // Do NOT repair-write over an unparseable file — it may hold a secret we cannot read.
-                Console.Error.WriteLine("Warning: existing appsettings.json is unreadable — leaving it untouched. Re-run update-secret to repair.");
+                Console.Error.WriteLine("Warning: existing appsettings.json is unreadable — leaving it untouched. Fix or delete it, then re-run update-secret to repair.");
                 return 0;
             default: // NoSecret (missing or parseable-empty): repair by writing from the supplied args.
                      // Fails when none were supplied, exactly as a fresh silent install with no secret fails.

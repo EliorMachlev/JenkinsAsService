@@ -471,6 +471,70 @@ public class UpdateSecretCommandTests : IDisposable
         File.ReadAllText(configPath).Should().Be(corrupt, "the corrupt file must not be overwritten with defaults");
     }
 
+    // A config the service cannot read either: one secret-bearing file that is no longer valid JSON. Every write
+    // used to replace it whole (full write) or start a new file around the one value (merge, set-data-dir),
+    // dropping the stored secret and every setting.
+    private const string CorruptConfig = "{\"Jenkins\":{\"Secret\":{\"Value\":\"SENTINEL-stored\",\"Mode\":\"Unprotected\"}";
+
+    public static TheoryData<string[]> WritesOverAConfig => new()
+    {
+        { ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected"] },
+        { ["update-secret", "--silent", "--merge", "--debug", "true"] },
+        { ["update-secret", "--silent", "--set-data-dir", Path.Combine(Path.GetTempPath(), "JasData")] },
+    };
+
+    [Theory]
+    [MemberData(nameof(WritesOverAConfig))]
+    public void A_write_refuses_a_config_file_that_is_not_valid_json(string[] args)
+    {
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, CorruptConfig);
+
+        var stderr = CaptureStderr(() => RunCommand(args, _tempDir).Should().Be(1));
+
+        stderr.Should().Contain(configPath).And.Contain("could not be parsed").And.NotContain("SENTINEL-stored");
+        File.ReadAllText(configPath).Should().Be(CorruptConfig, "nothing was written");
+    }
+
+    [Fact]
+    public void A_refused_config_file_does_not_consume_the_secret_file()
+    {
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, CorruptConfig);
+        var secretFile = Path.Combine(_tempDir, "secret.txt");
+        File.WriteAllText(secretFile, "from-file");
+
+        CaptureStderr(() => RunCommand(
+            ["update-secret", "--silent", "--secret-file", secretFile, "--url", "https://jenkins:8443", "--mode", "Unprotected"],
+            _tempDir).Should().Be(1));
+
+        File.Exists(secretFile).Should().BeTrue("the run failed before the secret was resolved");
+        File.ReadAllText(configPath).Should().Be(CorruptConfig);
+    }
+
+    [Fact]
+    public void A_merge_into_a_config_with_comments_and_trailing_commas_keeps_the_secret()
+    {
+        // The service's configuration provider reads this file; the merge used to parse it strictly, fail, and
+        // write a new file holding only the merged value.
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), """
+            {
+              // written by hand
+              "Jenkins": {
+                "Connection": { "Url": "https://jenkins:8443", },
+                "Secret": { "Value": "keep-me", "Mode": "Unprotected" },
+              },
+            }
+            """);
+
+        RunCommand(["update-secret", "--silent", "--merge", "--debug", "true"], _tempDir).Should().Be(0);
+
+        var jenkins = ReadConfig().RootElement.GetProperty("Jenkins");
+        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("keep-me");
+        jenkins.GetProperty("Connection").GetProperty("Url").GetString().Should().Be("https://jenkins:8443");
+        jenkins.GetProperty("Logging").GetProperty("DebugMode").GetBoolean().Should().BeTrue();
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     private JsonDocument ReadConfig()
