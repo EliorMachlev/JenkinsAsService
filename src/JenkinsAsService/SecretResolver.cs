@@ -42,7 +42,7 @@ public sealed class SecretResolver : ISecretResolver
             SecretMode.Dpapi => ResolveDpapi(value, scope, settingName),
             SecretMode.EnvironmentVariable => ResolveEnvironmentVariable(value, settingName),
             SecretMode.CredentialManager => ResolveCredentialManager(value, settingName),
-            SecretMode.Tpm => TpmSecretProtector.Resolve(value),
+            SecretMode.Tpm => TpmSecretProtector.Resolve(value, settingName),
             _ => throw new InvalidOperationException($"Unknown SecretMode: '{mode}'.")
         };
     }

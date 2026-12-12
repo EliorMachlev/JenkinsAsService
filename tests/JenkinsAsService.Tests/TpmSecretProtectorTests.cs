@@ -149,6 +149,17 @@ public class TpmSecretProtectorTests : IDisposable
         act.Should().Throw<InvalidOperationException>().WithMessage("*Base64*");
     }
 
+    /// <summary>The proxy password and WebSocket headers share the agent secret's mode: a failure names its own setting.</summary>
+    [Fact]
+    public void A_resolve_failure_names_the_setting_it_came_from()
+    {
+        var act = () => SecretResolver.ResolveValue("not valid base64!!!", SecretMode.Tpm, DpapiScope.Machine,
+            ConfigKeys.Connection.ProxyPasswordPath);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:ProxyPassword*not valid Base64*")
+            .Which.Message.Should().NotContain("AgentSecret").And.NotContain(ConfigKeys.Secret.ValuePath);
+    }
+
     [Fact]
     public void Resolves_virtual_service_account_sid_without_the_service_existing()
     {

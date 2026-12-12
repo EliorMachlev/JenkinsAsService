@@ -36,9 +36,10 @@ internal static class TpmSecretProtector
         Protect(secret, serviceAccount, machineKey: true);
 
     /// <summary>Decrypts a base64 ciphertext produced by <see cref="Protect(string, string?)"/> using the
-    /// machine-scoped TPM key.</summary>
-    internal static string Resolve(string base64Cipher) =>
-        Resolve(base64Cipher, machineKey: true);
+    /// machine-scoped TPM key. <paramref name="settingName"/> is the <c>Section:Key</c> the value came from (the
+    /// agent secret, the proxy password or the WebSocket headers), named in error messages.</summary>
+    internal static string Resolve(string base64Cipher, string settingName) =>
+        Resolve(base64Cipher, machineKey: true, settingName);
 
     // machineKey is overridable so tests can round-trip with a user-scoped key (no elevation required);
     // production always uses machine-scoped keys created by the elevated installer.
@@ -63,7 +64,7 @@ internal static class TpmSecretProtector
         }
     }
 
-    internal static string Resolve(string base64Cipher, bool machineKey)
+    internal static string Resolve(string base64Cipher, bool machineKey, string settingName = ConfigKeys.Secret.ValuePath)
     {
         byte[] cipher;
         try
@@ -73,14 +74,14 @@ internal static class TpmSecretProtector
         catch (FormatException ex)
         {
             throw new InvalidOperationException(
-                "AgentSecret is not valid Base64. Re-run update-secret with --mode Tpm to re-encrypt.", ex);
+                $"{settingName} is not valid Base64. Re-run update-secret with --mode Tpm to re-encrypt.", ex);
         }
 
         var openOptions = machineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None;
         if (!CngKey.Exists(KeyName, Provider, openOptions))
         {
             throw new InvalidOperationException(
-                "TPM key not found. The secret was protected on a different machine, or the TPM was " +
+                $"TPM key not found, so {settingName} cannot be decrypted. It was protected on a different machine, or the TPM was " +
                 "cleared/reset. Re-run update-secret with --mode Tpm on this machine.");
         }
 
@@ -93,7 +94,7 @@ internal static class TpmSecretProtector
         catch (CryptographicException ex)
         {
             throw new InvalidOperationException(
-                "TPM decryption failed. The service account may lack use-rights on the TPM key, or the " +
+                $"TPM decryption failed for {settingName}. The service account may lack use-rights on the TPM key, or the " +
                 "ciphertext is corrupt. Re-run update-secret with --mode Tpm and --service-account.", ex);
         }
     }
