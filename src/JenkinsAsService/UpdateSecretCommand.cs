@@ -173,7 +173,7 @@ public static class UpdateSecretCommand
 
         if (args.Impersonate)
         {
-            return RunSilentImpersonated(basePath, secret, args);
+            return RunSilentImpersonated(basePath, secret, args, verifier);
         }
 
         try
@@ -193,7 +193,7 @@ public static class UpdateSecretCommand
         return ReportConfigWritten(basePath, args.Mode.Value);
     }
 
-    private static int RunSilentImpersonated(string basePath, string secret, ParseState args)
+    private static int RunSilentImpersonated(string basePath, string secret, ParseState args, UpdateSecretVerifier verifier)
     {
         if (string.IsNullOrWhiteSpace(args.Username))
         {
@@ -216,7 +216,10 @@ public static class UpdateSecretCommand
         }
         catch (InvalidOperationException ex)
         {
+            // A failed logon or a refused write: recorded as RunSilent records its own, since stderr is lost by an
+            // EXE custom action. Names options, never values.
             Console.Error.WriteLine($"Error: {ex.Message}");
+            verifier.Record(ex.Message);
             return 1;
         }
 

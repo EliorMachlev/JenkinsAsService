@@ -593,6 +593,34 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
+    public void A_failed_impersonated_write_is_recorded_like_any_other_refused_write()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // LogonUser
+        }
+
+        var recorded = new List<string>();
+        var previous = Environment.GetEnvironmentVariable("JAS_IMPERSONATE_PASSWORD");
+        Environment.SetEnvironmentVariable("JAS_IMPERSONATE_PASSWORD", "not-the-password");
+        try
+        {
+            var (code, _, stderr) = Run(["--silent", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
+                "--svs", "--impersonate", "--username", "JasNoSuchUser" + Guid.NewGuid().ToString("N")[..8]],
+                TestVerifiers.AlwaysReachable(recorded));
+
+            code.Should().Be(1);
+            stderr.Should().Contain("LogonUser failed");
+            recorded.Should().ContainSingle().Which.Should().Contain("LogonUser failed",
+                "an EXE custom action loses stderr; the event log is where the reason survives");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("JAS_IMPERSONATE_PASSWORD", previous);
+        }
+    }
+
+    [Fact]
     public void A_merge_that_supplies_the_mistyped_value_replaces_it()
     {
         File.WriteAllText(ConfigPath, MistypedConfig);
