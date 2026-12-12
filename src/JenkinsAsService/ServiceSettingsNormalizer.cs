@@ -33,8 +33,18 @@ internal static class ServiceSettingsNormalizer
     private static readonly JsonDocumentOptions ParseOptions = new() { AllowDuplicateProperties = false };
 
     internal static (string mergedJson, IReadOnlyList<string> addedPaths, IReadOnlyList<string> removedPaths)
-        NormalizeJson(string existingJson)
+        NormalizeJson(string existingJson) => NormalizeJson(existingJson, out _);
+
+    /// <param name="existingJson">The config file's text.</param>
+    /// <param name="migrated">
+    /// True when an earlier build's EDEP setting was moved to its current key or rewritten in the named form. Neither
+    /// adds nor removes a schema path, so a caller that writes only on added/removed paths must also write on this:
+    /// otherwise the migration is never saved and the service warns about the old form at every start.
+    /// </param>
+    internal static (string mergedJson, IReadOnlyList<string> addedPaths, IReadOnlyList<string> removedPaths)
+        NormalizeJson(string existingJson, out bool migrated)
     {
+        migrated = false;
         var schema = new JsonObject
         {
             [ConfigKeys.Section] = SerializeDefaults(new ServiceSettings()),
@@ -60,9 +70,9 @@ internal static class ServiceSettingsNormalizer
 
         var added = new List<string>();
         var removed = new List<string>();
-        RenameLegacyEdepKey(existing);
+        var renamed = RenameLegacyEdepKey(existing);
         var merged = Reconcile(schema, existing, prefix: "", added, removed);
-        MigrateEdepFormat(merged);
+        migrated = MigrateEdepFormat(merged) | renamed;
 
         return (merged.ToJsonString(OutputOptions), added, removed);
     }
@@ -70,12 +80,12 @@ internal static class ServiceSettingsNormalizer
     // Earlier builds stored Hardening:ExternalDllExeProtection as Hardening:ProcessMitigations. Moved before the
     // reconcile, which would otherwise prune the old key and add the new one at its default - silently turning back
     // on a protection the operator had switched off for their builds. When both are present the new one wins.
-    private static void RenameLegacyEdepKey(JsonObject existing)
+    private static bool RenameLegacyEdepKey(JsonObject existing)
     {
         if (existing[ConfigKeys.Section]?[ConfigKeys.Hardening.Name] is not JsonObject hardening
-            || hardening[ConfigKeys.Hardening.LegacyProcessMitigations] is not { } old)
+            || !hardening.TryGetPropertyValue(ConfigKeys.Hardening.LegacyProcessMitigations, out var old))
         {
-            return;
+            return false;
         }
 
         hardening.Remove(ConfigKeys.Hardening.LegacyProcessMitigations);
@@ -83,12 +93,14 @@ internal static class ServiceSettingsNormalizer
         {
             hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = old;
         }
+
+        return true;
     }
 
     // Hardening:ExternalDllExeProtection in an earlier build's format (three digits, or a level name) is rewritten in the
     // named form with the same effect, so an upgrade converts it once instead of the service warning at every start.
     // Anything else is preserved verbatim like every other value; a malformed one fails the start, not the upgrade.
-    private static void MigrateEdepFormat(JsonObject merged)
+    private static bool MigrateEdepFormat(JsonObject merged)
     {
         if (merged[ConfigKeys.Section]?[ConfigKeys.Hardening.Name] is JsonObject hardening
             && hardening[ConfigKeys.Hardening.ExternalDllExeProtection] is JsonValue value
@@ -97,7 +109,10 @@ internal static class ServiceSettingsNormalizer
             && ExternalDllExeProtectionMask.TryFromLegacy(text, out var legacy))
         {
             hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = legacy.ToString();
+            return true;
         }
+
+        return false;
     }
 
     /// <summary>The schema of <paramref name="poco"/> as JSON: every key at its default, enums as their names.</summary>

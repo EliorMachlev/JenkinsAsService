@@ -55,6 +55,34 @@ public class SecretWriterNormalizeTests : IDisposable
         File.ReadAllText(ConfigPath).Should().Be(afterFirst, "an unchanged reconcile must not rewrite the file");
     }
 
+    /// <summary>
+    /// An EDEP migration adds and removes no schema path, so it once never reached the file and the service warned
+    /// about the old form at every start.
+    /// </summary>
+    [Theory]
+    [InlineData("ProcessMitigations", "Off", "Off")]
+    [InlineData("ProcessMitigations", "011", "BlockLowLabelDlls, PreferSystem32Dlls")]
+    [InlineData("ExternalDllExeProtection", "111", "All")]
+    [InlineData("ExternalDllExeProtection", "AllowNetworkImages", "BlockLowLabelDlls, PreferSystem32Dlls")]
+    public void An_edep_migration_alone_is_written(string key, string stored, string expected)
+    {
+        File.WriteAllText(ConfigPath, """{"Jenkins":{"Secret":{"Value":"s"}}}""");
+        SecretWriter.NormalizeConfig(_tempDir); // bring every other key to schema first
+        var atSchema = File.ReadAllText(ConfigPath);
+        var edited = atSchema.Replace("\"ExternalDllExeProtection\": \"All\"", $"\"{key}\": \"{stored}\"",
+            StringComparison.Ordinal);
+        edited.Should().NotBe(atSchema, "the test must actually plant the old form");
+        File.WriteAllText(ConfigPath, edited);
+
+        var (added, removed) = SecretWriter.NormalizeConfig(_tempDir);
+
+        added.Should().BeEmpty();
+        removed.Should().BeEmpty();
+        var hardening = Jenkins().GetProperty("Hardening");
+        hardening.GetProperty("ExternalDllExeProtection").GetString().Should().Be(expected);
+        hardening.TryGetProperty("ProcessMitigations", out _).Should().BeFalse();
+    }
+
     /// <summary>D2: a fresh install wrote <c>"Remoting": {}</c> where the shipped appsettings.json lists every knob.</summary>
     [Fact]
     public void A_fresh_write_lists_every_remoting_key_at_its_default()

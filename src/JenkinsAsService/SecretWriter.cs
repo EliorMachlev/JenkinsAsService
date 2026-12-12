@@ -499,9 +499,9 @@ public static class SecretWriter
     {
         var existingJson = File.Exists(configPath) ? File.ReadAllText(configPath) : "{}";
 
-        var (merged, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existingJson);
+        var (merged, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existingJson, out var migrated);
 
-        if (added.Count == 0 && removed.Count == 0)
+        if (added.Count == 0 && removed.Count == 0 && !migrated)
         {
             return (added, removed); // nothing changed — leave the file (and its ACL/ordering) untouched
         }
