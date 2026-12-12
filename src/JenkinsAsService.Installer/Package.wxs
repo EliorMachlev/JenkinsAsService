@@ -248,18 +248,21 @@
          left unset (no Property row), which is how an MSI checkbox renders cleared. Order relative to the
          empty-value restore above does not matter: empty matches no listed value, which yields Full and three
          ticked boxes - the same as the restored All. Generated from the eight masks; edit them together. -->
-    <SetProperty Id="JENKINS_EDEP_MODE" Action="SeedEdepMode" Value="Custom" Before="CostFinalize"
-                 Sequence="ui"
-                 Condition="JENKINS_EDEP ~= &quot;BlockRemoteDlls, BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls,BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls, PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls,PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls, PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls,PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;" />
-    <SetProperty Id="JENKINS_EDEP_REMOTE" Action="SeedEdepRemote" Value="1" Before="CostFinalize"
+    <SetProperty Id="JENKINS_EDEP_REMOTE" Action="SeedEdepRemote" Value="1" Before="SeedEdepLowLabel"
                  Sequence="ui"
                  Condition="NOT (JENKINS_EDEP ~= &quot;BlockLowLabelDlls, PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls,PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;)" />
-    <SetProperty Id="JENKINS_EDEP_LOWLABEL" Action="SeedEdepLowLabel" Value="1" Before="CostFinalize"
+    <SetProperty Id="JENKINS_EDEP_LOWLABEL" Action="SeedEdepLowLabel" Value="1" Before="SeedEdepSys32"
                  Sequence="ui"
                  Condition="NOT (JENKINS_EDEP ~= &quot;BlockRemoteDlls, PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls,PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;)" />
-    <SetProperty Id="JENKINS_EDEP_SYS32" Action="SeedEdepSys32" Value="1" Before="CostFinalize"
+    <SetProperty Id="JENKINS_EDEP_SYS32" Action="SeedEdepSys32" Value="1" Before="SeedEdepMode"
                  Sequence="ui"
                  Condition="NOT (JENKINS_EDEP ~= &quot;BlockRemoteDlls, BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls,BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;)" />
+    <!-- Custom exactly when a box was left cleared above, i.e. for every valid value except All. Derived from
+         the boxes rather than enumerating the ten values again: that list is 478 characters, and the sequence
+         table's Condition column holds 255 (ICE03). Hence the Before chain: the boxes must be seeded first. -->
+    <SetProperty Id="JENKINS_EDEP_MODE" Action="SeedEdepMode" Value="Custom" Before="CostFinalize"
+                 Sequence="ui"
+                 Condition="NOT JENKINS_EDEP_REMOTE OR NOT JENKINS_EDEP_LOWLABEL OR NOT JENKINS_EDEP_SYS32" />
 
     <!-- ─── Seed the Network Options checkboxes ───
          Ticked (the fresh-install default) unless the incoming property says off, in which case the box is left

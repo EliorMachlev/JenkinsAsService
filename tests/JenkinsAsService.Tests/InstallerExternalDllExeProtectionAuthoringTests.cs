@@ -142,11 +142,28 @@ public class InstallerExternalDllExeProtectionAuthoringTests
     public void Seeding_rows_are_ui_sequence_only_and_run_before_CostFinalize()
     {
         // /qn and /passive execute no UI sequence: the property must reach WriteAdvanced3 untouched there.
-        var seeds = SeedRows().ToList();
+        var seeds = SeedRows();
 
         seeds.Select(s => (string)s.Attribute("Id")!).Should().BeEquivalentTo([Mode, .. Boxes]);
         seeds.Should().OnlyContain(s => (string?)s.Attribute("Sequence") == "ui");
-        seeds.Should().OnlyContain(s => (string?)s.Attribute("Before") == "CostFinalize");
+        seeds.Should().OnlyContain(s => s.Attribute("After") == null);
+
+        // The mode is derived from the boxes, so the boxes must be seeded first: a Before chain ending at
+        // CostFinalize, with the mode row last.
+        ((string)seeds[^1].Attribute("Id")!).Should().Be(Mode);
+        ((string?)seeds[^1].Attribute("Before")).Should().Be("CostFinalize");
+    }
+
+    [Fact]
+    public void Every_seeding_condition_fits_the_sequence_table_column()
+    {
+        // InstallUISequence.Condition holds 255 characters; a longer one is an ICE03 overflow. The mode row
+        // once enumerated all ten non-All values in one 478-character condition.
+        foreach (var row in SeedRows())
+        {
+            ((string)row.Attribute("Condition")!).Length.Should().BeLessThanOrEqualTo(255,
+                (string?)row.Attribute("Action"));
+        }
     }
 
     [Fact]
@@ -190,9 +207,9 @@ public class InstallerExternalDllExeProtectionAuthoringTests
             props[Edep] = incoming;
         }
 
-        // The empty-value restore (Sequence="both", NOT JENKINS_EDEP), then the UI seeding rows in
-        // authored order. The seeding conditions are order-independent with respect to the restore, which
-        // the "" case above exercises.
+        // The empty-value restore (Sequence="both", NOT JENKINS_EDEP), then the UI seeding rows in their
+        // scheduled (Before-chain) order. The seeding conditions are order-independent with respect to the
+        // restore, which the "" case above exercises.
         if (!IsSet(props, Edep))
         {
             props[Edep] = "All";
@@ -235,9 +252,25 @@ public class InstallerExternalDllExeProtectionAuthoringTests
     private static string Named(string mask) =>
         new ExternalDllExeProtectionMask(mask[0] == '1', mask[1] == '1', mask[2] == '1').ToString();
 
-    private static IEnumerable<XElement> SeedRows() =>
-        RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
-            .Where(s => ((string?)s.Attribute("Action"))?.StartsWith("SeedEdep", StringComparison.Ordinal) == true);
+    // The seeding rows in the order Windows Installer runs them: following the Before chain back from the
+    // row scheduled before CostFinalize. Fails if the chain is broken or a row is left out of it.
+    private static List<XElement> SeedRows()
+    {
+        var rows = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
+            .Where(s => ((string?)s.Attribute("Action"))?.StartsWith("SeedEdep", StringComparison.Ordinal) == true)
+            .ToList();
+
+        var ordered = new List<XElement>();
+        var next = "CostFinalize";
+        while (rows.SingleOrDefault(r => (string?)r.Attribute("Before") == next) is { } row)
+        {
+            ordered.Insert(0, row);
+            next = (string)row.Attribute("Action")!;
+        }
+
+        ordered.Should().HaveCount(rows.Count, "every SeedEdep row must sit on one Before chain ending at CostFinalize");
+        return ordered;
+    }
 
     // [PROP] substitution - all the Formatted syntax the Next rows use.
     private static string Format(string value, IReadOnlyDictionary<string, string> props) =>
