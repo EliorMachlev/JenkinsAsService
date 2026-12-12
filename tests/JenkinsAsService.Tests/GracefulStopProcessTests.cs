@@ -112,7 +112,7 @@ public sealed class GracefulStopProcessTests
         using (var cmd = Process.GetProcessById(agent.Id))
         {
             cmd.Kill(entireProcessTree: false);
-            await cmd.WaitForExitAsync();
+            await cmd.WaitForExitAsync(TestContext.Current.CancellationToken);
         }
 
         agent.HasExited.Should().BeTrue();
@@ -137,7 +137,7 @@ public sealed class GracefulStopProcessTests
         using (var cmd = Process.GetProcessById(agent.Id))
         {
             cmd.Kill(entireProcessTree: false);
-            await cmd.WaitForExitAsync();
+            await cmd.WaitForExitAsync(TestContext.Current.CancellationToken);
         }
 
         agent.Kill();
@@ -157,7 +157,7 @@ public sealed class GracefulStopProcessTests
     public async Task Signalling_a_process_that_has_exited_reports_success_without_sending()
     {
         using var agent = Start("cmd.exe", "/c", "exit 0");
-        await agent.Exited.WaitAsync(Generous);
+        await agent.Exited.WaitAsync(Generous, TestContext.Current.CancellationToken);
 
         agent.RequestGracefulExit(out var failure).Should().BeTrue();
         failure.Should().BeNull();
@@ -168,7 +168,7 @@ public sealed class GracefulStopProcessTests
     {
         var agent = Start("cmd.exe", "/c", "exit 0");
         // Bounded but non-throwing, as before: the assertions below are about disposal, and Dispose must run.
-        await Task.WhenAny(agent.Exited, Task.Delay(Generous));
+        await Task.WhenAny(agent.Exited, Task.Delay(Generous, TestContext.Current.CancellationToken));
         agent.Dispose();
 
         agent.RunningProcesses().Should().BeEmpty();

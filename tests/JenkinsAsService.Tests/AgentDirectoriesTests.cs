@@ -237,7 +237,7 @@ public sealed class AgentDirectoriesTests : IDisposable
                 return; // Running as root: mode bits do not stop the listing.
             }
 
-            AgentDirectories.Clean(temp, warnings.Add).Should().Be(1);
+            AgentDirectories.Clean(temp, warnings.Add, TestContext.Current.CancellationToken).Should().Be(1);
         }
         finally
         {
@@ -269,7 +269,7 @@ public sealed class AgentDirectoriesTests : IDisposable
         File.WriteAllText(Path.Join(temp, "a.tmp"), "x");
         File.WriteAllText(Path.Join(temp, "sub", "deeper", "b.tmp"), "x");
 
-        AgentDirectories.Clean(temp).Should().Be(0);
+        AgentDirectories.Clean(temp, cancellationToken: TestContext.Current.CancellationToken).Should().Be(0);
 
         Directory.Exists(temp).Should().BeTrue();
         Directory.EnumerateFileSystemEntries(temp).Should().BeEmpty();
@@ -277,7 +277,7 @@ public sealed class AgentDirectoriesTests : IDisposable
 
     [Fact]
     public void Cleaning_a_missing_folder_is_a_no_op() =>
-        AgentDirectories.Clean(Path.Join(_data, "absent")).Should().Be(0);
+        AgentDirectories.Clean(Path.Join(_data, "absent"), cancellationToken: TestContext.Current.CancellationToken).Should().Be(0);
 
     [Fact]
     public void Cleaning_removes_a_link_without_following_it()
@@ -296,7 +296,7 @@ public sealed class AgentDirectoriesTests : IDisposable
             return; // No symlink privilege (non-elevated Windows without developer mode): nothing to test.
         }
 
-        AgentDirectories.Clean(temp).Should().Be(0);
+        AgentDirectories.Clean(temp, cancellationToken: TestContext.Current.CancellationToken).Should().Be(0);
 
         Directory.EnumerateFileSystemEntries(temp).Should().BeEmpty();
         File.Exists(Path.Join(outside, "keep.txt")).Should().BeTrue("the link's target is not ours to delete");
@@ -312,7 +312,7 @@ public sealed class AgentDirectoriesTests : IDisposable
         File.SetAttributes(file, FileAttributes.ReadOnly);
         sub.Attributes |= FileAttributes.ReadOnly;
 
-        AgentDirectories.Clean(temp).Should().Be(0, "build tools leave read-only files behind");
+        AgentDirectories.Clean(temp, cancellationToken: TestContext.Current.CancellationToken).Should().Be(0, "build tools leave read-only files behind");
 
         Directory.EnumerateFileSystemEntries(temp).Should().BeEmpty();
     }

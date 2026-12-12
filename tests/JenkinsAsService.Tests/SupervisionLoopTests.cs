@@ -449,7 +449,7 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _launcher.StartCount == 1);
 
         var first = worker.StopAsync(CancellationToken.None);
-        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         var later = Enumerable.Range(0, 7).Select(_ => worker.StopAsync(CancellationToken.None)).ToList();
 
         // The wait is held open: every caller must still be waiting on it, and nothing may have been killed.
@@ -458,7 +458,7 @@ public sealed class SupervisionLoopTests : IDisposable
         agent.KillCount.Should().Be(0, "nothing is killed while the graceful wait is open");
 
         gate.SetResult();
-        await Task.WhenAll(later.Prepend(first)).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAll(later.Prepend(first)).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         agent.GracefulExitRequests.Should().Be(1, "later stop calls await the first one's wait instead of starting another");
         agent.KillCount.Should().Be(1);
@@ -481,7 +481,7 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _launcher.StartCount == 1);
 
         var stop = worker.StopAsync(CancellationToken.None);
-        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         worker.KillAgentNotOwnedByGracefulStop();
 
@@ -489,7 +489,7 @@ public sealed class SupervisionLoopTests : IDisposable
         agent.DisposeCount.Should().Be(0);
 
         gate.SetResult();
-        await stop.WaitAsync(TimeSpan.FromSeconds(10));
+        await stop.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         agent.KillAllCount.Should().Be(1, "StopAsync kills what is left once its wait ends");
         agent.DisposeCount.Should().Be(1);
@@ -514,15 +514,15 @@ public sealed class SupervisionLoopTests : IDisposable
         worker.OnStopSignalledForTests = () => racingGate = Task.Run(worker.KillAgentNotOwnedByGracefulStop);
 
         var stop = worker.StopAsync(CancellationToken.None);
-        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await racingGate!.WaitAsync(TimeSpan.FromSeconds(10));
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await racingGate!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         agent.KillCount.Should().Be(0, "the gate ran as soon as it could see _stopping, and the stop already owned the agent");
         agent.KillAllCount.Should().Be(0);
         agent.GracefulExitRequests.Should().Be(1, "the agent got its CTRL+C");
 
         gate.SetResult();
-        await stop.WaitAsync(TimeSpan.FromSeconds(10));
+        await stop.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         agent.KillAllCount.Should().Be(1);
     }
 
@@ -555,15 +555,15 @@ public sealed class SupervisionLoopTests : IDisposable
         };
 
         var first = worker.StopAsync(CancellationToken.None);
-        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await agent.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         stoppingVisibleBeforeOwner.Should().BeFalse("only the stop that owns the agent may publish _stopping");
         agent.KillCount.Should().Be(0);
         agent.GracefulExitRequests.Should().Be(1, "the first stop sent CTRL+C");
 
         gate.SetResult();
-        await first.WaitAsync(TimeSpan.FromSeconds(10));
-        await second!.WaitAsync(TimeSpan.FromSeconds(10));
+        await first.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await second!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         agent.KillAllCount.Should().Be(1);
     }
 
@@ -591,14 +591,14 @@ public sealed class SupervisionLoopTests : IDisposable
         };
 
         var first = worker.StopAsync(CancellationToken.None);
-        await second!.WaitAsync(TimeSpan.FromSeconds(10));
+        await second!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         stoppingBeforeSecond.Should().Be(false, "the first stop had not published _stopping when the second killed");
 
         agent.KillAllCount.Should().Be(1,
             "a cancelled stop is still a deliberate stop; the crash path's Kill would leave orphaned build processes");
 
-        await first.WaitAsync(TimeSpan.FromSeconds(10));
+        await first.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -632,9 +632,9 @@ public sealed class SupervisionLoopTests : IDisposable
         worker.OnStopKilledForTests = () =>
             loopExitedBeforeCancel |= SpinWait.SpinUntil(() => worker.ExecuteTask!.IsCompleted, TimeSpan.FromSeconds(3));
 
-        var first = Task.Run(() => worker.StopAsync(CancellationToken.None));
+        var first = Task.Run(() => worker.StopAsync(CancellationToken.None), TestContext.Current.CancellationToken);
         await WaitUntil(() => second is not null);
-        await second!.WaitAsync(TimeSpan.FromSeconds(10));
+        await second!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         loopExitedBeforeCancel.Should().BeTrue("the loop saw the kill as the stop and returned before cancellation");
 
@@ -643,7 +643,7 @@ public sealed class SupervisionLoopTests : IDisposable
         agent.KillAllCount.Should().Be(1);
 
         release.Set();
-        await first.WaitAsync(TimeSpan.FromSeconds(10));
+        await first.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -667,13 +667,13 @@ public sealed class SupervisionLoopTests : IDisposable
         agent.OnExitCodeRead = () =>
         {
             agent.OnExitCodeRead = null;
-            stop = Task.Run(() => worker.StopAsync(CancellationToken.None));
+            stop = Task.Run(() => worker.StopAsync(CancellationToken.None), TestContext.Current.CancellationToken);
             disposedInWindow = SpinWait.SpinUntil(() => agent.WasDisposed, TimeSpan.FromSeconds(5));
         };
 
         agent.SignalExit(exitCode: 1);
         await WaitUntil(() => stop is not null);
-        await stop!.WaitAsync(TimeSpan.FromSeconds(10));
+        await stop!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         disposedInWindow.Should().BeTrue("the stop disposed the agent while the loop was reading its exit");
         logger.Messages.Should().NotContain(m => m.Contains("Service failed"), "a disposed agent's exit is not a fault");

@@ -86,7 +86,7 @@ Use a descriptive prefix:
 
 - All PRs must pass the existing test suite
 - New features should include tests
-- Tests use **xUnit**, **NSubstitute** (mocking), and **FluentAssertions**
+- Tests use **xUnit v3** (Microsoft.Testing.Platform runner, set in `global.json`), **NSubstitute** (mocking), and **FluentAssertions**
 - Run `dotnet test -c Release` before submitting
 
 ### Commits
