@@ -64,6 +64,11 @@
       <RegistryKey Root="HKLM" Key="SOFTWARE\JenkinsAsService\$(var.InstallerPlatform)">
         <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RegistryValue Name="DataPath" Type="string" Value="[DATAFOLDER]" />
+        <!-- Not a location, but it has the same problem: SERVICE_ACCOUNT is a command-line-only property, so
+             an upgrade or repair that did not pass it again re-registered the service as the default virtual
+             account and grant-data-access re-ACL'd the data folder for it - a gMSA or domain account lost its
+             access with no error. Recovered below, after the locations. -->
+        <RegistryValue Name="ServiceAccount" Type="string" Value="[SERVICE_ACCOUNT]" />
       </RegistryKey>
     </Component>
 
@@ -115,6 +120,23 @@
     <Property Id="JAS_DATADIR_COMPONENT" Secure="yes">
       <ComponentSearch Id="SearchDataByComponent"
                        Guid="$(var.JasDataFolderComponentGuid)" Type="directory" />
+    </Property>
+
+    <!-- The recorded service account, read from all three keys by all three packages: an account name is
+         not folder-shaped, so WIN64DUALFOLDERS has nothing to rewrite (see the note below). No
+         ComponentSearch fallback exists for it - an install that predates the value has none to find and
+         keeps the default, exactly as before. -->
+    <Property Id="JAS_SVCACCOUNT_X64" Secure="yes">
+      <RegistrySearch Id="SearchServiceAccountX64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x64"
+                      Name="ServiceAccount" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCACCOUNT_ARM64" Secure="yes">
+      <RegistrySearch Id="SearchServiceAccountArm64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\arm64"
+                      Name="ServiceAccount" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCACCOUNT_X86" Secure="yes">
+      <RegistrySearch Id="SearchServiceAccountX86" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x86"
+                      Name="ServiceAccount" Type="raw" Bitness="always32" />
     </Property>
 
     <!-- ─── 3. Apply. SetProperty (a type-51 property-setting custom action) rather than SetDirectory, so the
@@ -196,6 +218,19 @@
     <SetProperty Id="DATAFOLDER" Action="RecoverDataDirFromComponent" Value="[JAS_DATADIR_COMPONENT]"
                  After="RecoverDataDirFromX86" Sequence="both"
                  Condition="JAS_DATADIR_COMPONENT AND NOT DATAFOLDER" />
+    <!-- SERVICE_ACCOUNT has no Property-table default (Package.wxs), so `NOT SERVICE_ACCOUNT` reads as "not
+         passed, or passed empty" - the bundle forwards it empty - and an explicit account still wins. The
+         default is applied afterwards by the empty-value restore before CostFinalize, so it fills only what
+         these leave empty. They run after the gate, which a blocked migration never gets past anyway. -->
+    <SetProperty Id="SERVICE_ACCOUNT" Action="RecoverServiceAccountFromX64" Value="[JAS_SVCACCOUNT_X64]"
+                 After="BlockArchMigration" Sequence="both"
+                 Condition="JAS_SVCACCOUNT_X64 AND NOT SERVICE_ACCOUNT" />
+    <SetProperty Id="SERVICE_ACCOUNT" Action="RecoverServiceAccountFromArm64" Value="[JAS_SVCACCOUNT_ARM64]"
+                 After="RecoverServiceAccountFromX64" Sequence="both"
+                 Condition="JAS_SVCACCOUNT_ARM64 AND NOT SERVICE_ACCOUNT" />
+    <SetProperty Id="SERVICE_ACCOUNT" Action="RecoverServiceAccountFromX86" Value="[JAS_SVCACCOUNT_X86]"
+                 After="RecoverServiceAccountFromArm64" Sequence="both"
+                 Condition="JAS_SVCACCOUNT_X86 AND NOT SERVICE_ACCOUNT" />
 
     <!-- ─── 4. The cross-architecture gate, which is deliberately ASYMMETRIC.
 

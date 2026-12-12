@@ -117,8 +117,13 @@
          For a password-based or gMSA account override SERVICE_ACCOUNT='DOMAIN\svc' (+ '$' for gMSA) and
          SERVICE_PASSWORD (empty for gMSA/virtual). The data-folder ACL is derived from SERVICE_ACCOUNT, so
          there is one identity to get right; the separate SERVICE_ACCOUNT_DOMAIN/SERVICE_ACCOUNT_NAME pair
-         the old util:PermissionEx authoring needed is gone. ─── -->
-    <Property Id="SERVICE_ACCOUNT" Value="$(var.JasDefaultServiceAccount)" Secure="yes" />
+         the old util:PermissionEx authoring needed is gone.
+         NO Value here, unlike the other defaulted settings: an upgrade or repair that does not pass
+         SERVICE_ACCOUNT again must keep the recorded account (InstallLocation.wxs recovers it), and a
+         Property-table default would read as "passed". The default comes from the empty-value restore below,
+         which runs after the recovery. A password-based account still needs SERVICE_PASSWORD on every upgrade
+         and repair: the password is never recorded. ─── -->
+    <Property Id="SERVICE_ACCOUNT" Secure="yes" />
     <Property Id="SERVICE_PASSWORD" Secure="yes" Hidden="yes" />
 
     <!-- Opt-out of update-secret's verification of the URL and Java path it writes (absolute URL with an
@@ -229,6 +234,8 @@
                  Sequence="both" Condition="NOT JENKINS_MAX_RETRIES" />
     <SetProperty Id="JENKINS_EDEP" Value="$(var.JasDefaultEdep)" Before="CostFinalize"
                  Sequence="both" Condition="NOT JENKINS_EDEP" />
+    <!-- For SERVICE_ACCOUNT this is also the ONLY source of the default (no Property-table value), applied
+         after InstallLocation.wxs has recovered a recorded account. -->
     <SetProperty Id="SERVICE_ACCOUNT" Value="$(var.JasDefaultServiceAccount)" Before="CostFinalize"
                  Sequence="both" Condition="NOT SERVICE_ACCOUNT" />
 
