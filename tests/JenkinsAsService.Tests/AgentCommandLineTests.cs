@@ -17,13 +17,15 @@ public sealed class AgentCommandLineTests : IDisposable
 
     public void Dispose() => _dataDir.Dispose();
 
-    private AgentCommandLine Create(bool viaFile, string? noProxyHost = null, bool sanitize = false)
+    private AgentCommandLine Create(bool viaFile, string? noProxyHost = null, bool sanitize = false,
+        Action<ServiceSettings>? configure = null)
     {
         var settings = new ServiceSettings();
         settings.Hardening.SanitizeEnvironment = sanitize;
         settings.Connection.Url = "https://jenkins.example:8443/";
         settings.Connection.HttpUsername = "bauser";
         settings.Secret.ViaFile = viaFile;
+        configure?.Invoke(settings);
         var resolver = Substitute.For<ISecretResolver>();
         resolver.Resolve(settings).Returns(AgentSecret);
         resolver.ResolveProtected(settings, ProtectedSetting.HttpPassword).Returns(HttpPassword);
@@ -78,6 +80,74 @@ public sealed class AgentCommandLineTests : IDisposable
 
         psi.ArgumentList[psi.ArgumentList.IndexOf(AgentRemotingOptions.SecretOption) + 1].Should().Be(AgentSecret);
         File.Exists(Path.Join(_dataDir, AgentSecretFile.FileName)).Should().BeFalse();
+    }
+
+    // ─── Secret variables (Secret:Mode EnvironmentVariable) ─────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_variable_holding_the_secret_never_reaches_the_agent(bool sanitize)
+    {
+        // The service inherits the machine variable its secret is stored in; the resolver reads it from the machine
+        // store, so passing it on only hands the secret to every build step. Sanitization off used to do exactly that.
+        var name = "JAS_TEST_SECRET_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(name, AgentSecret);
+        try
+        {
+            var commandLine = Create(viaFile: true, sanitize: sanitize, configure: s =>
+            {
+                s.Secret.Mode = SecretMode.EnvironmentVariable;
+                s.Secret.Value = name;
+                s.Hardening.AllowedEnvironmentVariables = name;
+            });
+
+            var psi = commandLine.Build(ConnectionMethod.WebSocket);
+
+            psi.Environment.Keys.Should().NotContain(k => k.Equals(name, StringComparison.OrdinalIgnoreCase));
+            psi.Environment.Values.Should().NotContain(AgentSecret);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null);
+        }
+    }
+
+    [Fact]
+    public void RemoveSecretVariables_drops_every_protected_setting_variable_in_any_case()
+    {
+        var settings = new ServiceSettings();
+        settings.Secret.Mode = SecretMode.EnvironmentVariable;
+        settings.Secret.Value = SecretStoreNames.EnvironmentVariable;
+        settings.Connection.ProxyPassword = SecretStoreNames.ProxyPasswordEnvironmentVariable;
+        settings.Connection.HttpPassword = SecretStoreNames.HttpPasswordEnvironmentVariable;
+        settings.Connection.WebSocketHeaders = SecretStoreNames.WebSocketHeadersEnvironmentVariable;
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            [SecretStoreNames.EnvironmentVariable.ToLowerInvariant()] = "a",
+            [SecretStoreNames.ProxyPasswordEnvironmentVariable] = "b",
+            [SecretStoreNames.HttpPasswordEnvironmentVariable] = "c",
+            [SecretStoreNames.WebSocketHeadersEnvironmentVariable] = "d",
+            ["PATH"] = "x",
+        };
+
+        AgentCommandLine.RemoveSecretVariables(environment, settings);
+
+        environment.Keys.Should().Equal("PATH");
+    }
+
+    [Fact]
+    public void RemoveSecretVariables_leaves_the_environment_alone_in_other_modes()
+    {
+        // Outside EnvironmentVariable mode Secret:Value is the secret (or its ciphertext), never a variable name.
+        var settings = new ServiceSettings();
+        settings.Secret.Mode = SecretMode.Dpapi;
+        settings.Secret.Value = "PATH";
+        var environment = new Dictionary<string, string?> { ["PATH"] = "x" };
+
+        AgentCommandLine.RemoveSecretVariables(environment, settings);
+
+        environment.Should().ContainKey("PATH");
     }
 
     // ─── NO_PROXY (#119) ────────────────────────────────────────────────
