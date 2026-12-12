@@ -81,9 +81,16 @@ public static class DataDirectoryAcl
         var security = SecurityFor(AccountSid.Resolve(serviceAccount));
 
         // Normally already created by the DataFolderAcl component; created here so a missing directory is
-        // not an install failure for the very thing this action exists to set up.
-        var directory = Directory.CreateDirectory(directoryPath);
-        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        // not an install failure for the very thing this action exists to set up. No trailing separator: with one,
+        // the link check would look at the link's target instead.
+        Directory.CreateDirectory(directoryPath);
+        var directory = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath)));
+
+        // Held before it is inspected and until the walk is done: a folder a local user pre-created (and owns) could
+        // otherwise be swapped for a junction between the link check and the DACL write, which would land on, and
+        // propagate through, the junction's target.
+        using var rootGuard = Hold(directory.FullName);
+        if (rootGuard.IsLink || !rootGuard.IsDirectory)
         {
             throw new IOException("The directory is a link (junction or symbolic link); its target is not changed.");
         }
@@ -101,7 +108,7 @@ public static class DataDirectoryAcl
 
         // Propagation only rewrites *inherited* entries. What a local user left on a child they pre-created
         // (an owner, explicit ACEs, inheritance switched off) is not touched by it.
-        ResetChildren(directory, AccountSid.Resolve(serviceAccount), caller.User);
+        ResetChildren(directory, rootGuard, AccountSid.Resolve(serviceAccount), caller.User);
     }
 
     /// <summary>
@@ -109,30 +116,106 @@ public static class DataDirectoryAcl
     /// principal owns, and drops explicit entries for anyone but SYSTEM, Administrators and the service account.
     /// The folders the service hardened itself (secret file, heap dumps, cleaned temp) carry exactly those three
     /// principals, so they come through unchanged.
+    /// <para>
+    /// This runs as SYSTEM over folders a local user may own, so nothing is judged by its path alone (see
+    /// <see cref="DirectoryGuard"/>): each entry is held open before it is checked for a link, and stays held while
+    /// its DACL is read and written; a folder stays held until everything below it is done, so neither it nor any
+    /// folder above it can be renamed or replaced meanwhile. Each held entry must also really be where the walk
+    /// expects it (its final path is its parent's plus its name): that catches a held, empty folder its owner turned
+    /// into a junction in place, which holding alone does not prevent.
+    /// </para>
     /// </summary>
     [SupportedOSPlatform("windows")]
-    internal static void ResetChildren(DirectoryInfo root, SecurityIdentifier account, SecurityIdentifier? caller)
+    private static void ResetChildren(DirectoryInfo root, DirectoryGuard rootGuard, SecurityIdentifier account,
+        SecurityIdentifier? caller)
     {
-        var pending = new Stack<DirectoryInfo>();
-        pending.Push(root);
-        while (pending.Count > 0)
+        var open = new Stack<(DirectoryGuard Guard, IEnumerator<FileSystemInfo> Entries)>();
+        try
         {
-            var directory = pending.Pop();
-            foreach (var entry in directory.EnumerateFileSystemInfos())
+            open.Push((rootGuard, root.EnumerateFileSystemInfos().GetEnumerator()));
+            while (open.Count > 0)
             {
-                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                var (parent, entries) = open.Peek();
+                if (!entries.MoveNext())
                 {
-                    continue; // its target is not ours to change, and not ours to descend into
+                    open.Pop();
+                    entries.Dispose();
+                    if (open.Count > 0)
+                    {
+                        parent.Dispose(); // the root guard belongs to the caller
+                    }
+
+                    continue;
                 }
 
-                ResetEntry(entry, account, caller);
-                if (entry is DirectoryInfo child)
+                var entry = entries.Current;
+                var guard = DirectoryGuard.OpenEntry(entry.FullName);
+                if (guard is null)
                 {
-                    pending.Push(child);
+                    if (!Path.Exists(entry.FullName))
+                    {
+                        continue; // gone since it was listed: nothing left to secure
+                    }
+
+                    throw new IOException(
+                        $"'{entry.FullName}' could not be opened to secure it: another process holds it open for deletion, or access is denied.");
+                }
+
+                var pushed = false;
+                try
+                {
+                    if (parent.FinalPath is { } parentPath
+                        && !string.Equals(guard.FinalPath, Path.Join(parentPath, entry.Name), StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new IOException($"'{entry.FullName}' is not where it was listed (a folder above it was "
+                            + "replaced by a link while it was being secured); nothing below it is changed.");
+                    }
+
+                    if (guard.IsLink)
+                    {
+                        continue; // its target is not ours to change, and not ours to descend into
+                    }
+
+                    // The held entry decides file or folder, not the listing, which may be stale.
+                    FileSystemInfo held = guard.IsDirectory ? new DirectoryInfo(entry.FullName) : new FileInfo(entry.FullName);
+                    ResetEntry(held, account, caller);
+                    if (held is DirectoryInfo folder)
+                    {
+                        open.Push((guard, folder.EnumerateFileSystemInfos().GetEnumerator()));
+                        pushed = true;
+                    }
+                }
+                finally
+                {
+                    if (!pushed)
+                    {
+                        guard.Dispose();
+                    }
+                }
+            }
+        }
+        finally
+        {
+            while (open.Count > 0)
+            {
+                var (guard, entries) = open.Pop();
+                entries.Dispose();
+                if (open.Count > 0)
+                {
+                    guard.Dispose();
                 }
             }
         }
     }
+
+    /// <summary>
+    /// Holds <paramref name="path"/> with attributes-only access (<see cref="DirectoryGuard.OpenEntry"/>): no data
+    /// access, so the DACL writes by path that follow never meet a sharing conflict with it.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static DirectoryGuard Hold(string path) =>
+        DirectoryGuard.OpenEntry(path)
+        ?? throw new IOException("The directory could not be opened to secure it: another process holds it open for deletion, or access is denied.");
 
     [SupportedOSPlatform("windows")]
     private static void ResetEntry(FileSystemInfo entry, SecurityIdentifier account, SecurityIdentifier? caller)

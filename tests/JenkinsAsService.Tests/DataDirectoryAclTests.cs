@@ -153,6 +153,31 @@ public class DataDirectoryAclTests : IDisposable
             .Should().NotBeEmpty("a folder left with no SYSTEM entry goes back to inheriting rather than being locked");
     }
 
+    /// <summary>
+    /// Each entry is held open while its DACL is reset (so it cannot be swapped for a link meanwhile); the hold asks
+    /// for attributes only, so a file another process is writing - a log - is still reset, not a sharing failure.
+    /// </summary>
+    [Fact]
+    public void Grant_resets_a_file_another_process_has_open_for_writing()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var file = Path.Join(Directory.CreateDirectory(Path.Join(_tempDir, "logs")).FullName, "agent.log");
+        File.WriteAllText(file, "x");
+        GrantExplicitly(new FileInfo(file), users);
+
+        using (new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+        {
+            DataDirectoryAcl.Grant(_tempDir, WindowsIdentity.GetCurrent().Name).Should().BeTrue();
+        }
+
+        FileRulesFor(file, users.Value).Should().BeEmpty();
+    }
+
     /// <summary>The secret file, heap-dump folder and temp folder carry their own protected DACLs; keep them.</summary>
     [Fact]
     public void Grant_keeps_the_protected_DACL_of_a_folder_the_service_hardened_itself()
