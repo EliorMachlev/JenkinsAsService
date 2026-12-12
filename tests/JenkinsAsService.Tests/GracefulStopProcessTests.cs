@@ -214,6 +214,48 @@ public sealed class GracefulStopProcessTests
 
     // The agent plus a task that completes once it has written a line to stdout - an observed signal that it
     // is running its loop, in place of a fixed delay. Faults (rather than hangs) after Generous.
+    [Fact]
+    public void Kill_absorbs_a_tree_kill_that_could_not_terminate_every_process()
+    {
+        // Process.Kill(entireProcessTree: true) wraps each per-process failure (access denied, an exit race) in an
+        // AggregateException; IAgentProcess.Kill must not let it reach the worker, whose stop and crash paths
+        // dispose the handle and delete the launch files only after Kill returns.
+        var partial = new AggregateException("Not all processes in the process tree could be terminated.",
+            new System.ComponentModel.Win32Exception(5), new System.ComponentModel.Win32Exception(5));
+
+        var kill = () => AgentProcessLauncher.KillQuietly(() => throw partial);
+
+        kill.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Kill_still_absorbs_a_bare_win32_or_already_exited_failure()
+    {
+        ((Action)(() => AgentProcessLauncher.KillQuietly(() => throw new System.ComponentModel.Win32Exception(5))))
+            .Should().NotThrow();
+        ((Action)(() => AgentProcessLauncher.KillQuietly(() => throw new InvalidOperationException())))
+            .Should().NotThrow();
+    }
+
+    [Fact]
+    public void Kill_does_not_hide_an_unrelated_failure()
+    {
+        var kill = () => AgentProcessLauncher.KillQuietly(() =>
+            throw new AggregateException(new OutOfMemoryException()));
+
+        kill.Should().Throw<AggregateException>();
+    }
+
+    [Fact]
+    public void Kill_after_dispose_does_not_throw()
+    {
+        var agent = OperatingSystem.IsWindows() ? Start("cmd.exe", "/c", "exit 0") : Start("sh", "-c", "exit 0");
+        agent.Dispose();
+
+        agent.Invoking(a => a.Kill()).Should().NotThrow();
+        agent.Invoking(a => a.KillAll()).Should().NotThrow();
+    }
+
     private static (IAgentProcess Agent, Task Ready) StartWithReadiness(string fileName, params string[] arguments) =>
         StartWithReadinessIn(null, fileName, arguments);
 

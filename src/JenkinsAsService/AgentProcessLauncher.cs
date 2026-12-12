@@ -89,6 +89,33 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         return handle;
     }
 
+    /// <summary>
+    /// Runs a tree kill under <see cref="IAgentProcess.Kill"/>'s never-throws contract. A tree kill reports a process
+    /// it could not terminate (access denied, or the OS racing its exit) as an <see cref="AggregateException"/> of
+    /// <see cref="Win32Exception"/>s, not as a bare one, so catching only the latter let it escape into the worker,
+    /// where it skipped disposing the handle and deleting the launch files on stop, and failed the service on a crash.
+    /// </summary>
+    internal static void KillQuietly(Action kill)
+    {
+        try
+        {
+            kill();
+        }
+        catch (InvalidOperationException)
+        {
+            // Process already exited (or was never associated) — nothing to kill.
+        }
+        catch (Win32Exception)
+        {
+            // Kill can fail (access denied, or the OS races the process's own exit). Abandoning a
+            // possibly-orphaned process is better than faulting the watchdog; the handle is discarded.
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.All(e => e is Win32Exception or InvalidOperationException))
+        {
+            // Part of the tree could not be killed: the same case as above, once per process.
+        }
+    }
+
     private sealed class SystemAgentProcess : IAgentProcess
     {
         // Captured in a local (not read from a field) so a late-delivered Exited from THIS process can never
@@ -183,25 +210,13 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         public string? JobLimitError { get; private set; }
         public long? PeakJobMemoryUsed => _job?.PeakJobMemoryUsed;
 
-        public void Kill()
+        public void Kill() => KillQuietly(() =>
         {
-            try
+            if (!_process.HasExited)
             {
-                if (!_process.HasExited)
-                {
-                    _process.Kill(entireProcessTree: true);
-                }
+                _process.Kill(entireProcessTree: true);
             }
-            catch (InvalidOperationException)
-            {
-                // Process already exited — nothing to kill.
-            }
-            catch (Win32Exception)
-            {
-                // Kill can fail (access denied, or the OS races the process's own exit). Abandoning a
-                // possibly-orphaned process is better than faulting the watchdog; the handle is discarded.
-            }
-        }
+        });
 
         public bool RequestGracefulExit(out string? failure)
         {
