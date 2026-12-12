@@ -53,6 +53,42 @@ public class UninstallCleanupTests : IDisposable
         UninstallCleanup.IsSafeToDelete(path + Path.DirectorySeparatorChar).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(Environment.SpecialFolder.Windows, @"System32\drivers")]
+    [InlineData(Environment.SpecialFolder.System, @"config\systemprofile")]
+    [InlineData(Environment.SpecialFolder.ProgramFiles, @"Java\jdk-21")]
+    public void Refuses_folders_anywhere_inside_system_trees(Environment.SpecialFolder folder, string below)
+    {
+        var root = Environment.GetFolderPath(folder);
+        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
+        {
+            return; // not present on this machine
+        }
+
+        var path = Path.Join(root, below);
+        UninstallCleanup.IsSafeToDelete(path).Should().BeFalse("it passes the depth check but lies inside {0}", root);
+        UninstallCleanup.IsSafeToRestrict(path).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Refuses_a_whole_user_profile_but_accepts_a_folder_inside_one()
+    {
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var profiles = Path.GetDirectoryName(profile);
+        if (string.IsNullOrEmpty(profiles) || !Path.IsPathFullyQualified(profile))
+        {
+            return;
+        }
+
+        // Two levels deep, so the depth rule alone let another account's profile through.
+        var someoneElse = Path.Join(profiles, "jas-other-user");
+        UninstallCleanup.IsSafeToDelete(someoneElse).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(someoneElse).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(profiles).Should().BeFalse();
+
+        UninstallCleanup.IsSafeToDelete(Path.Join(someoneElse, "jenkins")).Should().BeTrue();
+    }
+
     [Fact]
     public void Accepts_the_default_data_directory()
     {

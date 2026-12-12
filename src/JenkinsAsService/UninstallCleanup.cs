@@ -29,40 +29,104 @@ internal static class UninstallCleanup
     private const int MaxReportedFailures = 10;
 
     /// <summary>
-    /// Directories that must never be deleted as a data directory, even if configured as one.
+    /// Directories that must never be deleted or restricted as a data directory, even if configured as one.
     /// <para>
     /// Resolved once at first use rather than on every call: <see cref="Environment.GetFolderPath"/> hits the
-    /// shell API per invocation, and this list is fixed for the life of the process. A
-    /// <see cref="StringComparer.OrdinalIgnoreCase"/> set also turns the check into one hash lookup instead
-    /// of a linear scan of string comparisons.
+    /// shell API per invocation, and these lists are fixed for the life of the process.
     /// </para>
     /// </summary>
-    private static readonly HashSet<string> ProtectedPaths = BuildProtectedPaths();
+    private static readonly ProtectedLocations Protected = ProtectedLocations.Build();
 
-    private static HashSet<string> BuildProtectedPaths()
+    /// <summary>
+    /// The three ways a path can be off limits.
+    /// <list type="bullet">
+    /// <item><see cref="Exact"/>: the folder itself (<c>%ProgramData%</c>, the running account's profile). Folders
+    /// below it are fine; the shipped default lives in <c>%ProgramData%</c>.</item>
+    /// <item><see cref="Trees"/>: the folder and everything below it. Nothing under <c>%WINDIR%</c> or Program Files
+    /// is a data directory of ours, and <c>C:\Windows\System32\drivers</c> passes a depth check easily.</item>
+    /// <item><see cref="ProfileRoots"/>: the folder holding the user profiles (<c>C:\Users</c>) and each profile in
+    /// it. This runs as SYSTEM, whose own profile sits under <c>%WINDIR%</c>, so the <c>UserProfile</c> entry alone
+    /// never covered <c>C:\Users\alice</c>, which is two levels deep and would otherwise pass.</item>
+    /// </list>
+    /// All entries are <see cref="PathRules.Normalize"/>d.
+    /// </summary>
+    private sealed record ProtectedLocations(HashSet<string> Exact, string[] Trees, string[] ProfileRoots)
     {
-        Environment.SpecialFolder[] folders =
-        [
-            Environment.SpecialFolder.Windows,
-            Environment.SpecialFolder.System,
-            Environment.SpecialFolder.SystemX86,
-            Environment.SpecialFolder.ProgramFiles,
-            Environment.SpecialFolder.ProgramFilesX86,
-            Environment.SpecialFolder.CommonApplicationData,
-            Environment.SpecialFolder.UserProfile,
-        ];
-
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var folder in folders)
+        internal static ProtectedLocations Build()
         {
-            var path = Environment.GetFolderPath(folder);
-            if (!string.IsNullOrEmpty(path))
+            var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folder in (Environment.SpecialFolder[])
+                [Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolder.UserProfile])
             {
-                paths.Add(PathRules.Normalize(path));
+                AddFolder(exact, Environment.GetFolderPath(folder));
             }
+
+            var trees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folder in (Environment.SpecialFolder[])
+                [
+                    Environment.SpecialFolder.Windows,
+                    Environment.SpecialFolder.System,
+                    Environment.SpecialFolder.SystemX86,
+                    Environment.SpecialFolder.ProgramFiles,
+                    Environment.SpecialFolder.ProgramFilesX86,
+                ])
+            {
+                AddFolder(trees, Environment.GetFolderPath(folder));
+            }
+
+            // %PUBLIC% is C:\Users\Public for every account, SYSTEM included; the current profile's parent covers
+            // an interactive run (tests, the console commands).
+            var profileRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            AddFolder(profileRoots, ParentOf(Environment.GetEnvironmentVariable("PUBLIC")));
+            AddFolder(profileRoots, ParentOf(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+
+            return new ProtectedLocations(exact, [.. trees], [.. profileRoots]);
         }
 
-        return paths;
+        internal bool Covers(string normalized)
+        {
+            if (Exact.Contains(normalized))
+            {
+                return true;
+            }
+
+            foreach (var tree in Trees)
+            {
+                if (string.Equals(normalized, tree, StringComparison.OrdinalIgnoreCase)
+                    || PathRules.IsStrictlyInside(normalized, tree))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var profiles in ProfileRoots)
+            {
+                if (string.Equals(normalized, profiles, StringComparison.OrdinalIgnoreCase)
+                    || (PathRules.IsStrictlyInside(normalized, profiles)
+                        && normalized.IndexOf('\\', profiles.Length + 1) < 0))
+                {
+                    return true; // the profiles folder, or one whole profile in it
+                }
+            }
+
+            return false;
+        }
+
+        private static string? ParentOf(string? path) =>
+            string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) ? null : Path.GetDirectoryName(path);
+
+        private static void AddFolder(HashSet<string> set, string? path)
+        {
+            if (!string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path))
+            {
+                // A drive root is refused by its own check; as a tree it would cover the whole drive.
+                var root = Path.GetPathRoot(path);
+                if (string.IsNullOrEmpty(root) || !PathRules.SamePath(path, root))
+                {
+                    set.Add(PathRules.Normalize(path));
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -71,7 +135,8 @@ internal static class UninstallCleanup
     /// <c>Agent:DataDirectory</c> is operator-supplied, and this runs as SYSTEM during uninstall with a
     /// recursive delete — the one place in this product where a bad config value could take the machine with
     /// it. A path is rejected unless it is absolute, is not a drive root, sits at least two levels below the
-    /// root (so <c>C:\Data</c> is refused), and is not a well-known system directory.
+    /// root (so <c>C:\Data</c> is refused), is not a well-known system directory, does not lie inside
+    /// <c>%WINDIR%</c> or Program Files, and is not a whole user profile.
     /// </para>
     /// </summary>
     internal static bool IsSafeToDelete(string? path) =>
@@ -122,7 +187,7 @@ internal static class UninstallCleanup
             return false; // a drive root, or not rooted at all
         }
 
-        return !ProtectedPaths.Contains(PathRules.Normalize(full));
+        return !Protected.Covers(PathRules.Normalize(full));
     }
 
     /// <summary>
