@@ -535,7 +535,8 @@ public static class SecretWriter
         return created;
     }
 
-    // Rebuilds the root: every non-Jenkins top-level section is preserved, the Jenkins section replaced.
+    // Rebuilds the root: every non-Jenkins top-level section is preserved, the Jenkins section replaced (and written
+    // as "Jenkins", however the file spelt it).
     // Whole or not at all, through ConfigFileWriter: an in-place truncate-and-write that fails half way would
     // leave a config the service cannot parse, with the secret gone.
     private static void WriteRoot(string configPath, JsonObject? existingRoot, JsonObject jenkins,
@@ -546,7 +547,7 @@ public static class SecretWriter
         {
             foreach (var kvp in existingRoot)
             {
-                if (kvp.Key != ConfigSectionName)
+                if (!string.Equals(kvp.Key, ConfigSectionName, StringComparison.OrdinalIgnoreCase))
                 {
                     root[kvp.Key] = kvp.Value?.DeepClone();
                 }
@@ -597,6 +598,12 @@ public static class SecretWriter
         AllowDuplicateProperties = false,
     };
 
+    // That provider also matches keys whatever their case, so a hand-written "jenkins" or "agent" is the Jenkins or
+    // Agent section to the service and must be to every write: looked up case-sensitively, it was missed, and the
+    // write added a second, canonically spelt one beside it, which the provider refuses as a repeated key (or a
+    // full write rebuilt the section from defaults). Lookups on the parsed file, and on its clones, ignore case.
+    private static readonly JsonNodeOptions ConfigNodeOptions = new() { PropertyNameCaseInsensitive = true };
+
     /// <summary>
     /// Why the config file in <paramref name="basePath"/> cannot be the base of a write, or null when it can (it is
     /// missing, empty, or a JSON object whose <c>Jenkins</c> section, if any, is an object). Every write refuses such a
@@ -645,9 +652,15 @@ public static class SecretWriter
         }
 
         JsonNode? node;
+        string? caseVariant;
         try
         {
-            node = JsonNode.Parse(text, documentOptions: ConfigParseOptions);
+            using (var document = JsonDocument.Parse(text, ConfigParseOptions))
+            {
+                caseVariant = CaseVariantKey(document.RootElement, prefix: "");
+            }
+
+            node = JsonNode.Parse(text, ConfigNodeOptions, ConfigParseOptions);
         }
         catch (JsonException ex)
         {
@@ -655,6 +668,14 @@ public static class SecretWriter
             var where = ex.LineNumber is { } line ? $" (line {line + 1})" : "";
             throw new InvalidOperationException(
                 $"The config file {configPath} could not be parsed{where}: it must be valid JSON, with no key repeated. {UnreadableAdvice}", ex);
+        }
+
+        // Checked before anything is looked up: a case-insensitive object holding two such keys throws on first use.
+        // The service's provider refuses the file too. Names the key's path, never a value.
+        if (caseVariant is not null)
+        {
+            throw new InvalidOperationException(
+                $"The config file {configPath} repeats the key {caseVariant} in a different case, which the service reads as the same key. {UnreadableAdvice}");
         }
 
         if (node is not JsonObject root)
@@ -670,6 +691,41 @@ public static class SecretWriter
         }
 
         return root;
+    }
+
+    // The Section:Key path of the first key that repeats an earlier one at its level in another case, or null.
+    private static string? CaseVariantKey(JsonElement element, string prefix)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in element.EnumerateObject())
+            {
+                var path = prefix.Length == 0 ? property.Name : prefix + ":" + property.Name;
+                if (!seen.Add(property.Name))
+                {
+                    return path;
+                }
+
+                if (CaseVariantKey(property.Value, path) is { } nested)
+                {
+                    return nested;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in element.EnumerateArray())
+            {
+                if (CaseVariantKey(item, $"{prefix}:{index++}") is { } nested)
+                {
+                    return nested;
+                }
+            }
+        }
+
+        return null;
     }
 
     private const string UnreadableAdvice =

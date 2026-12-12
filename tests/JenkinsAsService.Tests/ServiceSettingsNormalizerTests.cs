@@ -238,4 +238,17 @@ public class ServiceSettingsNormalizerTests
         hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be("BlockRemoteDlls");
         hardening.ContainsKey("ProcessMitigations").Should().BeFalse();
     }
+
+    // The service reads keys whatever their case, so the rename must too: missed, the old key was pruned and the new
+    // one added at All, turning back on what the operator had switched off.
+    [Theory]
+    [InlineData("""{ "jenkins": { "hardening": { "processMitigations": "Off" } } }""", "Off")]
+    [InlineData("""{ "JENKINS": { "Hardening": { "PROCESSMITIGATIONS": "Off", "externalDllExeProtection": "BlockRemoteDlls" } } }""", "BlockRemoteDlls")]
+    public void Upgrade_moves_the_earlier_name_whatever_the_case_of_its_keys(string existing, string expected)
+    {
+        var hardening = Merged(existing)["Jenkins"]!["Hardening"]!.AsObject();
+
+        hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be(expected);
+        hardening.Select(p => p.Key).Should().NotContain(k => k.Equals("ProcessMitigations", StringComparison.OrdinalIgnoreCase));
+    }
 }

@@ -82,14 +82,20 @@ internal static class ServiceSettingsNormalizer
     // on a protection the operator had switched off for their builds. When both are present the new one wins.
     private static bool RenameLegacyEdepKey(JsonObject existing)
     {
-        if (existing[ConfigKeys.Section]?[ConfigKeys.Hardening.Name] is not JsonObject hardening
-            || !hardening.TryGetPropertyValue(ConfigKeys.Hardening.LegacyProcessMitigations, out var old))
+        // Found whatever their case, as the reconcile finds every key: a case-sensitive miss here let the reconcile
+        // prune the old key and add the new one at its default.
+        if (FindKey(existing, ConfigKeys.Section) is not { } section
+            || existing[section] is not JsonObject jenkins
+            || FindKey(jenkins, ConfigKeys.Hardening.Name) is not { } hardeningKey
+            || jenkins[hardeningKey] is not JsonObject hardening
+            || FindKey(hardening, ConfigKeys.Hardening.LegacyProcessMitigations) is not { } oldKey)
         {
             return false;
         }
 
-        hardening.Remove(ConfigKeys.Hardening.LegacyProcessMitigations);
-        if (!hardening.ContainsKey(ConfigKeys.Hardening.ExternalDllExeProtection))
+        var old = hardening[oldKey];
+        hardening.Remove(oldKey);
+        if (FindKey(hardening, ConfigKeys.Hardening.ExternalDllExeProtection) is null)
         {
             hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = old;
         }
