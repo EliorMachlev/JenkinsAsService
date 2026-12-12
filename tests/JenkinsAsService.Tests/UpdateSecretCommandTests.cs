@@ -535,6 +535,34 @@ public class UpdateSecretCommandTests : IDisposable
         jenkins.GetProperty("Logging").GetProperty("DebugMode").GetBoolean().Should().BeTrue();
     }
 
+    // A SHA-1 thumbprint, as the Windows certificate dialog shows: it never matched the SHA-256 pin, so every
+    // agent.jar download failed as if the controller were down.
+    private const string Sha1Thumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
+
+    [Fact]
+    public void A_thumbprint_that_is_not_sha256_is_refused_by_name_and_nothing_is_written()
+    {
+        var stderr = CaptureStderr(() => RunCommand(
+            ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected",
+             "--thumbprint", Sha1Thumbprint], _tempDir).Should().Be(1));
+
+        stderr.Should().Contain("--thumbprint").And.Contain("SHA-256").And.NotContain(Sha1Thumbprint);
+        File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse("nothing was written");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89")]
+    public void An_empty_or_sha256_thumbprint_is_written_as_given(string thumbprint)
+    {
+        RunCommand(
+            ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected",
+             "--thumbprint", thumbprint], _tempDir).Should().Be(0);
+
+        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Connection")
+            .GetProperty("ControllerCertThumbprint").GetString().Should().Be(thumbprint);
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     private JsonDocument ReadConfig()

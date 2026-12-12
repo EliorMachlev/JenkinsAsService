@@ -27,7 +27,7 @@ internal static class UpdateSecretOptions
         ("--url", (s, _, v) => s.Url = v),
         ("--mode", (s, o, v) => s.Mode = ParseOrFail(s, o, v, ParseMode)),
         ("--dpapi-scope", (s, o, v) => s.Fields = s.Fields with { DpapiScope = ParseOrFail(s, o, v, ParseDpapiScope) }),
-        ("--thumbprint", (s, _, v) => s.Thumbprint = v),
+        ("--thumbprint", (s, o, v) => s.Thumbprint = ParseThumbprint(s, o, v)),
         ("--service-account", (s, _, v) => s.ServiceAccount = v),
         ("--set-data-dir", (s, _, v) => s.SetDataDir = SanitizePathArgument(v)),
         ("--agent-name", (s, _, v) => s.AgentName = v),
@@ -578,6 +578,21 @@ internal static class UpdateSecretOptions
         // An earlier build's format (digits, level names) is deliberately NOT accepted here: it is migrated when
         // found in a stored config, but a new command line states names.
         Console.Error.WriteLine($"Error: {ExternalDllExeProtectionOption}: unrecognised value. Valid: {ExternalDllExeProtectionMask.ValidForms}.");
+        return null;
+    }
+
+    // --thumbprint: CertificateThumbprintValidator.IsValid, the rule the service applies at start.
+    internal static string? ParseThumbprint(ParseState state, string option, string? raw)
+    {
+        // Empty keeps its meaning (the installer passes an empty JENKINS_THUMBPRINT: no pinning); anything else
+        // must be the thumbprint the service accepts at start, or it is a hard error naming the option, not the value.
+        if (CertificateThumbprintValidator.IsValid(raw))
+        {
+            return raw;
+        }
+
+        Console.Error.WriteLine($"Error: {option} expects {CertificateThumbprintValidator.Format}.");
+        state.Failed = true;
         return null;
     }
 

@@ -37,6 +37,13 @@ internal static class ServiceSettingsValidator
 
         ValidateProxy(settings.Connection);
 
+        if (!CertificateThumbprintValidator.IsValid(settings.Connection.ControllerCertThumbprint))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.ControllerCertThumbprintPath}' must be {CertificateThumbprintValidator.Format}. " +
+                "Leave it empty not to pin the agent.jar download.");
+        }
+
         if (DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is { } dataDirectoryProblem)
         {
             throw new InvalidOperationException(dataDirectoryProblem);
