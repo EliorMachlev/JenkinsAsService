@@ -94,7 +94,7 @@ internal readonly record struct JarCacheValidator(ValidatorKind Kind, string Val
 
     private static JarCacheValidator? ReadKind(string cacheDirectory, ValidatorKind kind)
     {
-        var file = new FileInfo(Path.Combine(cacheDirectory, SidecarFileNameFor(kind)));
+        var file = new FileInfo(Path.Join(cacheDirectory, SidecarFileNameFor(kind)));
 
         // Length is checked before the read, so an oversized file is refused rather than loaded.
         if (!file.Exists || file.Length is 0 or > MaxSidecarBytes)
@@ -107,9 +107,10 @@ internal readonly record struct JarCacheValidator(ValidatorKind Kind, string Val
         {
             value = File.ReadAllText(file.FullName).Trim();
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Locked or vanished between the stat and the read: fall back to an unconditional GET.
+            // Locked, vanished between the stat and the read, or its ACL changed (the cache folder is writable by
+            // the account build steps run as): fall back to an unconditional GET rather than fail the bring-up.
             return null;
         }
 

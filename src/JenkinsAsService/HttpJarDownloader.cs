@@ -318,8 +318,10 @@ public sealed class HttpJarDownloader : IJarDownloader
         {
             stored = (await File.ReadAllTextAsync(paths.Hash, ct)).Trim();
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // An unreadable hash is a mismatch: the jar is downloaded again, rather than the bring-up failing on
+            // every attempt.
             return false;
         }
 
