@@ -344,7 +344,8 @@ internal static class AgentProxyJvmOptions
             return true;
         }
 
-        return ProxyResolver.ParseBypassList(bypass).Where(IsExpressibleInJvm).Any(entry => MatchesNonProxyEntry(host, entry));
+        return ProxyResolver.ParseBypassList(bypass).Select(JvmEntry).Where(IsExpressibleInJvm)
+            .Any(entry => MatchesNonProxyEntry(host, entry));
     }
 
     private static bool MatchesNonProxyEntry(string host, string entry)
@@ -453,6 +454,12 @@ internal static class AgentProxyJvmOptions
     /// <c>/</c> or an <c>@</c>) is left out with a warning rather than silently matching something else.
     /// The warning shows the entry without any <c>user:password@</c> part.
     /// </para>
+    /// <para>
+    /// The JVM matches <c>nonProxyHosts</c> against the host alone, so an entry written with a port
+    /// (<c>jenkins.corp:8443</c>) never matched and the agent was proxied while the jar download, whose bypass list
+    /// matches the whole URI, went direct. The agent gets the host without the port instead (it then bypasses the
+    /// proxy for that host on every port), with a warning.
+    /// </para>
     /// </summary>
     internal static string? NonProxyHosts(IReadOnlyList<string> entries, List<string> warnings)
     {
@@ -462,10 +469,19 @@ internal static class AgentProxyJvmOptions
         }
 
         var kept = new List<string>();
-        foreach (var entry in entries)
+        foreach (var written in entries)
         {
+            var entry = JvmEntry(written);
             if (IsExpressibleInJvm(entry))
             {
+                if (!ReferenceEquals(entry, written))
+                {
+                    // Expressible, so no user info: the entry is a host pattern and a port, neither a secret.
+                    warnings.Add($"{ConfigKeys.Connection.ProxyBypassPath}: entry '{written}' has a port, which the "
+                                 + $"JVM's nonProxyHosts cannot match, so the agent bypasses the proxy for '{entry}' on "
+                                 + "every port (the jar download still matches the port).");
+                }
+
                 kept.Add(entry);
             }
             else
@@ -473,7 +489,7 @@ internal static class AgentProxyJvmOptions
                 // A host pattern is not a secret, and without it the operator cannot tell which entry to fix. A
                 // user:password@ part is, so it is cut the way Connection:Proxy's own messages cut it.
                 warnings.Add($"{ConfigKeys.Connection.ProxyBypassPath}: entry "
-                             + $"'{ControllerUrl.WithoutUserInfo(entry)}' cannot be expressed in the JVM's nonProxyHosts "
+                             + $"'{ControllerUrl.WithoutUserInfo(written)}' cannot be expressed in the JVM's nonProxyHosts "
                              + "(a host pattern; a '*' is allowed only at the start or end, or alone), so the agent "
                              + "proxies that host.");
             }
@@ -481,6 +497,23 @@ internal static class AgentProxyJvmOptions
 
         kept.Add(LocalNonProxyHosts);
         return string.Join(NonProxySeparator, kept);
+    }
+
+    /// <summary>
+    /// <paramref name="entry"/> as the JVM gets it: without a trailing <c>:port</c> (<c>host:8443</c>,
+    /// <c>[fe80::1]:8443</c>), else unchanged (the same instance). An unbracketed IPv6 address keeps its last group,
+    /// which is not a port.
+    /// </summary>
+    internal static string JvmEntry(string entry)
+    {
+        var colon = entry.LastIndexOf(':');
+        if (colon <= 0 || colon == entry.Length - 1 || entry.AsSpan(colon + 1).ContainsAnyExceptInRange('0', '9'))
+        {
+            return entry;
+        }
+
+        var host = entry[..colon];
+        return host.Contains(':', StringComparison.Ordinal) && !(host.StartsWith('[') && host.EndsWith(']')) ? entry : host;
     }
 
     private static bool IsExpressibleInJvm(string entry)
