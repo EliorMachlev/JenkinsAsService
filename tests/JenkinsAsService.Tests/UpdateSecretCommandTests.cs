@@ -471,6 +471,24 @@ public class UpdateSecretCommandTests : IDisposable
         File.ReadAllText(configPath).Should().Be(corrupt, "the corrupt file must not be overwritten with defaults");
     }
 
+    [Theory]
+    [InlineData("""{"Jenkins":{"Secret":{"Value":"SENTINEL-a","Mode":"Unprotected"},"Secret":{"Value":"SENTINEL-b","Mode":"Unprotected"}}}""")]
+    [InlineData("""{"Jenkins":{"Connection":{"Url":"https://old:8443"},"Connection":{"Url":"https://old:8443"}}}""")]
+    public void Upgrade_against_a_config_with_a_repeated_key_leaves_it_untouched_and_succeeds(string config)
+    {
+        // The service reads such a file (its configuration provider keeps the last value). The upgrade used to crash
+        // in the reconcile (an ArgumentException past its handler) or fail the repair-write, rolling back the MSI.
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, config);
+
+        var stderr = CaptureStderr(() => RunCommand(
+            ["update-secret", "--silent", "--upgrade", "--secret", "repaired", "--url", "https://new:8443", "--mode", "Unprotected",
+             "--svs"], _tempDir).Should().Be(0, "an unreadable config must never fail or roll back the upgrade"));
+
+        File.ReadAllText(configPath).Should().Be(config);
+        stderr.Should().NotContain("SENTINEL");
+    }
+
     // A config the service cannot read either: one secret-bearing file that is no longer valid JSON. Every write
     // used to replace it whole (full write) or start a new file around the one value (merge, set-data-dir),
     // dropping the stored secret and every setting.

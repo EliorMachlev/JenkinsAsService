@@ -27,6 +27,11 @@ internal static class ServiceSettingsNormalizer
 
     private static readonly JsonSerializerOptions OutputOptions = new() { WriteIndented = true };
 
+    // A repeated key fails the parse, inside the no-op guard below. Left to the default, the parse succeeds and the
+    // JsonObject throws an ArgumentException when it is first enumerated, which escaped the upgrade's handler and
+    // failed (rolled back) the MSI upgrade over a config the service itself reads.
+    private static readonly JsonDocumentOptions ParseOptions = new() { AllowDuplicateProperties = false };
+
     internal static (string mergedJson, IReadOnlyList<string> addedPaths, IReadOnlyList<string> removedPaths)
         NormalizeJson(string existingJson)
     {
@@ -39,9 +44,9 @@ internal static class ServiceSettingsNormalizer
         JsonObject existing;
         try
         {
-            if (JsonNode.Parse(existingJson) is not JsonObject parsed)
+            if (JsonNode.Parse(existingJson, documentOptions: ParseOptions) is not JsonObject parsed)
             {
-                // Unparseable or non-object root (missing/corrupt file, or e.g. a top-level array) — a no-op,
+                // Unparseable or non-object root (missing/corrupt file, a repeated key, or e.g. a top-level array) — a no-op,
                 // never a destructive rewrite. Hand the original text back untouched.
                 return (existingJson, [], []);
             }

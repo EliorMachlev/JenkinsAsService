@@ -141,6 +141,19 @@ public class ServiceSettingsNormalizerTests
         removed.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("""{"Jenkins":{"Secret":{"Value":"a"},"Secret":{"Value":"b"}}}""")]
+    [InlineData("""{"Jenkins":{"Secret":{"Value":"a"}},"Jenkins":{"Logging":{}}}""")]
+    public void A_repeated_key_is_a_no_op_not_an_exception(string existing)
+    {
+        // It used to parse, then throw ArgumentException on enumeration, past the upgrade's handler.
+        var (mergedJson, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
+
+        mergedJson.Should().Be(existing);
+        added.Should().BeEmpty();
+        removed.Should().BeEmpty();
+    }
+
     [Fact]
     public void Top_level_array_is_a_no_op()
     {

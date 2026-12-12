@@ -256,7 +256,10 @@ public static class UpdateSecretCommand
             return ConfigState.NoSecret; // nothing to lose -> repair is safe
         }
 
-        if (InstalledConfig.TryReadJenkinsSection(basePath) is not { } section)
+        // Also a file the service reads but the writer refuses (a repeated key): the repair-write would fail, and
+        // with it the upgrade, which must never fail over the existing config.
+        if (InstalledConfig.TryReadJenkinsSection(basePath) is not { } section
+            || SecretWriter.ConfigReadProblem(basePath) is not null)
         {
             return ConfigState.Unreadable;
         }
