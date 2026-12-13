@@ -49,8 +49,12 @@ internal static class SecretRedactor
         var forms = new HashSet<string>(StringComparer.Ordinal)
         {
             secret,                                                 // as configured
-            Uri.EscapeDataString(secret),                           // %-encoded in a URL or form body
+            Uri.EscapeDataString(secret),                           // %-encoded in a URL
+            Uri.EscapeDataString(secret).Replace("%20", "+", StringComparison.Ordinal), // form-encoded body
             XmlEscape(secret),                                      // escaped in a controller error page
+            XmlEscape(secret)                                       // ...and inside an attribute value
+                .Replace("\"", "&quot;", StringComparison.Ordinal)
+                .Replace("'", "&#39;", StringComparison.Ordinal),
             Convert.ToBase64String(Encoding.UTF8.GetBytes(secret)), // an Authorization header, say
         };
 

@@ -115,6 +115,53 @@ public class SecretWriterMergeTests : IDisposable
         hardening.TryGetProperty("ProcessMitigations", out _).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(null, DpapiScope.User)]
+    [InlineData("Machine", DpapiScope.User)]
+    [InlineData("User", DpapiScope.Machine)]
+    public void A_merge_refuses_to_relabel_the_scope_of_a_dpapi_secret(string? stored, DpapiScope requested)
+    {
+        var scope = stored is null ? "" : $",\"DpapiScope\":\"{stored}\"";
+        var json = $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"Dpapi\",\"Value\":\"blob\"{scope}}}}}}}";
+        var path = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(path, json);
+
+        var merge = () => SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { DpapiScope = requested });
+
+        merge.Should().Throw<InvalidOperationException>().WithMessage("*cannot be changed by a merge*");
+        File.ReadAllText(path).Should().Be(json, "the secret is still encrypted with the old scope");
+    }
+
+    [Theory]
+    [InlineData("Dpapi", null, DpapiScope.Machine)]
+    [InlineData("Dpapi", "user", DpapiScope.User)]
+    [InlineData("Tpm", "Machine", DpapiScope.User)]
+    public void A_merge_accepts_the_scope_it_already_has_or_one_no_dpapi_secret_depends_on(
+        string mode, string? stored, DpapiScope requested)
+    {
+        var scope = stored is null ? "" : $",\"DpapiScope\":\"{stored}\"";
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"{mode}\",\"Value\":\"blob\"{scope}}}}}}}");
+
+        SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { DpapiScope = requested });
+
+        Jenkins().GetProperty("Secret").GetProperty("DpapiScope").GetString().Should().Be(requested.ToString());
+    }
+
+    [Theory]
+    [InlineData("3")]
+    [InlineData("Machnie")]
+    public void A_merged_password_is_refused_under_a_scope_the_file_does_not_name(string stored)
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"Dpapi\",\"Value\":\"blob\",\"DpapiScope\":\"{stored}\"}}}}}}");
+
+        var merge = () => SecretWriter.MergeConfig(_tempDir,
+            new ConfigMergeFields { Proxy = "http://proxy:3128", ProxyUsername = "u", ProxyPassword = "p" });
+
+        merge.Should().Throw<InvalidOperationException>().WithMessage("*not Machine or User*");
+    }
+
     [Fact]
     public void WriteConfig_keeps_an_unreadable_mitigation_value_so_the_write_is_refused_on_it()
     {

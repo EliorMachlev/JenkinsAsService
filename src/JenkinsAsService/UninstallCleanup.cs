@@ -304,6 +304,15 @@ internal static class UninstallCleanup
                 return;
             }
 
+            // The link check covers only the last segment: a folder above it swapped for a junction would point the
+            // restrict and the delete below at another tree.
+            if (OperatingSystem.IsWindows() && !rootGuard.IsAt(root.FullName))
+            {
+                report($"Refusing to delete data directory '{dataDirectory}' — it is really at "
+                    + $"'{rootGuard.FinalPath ?? "(unknown)"}' (a folder above it is a link); that is left alone.");
+                return;
+            }
+
             // As SYSTEM, ServiceFolderAcl leaves SYSTEM and Administrators only (the service is stopped by now).
             if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(root.FullName) is { } aclError)
             {

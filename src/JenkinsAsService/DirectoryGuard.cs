@@ -46,6 +46,27 @@ internal sealed class DirectoryGuard : IDisposable
     internal string? FinalPath { get; }
 
     /// <summary>
+    /// Whether the held entry really is at <paramref name="path"/>: its <see cref="FinalPath"/>, without the
+    /// <c>\\?\</c> prefix, names the same place. <see cref="IsLink"/> covers only the last segment
+    /// (<c>FILE_FLAG_OPEN_REPARSE_POINT</c> applies to nothing above it), so a folder above the entry that a local
+    /// user swapped for a junction shows only here. Holding the entry then keeps every folder above it from being
+    /// renamed, so the path keeps naming it. False when Windows cannot report the final path, and for a path
+    /// written with an 8.3 short name or through a <c>subst</c> drive: refused rather than guessed.
+    /// </summary>
+    internal bool IsAt(string path)
+    {
+        if (FinalPath is not { } final)
+        {
+            return false;
+        }
+
+        var real = final.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + final[8..]
+            : final.StartsWith(@"\\?\", StringComparison.Ordinal) ? final[4..]
+            : final;
+        return PathRules.SamePath(real, path);
+    }
+
+    /// <summary>
     /// Holds <paramref name="path"/>. Null when it cannot be opened (it does not exist, or access or sharing is
     /// refused): the caller treats that as "not safe to walk". On non-Windows platforms nothing is held and only
     /// <see cref="IsLink"/> is reported.

@@ -151,14 +151,7 @@ public static class UpdateSecretCommand
             return 1;
         }
 
-        var secret = ResolveSecretInput(args.SecretArg, args.SecretFile, args.SecretEnv);
-
-        if (string.IsNullOrWhiteSpace(secret))
-        {
-            Console.Error.WriteLine("Error: --secret, --secret-file, or --secret-env is required in --silent mode.");
-            return 1;
-        }
-
+        // Also before it: a run missing its URL or mode fails without consuming a --secret-file.
         if (string.IsNullOrWhiteSpace(args.Url))
         {
             Console.Error.WriteLine("Error: --url is required in --silent mode.");
@@ -168,6 +161,14 @@ public static class UpdateSecretCommand
         if (args.Mode is null)
         {
             Console.Error.WriteLine("Error: --mode is required in --silent mode.");
+            return 1;
+        }
+
+        var secret = ResolveSecretInput(args.SecretArg, args.SecretFile, args.SecretEnv);
+
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            Console.Error.WriteLine("Error: --secret, --secret-file, or --secret-env is required in --silent mode.");
             return 1;
         }
 

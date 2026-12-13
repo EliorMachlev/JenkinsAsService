@@ -137,6 +137,20 @@ public static class SecretWriter
             ? (JsonObject)existingJenkins.DeepClone()
             : new JsonObject();
 
+        // A merge only writes the label; the stored secret and protected settings keep the scope they were
+        // encrypted with. Relabelling Machine as User would claim a protection the secret does not have (and the
+        // service would then fail to read it), so a scope change needs the full write that re-protects them.
+        var secretSection = ExistingObject(jenkins, ConfigKeys.Secret.Name);
+        if (fields.DpapiScope is { } newScope
+            && InstalledConfig.ParseSecretMode(ExistingString(secretSection, ConfigKeys.Secret.Mode)) == SecretMode.Dpapi
+            && StoredDpapiScope(secretSection) != newScope)
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.Secret.ModePath} is Dpapi, so {ConfigKeys.Secret.Name}:{ConfigKeys.Secret.DpapiScope} "
+                + "cannot be changed by a merge: the secret is encrypted with the current scope. Write the secret "
+                + "again with --dpapi-scope (and --impersonate for User scope).");
+        }
+
         ApplyFields(jenkins, fields, (setting, plain) => ProtectWithConfiguredMode(jenkins, setting, plain));
         WriteRoot(configPath, existingRoot, jenkins);
     }
@@ -272,8 +286,29 @@ public static class SecretWriter
                 + $"{ConfigKeys.Secret.ModePath}: it is protected with the agent secret's mode. Write the full config first.");
         }
 
-        _ = Enum.TryParse<DpapiScope>(ExistingString(secret, ConfigKeys.Secret.DpapiScope), ignoreCase: true, out var scope);
-        return ProcessProtected(setting, plain, mode, scope, serviceAccount: null);
+        return ProcessProtected(setting, plain, mode, StoredDpapiScope(secret), serviceAccount: null);
+    }
+
+    /// <summary>
+    /// <c>Secret:DpapiScope</c> as the service reads it: Machine when absent, refused when present but not a scope
+    /// (a typo or a number), rather than protecting a new value with a scope the file never named.
+    /// </summary>
+    private static DpapiScope StoredDpapiScope(JsonObject? secret)
+    {
+        var text = ExistingString(secret, ConfigKeys.Secret.DpapiScope);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return DpapiScope.Machine;
+        }
+
+        if (int.TryParse(text, out _) || !Enum.TryParse<DpapiScope>(text, ignoreCase: true, out var scope)
+            || !Enum.IsDefined(scope))
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.Secret.Name}:{ConfigKeys.Secret.DpapiScope} is '{text}', which is not Machine or User.");
+        }
+
+        return scope;
     }
 
     /// <summary>

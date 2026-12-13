@@ -152,22 +152,8 @@
                  ShowCondition="JENKINS_SECRET_MODE = &quot;Unprotected&quot;"
                  Text="WARNING: Unprotected mode stores the secret in plaintext in appsettings.json." />
 
-        <!-- DPAPI scope: only meaningful when Mode = Dpapi, so grey it out for every other mode. The
-             Disable/Enable conditions write ControlCondition rows that re-evaluate as the mode radio changes,
-             so the scope selector enables the moment DPAPI is picked and greys again when it is not. -->
-        <Control Id="ScopeLabel" Type="Text" X="20" Y="200" Width="90" Height="13" NoPrefix="yes"
-                 Text="DPAPI scope:"
-                 DisableCondition="JENKINS_SECRET_MODE &lt;&gt; &quot;Dpapi&quot;"
-                 EnableCondition="JENKINS_SECRET_MODE = &quot;Dpapi&quot;" />
-        <Control Id="ScopeGroup" Type="RadioButtonGroup" X="112" Y="198" Width="240" Height="16"
-                 Property="JENKINS_DPAPI_SCOPE"
-                 DisableCondition="JENKINS_SECRET_MODE &lt;&gt; &quot;Dpapi&quot;"
-                 EnableCondition="JENKINS_SECRET_MODE = &quot;Dpapi&quot;">
-          <RadioButtonGroup Property="JENKINS_DPAPI_SCOPE">
-            <RadioButton Value="Machine" X="0" Y="0" Width="80" Height="16" Text="Machine" />
-            <RadioButton Value="User" X="84" Y="0" Width="150" Height="16" Text="User (service acct)" />
-          </RadioButtonGroup>
-        </Control>
+        <!-- No DPAPI scope choice: the installer writes as SYSTEM, so it can only produce Machine scope (see the
+             JENKINS_DPAPI_SCOPE launch condition in Package.wxs). User scope is set afterwards with update-secret. -->
 
         <!-- Pass secret to the agent via an ACL-restricted file instead of the command line. The box is UI-only
              (JAS_VIA_FILE_BOX, seeded by Package.wxs) and Next writes 1 or 0 into JENKINS_VIA_FILE: for a

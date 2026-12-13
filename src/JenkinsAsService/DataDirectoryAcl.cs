@@ -98,10 +98,15 @@ public static class DataDirectoryAcl
         }
 
         // Every entry below is checked against this; without it the check would be skipped for the root's children.
-        if (rootGuard.FinalPath is null)
+        // And the root itself must be where it was named: a folder above it that is a junction (a renamed, user-owned
+        // D:\Agents replaced by one) would otherwise send the owner and DACL writes to wherever it points.
+        if (!rootGuard.IsAt(directory.FullName))
         {
-            throw new IOException("Windows could not report where the directory really is, so the folders below it "
-                + "cannot be checked for redirection; nothing is changed.");
+            throw new IOException(rootGuard.FinalPath is null
+                ? "Windows could not report where the directory really is, so it cannot be checked for redirection; "
+                    + "nothing is changed."
+                : $"The directory is really at '{rootGuard.FinalPath}' (a folder above it is a link, or the path uses a "
+                    + "short name or a subst drive); nothing is changed. Name it by its real, full path.");
         }
 
         using var caller = WindowsIdentity.GetCurrent();

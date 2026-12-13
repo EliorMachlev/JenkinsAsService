@@ -168,6 +168,12 @@
          say what is wrong. LaunchConditions runs first. A full path has a drive (":\") or is a UNC path ("\\"); this is a
          one-sided check, and update-secret and grant-data-access still refuse what it lets through. Unset is fine: the
          default folders apply, or InstallLocation.wxs recovered the previous install's absolute ones. -->
+    <!-- The MSI writes the config as SYSTEM, so a User-scope DPAPI secret would be bound to SYSTEM's profile, not the
+         service account's. The merge that once took the scope only relabelled the Machine-scope secret, which left
+         it readable by any local process while the config claimed User. Refused; update-secret with its impersonate option does
+         it as the service account. -->
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_DPAPI_SCOPE OR JENKINS_DPAPI_SCOPE ~= &quot;Machine&quot;"
+            Message="JENKINS_DPAPI_SCOPE can only be Machine when set through the installer, which runs as SYSTEM. For User scope, install with Machine and then run, as an administrator: JenkinsAsService.exe update-secret --mode Dpapi --dpapi-scope User --impersonate --username ACCOUNT (password in JAS_IMPERSONATE_PASSWORD)." />
     <Launch Condition="Installed OR NOT DATAFOLDER OR DATAFOLDER &gt;&lt; &quot;:\&quot; OR DATAFOLDER &lt;&lt; &quot;\\&quot;"
             Message="DATAFOLDER must be a full path, such as D:\JenkinsData, or a UNC path. A relative path cannot be used." />
     <Launch Condition="Installed OR NOT INSTALLFOLDER OR INSTALLFOLDER &gt;&lt; &quot;:\&quot; OR INSTALLFOLDER &lt;&lt; &quot;\\&quot;"
@@ -411,7 +417,7 @@
          is one easy character to leave out. -->
     <CustomAction Id="WriteAdvanced1"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --merge --method "[JENKINS_METHOD]" --dpapi-scope "[JENKINS_DPAPI_SCOPE]" --via-file "[JENKINS_VIA_FILE]" --max-retries "[JENKINS_MAX_RETRIES]"'
+                  ExeCommand='update-secret --silent --merge --method "[JENKINS_METHOD]" --via-file "[JENKINS_VIA_FILE]" --max-retries "[JENKINS_MAX_RETRIES]"'
                   Execute="deferred" Impersonate="no" />
     <CustomAction Id="WriteAdvanced2"
                   FileRef="JenkinsAsService.exe"
