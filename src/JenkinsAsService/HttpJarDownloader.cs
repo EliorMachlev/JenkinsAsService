@@ -148,8 +148,10 @@ public sealed class HttpJarDownloader : IJarDownloader
             JarFilename, validator.ConditionalHeader, validator.Value);
     }
 
-    private static Uri BuildJarUri(Uri jenkinsUri) =>
-        new(jenkinsUri, $"{JnlpJarsPath}/{JarFilename}");
+    // Resolved against the URL as a folder, as AgentCommandLine passes it to the agent: without the trailing slash,
+    // a controller under a context path (https://ci:8443/jenkins) would lose its last segment and 404.
+    internal static Uri BuildJarUri(Uri jenkinsUri) =>
+        new(new Uri(jenkinsUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"), $"{JnlpJarsPath}/{JarFilename}");
 
     private static string Shorten(string hash) => hash[..Math.Min(ShortHashLength, hash.Length)];
 

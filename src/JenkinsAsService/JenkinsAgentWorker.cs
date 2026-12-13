@@ -821,6 +821,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             switch (severity)
             {
+                case JavaLogSeverity.Debug:
+                    // Written only while Logging:DebugMode is on, whatever the JVM was started with.
+                    _logger.LogDebug(OutputMessageTemplate, message);
+                    break;
                 case JavaLogSeverity.Warning:
                     _logger.LogWarning(OutputMessageTemplate, message);
                     break;

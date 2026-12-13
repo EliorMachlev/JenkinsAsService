@@ -25,6 +25,11 @@ public class JavaLogLevelTests
     // zh_CN (WARNING is the same word as in Japanese)
     [InlineData("信息: Connected", "Info", "Connected")]
     [InlineData("严重: Failed", "Severe", "Failed")]
+    // Below INFO (English only): the generated remoting debug configuration logs at FINE
+    [InlineData("CONFIG: Loaded", "Debug", "Loaded")]
+    [InlineData("FINE: Frame sent", "Debug", "Frame sent")]
+    [InlineData("FINER: Detail", "Debug", "Detail")]
+    [InlineData("FINEST: More detail", "Debug", "More detail")]
     public void A_level_prefix_in_any_translated_locale_is_recognised(string line, string severity, string message)
     {
         JavaLogLevel.TryParse(line, out var parsed, out var text).Should().BeTrue();

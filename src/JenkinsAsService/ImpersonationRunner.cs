@@ -6,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace JenkinsAsService;
 
-// Runs an action under the identity of a local/domain account via LogonUser + RunImpersonated.
+// Runs steps under the identity of a local/domain account via LogonUser + RunImpersonated.
 // Used for Credential Manager / User-scope DPAPI writes so the secret lands in the service
 // account's own store rather than the installing admin's.
 internal static class ImpersonationRunner
@@ -18,9 +18,12 @@ internal static class ImpersonationRunner
     private const int Logon32LogonInteractive = 2;
     private const int Logon32ProviderDefault = 0;
 
-    // Runs action under the identity of the given local/domain account.
+    // Logs the given local/domain account on once and hands body a runner that executes one step under that
+    // identity; everything else in body runs as the caller. Only the steps that must touch the account's own
+    // stores (DPAPI CurrentUser, its Credential Manager vault) are run as it: the config file sits in the install
+    // folder, which the service account can read but not write.
     // The account must have "Log on locally" rights on this machine.
-    public static void Run(string username, string password, Action action)
+    public static void Run(string username, string password, Action<Func<Func<string?>, string?>> body)
     {
         var domain = LocalDomain;
         var user = username;
@@ -43,7 +46,7 @@ internal static class ImpersonationRunner
 
         using (token)
         {
-            WindowsIdentity.RunImpersonated(token, action);
+            body(step => WindowsIdentity.RunImpersonated(token, step));
         }
     }
 

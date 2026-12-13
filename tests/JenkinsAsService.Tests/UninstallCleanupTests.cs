@@ -302,6 +302,24 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Purge_config_only_removes_the_config_and_keeps_the_data_directory()
+    {
+        // The rollback of a failed fresh install: the data folder may hold what was there before the install.
+        var install = CreateDirectory("install");
+        var data = CreateDirectory("relocated", "JenkinsData");
+        File.WriteAllText(
+            Path.Combine(install, "appsettings.json"),
+            JsonSerializer.Serialize(new { Jenkins = new { Agent = new { DataDirectory = data } } }));
+        File.WriteAllText(Path.Combine(data, "agent.log"), "log");
+
+        var exitCode = PurgeCommand.Run([PurgeCommand.Name, PurgeCommand.ConfigOnlyOption], install);
+
+        exitCode.Should().Be(0);
+        File.Exists(Path.Combine(data, "agent.log")).Should().BeTrue();
+        File.Exists(Path.Combine(install, "appsettings.json")).Should().BeFalse();
+    }
+
+    [Fact]
     public void The_purge_command_is_named_as_a_verb_the_installer_invokes_directly()
     {
         // Guards the contract with Package.wxs: the uninstall custom action runs `purge`, so a rename here

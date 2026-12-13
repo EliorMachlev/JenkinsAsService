@@ -956,7 +956,7 @@
 
   Modes
   --silent               Non-interactive (all values from flags)
-  --impersonate          Run the write as a different user (Credential Manager / User-scope DPAPI)
+  --impersonate          Protect the secret as a different user (Credential Manager / User-scope DPAPI)
   --username &lt;value&gt;     Username for impersonation (DOMAIN\user)
   --merge                Apply only the optional settings supplied (and --url, --agent-name,
                          --java-path when given), leaving everything else untouched
@@ -1085,8 +1085,8 @@
           </tr>
           <tr>
             <td><code>OtlpEndpoint</code></td>
-            <td><code>http://localhost:4317</code></td>
-            <td>OTLP gRPC endpoint (Datadog agent, Grafana Alloy, etc.)</td>
+            <td><code>""</code></td>
+            <td>OTLP gRPC endpoint (Datadog agent, Grafana Alloy, etc.), an absolute <code>http://</code> or <code>https://</code> URL such as <code>http://localhost:4317</code>. Empty logs a warning and skips export; any other value that is not such a URL fails the start.</td>
           </tr>
           <tr>
             <td><code>ServiceName</code></td>

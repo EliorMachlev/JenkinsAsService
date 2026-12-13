@@ -16,6 +16,13 @@ internal static class PurgeCommand
 {
     internal const string Name = "purge";
 
+    /// <summary>
+    /// Removes the secret from its stores and appsettings.json, and keeps the data directory. Run by the installer's
+    /// rollback of a failed fresh install: what WriteConfig wrote must not outlive it (the next attempt would keep its
+    /// values, and nothing is registered to uninstall), while the data folder may hold what was there before.
+    /// </summary>
+    internal const string ConfigOnlyOption = "--config-only";
+
     private const string UsageText = """
         Usage: JenkinsAsService purge
 
@@ -36,6 +43,8 @@ internal static class PurgeCommand
         Paths that are not fully qualified, drive roots, and well-known system directories are refused.
 
         Options:
+          --config-only           Remove the secret and appsettings.json only; keep the data directory
+                                  (the installer's rollback of a failed fresh install)
           --help                  Show this help
         """;
 
@@ -49,6 +58,7 @@ internal static class PurgeCommand
         }
 
         basePath ??= AppContext.BaseDirectory;
+        var configOnly = args.Contains(ConfigOnlyOption, StringComparer.OrdinalIgnoreCase);
 
         // Read everything needed BEFORE anything is deleted. The config is both the map (where the data
         // directory is, which store holds the secret) and one of the things being removed.
@@ -70,7 +80,8 @@ internal static class PurgeCommand
             }
         }
 
-        UninstallCleanup.Purge(basePath, DataPaths.ComputeDataDirectory(settings.DataDirectory), Console.WriteLine);
+        UninstallCleanup.Purge(basePath, DataPaths.ComputeDataDirectory(settings.DataDirectory), Console.WriteLine,
+            keepDataDirectory: configOnly);
 
         if (outcome == SecretStoreOutcome.Failed)
         {

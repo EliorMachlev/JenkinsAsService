@@ -244,9 +244,13 @@ internal static class UninstallCleanup
     /// </summary>
     /// <param name="basePath">The install folder holding <c>appsettings.json</c>.</param>
     /// <param name="dataDirectory">The resolved data directory, or <c>null</c> to skip it.</param>
-    internal static void Purge(string basePath, string? dataDirectory, Action<string> report)
+    internal static void Purge(string basePath, string? dataDirectory, Action<string> report, bool keepDataDirectory = false)
     {
-        if (string.IsNullOrWhiteSpace(dataDirectory))
+        if (keepDataDirectory)
+        {
+            report("Data directory kept (--config-only).");
+        }
+        else if (string.IsNullOrWhiteSpace(dataDirectory))
         {
             report("No data directory configured — nothing to remove.");
         }

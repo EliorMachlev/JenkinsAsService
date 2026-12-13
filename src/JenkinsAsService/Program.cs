@@ -451,6 +451,12 @@ static void ConfigureTelemetry(HostApplicationBuilder builder)
         return;
     }
 
+    // Refused by ValidateBoundSettings, which fails the start naming the setting; not built here, where it would throw.
+    if (TelemetrySettings.EndpointProblem(telemetry) is not null)
+    {
+        return;
+    }
+
     if (string.IsNullOrWhiteSpace(telemetry.OtlpEndpoint))
     {
         Log.Warning("Telemetry is enabled but OtlpEndpoint is not configured — metrics will not be exported.");
@@ -463,7 +469,7 @@ static void ConfigureTelemetry(HostApplicationBuilder builder)
         {
             metrics.AddMeter(JenkinsAgentWorker.MeterName);
             metrics.AddRuntimeInstrumentation();
-            metrics.AddOtlpExporter(o => o.Endpoint = new Uri(telemetry.OtlpEndpoint));
+            metrics.AddOtlpExporter(o => o.Endpoint = new Uri(telemetry.OtlpEndpoint.Trim()));
         });
 }
 
@@ -494,6 +500,15 @@ static bool ValidateBoundSettings(IHost host, string basePath)
         // Single source of truth for mandatory-field/URL rules (empty Url/Secret, explicit port, valid URL),
         // so a bad config fails the clean pre-flight here instead of faulting later inside the worker.
         ServiceSettingsValidator.Validate(settings);
+
+        // The Telemetry section is a sibling of Jenkins, outside ServiceSettings.
+        var telemetry = host.Services.GetRequiredService<IConfiguration>().GetSection(TelemetrySectionName)
+            .Get<TelemetrySettings>() ?? new TelemetrySettings();
+        if (TelemetrySettings.EndpointProblem(telemetry) is { } telemetryProblem)
+        {
+            throw new InvalidOperationException(telemetryProblem);
+        }
+
         return true;
     }
     catch (InvalidOperationException ex)

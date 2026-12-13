@@ -66,13 +66,18 @@ public static class UpdateSecretCommand
             {
                 SecretWriter.SetDataDirectory(basePath, parsed.SetDataDir);
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (IsRefusedWrite(ex))
             {
                 // A config file that cannot be read is refused, never replaced (it may hold the secret). The
                 // message names the file, never its content.
                 Console.Error.WriteLine($"Error: {ex.Message} Nothing was written.");
                 verifier.Record(ex.Message);
                 return 1;
+            }
+
+            if (!string.IsNullOrWhiteSpace(parsed.SetDataDir))
+            {
+                InstallRegistry.UpdateDataPath(parsed.SetDataDir, Console.Error.WriteLine);
             }
 
             Console.WriteLine($"Data directory set to {parsed.SetDataDir}");
@@ -108,7 +113,7 @@ public static class UpdateSecretCommand
                     JavaPath = parsed.JavaPath
                 });
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (IsRefusedWrite(ex))
             {
                 // Protecting a merged proxy password can fail (no secret mode in the file, a TPM or vault error).
                 // The message names the setting and the reason, never the value.
@@ -166,6 +171,24 @@ public static class UpdateSecretCommand
             return 1;
         }
 
+        // And the impersonation inputs, for the same reason.
+        string? impersonatePassword = null;
+        if (args.Impersonate)
+        {
+            if (string.IsNullOrWhiteSpace(args.Username))
+            {
+                Console.Error.WriteLine("Error: --username is required with --impersonate in --silent mode.");
+                return 1;
+            }
+
+            impersonatePassword = Environment.GetEnvironmentVariable(ImpersonatePasswordEnv);
+            if (string.IsNullOrWhiteSpace(impersonatePassword))
+            {
+                Console.Error.WriteLine($"Error: env var {ImpersonatePasswordEnv} must be set with --impersonate in --silent mode.");
+                return 1;
+            }
+        }
+
         var secret = ResolveSecretInput(args.SecretArg, args.SecretFile, args.SecretEnv);
 
         if (string.IsNullOrWhiteSpace(secret))
@@ -174,9 +197,9 @@ public static class UpdateSecretCommand
             return 1;
         }
 
-        if (args.Impersonate)
+        if (impersonatePassword is not null)
         {
-            return RunSilentImpersonated(basePath, secret, args, verifier);
+            return RunSilentImpersonated(basePath, secret, args, impersonatePassword, verifier);
         }
 
         try
@@ -184,10 +207,11 @@ public static class UpdateSecretCommand
             SecretWriter.WriteConfig(basePath, secret, args.Mode.Value, args.Url, args.AgentName, args.JavaPath,
                 args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsRefusedWrite(ex))
         {
-            // A refused write (the config DACL for --service-account, a TPM or vault error): stderr is lost by an
-            // EXE custom action, so the reason also goes to the event log. Names options, never values.
+            // A refused write (the config DACL for --service-account, a TPM or vault error, a config file that
+            // cannot be replaced): stderr is lost by an EXE custom action, so the reason also goes to the event log.
+            // Names options, never values.
             Console.Error.WriteLine($"Error: {ex.Message}");
             verifier.Record(ex.Message);
             return 1;
@@ -196,28 +220,18 @@ public static class UpdateSecretCommand
         return ReportConfigWritten(basePath, args.Mode.Value);
     }
 
-    private static int RunSilentImpersonated(string basePath, string secret, ParseState args, UpdateSecretVerifier verifier)
+    // The username and password were checked by RunSilent, before the secret was resolved.
+    private static int RunSilentImpersonated(string basePath, string secret, ParseState args, string password,
+        UpdateSecretVerifier verifier)
     {
-        if (string.IsNullOrWhiteSpace(args.Username))
-        {
-            Console.Error.WriteLine("Error: --username is required with --impersonate in --silent mode.");
-            return 1;
-        }
-
-        var password = Environment.GetEnvironmentVariable(ImpersonatePasswordEnv);
-        if (string.IsNullOrWhiteSpace(password))
-        {
-            Console.Error.WriteLine($"Error: env var {ImpersonatePasswordEnv} must be set with --impersonate in --silent mode.");
-            return 1;
-        }
-
         try
         {
-            ImpersonationRunner.Run(args.Username, password, () =>
+            ImpersonationRunner.Run(args.Username!, password, asIdentity =>
                 SecretWriter.WriteConfig(basePath, secret, args.Mode!.Value, args.Url!, args.AgentName, args.JavaPath,
-                    args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields));
+                    args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields,
+                    asIdentity));
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsRefusedWrite(ex))
         {
             // A failed logon or a refused write: recorded as RunSilent records its own, since stderr is lost by an
             // EXE custom action. Names options, never values.
@@ -228,6 +242,10 @@ public static class UpdateSecretCommand
 
         return ReportConfigWritten(basePath, args.Mode!.Value);
     }
+
+    // A write the system refused rather than a bug: reported by message, not left to crash the command.
+    private static bool IsRefusedWrite(Exception ex) =>
+        ex is InvalidOperationException or IOException or UnauthorizedAccessException;
 
     // Shared success tail for the two non-interactive write paths.
     private static int ReportConfigWritten(string basePath, SecretMode mode)
@@ -406,9 +424,10 @@ public static class UpdateSecretCommand
                     return 1;
                 }
 
-                ImpersonationRunner.Run(credentials.Value.Username, credentials.Value.Password, () =>
+                ImpersonationRunner.Run(credentials.Value.Username, credentials.Value.Password, asIdentity =>
                     SecretWriter.WriteConfig(basePath, secret, selectedMode, server, agentName, javaPath,
-                        args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields));
+                        args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields,
+                        asIdentity));
             }
             else
             {
@@ -416,7 +435,7 @@ public static class UpdateSecretCommand
                     args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields);
             }
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsRefusedWrite(ex))
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
             return 1;

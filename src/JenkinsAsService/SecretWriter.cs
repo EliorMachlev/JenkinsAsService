@@ -47,8 +47,14 @@ public static class SecretWriter
     public static void WriteConfig(string basePath, string secret, SecretMode mode,
         string server, string? agentName, string? javaPath,
         DpapiScope dpapiScope = DpapiScope.Machine, string? controllerCertThumbprint = null,
-        string? serviceAccount = null, ConfigMergeFields? optionalFields = null)
+        string? serviceAccount = null, ConfigMergeFields? optionalFields = null,
+        Func<Func<string?>, string?>? asIdentity = null)
     {
+        // Each read or store of a protected value, and only those, runs under asIdentity when one is given
+        // (--impersonate): the account's own DPAPI key and vault are the point, while the config file itself is
+        // read and written by the elevated caller, since the service account cannot write the install folder.
+        string? AsIdentity(Func<string?> step) => asIdentity is null ? step() : asIdentity(step);
+
         // Resolved first, so an account that cannot be resolved refuses the write before the secret is stored
         // anywhere (a pointer store such as an environment variable included).
         var security = OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(serviceAccount)
@@ -70,18 +76,18 @@ public static class SecretWriter
         {
             var replaced = optionalFields is not null && setting.SuppliedValue(optionalFields) is not null;
             if (!replaced && !(setting == ProtectedSetting.ProxyPassword && discardsCredentials)
-                && ReadForReprotect(setting, existingJenkins, mode, dpapiScope) is { } plain)
+                && AsIdentity(() => ReadForReprotect(setting, existingJenkins, mode, dpapiScope)) is { } plain)
             {
                 toReprotect.Add((setting, plain));
             }
         }
 
-        var configSecret = ProcessSecret(secret, mode, dpapiScope, serviceAccount);
+        var configSecret = AsIdentity(() => ProcessSecret(secret, mode, dpapiScope, serviceAccount))!;
         var jenkins = BuildJenkinsSection(
             configSecret, mode, server, agentName, javaPath, dpapiScope, controllerCertThumbprint, existingJenkins);
 
         string Protect(ProtectedSetting setting, string plain) =>
-            ProcessProtected(setting, plain, mode, dpapiScope, serviceAccount);
+            AsIdentity(() => ProcessProtected(setting, plain, mode, dpapiScope, serviceAccount))!;
 
         foreach (var (setting, plain) in toReprotect)
         {

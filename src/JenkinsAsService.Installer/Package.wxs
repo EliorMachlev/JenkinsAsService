@@ -535,6 +535,17 @@
                   ExeCommand='purge'
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!-- Rollback of a failed FRESH install: WriteConfig and the merges after it write appsettings.json (not in the File
+         table, so InstallFiles' rollback leaves it) and, under the pointer modes and Tpm, the secret into a store outside
+         it. Nothing is registered afterwards to uninstall them, and a retry into the same folder would find the file
+         and keep its values over the fresh-install defaults. So undo both; the data directory is kept, since it may
+         hold what was there before the install. Scheduled just before WriteConfig: rollback runs in reverse, after
+         every later step is undone and while the exe is still on disk. Return="ignore": a rollback must not fail. -->
+    <CustomAction Id="RollbackConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='purge --config-only'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+
     <!-- All CAs must run AFTER InstallFiles (the exe must be on disk to invoke) and BEFORE StartServices:
          the service is registered with Start="install" (ServiceControl, Wait="yes"), so SCM launches it at
          the standard StartServices action. If appsettings.json / the data dir aren't written yet, the service
@@ -548,7 +559,8 @@
          preserving that ordering guarantee. UpgradeConfig runs on upgrade only (Condition WIX_UPGRADE_DETECTED)
          and performs the non-destructive reconcile instead of rewriting the full config. -->
     <InstallExecuteSequence>
-      <Custom Action="WriteConfig" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="RollbackConfig" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteConfig" After="RollbackConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced1" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced2" After="WriteAdvanced1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />

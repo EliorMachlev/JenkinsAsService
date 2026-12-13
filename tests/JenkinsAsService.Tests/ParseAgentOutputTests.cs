@@ -99,6 +99,22 @@ public class ParseAgentOutputTests
         AssertLogged(logger, LogLevel.Information, RawJavaOutput);
     }
 
+    [Theory]
+    [InlineData("FINE: hudson.remoting frame sent")]
+    [InlineData("CONFIG: logging configured")]
+    public void A_fine_level_line_after_debug_is_turned_off_stays_at_Debug(string line)
+    {
+        // The JVM keeps the FINE logging configuration it started with when Logging:DebugMode is turned off live.
+        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var worker = CreateWorker(logger, debugMode: false);
+
+        worker.ParseAgentOutput(line);
+
+        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(), Arg.Any<object>(), Arg.Any<Exception?>(),
+            Arg.Any<Func<object, Exception?, string>>());
+        AssertLogged(logger, LogLevel.Debug, line[(line.IndexOf(": ", StringComparison.Ordinal) + 2)..]);
+    }
+
     private const string Header = "Dec 09, 2026 10:00:00 AM hudson.remoting.jnlp.Main createEngine";
 
     [Fact]

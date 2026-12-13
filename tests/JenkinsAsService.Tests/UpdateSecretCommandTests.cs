@@ -209,6 +209,23 @@ public class UpdateSecretCommandTests : IDisposable
         File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse();
     }
 
+    [Fact]
+    public void Impersonate_without_a_username_is_refused_and_the_secret_file_is_kept()
+    {
+        // The impersonation inputs used to be checked only after the secret file had been read and deleted.
+        var secretFile = Path.Combine(_tempDir, "secret.tmp");
+        File.WriteAllText(secretFile, "from-file");
+
+        var stderr = CaptureStderr(() => RunCommand(
+            ["update-secret", "--silent", "--svs", "--impersonate", "--secret-file", secretFile,
+             "--url", "https://jenkins:8443", "--mode", "CredentialManager"],
+            _tempDir).Should().Be(1));
+
+        stderr.Should().Contain("--username is required");
+        File.Exists(secretFile).Should().BeTrue();
+        File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse();
+    }
+
     // ─── --secret-env ─────────────────────────────────────────────────────────
 
     [Fact]
