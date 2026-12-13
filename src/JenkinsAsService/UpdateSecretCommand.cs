@@ -56,6 +56,14 @@ public static class UpdateSecretCommand
             return 1;
         }
 
+        // Each of the two writes only its own fields: together, one of them would be dropped without a word.
+        if (parsed.SetDataDir is not null && parsed.Merge)
+        {
+            Console.Error.WriteLine("Error: --set-data-dir cannot be combined with --merge; run them as two commands. "
+                + "Nothing was written.");
+            return 1;
+        }
+
         // Focused operation: just persist the data directory and exit. Used by the installer's second
         // custom action — the value can't be appended to the main write command (MSI 255-char CA limit).
         // With --upgrade it is the folder a rebuilt config gets instead (RunUpgrade).
@@ -84,14 +92,35 @@ public static class UpdateSecretCommand
                 return 1;
             }
 
+            // --impersonate: a password protected with Credential Manager or User-scope DPAPI is stored as the
+            // service account, as a full write stores it; without it MergeConfig refuses those modes.
+            (string Username, string Password)? identity = null;
+            if (parsed.Impersonate)
+            {
+                identity = MergeImpersonationCredentials(parsed);
+                if (identity is null)
+                {
+                    return 1;
+                }
+            }
+
+            var mergeFields = parsed.Fields with
+            {
+                Url = NullIfBlank(parsed.Url),
+                AgentName = NullIfBlank(parsed.AgentName),
+                JavaPath = parsed.JavaPath
+            };
             try
             {
-                SecretWriter.MergeConfig(basePath, parsed.Fields with
+                if (identity is { } account)
                 {
-                    Url = NullIfBlank(parsed.Url),
-                    AgentName = NullIfBlank(parsed.AgentName),
-                    JavaPath = parsed.JavaPath
-                });
+                    ImpersonationRunner.Run(account.Username, account.Password, asIdentity =>
+                        SecretWriter.MergeConfig(basePath, mergeFields, asIdentity));
+                }
+                else
+                {
+                    SecretWriter.MergeConfig(basePath, mergeFields);
+                }
             }
             catch (Exception ex) when (IsRefusedWrite(ex))
             {
@@ -127,7 +156,9 @@ public static class UpdateSecretCommand
     {
         if (DataDirArgumentProblem(dataDirectory, basePath) is { } dataDirectoryProblem)
         {
+            // Recorded too: a custom action's console output never reaches the MSI log.
             Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
+            verifier.Record($"--set-data-dir: {dataDirectoryProblem} Nothing was written.");
             return 1;
         }
 
@@ -255,6 +286,31 @@ public static class UpdateSecretCommand
         return ReportConfigWritten(basePath, args.Mode!.Value);
     }
 
+    // The account a --merge --impersonate runs as: silent takes the password from JAS_IMPERSONATE_PASSWORD, as a
+    // silent full write does; otherwise it is prompted for. Null, with the reason written, when there is none.
+    private static (string Username, string Password)? MergeImpersonationCredentials(ParseState args)
+    {
+        if (!args.Silent)
+        {
+            return InteractiveConfigPrompts.PromptImpersonationCredentials(args.Username);
+        }
+
+        if (string.IsNullOrWhiteSpace(args.Username))
+        {
+            Console.Error.WriteLine("Error: --username is required with --impersonate in --silent mode.");
+            return null;
+        }
+
+        var password = Environment.GetEnvironmentVariable(ImpersonatePasswordEnv);
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            Console.Error.WriteLine($"Error: env var {ImpersonatePasswordEnv} must be set with --impersonate in --silent mode.");
+            return null;
+        }
+
+        return (args.Username, password);
+    }
+
     // A write the system refused rather than a bug: reported by message, not left to crash the command.
     private static bool IsRefusedWrite(Exception ex) =>
         ex is InvalidOperationException or IOException or UnauthorizedAccessException;
@@ -312,17 +368,18 @@ public static class UpdateSecretCommand
         // A missing config is rebuilt below with the default data folder, while the installer's record and
         // grant-data-access keep the recorded one: the installer passes that folder (--set-data-dir) for this case.
         var rebuildsMissingConfig = state == ConfigState.NoSecret && !File.Exists(SecretWriter.ConfigPath(basePath));
-        if (rebuildsMissingConfig && args.SetDataDir is not null
-            && DataDirArgumentProblem(args.SetDataDir, basePath) is { } dataDirectoryProblem)
-        {
-            Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
-            return 1;
-        }
-
         if (state == ConfigState.NoSecret)
         {
             // Pre-create the event source (SYSTEM, elevated): a verification failure is recorded there.
             EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
+            if (rebuildsMissingConfig && args.SetDataDir is not null
+                && DataDirArgumentProblem(args.SetDataDir, basePath) is { } dataDirectoryProblem)
+            {
+                Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
+                verifier.Record($"--set-data-dir: {dataDirectoryProblem} Nothing was written.");
+                return 1;
+            }
+
             // The repair-write's type and combination checks too, for the same reason: a refused mistyped value
             // must leave the file as it was, not reconciled. RunSilent repeats them on the reconciled file.
             if (!VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath)

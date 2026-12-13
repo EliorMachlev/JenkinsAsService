@@ -5,6 +5,27 @@ namespace JenkinsAsService.Tests;
 
 public class ParseArgumentsTests
 {
+    [Theory]
+    [InlineData(@"""-Djava.io.tmpdir=D:\build tmp\\"" -Xmx4g", @"-Djava.io.tmpdir=D:\build tmp\", "-Xmx4g")]
+    [InlineData(@"-workDir ""D:\agent work\\"" -noCertificateCheck", "-workDir", @"D:\agent work\", "-noCertificateCheck")]
+    [InlineData(@"C:\dir\ -a", @"C:\dir\", "-a")]
+    [InlineData(@"""a\\\""b""", @"a\""b")]
+    public void Backslashes_before_a_quote_follow_the_windows_rules(string input, params string[] expected)
+    {
+        AgentArgumentParser.Parse(input).Should().Equal(expected);
+    }
+
+    [Theory]
+    [InlineData(@"""-Djava.io.tmpdir=D:\build tmp\"" -Xmx4g", true)]
+    [InlineData(@"-a ""b", true)]
+    [InlineData(@"""-Dx=D:\t\\"" -Xmx4g", false)]
+    [InlineData(@"-Dmsg=\""hi\""", false)]
+    [InlineData(null, false)]
+    public void A_quote_left_open_is_reported(string? input, bool unclosed)
+    {
+        AgentArgumentParser.HasUnclosedQuote(input).Should().Be(unclosed);
+    }
+
     [Fact]
     public void Returns_empty_for_null()
     {

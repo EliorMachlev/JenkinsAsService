@@ -142,7 +142,8 @@ public static class SecretWriter
     /// section, plus the already-written secret — is preserved verbatim. Used by the installer's advanced
     /// custom actions. The file's existing ACL is preserved (<see cref="ConfigFileWriter"/> replaces it in place).
     /// </summary>
-    public static void MergeConfig(string basePath, ConfigMergeFields fields)
+    public static void MergeConfig(string basePath, ConfigMergeFields fields,
+        Func<Func<string?>, string?>? asIdentity = null)
     {
         var configPath = ConfigPath(basePath);
         var existingRoot = ReadExistingRoot(configPath);
@@ -164,7 +165,7 @@ public static class SecretWriter
                 + "again with --dpapi-scope (and --impersonate for User scope).");
         }
 
-        ApplyFields(jenkins, fields, (setting, plain) => ProtectWithConfiguredMode(jenkins, setting, plain));
+        ApplyFields(jenkins, fields, (setting, plain) => ProtectWithConfiguredMode(jenkins, setting, plain, asIdentity));
         WriteRoot(configPath, existingRoot, jenkins);
     }
 
@@ -289,7 +290,8 @@ public static class SecretWriter
     /// falling back to the enum default - which is <c>Unprotected</c>, i.e. plaintext. For TPM the key already
     /// exists and carries the service account's grant from the full write, so no account is needed here.
     /// </summary>
-    private static string ProtectWithConfiguredMode(JsonObject jenkins, ProtectedSetting setting, string plain)
+    private static string ProtectWithConfiguredMode(JsonObject jenkins, ProtectedSetting setting, string plain,
+        Func<Func<string?>, string?>? asIdentity)
     {
         var secret = ExistingObject(jenkins, ConfigKeys.Secret.Name);
         if (InstalledConfig.ParseSecretMode(ExistingString(secret, ConfigKeys.Secret.Mode)) is not { } mode)
@@ -299,7 +301,20 @@ public static class SecretWriter
                 + $"{ConfigKeys.Secret.ModePath}: it is protected with the agent secret's mode. Write the full config first.");
         }
 
-        return ProcessProtected(setting, plain, mode, StoredDpapiScope(secret), serviceAccount: null);
+        var scope = StoredDpapiScope(secret);
+        if (asIdentity is null && IsIdentityBound(mode, scope))
+        {
+            // Stored in the caller's own vault or profile key, the service account could never read it back.
+            throw new InvalidOperationException(
+                $"{setting.Path} is protected with {ConfigKeys.Secret.ModePath} {mode}"
+                + (mode == SecretMode.Dpapi ? $" ({scope} scope)" : "")
+                + ", which only the account that stores it can read. Merge it as the service account: add "
+                + $"--impersonate --username ACCOUNT (password in JAS_IMPERSONATE_PASSWORD). Nothing was written.");
+        }
+
+        return asIdentity is null
+            ? ProcessProtected(setting, plain, mode, scope, serviceAccount: null)
+            : asIdentity(() => ProcessProtected(setting, plain, mode, scope, serviceAccount: null))!;
     }
 
     /// <summary>

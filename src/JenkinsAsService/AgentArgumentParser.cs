@@ -6,14 +6,12 @@ namespace JenkinsAsService;
 
 /// <summary>
 /// Splits a single command-line string into individual arguments, honouring double-quoted spans (which
-/// may contain spaces) and backslash-escaped quotes (<c>\"</c>). Used to parse the user-supplied
+/// may contain spaces) and backslash-escaped quotes (<c>\"</c>), with the Windows rules for backslashes before a quote. Used to parse the user-supplied
 /// <see cref="AgentSettings.CustomArguments"/> and <see cref="AgentSettings.JvmArguments"/> before they are added to the Java agent command line.
 /// A quote may open a span anywhere in a token (<c>-Dx="a b"</c> is one argument, <c>-Dx=a b</c>).
 /// </summary>
 internal static class AgentArgumentParser
 {
-    private const int EscapedQuoteWidth = 2;
-
     /// <summary>
     /// The value of the last <paramref name="option"/> in <paramref name="args"/> (remoting's parser takes the last
     /// occurrence), trimmed, or null when there is none or it is blank. Both <c>-option value</c> and
@@ -37,9 +35,25 @@ internal static class AgentArgumentParser
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
-    internal static List<string> Parse(string? input)
+    internal static List<string> Parse(string? input) => Split(input, out _);
+
+    /// <summary>
+    /// True when <paramref name="input"/> leaves a double quote open: everything after it would be read as one
+    /// argument, so the settings validator refuses it by name rather than letting options vanish.
+    /// </summary>
+    internal static bool HasUnclosedQuote(string? input)
+    {
+        Split(input, out var unclosed);
+        return unclosed;
+    }
+
+    // The Windows command-line rules (CommandLineToArgvW): backslashes are literal unless they precede a quote; then
+    // 2n of them give n and the quote opens or closes a span, 2n+1 give n and a literal quote. So "D:\dir\\" is
+    // D:\dir\, and "D:\dir\" leaves the span open (reported by HasUnclosedQuote).
+    private static List<string> Split(string? input, out bool unclosed)
     {
         var result = new List<string>();
+        unclosed = false;
         if (string.IsNullOrWhiteSpace(input))
         {
             return result;
@@ -52,10 +66,31 @@ internal static class AgentArgumentParser
         for (var i = 0; i < input.Length; i++)
         {
             var c = input[i];
-            if (inQuotes && c == '\\' && i + 1 < input.Length && input[i + 1] == '"')
+            if (c == '\\')
             {
-                buf.Append('"');
-                i += EscapedQuoteWidth - 1;
+                var start = i;
+                while (i < input.Length && input[i] == '\\')
+                {
+                    i++;
+                }
+
+                var count = i - start;
+                inToken = true;
+                if (i < input.Length && input[i] == '"')
+                {
+                    buf.Append('\\', count / 2);
+                    if (count % 2 == 1)
+                    {
+                        buf.Append('"'); // escaped: a literal quote
+                        continue;
+                    }
+
+                    i--; // the quote itself is handled on the next pass
+                    continue;
+                }
+
+                buf.Append('\\', count);
+                i--;
             }
             else if (c == '"')
             {
@@ -85,6 +120,7 @@ internal static class AgentArgumentParser
             result.Add(buf.ToString());
         }
 
+        unclosed = inQuotes;
         return result;
     }
 }

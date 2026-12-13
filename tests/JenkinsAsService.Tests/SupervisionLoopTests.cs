@@ -397,7 +397,8 @@ public sealed class SupervisionLoopTests : IDisposable
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
-        await WaitUntil(() => _launcher.StartCount == 1);
+        // Started as the worker's agent, not only by the launcher: a stop before that has no agent to signal.
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins Agent started")));
 
         var sw = Stopwatch.StartNew();
         await StopQuietly(worker);

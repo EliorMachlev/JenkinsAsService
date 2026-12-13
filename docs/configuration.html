@@ -196,7 +196,7 @@
             <td><code>Agent:CustomArguments</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Additional arguments for the Jenkins remoting agent, placed <em>after</em> <code>-jar agent.jar</code>. Space-separated, supports quoted values and escaped quotes (<code>\"</code>). Example: <code>-noCertificateCheck</code>. Any remoting flag without a dedicated setting can go here (<code>-noKeepAlive</code>, <code>-cert &lt;PEM&gt;</code>, <code>-tunnel host:port</code>). <strong>JVM options (<code>-D…</code>, <code>-Xmx…</code>) do not work here</strong>: use <code>Agent:JvmArguments</code>.</td>
+            <td>Additional arguments for the Jenkins remoting agent, placed <em>after</em> <code>-jar agent.jar</code>. Space-separated, supports quoted values and escaped quotes (<code>\"</code>), with the Windows rules for backslashes before a quote: a quoted value ending in a backslash needs it doubled (<code>"D:\build tmp\\"</code>). A quote left open fails the start. Example: <code>-noCertificateCheck</code>. Any remoting flag without a dedicated setting can go here (<code>-noKeepAlive</code>, <code>-cert &lt;PEM&gt;</code>, <code>-tunnel host:port</code>). <strong>JVM options (<code>-D…</code>, <code>-Xmx…</code>) do not work here</strong>: use <code>Agent:JvmArguments</code>.</td>
           </tr>
           <tr>
             <td><code>Agent:JvmArguments</code></td>

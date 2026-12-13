@@ -263,6 +263,22 @@ internal static class ServiceSettingsValidator
             }
         }
 
+        // A quote left open swallows every argument after it into one, silently; most often a quoted folder ending in
+        // a backslash, whose \" reads as an escaped quote.
+        foreach (var (path, value) in new[]
+                 {
+                     (ConfigKeys.Agent.JvmArgumentsPath, agent.JvmArguments),
+                     (ConfigKeys.Agent.CustomArgumentsPath, agent.CustomArguments),
+                 })
+        {
+            if (AgentArgumentParser.HasUnclosedQuote(value))
+            {
+                throw new InvalidOperationException(
+                    $"'{path}' has a double quote that is never closed. A quoted value ending in a backslash needs it "
+                    + "doubled (\"D:\\build tmp\\\\\"), since \\\" is an escaped quote.");
+            }
+        }
+
         // The service resolves these itself before every start (the folders it checks and protects), so a malformed
         // one is refused here by name rather than failing later as a path error.
         if (AgentRemotingOptions.OverridesProblem(

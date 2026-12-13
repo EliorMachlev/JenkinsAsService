@@ -298,6 +298,13 @@ internal sealed class DirectoryGuard : IDisposable
     }
 
     /// <summary>
+    /// Whether anything is at <paramref name="path"/> as written: <see cref="Path.Exists"/> alone trims a trailing
+    /// "." or " " and would answer for another entry.
+    /// </summary>
+    internal static bool ExistsAsWritten(string path) =>
+        Path.Exists(OperatingSystem.IsWindows() && path.Length > 0 && path[^1] is '.' or ' ' ? Verbatim(path) : path);
+
+    /// <summary>
     /// The folder at <paramref name="path"/>, to list: as written when its name ends in "." or " ", which a plain
     /// <see cref="DirectoryInfo"/> trims (listing another folder, or none), the way <see cref="Hold"/> opens it.
     /// </summary>

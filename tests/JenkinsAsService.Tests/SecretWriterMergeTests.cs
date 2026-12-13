@@ -162,6 +162,22 @@ public class SecretWriterMergeTests : IDisposable
         merge.Should().Throw<InvalidOperationException>().WithMessage("*not Machine or User*");
     }
 
+    [Theory]
+    [InlineData("CredentialManager", "")]
+    [InlineData("Dpapi", ",\"DpapiScope\":\"User\"")]
+    public void A_merged_password_is_refused_without_impersonation_when_only_the_writer_could_read_it(string mode, string scope)
+    {
+        // The caller's vault or profile key: the service account could never read the password back.
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"{mode}\",\"Value\":\"blob\"{scope}}}}}}}");
+
+        var merge = () => SecretWriter.MergeConfig(_tempDir,
+            new ConfigMergeFields { Proxy = "http://proxy:3128", ProxyUsername = "u", ProxyPassword = "p" });
+
+        merge.Should().Throw<InvalidOperationException>().WithMessage("*--impersonate*");
+        File.ReadAllText(Path.Combine(_tempDir, "appsettings.json")).Should().NotContain("proxy:3128");
+    }
+
     [Fact]
     public void WriteConfig_keeps_an_unreadable_mitigation_value_so_the_write_is_refused_on_it()
     {

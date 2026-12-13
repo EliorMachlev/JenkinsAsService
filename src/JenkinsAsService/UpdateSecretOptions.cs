@@ -217,6 +217,8 @@ internal static class UpdateSecretOptions
           --j, --java-path <value>                Folder containing java.exe, i.e. a JDK's bin folder (default:
                                                   JAVA_HOME at service start). Verified before it is written.
           --i, --impersonate                      Run Credential Manager write as a different user account.
+                                                  With --merge: required to merge a password when the secret mode
+                                                  is CredentialManager or Dpapi with User scope.
                                                   Interactive: prompts for username and password.
                                                   Silent: requires --username; password from env JAS_IMPERSONATE_PASSWORD.
           --us, --username <value>                Windows account for impersonation (DOMAIN\account)

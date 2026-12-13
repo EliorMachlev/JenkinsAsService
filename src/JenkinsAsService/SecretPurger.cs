@@ -162,6 +162,13 @@ internal static class SecretPurger
         const string what = "Credential Manager entry";
         try
         {
+            // Checked first: RemoveCredentials throws, rather than returning false, for an entry that is not there.
+            if (CredentialManager.GetCredentials(target) is null)
+            {
+                return Report(report, SecretStoreOutcome.AlreadyAbsent,
+                    $"{what} '{target}' was not found for this account.");
+            }
+
             return CredentialManager.RemoveCredentials(target, CredentialType.Generic)
                 ? Report(report, SecretStoreOutcome.Removed, $"Removed {what} '{target}'.")
                 : Report(report, SecretStoreOutcome.AlreadyAbsent,

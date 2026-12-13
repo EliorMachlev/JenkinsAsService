@@ -175,7 +175,7 @@ public static class DataDirectoryAcl
                 var guard = DirectoryGuard.OpenToSecure(entry.FullName);
                 if (guard is null)
                 {
-                    if (!Path.Exists(entry.FullName))
+                    if (!DirectoryGuard.ExistsAsWritten(entry.FullName))
                     {
                         continue; // gone since it was listed: nothing left to secure
                     }
@@ -259,7 +259,7 @@ public static class DataDirectoryAcl
         using var link = DirectoryGuard.OpenToDelete(path);
         if (link is null)
         {
-            if (!Path.Exists(path))
+            if (!DirectoryGuard.ExistsAsWritten(path))
             {
                 return; // gone already
             }

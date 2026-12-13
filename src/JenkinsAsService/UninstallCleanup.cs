@@ -421,7 +421,7 @@ internal static class UninstallCleanup
         guard ??= DirectoryGuard.OpenEntry(entry.FullName);
         if (guard is null)
         {
-            if (Path.Exists(entry.FullName))
+            if (DirectoryGuard.ExistsAsWritten(entry.FullName))
             {
                 failures.Add($"Could not remove {entry.FullName}: it could not be opened to remove it safely.");
             }

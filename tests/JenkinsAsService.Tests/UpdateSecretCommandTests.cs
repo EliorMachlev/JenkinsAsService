@@ -464,6 +464,23 @@ public class UpdateSecretCommandTests : IDisposable
         File.ReadAllText(configPath).Should().Be("{}");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SetDataDir_with_merge_is_refused_rather_than_dropping_one_of_them(bool upgrade)
+    {
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, "{}");
+        string[] args = ["update-secret", "--silent", "--merge", "--agent-name", "a", "--set-data-dir", @"D:\JenkinsData"];
+        var code = 0;
+
+        var stderr = CaptureStderr(() => code = RunCommand(upgrade ? [.. args, "--upgrade"] : args, _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain("--set-data-dir cannot be combined with --merge");
+        File.ReadAllText(configPath).Should().Be("{}");
+    }
+
     // ─── Upgrade mode ─────────────────────────────────────────────────────────
 
     [Fact]
