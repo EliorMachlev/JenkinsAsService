@@ -151,6 +151,24 @@ internal static class UpdateSecretOptions
     private static readonly Dictionary<string, ValueHandler> ValueHandlers =
         ValueOptions.ToDictionary(o => o.Name, o => o.Apply, StringComparer.Ordinal);
 
+    /// <summary>
+    /// Whether a help token in <paramref name="args"/> stands where an option's value goes. Usage is still printed
+    /// (see <see cref="FreeFormValueOptions"/>), but in a silent run nothing was written, and an exit code of 0
+    /// would tell the installer's custom action that the configuration was.
+    /// </summary>
+    internal static bool HelpTokenIsAValue(string[] args)
+    {
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i] is "--help" or "--h" or "-h" && ValueHandlers.ContainsKey(Aliases.Resolve(args[i - 1])))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static readonly Dictionary<string, Action<ParseState>> FlagHandlers =
         FlagOptions.ToDictionary(o => o.Name, o => o.Apply, StringComparer.Ordinal);
 

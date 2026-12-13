@@ -177,10 +177,12 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 
         public void Start()
         {
+            var started = false;
             try
             {
                 // So java.exe inherits "process CTRL+C" rather than "ignore it"; see ConsoleCtrlSignal.
                 ConsoleCtrlSignal.StartChild(_process.Start);
+                started = true;
                 // As early as possible, so the build processes the agent starts are inherited into the job. A
                 // failure only costs the graceful stop its view of orphans (and the limits); see AgentJobObject.
                 _job = AgentJobObject.TryCreateFor(_process, _limits, out var jobError, out var limitError);
@@ -188,6 +190,14 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 
                 _process.BeginOutputReadLine();
                 _process.BeginErrorReadLine();
+            }
+            catch when (started)
+            {
+                // java.exe is already running, but the caller only sees the exception and never holds this handle:
+                // left alive it would be an agent no stop, crash or shutdown path can reach, and the retry would
+                // start a second one under the same name. KillAll never throws.
+                KillAll();
+                throw;
             }
             finally
             {

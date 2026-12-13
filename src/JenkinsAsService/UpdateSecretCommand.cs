@@ -41,6 +41,12 @@ public static class UpdateSecretCommand
         if (CliCommands.WantsHelp(args, arg => FreeFormValueOptions.Contains(Aliases.Resolve(arg))))
         {
             Console.WriteLine(UsageText);
+            if (args.Any(a => Aliases.Resolve(a) == "--silent") && HelpTokenIsAValue(args))
+            {
+                Console.Error.WriteLine("Error: a help token was given as an option's value. Nothing was written.");
+                return 1;
+            }
+
             return 0;
         }
 
@@ -329,6 +335,23 @@ public static class UpdateSecretCommand
                                        or System.Text.Json.JsonException or InvalidOperationException)
         {
             Console.Error.WriteLine($"Warning: could not reconcile appsettings.json ({ex.Message}); continuing without changes.");
+        }
+
+        // 1b. The config kept below is re-granted to the account the upgrade installs the service as: the reconcile
+        //     keeps the file's DACL, which names the previous account, so an upgrade that changes SERVICE_ACCOUNT
+        //     left a service that cannot read its own config. A failure is an error, as on every config write.
+        if (state != ConfigState.NoSecret && !string.IsNullOrWhiteSpace(args.ServiceAccount)
+            && File.Exists(SecretWriter.ConfigPath(basePath)))
+        {
+            try
+            {
+                ConfigAclHardener.Harden(SecretWriter.ConfigPath(basePath), args.ServiceAccount);
+            }
+            catch (InvalidOperationException ex)
+            {
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                return 1;
+            }
         }
 
         // 2. Decryption-free, identity-independent secret-presence check: only inspect the raw string.

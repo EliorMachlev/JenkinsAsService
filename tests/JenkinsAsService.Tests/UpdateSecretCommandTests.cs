@@ -997,11 +997,13 @@ public class UpdateSecretCommandTests : IDisposable
     public void A_help_token_as_the_value_of_a_non_free_form_option_is_still_help(string option, string token)
     {
         // A URL or a mode is never "--help": writing it as the value and reporting success was the regression.
+        // Silent, it also fails: nothing was written, and an installer custom action must not read that as success.
         var (code, stdout, _) = CaptureBoth(() => RunCommand(
             ["update-secret", "--silent", option, token], _tempDir));
 
-        code.Should().Be(0);
+        code.Should().Be(1);
         stdout.Should().Contain(UpdateSecretOptions.UsageText);
+        File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse();
     }
 
     [Fact]

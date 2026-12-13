@@ -135,7 +135,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void A_plain_line_ends_a_fine_records_stack_trace()
+    public void A_plain_line_after_the_frames_ends_a_fine_records_stack_trace()
     {
         // A later printStackTrace outside java.util.logging must not be hidden under the last FINE record.
         var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
@@ -143,11 +143,37 @@ public class ParseAgentOutputTests
 
         worker.ParseAgentOutput(Header);
         worker.ParseAgentOutput("FINE: probe failed");
+        worker.ParseAgentOutput("java.io.IOException: refused");
+        worker.ParseAgentOutput("\tat hudson.remoting.Engine.run(Engine.java:1)");
         worker.ParseAgentOutput("Agent discovery done");
         worker.ParseAgentOutput("java.io.IOException: after the record");
+        worker.ParseAgentOutput("\tat hudson.remoting.Other.run(Other.java:2)");
 
         AssertLogged(logger, LogLevel.Information, "Agent discovery done");
         AssertLogged(logger, LogLevel.Information, "after the record");
+        AssertLogged(logger, LogLevel.Information, "hudson.remoting.Other.run");
+        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(),
+            Arg.Is<object>(state => state != null && state.ToString()!.Contains("Engine.run", StringComparison.Ordinal)),
+            Arg.Any<Exception?>(), Arg.Any<Func<object, Exception?, string>>());
+    }
+
+    [Fact]
+    public void A_multi_line_exception_message_keeps_its_fine_records_frames_at_Debug()
+    {
+        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var worker = CreateWorker(logger, debugMode: false);
+
+        worker.ParseAgentOutput(Header);
+        worker.ParseAgentOutput("FINE: probe failed");
+        worker.ParseAgentOutput("java.io.IOException: Server returned 403");
+        worker.ParseAgentOutput("<html>denied</html>");
+        worker.ParseAgentOutput("\tat hudson.remoting.Engine.run(Engine.java:1)");
+        worker.ParseAgentOutput("\t... 3 more");
+
+        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(),
+            Arg.Is<object>(state => state != null && (state.ToString()!.Contains("Engine.run", StringComparison.Ordinal)
+                || state.ToString()!.Contains("3 more", StringComparison.Ordinal))),
+            Arg.Any<Exception?>(), Arg.Any<Func<object, Exception?, string>>());
     }
 
     private const string Header = "Dec 09, 2026 10:00:00 AM hudson.remoting.jnlp.Main createEngine";
