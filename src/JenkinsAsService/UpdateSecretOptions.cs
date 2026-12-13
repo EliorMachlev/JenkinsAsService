@@ -218,7 +218,7 @@ internal static class UpdateSecretOptions
                                                   JAVA_HOME at service start). Verified before it is written.
           --i, --impersonate                      Run Credential Manager write as a different user account.
                                                   With --merge: required to merge a password when the secret mode
-                                                  is CredentialManager or Dpapi with User scope.
+                                                  is CredentialManager or Dpapi with User scope (not as SYSTEM).
                                                   Interactive: prompts for username and password.
                                                   Silent: requires --username; password from env JAS_IMPERSONATE_PASSWORD.
           --us, --username <value>                Windows account for impersonation (DOMAIN\account)

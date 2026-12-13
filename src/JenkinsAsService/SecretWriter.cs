@@ -302,9 +302,11 @@ public static class SecretWriter
         }
 
         var scope = StoredDpapiScope(secret);
-        if (asIdentity is null && IsIdentityBound(mode, scope))
+        if (asIdentity is null && IsIdentityBound(mode, scope) && !RunsAsLocalSystem())
         {
             // Stored in the caller's own vault or profile key, the service account could never read it back.
+            // SYSTEM is let through: the installer's merges run as SYSTEM, as did its full write of the agent
+            // secret, so the password lands where that secret is.
             throw new InvalidOperationException(
                 $"{setting.Path} is protected with {ConfigKeys.Secret.ModePath} {mode}"
                 + (mode == SecretMode.Dpapi ? $" ({scope} scope)" : "")
@@ -400,6 +402,17 @@ public static class SecretWriter
                 $"{setting.Path} is protected with the previous {ConfigKeys.Secret.ModePath} and could "
                 + $"not be read to protect it with the new one. Supply it again ({setting.SupplyOption}).", ex);
         }
+    }
+
+    private static bool RunsAsLocalSystem()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return identity.User?.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid) == true;
     }
 
     /// <summary>
