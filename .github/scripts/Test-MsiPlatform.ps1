@@ -105,6 +105,17 @@ foreach ($package in $packages) {
                 ("$($package.Name): $action ({0}) runs BEFORE StartServices ({1}) - SCM launches the service there" -f $sequence[$action], $sequence['StartServices'])
         }
     }
+
+    # The rollback that hands the data folder back to the previous account: same window (it resolves an
+    # account too), and before GrantDataAccess, since a rollback action covers only what follows it.
+    $rollback = 'RollbackGrantDataAccess'
+    Assert-That ($sequence.ContainsKey($rollback)) "$($package.Name) schedules $rollback at all"
+    if ($sequence.ContainsKey($rollback) -and $sequence.ContainsKey('GrantDataAccess')) {
+        Assert-That ($sequence[$rollback] -gt $sequence['InstallServices']) `
+            ("$($package.Name): $rollback ({0}) runs AFTER InstallServices ({1})" -f $sequence[$rollback], $sequence['InstallServices'])
+        Assert-That ($sequence[$rollback] -lt $sequence['GrantDataAccess']) `
+            ("$($package.Name): $rollback ({0}) runs BEFORE GrantDataAccess ({1}) - a rollback action undoes only what follows it" -f $sequence[$rollback], $sequence['GrantDataAccess'])
+    }
 }
 
 # Every [PROPERTY] in a custom-action command line must be quoted. An empty property expands to nothing, so

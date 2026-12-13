@@ -1032,12 +1032,20 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             // A stop can begin after the check above, while the agent's own exit is being read: StopAsync then
             // kills and disposes it on its thread. The exit is still the stop, not a crash to count or recover.
-            if (_stopping)
+            // Checked and taken under the lock StopAsync sets _stopping in, so a stop cannot begin between the
+            // two and snapshot an agent this path then disposes under its graceful wait.
+            IAgentProcess? exited;
+            lock (_gracefulOwnerLock)
             {
-                return;
+                if (_stopping)
+                {
+                    return;
+                }
+
+                exited = Interlocked.Exchange(ref _agent, null);
             }
 
-            KillAgent(deliberateStop: false);
+            KillTakenAgent(exited, deliberateStop: false);
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
             crashCount++;
