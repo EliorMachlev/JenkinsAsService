@@ -860,14 +860,24 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     break;
             }
         }
-        else if (debug || (_inDebugRecord && StackTraceLine.IsMatch(line)))
-        {
-            // Written only while Logging:DebugMode is on: the continuation of a debug-level record stays there.
-            _logger.LogDebug(OutputMessageTemplate, line);
-        }
         else
         {
-            _logger.LogInformation(OutputMessageTemplate, line);
+            // A stack-trace line continues the record before it; anything else ends a debug record's trace, so a
+            // later exception printed outside java.util.logging (printStackTrace) is not hidden under the last FINE one.
+            if (_inDebugRecord && !StackTraceLine.IsMatch(line))
+            {
+                _inDebugRecord = false;
+            }
+
+            if (debug || _inDebugRecord)
+            {
+                // Written only while Logging:DebugMode is on: the continuation of a debug-level record stays there.
+                _logger.LogDebug(OutputMessageTemplate, line);
+            }
+            else
+            {
+                _logger.LogInformation(OutputMessageTemplate, line);
+            }
         }
     }
 

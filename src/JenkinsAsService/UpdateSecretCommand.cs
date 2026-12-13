@@ -55,7 +55,7 @@ public static class UpdateSecretCommand
         if (parsed.SetDataDir is not null)
         {
             if ((DataPaths.DataDirectoryProblem(parsed.SetDataDir)
-                    ?? (string.IsNullOrWhiteSpace(parsed.SetDataDir) ? null : DataPaths.InstallFolderOverlap(parsed.SetDataDir)))
+                    ?? (string.IsNullOrWhiteSpace(parsed.SetDataDir) ? null : DataPaths.InstallFolderOverlap(parsed.SetDataDir, basePath)))
                 is { } dataDirectoryProblem)
             {
                 Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");

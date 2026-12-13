@@ -39,10 +39,10 @@ public class CliCommandsTests
     [Fact]
     public void The_msi_invoked_verbs_are_registered()
     {
-        // Named literally rather than through the constants: these four strings are also authored in
+        // Named literally rather than through the constants: these strings are also authored in
         // Package.wxs, where a rename on this side alone would go unnoticed until an install failed.
         CliCommands.All.Keys.Should().BeEquivalentTo(
-            ["update-secret", "purge", "grant-data-access", "configure-recovery"]);
+            ["update-secret", "purge", "grant-data-access", "configure-recovery", "config-snapshot"]);
     }
 
     [Fact]

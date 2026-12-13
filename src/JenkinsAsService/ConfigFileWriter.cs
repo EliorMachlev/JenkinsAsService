@@ -27,7 +27,14 @@ internal static class ConfigFileWriter
     /// Writes <paramref name="text"/> to <paramref name="path"/> as UTF-8 with a byte-order mark, the bytes
     /// <c>File.WriteAllText(path, text, Encoding.UTF8)</c> writes.
     /// </summary>
-    internal static void Write(string path, string text, FileSecurity? security = null)
+    internal static void Write(string path, string text, FileSecurity? security = null) =>
+        WriteBytes(path, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(text)], security);
+
+    /// <summary>
+    /// Writes <paramref name="bytes"/> to <paramref name="path"/> exactly, with the same all-or-nothing replace and
+    /// DACL handling as <see cref="Write"/>; used to put a config snapshot back byte for byte.
+    /// </summary>
+    internal static void WriteBytes(string path, byte[] bytes, FileSecurity? security = null)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))
             ?? throw new ArgumentException("The config path has no folder.", nameof(path));
@@ -50,9 +57,8 @@ internal static class ConfigFileWriter
         try
         {
             using (var stream = CreateNew(tempPath, tempSecurity))
-            using (var writer = new StreamWriter(stream, Encoding.UTF8))
             {
-                writer.Write(text);
+                stream.Write(bytes);
             }
 
             if (exists)

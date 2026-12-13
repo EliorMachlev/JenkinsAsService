@@ -134,6 +134,22 @@ public class ParseAgentOutputTests
         AssertLogged(logger, LogLevel.Information, "shown");
     }
 
+    [Fact]
+    public void A_plain_line_ends_a_fine_records_stack_trace()
+    {
+        // A later printStackTrace outside java.util.logging must not be hidden under the last FINE record.
+        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var worker = CreateWorker(logger, debugMode: false);
+
+        worker.ParseAgentOutput(Header);
+        worker.ParseAgentOutput("FINE: probe failed");
+        worker.ParseAgentOutput("Agent discovery done");
+        worker.ParseAgentOutput("java.io.IOException: after the record");
+
+        AssertLogged(logger, LogLevel.Information, "Agent discovery done");
+        AssertLogged(logger, LogLevel.Information, "after the record");
+    }
+
     private const string Header = "Dec 09, 2026 10:00:00 AM hudson.remoting.jnlp.Main createEngine";
 
     [Fact]

@@ -37,12 +37,6 @@ internal static class DataPaths
         EnsureDirectory(ComputeDataDirectory(configured));
 
     /// <summary>
-    /// Why <paramref name="configured"/> cannot be <c>Agent:DataDirectory</c>, or null when it can (empty means the
-    /// default). The value must be fully qualified once environment variables are expanded: a relative one resolves
-    /// against the working folder, which for a service is <c>C:\Windows\System32</c>, so the agent's data, logs and
-    /// workspaces would be written there. Also refuses the drive-relative <c>C:data</c> form.
-    /// </summary>
-    /// <summary>
     /// Why <paramref name="dataDirectory"/> may not hold the data, or null. The service account gets inheritable
     /// Modify on the data folder, so one that is, or contains, the install folder would let a build replace
     /// <c>JenkinsAsService.exe</c>, which the next repair, upgrade or uninstall runs as SYSTEM.
@@ -57,6 +51,12 @@ internal static class DataPaths
             : null;
     }
 
+    /// <summary>
+    /// Why <paramref name="configured"/> cannot be <c>Agent:DataDirectory</c>, or null when it can (empty means the
+    /// default). The value must be fully qualified once environment variables are expanded: a relative one resolves
+    /// against the working folder, which for a service is <c>C:\Windows\System32</c>, so the agent's data, logs and
+    /// workspaces would be written there. Also refuses the drive-relative <c>C:data</c> form.
+    /// </summary>
     internal static string? DataDirectoryProblem(string? configured) =>
         string.IsNullOrWhiteSpace(configured)
         || Path.IsPathFullyQualified(Environment.ExpandEnvironmentVariables(configured.Trim()))

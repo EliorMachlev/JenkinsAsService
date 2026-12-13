@@ -23,6 +23,7 @@ internal static class CliCommands
             [PurgeCommand.Name] = args => PurgeCommand.Run(args),
             [GrantDataAccessCommand.Name] = args => GrantDataAccessCommand.Run(args),
             [ConfigureRecoveryCommand.Name] = args => ConfigureRecoveryCommand.Run(args),
+            [ConfigSnapshotCommand.Name] = args => ConfigSnapshotCommand.Run(args),
         };
 
     /// <summary>

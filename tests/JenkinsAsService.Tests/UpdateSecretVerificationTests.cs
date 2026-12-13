@@ -654,9 +654,18 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     {
         var checker = Substitute.For<IConnectivityChecker>();
 
-        Run(["--silent", "--set-data-dir", _tempDir, "--url", _unreachableUrl], new UpdateSecretVerifier(checker, 100))
+        // A folder of its own: the config folder stands in for the install folder, which the data folder may not be.
+        var dataDir = Path.Join(_tempDir, "data");
+        Run(["--silent", "--set-data-dir", dataDir, "--url", _unreachableUrl], new UpdateSecretVerifier(checker, 100))
             .Code.Should().Be(0);
         checker.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Set_data_dir_refuses_the_folder_holding_the_config()
+    {
+        // The overlap is judged against the folder the command writes the config in, not the test host's own.
+        Run(["--silent", "--set-data-dir", _tempDir], TestVerifiers.AlwaysReachable()).Code.Should().Be(1);
     }
 
     // ─── The installer's quoted, possibly-empty skip argument ─────────────────

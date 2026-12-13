@@ -218,6 +218,26 @@
     <SetProperty Id="DATAFOLDER" Action="RecoverDataDirFromComponent" Value="[JAS_DATADIR_COMPONENT]"
                  After="RecoverDataDirFromX86" Sequence="both"
                  Condition="JAS_DATADIR_COMPONENT AND NOT DATAFOLDER" />
+    <!-- The recorded data folder on its own, whether or not DATAFOLDER was passed, so an upgrade can tell that it was
+         given a different one (first match wins, as above). Compared after CostFinalize, when DATAFOLDER is resolved
+         and ends in a backslash like the recorded value: a different folder sets JasDataFolderChanged, and SetDataDir
+         (Package.wxs) then writes it to the config too. Without that the registry and grant-data-access moved to the
+         new folder while Agent:DataDirectory, which the service and purge read, stayed on the old one. -->
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromX64" Value="[JAS_DATADIR_X64]"
+                 After="RecoverDataDirFromComponent" Sequence="execute"
+                 Condition="JAS_DATADIR_X64 AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromArm64" Value="[JAS_DATADIR_ARM64]"
+                 After="RecordedDataDirFromX64" Sequence="execute"
+                 Condition="JAS_DATADIR_ARM64 AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromX86" Value="[JAS_DATADIR_X86]"
+                 After="RecordedDataDirFromArm64" Sequence="execute"
+                 Condition="JAS_DATADIR_X86 AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromComponent" Value="[JAS_DATADIR_COMPONENT]"
+                 After="RecordedDataDirFromX86" Sequence="execute"
+                 Condition="JAS_DATADIR_COMPONENT AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasDataFolderChanged" Action="FlagDataFolderChanged" Value="1"
+                 After="CostFinalize" Sequence="execute"
+                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND JasRecordedDataDir AND DATAFOLDER AND NOT (DATAFOLDER ~= JasRecordedDataDir)" />
     <!-- SERVICE_ACCOUNT has no Property-table default (Package.wxs), so `NOT SERVICE_ACCOUNT` reads as "not
          passed, or passed empty" - the bundle forwards it empty - and an explicit account still wins. The
          default is applied afterwards by the empty-value restore before CostFinalize, so it fills only what

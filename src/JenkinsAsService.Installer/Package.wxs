@@ -541,16 +541,28 @@
                   ExeCommand='purge'
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
-    <!-- Rollback of a failed FRESH install: WriteConfig and the merges after it write appsettings.json (not in the File
-         table, so InstallFiles' rollback leaves it) and, under the pointer modes and Tpm, the secret into a store outside
-         it. Nothing is registered afterwards to uninstall them, and a retry into the same folder would find the file
-         and keep its values over the fresh-install defaults. So undo both; the data directory is kept, since it may
-         hold what was there before the install. Scheduled just before WriteConfig: rollback runs in reverse, after
-         every later step is undone and while the exe is still on disk. Return="ignore": a rollback must not fail. -->
+    <!-- The undo for appsettings.json, which is not in the File table, so InstallFiles' rollback leaves it as the
+         write chain left it: a fresh install's half-written config (and, under the pointer modes and Tpm, the secret
+         in a store outside it), or an upgrade's config already reconciled to the new schema while the old binaries
+         come back. SnapshotConfig copies the config aside (under its own DACL) before anything writes it, or records
+         that there was none; RollbackConfig puts the copy back, or with none recorded removes what the install wrote
+         (purge config-only; the data directory is kept, since it may hold what was there before); a successful
+         install discards the copy at commit. RollbackConfig is scheduled just before SnapshotConfig: rollback runs
+         in reverse, after every later step is undone and while the exe is still on disk. NOT Installed is a fresh
+         install or the new product of an upgrade, never a repair or an uninstall. Return="ignore" on the rollback
+         and commit halves: neither may fail the transaction. -->
     <CustomAction Id="RollbackConfig"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='purge --config-only'
+                  ExeCommand='config-snapshot --restore'
                   Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="SnapshotConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='config-snapshot --save'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="DiscardConfigSnapshot"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='config-snapshot --discard'
+                  Execute="commit" Impersonate="no" Return="ignore" />
 
     <!-- All CAs must run AFTER InstallFiles (the exe must be on disk to invoke) and BEFORE StartServices:
          the service is registered with Start="install" (ServiceControl, Wait="yes"), so SCM launches it at
@@ -565,8 +577,10 @@
          preserving that ordering guarantee. UpgradeConfig runs on upgrade only (Condition WIX_UPGRADE_DETECTED)
          and performs the non-destructive reconcile instead of rewriting the full config. -->
     <InstallExecuteSequence>
-      <Custom Action="RollbackConfig" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="WriteConfig" After="RollbackConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="RollbackConfig" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="SnapshotConfig" After="RollbackConfig" Condition="NOT Installed" />
+      <Custom Action="DiscardConfigSnapshot" After="SnapshotConfig" Condition="NOT Installed" />
+      <Custom Action="WriteConfig" After="DiscardConfigSnapshot" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced1" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced2" After="WriteAdvanced1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
@@ -578,7 +592,9 @@
       <Custom Action="WriteAdvanced9" After="WriteAdvanced8" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced10" After="WriteAdvanced9" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced11" After="WriteAdvanced10" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="SetDataDir" After="WriteAdvanced11" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <!-- Also on an upgrade given a DATAFOLDER other than the recorded one (JasDataFolderChanged, InstallLocation.wxs):
+           the explicit value wins, as documented, in the config too, not only in the registry and the ACL. -->
+      <Custom Action="SetDataDir" After="WriteAdvanced11" Condition="(NOT Installed AND NOT WIX_UPGRADE_DETECTED) OR JasDataFolderChanged" />
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork3" After="WriteNetwork2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />

@@ -264,11 +264,15 @@ internal static class UninstallCleanup
             RemoveDataDirectory(dataDirectory, report);
         }
 
-        var configPath = Path.Combine(basePath, ConfigKeys.FileName);
-        if (File.Exists(configPath))
+        // The installer's copy of the config (config-snapshot) holds the same secret; a crash can leave it behind.
+        foreach (var name in new[] { ConfigKeys.FileName, ConfigSnapshotCommand.SnapshotFileName,
+                     ConfigSnapshotCommand.NoConfigMarkerFileName })
         {
-            TryDo(() => File.Delete(configPath),
-                $"Removed {configPath}", $"Could not remove {configPath}", report);
+            var path = Path.Combine(basePath, name);
+            if (File.Exists(path))
+            {
+                TryDo(() => File.Delete(path), $"Removed {path}", $"Could not remove {path}", report);
+            }
         }
     }
 
