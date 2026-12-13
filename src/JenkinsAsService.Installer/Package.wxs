@@ -257,14 +257,27 @@
          UI sequence only: /qn and /passive never draw the dialog, never press Next, and pass the property
          straight through to WriteAdvanced3 exactly as before. An upgrade never shows the page either.
          Each condition enumerates the valid values explicitly (~=, ignoring case; the names in their canonical
-         order, with ", " or "," between them) rather than using substring tests, so a malformed or reordered
-         value, or an earlier build's digits, matches nothing: the boxes stay ticked and the mode stays Full. In
+         order, with ", " or "," between them) rather than using substring tests, so a malformed value, or an
+         earlier build's digits, matches nothing: the boxes stay ticked and the mode stays Full. A pair in the
+         other order is valid to the service (a set, not a list), so the SeedEdepOrder* rows first rewrite it in
+         canonical order - same meaning, and listing both orders in each condition would pass the 255 characters
+         the Condition column holds (ICE03). Three names in any order mean All, which is what nothing matching
+         seeds. In
          the wizard that installs All; a silent install still hands the value to update-secret, which rejects
          anything but the named form.
          A box is ticked ("1") unless a valid incoming value leaves its switch out, in which case it is simply
          left unset (no Property row), which is how an MSI checkbox renders cleared. Order relative to the
          empty-value restore above does not matter: empty matches no listed value, which yields Full and three
          ticked boxes - the same as the restored All. Generated from the eight masks; edit them together. -->
+    <SetProperty Id="JENKINS_EDEP" Action="SeedEdepOrderRemoteLow" Value="BlockRemoteDlls, BlockLowLabelDlls" Before="SeedEdepOrderRemoteSys32"
+                 Sequence="ui"
+                 Condition="JENKINS_EDEP ~= &quot;BlockLowLabelDlls, BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls,BlockRemoteDlls&quot;" />
+    <SetProperty Id="JENKINS_EDEP" Action="SeedEdepOrderRemoteSys32" Value="BlockRemoteDlls, PreferSystem32Dlls" Before="SeedEdepOrderLowSys32"
+                 Sequence="ui"
+                 Condition="JENKINS_EDEP ~= &quot;PreferSystem32Dlls, BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls,BlockRemoteDlls&quot;" />
+    <SetProperty Id="JENKINS_EDEP" Action="SeedEdepOrderLowSys32" Value="BlockLowLabelDlls, PreferSystem32Dlls" Before="SeedEdepRemote"
+                 Sequence="ui"
+                 Condition="JENKINS_EDEP ~= &quot;PreferSystem32Dlls, BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls,BlockLowLabelDlls&quot;" />
     <SetProperty Id="JENKINS_EDEP_REMOTE" Action="SeedEdepRemote" Value="1" Before="SeedEdepLowLabel"
                  Sequence="ui"
                  Condition="NOT (JENKINS_EDEP ~= &quot;BlockLowLabelDlls, PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls,PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;)" />

@@ -280,7 +280,11 @@ public static class UpdateSecretCommand
         {
             // Pre-create the event source (SYSTEM, elevated): a verification failure is recorded there.
             EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
-            if (!VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath))
+            // The repair-write's type and combination checks too, for the same reason: a refused mistyped value
+            // must leave the file as it was, not reconciled. RunSilent repeats them on the reconciled file.
+            if (!VerifyBeforeWrite(basePath, args, verifier, args.Url, args.JavaPath)
+                || !CheckTypesBeforeWrite(basePath, args, verifier, fullWrite: true)
+                || !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
             {
                 return 1;
             }

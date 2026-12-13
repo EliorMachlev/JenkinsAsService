@@ -94,9 +94,15 @@ internal static class ExternalDllExeProtection
     {
         var current = jenkins.GetSection(ConfigKeys.Hardening.ExternalDllExeProtectionPath);
         var old = jenkins.GetSection(ConfigKeys.Hardening.LegacyProcessMitigationsPath);
-        legacy = !current.Exists() && old.Exists();
+        // By key presence, not Exists(): a JSON null is no value but still a present key, and the writer and the
+        // upgrade normalizer both let a present new key win. Exists() would hand a stale old value the start.
+        legacy = !IsPresent(jenkins, ConfigKeys.Hardening.ExternalDllExeProtection) && old.Exists();
         return legacy ? old : current;
     }
+
+    private static bool IsPresent(IConfiguration jenkins, string key) =>
+        jenkins.GetSection(ConfigKeys.Hardening.Name).GetChildren()
+            .Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Why a stored <c>Hardening:ExternalDllExeProtection</c> value is refused, or <c>null</c> when it is usable (empty,

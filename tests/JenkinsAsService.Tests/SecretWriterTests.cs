@@ -204,6 +204,21 @@ public class SecretWriterTests : IDisposable
             .Select(p => p.Key).Should().Equal("Telemetry:Enabled");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PreviewTypeProblems_keeps_a_structured_enum_or_text_value_instead_of_its_default(bool fullWrite)
+    {
+        // A full write once read {"bad":true} as empty and wrote Auto in its place, so the write passed.
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            """{ "Jenkins": { "Connection": { "Method": { "bad": true }, "ControllerCertThumbprint": ["AAAA"] } } }""");
+
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite).Select(p => p.Key)
+            .Should().BeEquivalentTo("Jenkins:Connection:Method", "Jenkins:Connection:ControllerCertThumbprint");
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields { Method = ConnectionMethod.WebSocket }, fullWrite)
+            .Select(p => p.Key).Should().Equal("Jenkins:Connection:ControllerCertThumbprint");
+    }
+
     [Fact]
     public void WriteConfig_fresh_install_emits_every_schema_key()
     {

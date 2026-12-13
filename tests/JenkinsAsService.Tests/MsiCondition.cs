@@ -16,7 +16,7 @@ namespace JenkinsAsService.Tests;
 internal sealed class MsiCondition
 {
     private static readonly Regex Token = new(
-        @"\s*(\(|\)|<>|><|<<|>>|~=|=|""[^""]*""|[A-Za-z_%][A-Za-z0-9_.]*|\d+)", RegexOptions.Compiled);
+        @"\s*(\(|\)|<>|><|~<<|~>>|<<|>>|~=|=|""[^""]*""|[A-Za-z_%][A-Za-z0-9_.]*|\d+)", RegexOptions.Compiled);
 
     private readonly List<string> _tokens;
     private readonly Func<string, string?> _lookup;
@@ -116,7 +116,7 @@ internal sealed class MsiCondition
         }
 
         var left = Operand(token);
-        if (Peek is "=" or "~=" or "<>" or "><" or "<<" or ">>")
+        if (Peek is "=" or "~=" or "<>" or "><" or "<<" or ">>" or "~<<" or "~>>")
         {
             var op = _tokens[_pos++];
             var right = Operand(_tokens[_pos++]);
@@ -127,6 +127,8 @@ internal sealed class MsiCondition
                 "<>" => left != right,
                 "><" => left.Contains(right, StringComparison.Ordinal),
                 "<<" => left.StartsWith(right, StringComparison.Ordinal),
+                "~<<" => left.StartsWith(right, StringComparison.OrdinalIgnoreCase),
+                "~>>" => left.EndsWith(right, StringComparison.OrdinalIgnoreCase),
                 _ => left.EndsWith(right, StringComparison.Ordinal)
             };
         }

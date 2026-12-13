@@ -51,7 +51,7 @@ public static class DataDirectoryAcl
 
         try
         {
-            GrantWindows(directoryPath, serviceAccount);
+            SecurityPrivileges.Run(() => GrantWindows(directoryPath, serviceAccount));
             log?.Invoke($"Restricted '{directoryPath}' to SYSTEM, Administrators and '{serviceAccount}' (Modify).");
             return true;
         }
@@ -89,22 +89,31 @@ public static class DataDirectoryAcl
         // Held before it is inspected and until the walk is done: a folder a local user pre-created (and owns) could
         // otherwise be swapped for a junction between the link check and the DACL write, which would land on, and
         // propagate through, the junction's target.
+        // Its security is read and written through that handle, never by name again: a held, empty folder its owner
+        // turns into a junction in place would otherwise send the write to the junction's target.
         using var rootGuard = Hold(directory.FullName);
         if (rootGuard.IsLink || !rootGuard.IsDirectory)
         {
             throw new IOException("The directory is a link (junction or symbolic link); its target is not changed.");
         }
 
-        using var caller = WindowsIdentity.GetCurrent();
-        var owner = directory.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
-        if (owner is SecurityIdentifier ownerSid && !IsTrustedOwner(ownerSid, caller.User))
+        // Every entry below is checked against this; without it the check would be skipped for the root's children.
+        if (rootGuard.FinalPath is null)
         {
-            // The caller's own SID is always a valid owner; a group may not be.
-            security.SetOwner(caller.User!);
+            throw new IOException("Windows could not report where the directory really is, so the folders below it "
+                + "cannot be checked for redirection; nothing is changed.");
         }
 
-        // Persisted by name, so Windows propagates the inheritable entries to every child that inherits.
-        directory.SetAccessControl(security);
+        using var caller = WindowsIdentity.GetCurrent();
+        if (rootGuard.ReadSecurity().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier ownerSid
+            && !IsTrustedOwner(ownerSid, caller.User))
+        {
+            // The caller's own SID is always a valid owner; a group may not be.
+            rootGuard.WriteOwner(caller.User!);
+        }
+
+        // Windows propagates the inheritable entries to every child that inherits.
+        rootGuard.WriteDacl(security);
 
         // Propagation only rewrites *inherited* entries. What a local user left on a child they pre-created
         // (an owner, explicit ACEs, inheritance switched off) is not touched by it.
@@ -118,11 +127,12 @@ public static class DataDirectoryAcl
     /// principals, so they come through unchanged.
     /// <para>
     /// This runs as SYSTEM over folders a local user may own, so nothing is judged by its path alone (see
-    /// <see cref="DirectoryGuard"/>): each entry is held open before it is checked for a link, and stays held while
-    /// its DACL is read and written; a folder stays held until everything below it is done, so neither it nor any
-    /// folder above it can be renamed or replaced meanwhile. Each held entry must also really be where the walk
-    /// expects it (its final path is its parent's plus its name): that catches a held, empty folder its owner turned
-    /// into a junction in place, which holding alone does not prevent.
+    /// <see cref="DirectoryGuard"/>): each entry is held open before it is checked for a link, and its owner and DACL
+    /// are read and written through that handle, never by name; a folder stays held until everything below it is
+    /// done, so neither it nor any folder above it can be renamed or replaced meanwhile. Holding does not stop its
+    /// owner turning a held, empty folder into a junction in place: the handle-based writes still land on the folder
+    /// itself, and each held entry must really be where the walk expects it (its final path, which must be known, is
+    /// its parent's plus its name), so the walk never continues into the junction's target.
     /// </para>
     /// </summary>
     [SupportedOSPlatform("windows")]
@@ -149,7 +159,7 @@ public static class DataDirectoryAcl
                 }
 
                 var entry = entries.Current;
-                var guard = DirectoryGuard.OpenEntry(entry.FullName);
+                var guard = DirectoryGuard.OpenToSecure(entry.FullName);
                 if (guard is null)
                 {
                     if (!Path.Exists(entry.FullName))
@@ -164,8 +174,14 @@ public static class DataDirectoryAcl
                 var pushed = false;
                 try
                 {
-                    if (parent.FinalPath is { } parentPath
-                        && !string.Equals(guard.FinalPath, Path.Join(parentPath, entry.Name), StringComparison.OrdinalIgnoreCase))
+                    // A parent's final path is never null here: the root's is required, and a child's is below.
+                    if (guard.FinalPath is null)
+                    {
+                        throw new IOException($"Windows could not report where '{entry.FullName}' really is, so it "
+                            + "cannot be checked for redirection; nothing below it is changed.");
+                    }
+
+                    if (!string.Equals(guard.FinalPath, Path.Join(parent.FinalPath, entry.Name), StringComparison.OrdinalIgnoreCase))
                     {
                         throw new IOException($"'{entry.FullName}' is not where it was listed (a folder above it was "
                             + "replaced by a link while it was being secured); nothing below it is changed.");
@@ -176,12 +192,12 @@ public static class DataDirectoryAcl
                         continue; // its target is not ours to change, and not ours to descend into
                     }
 
-                    // The held entry decides file or folder, not the listing, which may be stale.
-                    FileSystemInfo held = guard.IsDirectory ? new DirectoryInfo(entry.FullName) : new FileInfo(entry.FullName);
-                    ResetEntry(held, account, caller);
-                    if (held is DirectoryInfo folder)
+                    // The held entry decides file or folder, not the listing, which may be stale. Listing by name is
+                    // safe: if the folder has since become a junction, its target's entries fail the check above.
+                    ResetEntry(guard, account, caller);
+                    if (guard.IsDirectory)
                     {
-                        open.Push((guard, folder.EnumerateFileSystemInfos().GetEnumerator()));
+                        open.Push((guard, new DirectoryInfo(entry.FullName).EnumerateFileSystemInfos().GetEnumerator()));
                         pushed = true;
                     }
                 }
@@ -209,27 +225,41 @@ public static class DataDirectoryAcl
     }
 
     /// <summary>
-    /// Holds <paramref name="path"/> with attributes-only access (<see cref="DirectoryGuard.OpenEntry"/>): no data
-    /// access, so the DACL writes by path that follow never meet a sharing conflict with it.
+    /// Holds <paramref name="path"/> with no data access (<see cref="DirectoryGuard.OpenToSecure"/>), so a file
+    /// another process has open is no sharing conflict, but with the rights to read and write its security.
     /// </summary>
     [SupportedOSPlatform("windows")]
     private static DirectoryGuard Hold(string path) =>
-        DirectoryGuard.OpenEntry(path)
+        DirectoryGuard.OpenToSecure(path)
         ?? throw new IOException("The directory could not be opened to secure it: another process holds it open for deletion, or access is denied.");
 
     [SupportedOSPlatform("windows")]
-    private static void ResetEntry(FileSystemInfo entry, SecurityIdentifier account, SecurityIdentifier? caller)
+    private static void ResetEntry(DirectoryGuard entry, SecurityIdentifier account, SecurityIdentifier? caller)
     {
-        var security = Read(entry);
+        var security = entry.ReadSecurity();
         var changed = false;
 
         // Owner first: its owner can re-grant itself whatever is stripped below.
         if (security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
             && !IsTrustedOwner(owner, caller) && caller is not null)
         {
-            security.SetOwner(caller);
-            Apply(entry, security);
-            security = Read(entry);
+            entry.WriteOwner(caller);
+            security = entry.ReadSecurity();
+        }
+
+        // Everything inheritable above is SYSTEM, Administrators or the account (the root's DACL, and every folder
+        // on the way down was reset before its children). Anything else inherited means the root's DACL never
+        // reached this entry, and stripping explicit entries alone would leave it open: fail rather than report it
+        // secured.
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: false, includeInherited: true,
+                     typeof(SecurityIdentifier)))
+        {
+            var sid = (SecurityIdentifier)rule.IdentityReference;
+            if (rule.AccessControlType != AccessControlType.Allow || !(ServiceAcl.IsPrivileged(sid) || sid == account))
+            {
+                throw new IOException("An entry still inherits access for a principal other than SYSTEM, "
+                    + "Administrators and the service account; the data directory's DACL did not reach it.");
+            }
         }
 
         foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: false,
@@ -255,7 +285,7 @@ public static class DataDirectoryAcl
 
         if (changed)
         {
-            Apply(entry, security);
+            entry.WriteDacl(security);
         }
     }
 
@@ -264,23 +294,6 @@ public static class DataDirectoryAcl
         security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
             .Cast<FileSystemAccessRule>()
             .Any(r => (SecurityIdentifier)r.IdentityReference == sid);
-
-    [SupportedOSPlatform("windows")]
-    private static FileSystemSecurity Read(FileSystemInfo entry) =>
-        entry is DirectoryInfo directory ? directory.GetAccessControl() : ((FileInfo)entry).GetAccessControl();
-
-    [SupportedOSPlatform("windows")]
-    private static void Apply(FileSystemInfo entry, FileSystemSecurity security)
-    {
-        if (entry is DirectoryInfo directory)
-        {
-            directory.SetAccessControl((DirectorySecurity)security);
-        }
-        else
-        {
-            ((FileInfo)entry).SetAccessControl((FileSecurity)security);
-        }
-    }
 
     [SupportedOSPlatform("windows")]
     private static bool IsTrustedOwner(SecurityIdentifier owner, SecurityIdentifier? caller) =>

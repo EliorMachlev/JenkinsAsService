@@ -51,6 +51,10 @@ public class InstallerExternalDllExeProtectionAuthoringTests
     [InlineData("blocklowlabeldlls,preferSystem32Dlls", "011")]   // either separator, any case
     [InlineData("BlockRemoteDlls,BlockLowLabelDlls", "110")]
     [InlineData("off", "000")]
+    [InlineData("PreferSystem32Dlls, BlockLowLabelDlls", "011")]  // a set: any order
+    [InlineData("preferSystem32Dlls,blockRemoteDlls", "101")]
+    [InlineData("BlockLowLabelDlls, BlockRemoteDlls", "110")]
+    [InlineData("PreferSystem32Dlls, BlockLowLabelDlls, BlockRemoteDlls", "111")]
     public void Other_spellings_of_a_valid_value_also_survive_the_wizard(string incoming, string mask)
     {
         var props = Seed(incoming);
@@ -125,7 +129,7 @@ public class InstallerExternalDllExeProtectionAuthoringTests
     [Theory]
     [InlineData("Full")]
     [InlineData("011")]                                     // an earlier build's digits
-    [InlineData("PreferSystem32Dlls, BlockLowLabelDlls")]   // valid to the service, but not in canonical order
+    [InlineData("PreferSystem32Dlls ,BlockLowLabelDlls")]   // valid to the service, but spaced unlike either form
     [InlineData("BlockRemote")]
     public void A_malformed_value_does_not_preselect_Custom(string incoming)
     {
@@ -144,7 +148,8 @@ public class InstallerExternalDllExeProtectionAuthoringTests
         // /qn and /passive execute no UI sequence: the property must reach WriteAdvanced3 untouched there.
         var seeds = SeedRows();
 
-        seeds.Select(s => (string)s.Attribute("Id")!).Should().BeEquivalentTo([Mode, .. Boxes]);
+        // JENKINS_EDEP three times: a reversed pair rewritten in canonical order before the boxes read it.
+        seeds.Select(s => (string)s.Attribute("Id")!).Should().BeEquivalentTo([Edep, Edep, Edep, Mode, .. Boxes]);
         seeds.Should().OnlyContain(s => (string?)s.Attribute("Sequence") == "ui");
         seeds.Should().OnlyContain(s => s.Attribute("After") == null);
 
@@ -175,7 +180,7 @@ public class InstallerExternalDllExeProtectionAuthoringTests
         ((string?)property.Attribute("Secure")).Should().Be("yes");
 
         var restore = package.Descendants(Wix + "SetProperty").Single(
-            s => (string?)s.Attribute("Id") == Edep);
+            s => (string?)s.Attribute("Id") == Edep && s.Attribute("Action") is null);
         ((string?)restore.Attribute("Sequence")).Should().Be("both");
         ((string?)restore.Attribute("Condition")).Should().Be($"NOT {Edep}");
     }

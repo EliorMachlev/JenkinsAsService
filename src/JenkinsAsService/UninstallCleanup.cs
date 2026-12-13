@@ -38,19 +38,24 @@ internal static class UninstallCleanup
     private static readonly ProtectedLocations Protected = ProtectedLocations.Build();
 
     /// <summary>
-    /// The three ways a path can be off limits.
+    /// The four ways a path can be off limits.
     /// <list type="bullet">
     /// <item><see cref="Exact"/>: the folder itself (<c>%ProgramData%</c>, the running account's profile). Folders
     /// below it are fine; the shipped default lives in <c>%ProgramData%</c>.</item>
-    /// <item><see cref="Trees"/>: the folder and everything below it. Nothing under <c>%WINDIR%</c> or Program Files
-    /// is a data directory of ours, and <c>C:\Windows\System32\drivers</c> passes a depth check easily.</item>
+    /// <item><see cref="Trees"/>: the folder and everything below it. Nothing under <c>%WINDIR%</c> is a data
+    /// directory of ours, and <c>C:\Windows\System32\drivers</c> passes a depth check easily.</item>
+    /// <item><see cref="DeleteOnlyTrees"/>: Program Files. A tree for a recursive delete (<c>C:\Program Files\Java</c>
+    /// must never go), but only the folder itself for a restriction: earlier releases accepted a data folder such as
+    /// <c>C:\Program Files\JenkinsAgentData</c>, an upgrade recovers it, and the checked <c>grant-data-access</c>
+    /// refusing it would abort that upgrade.</item>
     /// <item><see cref="ProfileRoots"/>: the folder holding the user profiles (<c>C:\Users</c>) and each profile in
     /// it. This runs as SYSTEM, whose own profile sits under <c>%WINDIR%</c>, so the <c>UserProfile</c> entry alone
     /// never covered <c>C:\Users\alice</c>, which is two levels deep and would otherwise pass.</item>
     /// </list>
     /// All entries are <see cref="PathRules.Normalize"/>d.
     /// </summary>
-    private sealed record ProtectedLocations(HashSet<string> Exact, string[] Trees, string[] ProfileRoots)
+    private sealed record ProtectedLocations(
+        HashSet<string> Exact, string[] Trees, string[] DeleteOnlyTrees, string[] ProfileRoots)
     {
         internal static ProtectedLocations Build()
         {
@@ -67,11 +72,16 @@ internal static class UninstallCleanup
                     Environment.SpecialFolder.Windows,
                     Environment.SpecialFolder.System,
                     Environment.SpecialFolder.SystemX86,
-                    Environment.SpecialFolder.ProgramFiles,
-                    Environment.SpecialFolder.ProgramFilesX86,
                 ])
             {
                 AddFolder(trees, Environment.GetFolderPath(folder));
+            }
+
+            var deleteOnlyTrees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folder in (Environment.SpecialFolder[])
+                [Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86])
+            {
+                AddFolder(deleteOnlyTrees, Environment.GetFolderPath(folder));
             }
 
             // %PUBLIC% is C:\Users\Public for every account, SYSTEM included; the current profile's parent covers
@@ -80,10 +90,10 @@ internal static class UninstallCleanup
             AddFolder(profileRoots, ParentOf(Environment.GetEnvironmentVariable("PUBLIC")));
             AddFolder(profileRoots, ParentOf(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
 
-            return new ProtectedLocations(exact, [.. trees], [.. profileRoots]);
+            return new ProtectedLocations(exact, [.. trees], [.. deleteOnlyTrees], [.. profileRoots]);
         }
 
-        internal bool Covers(string normalized)
+        internal bool Covers(string normalized, bool forDelete)
         {
             if (Exact.Contains(normalized))
             {
@@ -92,8 +102,16 @@ internal static class UninstallCleanup
 
             foreach (var tree in Trees)
             {
-                if (string.Equals(normalized, tree, StringComparison.OrdinalIgnoreCase)
-                    || PathRules.IsStrictlyInside(normalized, tree))
+                if (IsOrIsInside(normalized, tree))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var tree in DeleteOnlyTrees)
+            {
+                if (forDelete ? IsOrIsInside(normalized, tree)
+                    : string.Equals(normalized, tree, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -111,6 +129,10 @@ internal static class UninstallCleanup
 
             return false;
         }
+
+        private static bool IsOrIsInside(string normalized, string tree) =>
+            string.Equals(normalized, tree, StringComparison.OrdinalIgnoreCase)
+            || PathRules.IsStrictlyInside(normalized, tree);
 
         private static string? ParentOf(string? path) =>
             string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) ? null : Path.GetDirectoryName(path);
@@ -140,7 +162,7 @@ internal static class UninstallCleanup
     /// </para>
     /// </summary>
     internal static bool IsSafeToDelete(string? path) =>
-        TryResolveOwnFolder(path, out var full, out var root)
+        TryResolveOwnFolder(path, forDelete: true, out var full, out var root)
         // Deleting C:\Something wholesale is never what was meant.
         && CountSegments(full.AsSpan(root.Length)) >= MinimumSegmentsBelowRoot;
 
@@ -148,11 +170,12 @@ internal static class UninstallCleanup
     /// Whether <paramref name="path"/> may be given a DACL of its own (<c>grant-data-access</c>): the checks of
     /// <see cref="IsSafeToDelete"/> without the depth minimum, so <c>D:\Jenkins</c> qualifies but a drive root,
     /// a well-known system folder or a path that is not fully qualified does not. Replacing the DACL of
-    /// <c>%ProgramData%</c> itself would lock every local user out of it.
+    /// <c>%ProgramData%</c> itself would lock every local user out of it. A folder inside Program Files qualifies
+    /// here though not for a delete: earlier releases accepted one as the data folder, and upgrades must keep it.
     /// </summary>
-    internal static bool IsSafeToRestrict(string? path) => TryResolveOwnFolder(path, out _, out _);
+    internal static bool IsSafeToRestrict(string? path) => TryResolveOwnFolder(path, forDelete: false, out _, out _);
 
-    private static bool TryResolveOwnFolder(string? path, out string full, out string root)
+    private static bool TryResolveOwnFolder(string? path, bool forDelete, out string full, out string root)
     {
         full = string.Empty;
         root = string.Empty;
@@ -187,7 +210,7 @@ internal static class UninstallCleanup
             return false; // a drive root, or not rooted at all
         }
 
-        return !Protected.Covers(PathRules.Normalize(full));
+        return !Protected.Covers(PathRules.Normalize(full), forDelete);
     }
 
     /// <summary>

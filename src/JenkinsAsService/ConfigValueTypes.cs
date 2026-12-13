@@ -65,6 +65,17 @@ internal static class ConfigValueTypes
             var valueType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
             if (valueType == typeof(string))
             {
+                // The binder leaves a string setting at its default for a list or object, without a word: an
+                // array-valued ControllerCertThumbprint would turn certificate pinning off.
+                // Hardening:ExternalDllExeProtection is checked on its own in Check, under whichever name it is set.
+                if (child.GetChildren().Any() && !(type == typeof(HardeningSettings)
+                        && property.Name == nameof(HardeningSettings.ExternalDllExeProtection)))
+                {
+                    problems.Add(new Problem(child.Path,
+                        $"'{DisplayName(child.Path)}' must be a single value, not a list or object.",
+                        Format(property.GetValue(defaults))));
+                }
+
                 continue;
             }
 
@@ -94,8 +105,10 @@ internal static class ConfigValueTypes
     {
         try
         {
-            value.Get(type);
-            return true;
+            // Binding accepts a number that names no member ("5"); the service would run with a mode that is none.
+            var parsed = value.Get(type);
+            var underlying = Nullable.GetUnderlyingType(type) ?? type;
+            return !underlying.IsEnum || (parsed is not null && Enum.IsDefined(underlying, parsed));
         }
         catch (InvalidOperationException)
         {

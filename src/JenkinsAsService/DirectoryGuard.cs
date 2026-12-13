@@ -1,6 +1,10 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 
 namespace JenkinsAsService;
@@ -76,6 +80,92 @@ internal sealed class DirectoryGuard : IDisposable
         return Hold(path, NativeMethods.ReadAttributes);
     }
 
+    /// <summary>
+    /// Holds <paramref name="path"/> as <see cref="OpenEntry"/> does, also with <c>READ_CONTROL</c>, <c>WRITE_DAC</c>
+    /// and, when granted, <c>WRITE_OWNER</c>, so its security is read and written through the handle
+    /// (<see cref="ReadSecurity"/>, <see cref="WriteOwner"/>, <see cref="WriteDacl"/>) and never by path again: a
+    /// held, empty folder its owner turns into a junction after the link check is still the object written, not the
+    /// junction's target. None of these rights takes part in sharing, so a file another process has open is held as
+    /// before. Null when it cannot be opened.
+    /// </summary>
+    internal static DirectoryGuard? OpenToSecure(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return OpenEntry(path);
+        }
+
+        const uint secure = NativeMethods.ReadAttributes | NativeMethods.ReadControl | NativeMethods.WriteDac;
+        return Hold(path, secure | NativeMethods.WriteOwner) ?? Hold(path, secure);
+    }
+
+    /// <summary>The held entry's owner, group and DACL, read through the handle.</summary>
+    [SupportedOSPlatform("windows")]
+    internal FileSystemSecurity ReadSecurity()
+    {
+        var error = NativeMethods.GetSecurityInfo(Handle, NativeMethods.SeFileObject,
+            NativeMethods.OwnerSecurityInformation | NativeMethods.GroupSecurityInformation
+                | NativeMethods.DaclSecurityInformation,
+            out _, out _, out _, out _, out var descriptor);
+        ThrowOnError(error);
+        try
+        {
+            var bytes = new byte[NativeMethods.GetSecurityDescriptorLength(descriptor)];
+            Marshal.Copy(descriptor, bytes, 0, bytes.Length);
+            FileSystemSecurity security = IsDirectory ? new DirectorySecurity() : new FileSecurity();
+            security.SetSecurityDescriptorBinaryForm(bytes);
+            return security;
+        }
+        finally
+        {
+            NativeMethods.LocalFree(descriptor);
+        }
+    }
+
+    /// <summary>Makes <paramref name="owner"/> the held entry's owner, through the handle.</summary>
+    [SupportedOSPlatform("windows")]
+    internal void WriteOwner(SecurityIdentifier owner)
+    {
+        var sid = new byte[owner.BinaryLength];
+        owner.GetBinaryForm(sid, 0);
+        ThrowOnError(NativeMethods.SetSecurityInfo(Handle, NativeMethods.SeFileObject,
+            NativeMethods.OwnerSecurityInformation, sid, null, null, null));
+    }
+
+    /// <summary>
+    /// Writes the DACL of <paramref name="security"/>, and whether it is protected from inheritance, to the held
+    /// entry through the handle, as <c>SetAccessControl</c> would by name.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    internal void WriteDacl(FileSystemSecurity security)
+    {
+        var dacl = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl
+            ?? throw new InvalidOperationException("A null DACL would grant everyone full control; it is not written.");
+        var bytes = new byte[dacl.BinaryLength];
+        dacl.GetBinaryForm(bytes, 0);
+        ThrowOnError(NativeMethods.SetSecurityInfo(Handle, NativeMethods.SeFileObject,
+            NativeMethods.DaclSecurityInformation | (security.AreAccessRulesProtected
+                ? NativeMethods.ProtectedDaclSecurityInformation
+                : NativeMethods.UnprotectedDaclSecurityInformation),
+            null, null, bytes, null));
+    }
+
+    private SafeFileHandle Handle =>
+        _handle ?? throw new PlatformNotSupportedException("Nothing is held off Windows.");
+
+    private static void ThrowOnError(uint error)
+    {
+        if (error == 0)
+        {
+            return;
+        }
+
+        var win32 = new Win32Exception((int)error);
+        throw error == NativeMethods.ErrorAccessDenied
+            ? new UnauthorizedAccessException(win32.Message, win32)
+            : new IOException(win32.Message, win32);
+    }
+
     private static DirectoryGuard? Hold(string path, uint access)
     {
         var handle = NativeMethods.CreateFile(path, access,
@@ -122,6 +212,16 @@ internal sealed class DirectoryGuard : IDisposable
     {
         internal const uint ListDirectory = 0x0001;
         internal const uint ReadAttributes = 0x0080;
+        internal const uint ReadControl = 0x00020000;
+        internal const uint WriteDac = 0x00040000;
+        internal const uint WriteOwner = 0x00080000;
+        internal const int SeFileObject = 1;
+        internal const uint OwnerSecurityInformation = 0x1;
+        internal const uint GroupSecurityInformation = 0x2;
+        internal const uint DaclSecurityInformation = 0x4;
+        internal const uint ProtectedDaclSecurityInformation = 0x80000000;
+        internal const uint UnprotectedDaclSecurityInformation = 0x20000000;
+        internal const uint ErrorAccessDenied = 5;
         internal const uint ShareRead = 0x1;
         internal const uint ShareWrite = 0x2; // deliberately no FILE_SHARE_DELETE (0x4)
         internal const uint OpenExisting = 3;
@@ -136,5 +236,19 @@ internal sealed class DirectoryGuard : IDisposable
         [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true, CharSet = CharSet.Unicode)]
         internal static extern uint GetFinalPathNameByHandle(SafeFileHandle file, [Out] char[] path, uint length,
             uint flags);
+
+        [DllImport("advapi32.dll")]
+        internal static extern uint GetSecurityInfo(SafeFileHandle handle, int objectType, uint securityInfo,
+            out IntPtr owner, out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr securityDescriptor);
+
+        [DllImport("advapi32.dll")]
+        internal static extern uint SetSecurityInfo(SafeFileHandle handle, int objectType, uint securityInfo,
+            byte[]? owner, byte[]? group, byte[]? dacl, byte[]? sacl);
+
+        [DllImport("advapi32.dll")]
+        internal static extern uint GetSecurityDescriptorLength(IntPtr securityDescriptor);
+
+        [DllImport("kernel32.dll")]
+        internal static extern IntPtr LocalFree(IntPtr memory);
     }
 }

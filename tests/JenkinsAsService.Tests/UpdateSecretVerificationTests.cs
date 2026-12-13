@@ -593,6 +593,24 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
+    public void An_upgrade_repair_write_over_a_mistyped_value_leaves_the_file_unreconciled()
+    {
+        // No secret, so the upgrade repair-writes; the refusal must come before the reconcile touches the file.
+        const string sparse = """{ "Jenkins": { "Logging": { "RetainedLogs": "three" } } }""";
+        File.WriteAllText(ConfigPath, sparse);
+        var recorded = new List<string>();
+
+        var (code, _, stderr) = Run(
+            ["--silent", "--upgrade", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected", "--svs"],
+            TestVerifiers.AlwaysReachable(recorded));
+
+        code.Should().Be(1);
+        File.ReadAllText(ConfigPath).Should().Be(sparse);
+        stderr.Should().Contain("'Logging:RetainedLogs' must be a whole number");
+        recorded.Should().ContainSingle().Which.Should().Contain("Logging:RetainedLogs");
+    }
+
+    [Fact]
     public void A_failed_impersonated_write_is_recorded_like_any_other_refused_write()
     {
         if (!OperatingSystem.IsWindows())

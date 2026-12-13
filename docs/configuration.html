@@ -333,7 +333,7 @@
           <tr>
             <td><code>Hardening:ExternalDllExeProtection</code></td>
             <td>No</td>
-            <td><code>111</code></td>
+            <td><code>All</code></td>
             <td>Which image-load process mitigations the service applies to itself: <code>All</code> (default), <code>Off</code>, or a comma-separated list of <code>BlockRemoteDlls</code>, <code>BlockLowLabelDlls</code>, <code>PreferSystem32Dlls</code> (any order, any case). <code>BlockLowLabelDlls, PreferSystem32Dlls</code> drops only the network-DLL block. A value written by an earlier version (digits such as <code>111</code>/<code>011</code>, or <code>Full</code> / <code>AllowNetworkImages</code>) is read with a warning and rewritten on upgrade, and so is the setting's earlier name, <code>ProcessMitigations</code>; any other value fails the start. <strong>These policies are inherited by the build tree</strong> &mdash; see <a href="#process-mitigations">Process mitigations</a>.</td>
           </tr>
           <tr>

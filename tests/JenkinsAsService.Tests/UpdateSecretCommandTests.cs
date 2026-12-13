@@ -619,8 +619,13 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("BlockRemoteDlls, PreferSystem32Dlls")]
     [InlineData("Off")]
-    public void ParseExternalDllExeProtection_accepts_the_named_form(string value) =>
-        UpdateSecretOptions.ParseExternalDllExeProtection(value)?.ToString().Should().Be(value);
+    public void ParseExternalDllExeProtection_accepts_the_named_form(string value)
+    {
+        var parsed = UpdateSecretOptions.ParseExternalDllExeProtection(value);
+
+        parsed.Should().NotBeNull();
+        parsed!.Value.ToString().Should().Be(value);
+    }
 
     [Theory]
     [InlineData("true")]

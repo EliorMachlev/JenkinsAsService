@@ -56,7 +56,6 @@ public class UninstallCleanupTests : IDisposable
     [Theory]
     [InlineData(Environment.SpecialFolder.Windows, @"System32\drivers")]
     [InlineData(Environment.SpecialFolder.System, @"config\systemprofile")]
-    [InlineData(Environment.SpecialFolder.ProgramFiles, @"Java\jdk-21")]
     public void Refuses_folders_anywhere_inside_system_trees(Environment.SpecialFolder folder, string below)
     {
         var root = Environment.GetFolderPath(folder);
@@ -71,11 +70,37 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Program_Files_is_a_tree_for_delete_but_only_itself_for_restrict()
+    {
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (string.IsNullOrEmpty(programFiles) || !Path.IsPathFullyQualified(programFiles))
+        {
+            return; // not present on this machine
+        }
+
+        UninstallCleanup.IsSafeToDelete(Path.Join(programFiles, @"Java\jdk-21")).Should().BeFalse();
+        UninstallCleanup.IsSafeToDelete(Path.Join(programFiles, "JenkinsAgentData")).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(programFiles).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(Path.Join(programFiles, "JenkinsAgentData"))
+            .Should().BeTrue("an earlier release accepted it as the data folder, and an upgrade recovers it");
+    }
+
+    [Fact]
     public void Refuses_a_whole_user_profile_but_accepts_a_folder_inside_one()
     {
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var profiles = Path.GetDirectoryName(profile);
         if (string.IsNullOrEmpty(profiles) || !Path.IsPathFullyQualified(profile))
+        {
+            return;
+        }
+
+        // Run as SYSTEM, the profile is C:\Windows\System32\config\systemprofile: inside the Windows tree, which is
+        // protected on its own and correctly refused, so a folder inside it is no acceptance case.
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrEmpty(windows) && Path.GetRelativePath(windows, profiles) is var relative
+            && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !Path.IsPathRooted(relative))
         {
             return;
         }

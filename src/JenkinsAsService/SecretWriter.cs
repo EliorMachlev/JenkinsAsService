@@ -741,8 +741,8 @@ public static class SecretWriter
         string? controllerCertThumbprint, JsonObject? existingJenkins)
     {
         var fresh = existingJenkins is null;
-        string Existing(string section, string key) =>
-            ExistingString(ExistingObject(existingJenkins, section), key);
+        JsonNode? Existing(string section, string key) =>
+            ExistingText(ExistingObject(existingJenkins, section), key);
 
         // path -> value, for the keys this method (not the operator's earlier config) decides.
         var overrides = new Dictionary<string, Func<JsonNode?>>(StringComparer.Ordinal)
@@ -812,10 +812,18 @@ public static class SecretWriter
             case JsonValueKind.Number:
                 return ExistingValue(existing, key, defaultValue.GetValue<int>());
             default:
-                var text = ExistingString(existing, key);
-                return text.Length == 0 ? defaultValue.GetValue<string>() : text;
+                // A string or an enum. A list or object is kept as written, as for the other types: the type
+                // check before the write refuses it, as the service does at start. Replaced by the default, a
+                // malformed Connection:Method was silently rewritten as Auto.
+                return ExistingText(existing, key) is { } kept && (kept is not JsonValue || kept.GetValue<string>().Length > 0)
+                    ? kept
+                    : defaultValue.GetValue<string>();
         }
     }
+
+    // ExistingString, except that a list or object is returned as written instead of read as empty.
+    private static JsonNode? ExistingText(JsonObject? existing, string key) =>
+        existing?[key] is JsonObject or JsonArray ? existing[key]!.DeepClone() : ExistingString(existing, key);
 
     private static JsonObject? ExistingObject(JsonObject? existing, string key) =>
         existing?[key] as JsonObject;

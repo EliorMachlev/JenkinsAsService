@@ -23,6 +23,7 @@ public class ConfigValueTypesTests
     [InlineData("Jenkins:Recovery:MaxRetries", "7.5", "'Recovery:MaxRetries' must be a whole number.")]
     [InlineData("Jenkins:Service:StopTimeoutSeconds", "10s", "'Service:StopTimeoutSeconds' must be a whole number.")]
     [InlineData("Jenkins:Logging:DebugMode", "yes", "'Logging:DebugMode' must be true or false.")]
+    [InlineData("Jenkins:Connection:Method", "5", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Jenkins:Connection:Method", "Carrier-Pigeon", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Telemetry:Enabled", "on", "'Telemetry:Enabled' must be true or false.")]
     public void A_value_not_of_its_type_is_refused_by_name_without_echoing_it(string key, string value, string message)
@@ -37,6 +38,8 @@ public class ConfigValueTypesTests
     [Theory]
     [InlineData("""{ "Jenkins": { "Logging": { "RetainedLogs": [3] } } }""", "Jenkins:Logging:RetainedLogs")]
     [InlineData("""{ "Jenkins": { "Logging": { "DebugMode": { "on": true } } } }""", "Jenkins:Logging:DebugMode")]
+    [InlineData("""{ "Jenkins": { "Connection": { "ControllerCertThumbprint": ["AAAA"] } } }""", "Jenkins:Connection:ControllerCertThumbprint")]
+    [InlineData("""{ "Jenkins": { "Agent": { "JavaPath": { "a": "b" } } } }""", "Jenkins:Agent:JavaPath")]
     public void A_list_or_object_where_a_single_value_belongs_is_refused_by_name(string json, string key)
     {
         // The binder would leave the default in its place without a word.
@@ -75,6 +78,21 @@ public class ConfigValueTypesTests
         ConfigValueTypes.Check(Config(("Jenkins:Hardening:ProcessMitigations", "SENTINEL-mit")))
             .Should().ContainSingle().Which.Key.Should().Be("Jenkins:Hardening:ProcessMitigations");
         ConfigValueTypes.Check(Config(("Jenkins:Hardening:ProcessMitigations", "011"))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_null_new_setting_still_wins_over_the_earlier_name()
+    {
+        // The writer and the upgrade normalizer let a present new key win, null or not; so must the start.
+        var config = Json("""
+            { "Jenkins": { "Hardening": { "ExternalDllExeProtection": null, "ProcessMitigations": "SENTINEL-mit" } } }
+            """);
+
+        var setting = ExternalDllExeProtection.Setting(config.GetSection(ConfigKeys.Section), out var legacy);
+
+        legacy.Should().BeFalse();
+        setting.Path.Should().Be("Jenkins:Hardening:ExternalDllExeProtection");
+        ConfigValueTypes.Check(config).Should().BeEmpty();
     }
 
     [Fact]
@@ -153,7 +171,17 @@ public class ConfigValueTypesTests
             return;
         }
 
-        bindingThrows.Should().Throw<InvalidOperationException>();
+        // Stricter than binding in one place: an enum number that names no member binds, and is refused here.
+        if (key == "Jenkins:Connection:Method" && value == "5")
+        {
+            bindingThrows.Should().NotThrow();
+            problems.Should().ContainSingle().Which.Key.Should().Be(key);
+        }
+        else
+        {
+            bindingThrows.Should().Throw<InvalidOperationException>();
+        }
+
         var overridden = new ConfigurationBuilder()
             .AddConfiguration(config)
             .AddInMemoryCollection(ConfigValueTypes.Overrides(problems))

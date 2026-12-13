@@ -232,6 +232,21 @@
                  After="RecoverServiceAccountFromArm64" Sequence="both"
                  Condition="JAS_SVCACCOUNT_X86 AND NOT SERVICE_ACCOUNT" />
 
+    <!-- An upgrade that keeps (or is given) a password-based account needs SERVICE_PASSWORD: Windows never
+         records it, and MajorUpgrade removes the old service at InstallInitialize, so finding out at
+         InstallServices would leave no working service and nothing to restore it with. Checked here, after the
+         account is final and long before RemoveExistingProducts. Passwordless identities pass: a virtual account
+         (NT SERVICE\), a built-in one (NT AUTHORITY\, LocalSystem) and a gMSA (ending in $); an empty account
+         gets the virtual default later. A fresh install is not blocked: nothing is removed first.
+         A flag rather than the test inline in the error rows: those are authored once per sequence, and the
+         define that keeps the gate's two rows identical cannot carry the quoted literals this needs. -->
+    <SetProperty Id="JasServicePasswordMissing" Action="FlagMissingServicePassword" Value="1"
+                 After="RecoverServiceAccountFromX86" Sequence="both"
+                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND SERVICE_ACCOUNT AND NOT SERVICE_PASSWORD AND NOT (SERVICE_ACCOUNT ~&lt;&lt; &quot;NT SERVICE\&quot; OR SERVICE_ACCOUNT ~&lt;&lt; &quot;NT AUTHORITY\&quot; OR SERVICE_ACCOUNT ~= &quot;LocalSystem&quot; OR SERVICE_ACCOUNT &gt;&gt; &quot;$&quot;)" />
+    <!-- Under 255 characters (ICE03), like BlockArchMigration. -->
+    <CustomAction Id="BlockMissingServicePassword"
+                  Error="[ProductName] runs as [SERVICE_ACCOUNT], whose password Windows does not keep, and the upgrade removes the old service first. Re-run with SERVICE_PASSWORD, or with SERVICE_ACCOUNT set to a virtual or gMSA account." />
+
     <!-- ─── 4. The cross-architecture gate, which is deliberately ASYMMETRIC.
 
              All three packages share an UpgradeCode, so MajorUpgrade will happily replace any of them with
@@ -324,11 +339,15 @@
     <InstallUISequence>
       <Custom Action="BlockArchMigration" After="RecoverDataDirFromComponent"
               Condition="$(var.ArchGateCondition)" />
+      <Custom Action="BlockMissingServicePassword" After="FlagMissingServicePassword"
+              Condition="JasServicePasswordMissing" />
     </InstallUISequence>
 
     <InstallExecuteSequence>
       <Custom Action="BlockArchMigration" After="RecoverDataDirFromComponent"
               Condition="$(var.ArchGateCondition)" />
+      <Custom Action="BlockMissingServicePassword" After="FlagMissingServicePassword"
+              Condition="JasServicePasswordMissing" />
     </InstallExecuteSequence>
 
   </Fragment>

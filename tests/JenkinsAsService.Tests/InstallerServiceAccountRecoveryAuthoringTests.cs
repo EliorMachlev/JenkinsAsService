@@ -119,6 +119,58 @@ public class InstallerServiceAccountRecoveryAuthoringTests
         }
     }
 
+    [Theory]
+    [InlineData(@"CORP\jenkins-agent", null, true, true)]
+    [InlineData(@"CORP\jenkins-agent", "", true, true)]
+    [InlineData(@"CORP\jenkins-agent", "s3cret", true, false)]
+    [InlineData(@"CORP\jenkins-agent", null, false, false)]
+    [InlineData(@"CORP\jenkins-agent$", null, true, false)]
+    [InlineData(@"NT SERVICE\Jenkins", null, true, false)]
+    [InlineData(@"nt service\Jenkins", null, true, false)]
+    [InlineData(@"NT AUTHORITY\NetworkService", null, true, false)]
+    [InlineData("LocalSystem", null, true, false)]
+    public void An_upgrade_to_a_password_based_account_without_its_password_is_refused_before_anything_is_removed(
+        string recorded, string? password, bool upgrade, bool refused)
+    {
+        var props = Run(incoming: null, new() { ["JAS_SVCACCOUNT_X64"] = recorded });
+        if (password is not null)
+        {
+            props["SERVICE_PASSWORD"] = password;
+        }
+
+        if (upgrade)
+        {
+            props["WIX_UPGRADE_DETECTED"] = "{00000000-0000-0000-0000-000000000000}";
+        }
+
+        MsiCondition.Evaluate((string)PasswordFlag().Attribute("Condition")!, props).Should().Be(refused);
+    }
+
+    [Fact]
+    public void The_missing_password_gate_runs_in_both_sequences_right_after_the_account_is_recovered()
+    {
+        var flag = PasswordFlag();
+        ((string?)flag.Attribute("Sequence")).Should().Be("both", "a silent install runs only the execute sequence");
+        ((string?)flag.Attribute("After")).Should().Be(RecoveryRows()[^1].Attribute("Action")!.Value);
+
+        var location = RepoFiles.Installer("InstallLocation.wxs");
+        foreach (var sequence in new[] { "InstallUISequence", "InstallExecuteSequence" })
+        {
+            var row = location.Descendants(Wix + sequence).Elements(Wix + "Custom")
+                .Single(c => (string?)c.Attribute("Action") == "BlockMissingServicePassword");
+            ((string?)row.Attribute("After")).Should().Be((string?)flag.Attribute("Action"));
+            ((string?)row.Attribute("Condition")).Should().Be(Id(flag));
+        }
+
+        var error = (string)location.Descendants(Wix + "CustomAction")
+            .Single(c => Id(c) == "BlockMissingServicePassword").Attribute("Error")!;
+        error.Length.Should().BeLessThan(255, "CustomAction.Target is capped there (ICE03)");
+    }
+
+    private static XElement PasswordFlag() =>
+        RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty")
+            .Single(s => (string?)s.Attribute("Action") == "FlagMissingServicePassword");
+
     // ─── Simulation: AppSearch results, then the recovery rows in chain order, then the empty-value restore ───
 
     private static Dictionary<string, string> Run(string? incoming, Dictionary<string, string> found)

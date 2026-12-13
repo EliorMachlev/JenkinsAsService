@@ -131,6 +131,21 @@ public class ProxyResolverTests
     }
 
     [Theory]
+    [InlineData("jenkins:443", "https://jenkins:443/", true)]       // .NET drops the default port: https://jenkins
+    [InlineData("jenkins:443", "https://jenkins/", true)]
+    [InlineData("jenkins:80", "http://jenkins:80/", true)]
+    [InlineData("[::5]:443", "https://[::5]:443/", true)]
+    [InlineData("*.corp.local:443", "https://ci.corp.local:443/", true)]
+    [InlineData("jenkins:443", "http://jenkins/", false)]           // port 80 there, not the 443 the entry names
+    [InlineData("jenkins:443", "https://jenkinsx/", false)]
+    [InlineData("jenkins:8443", "https://jenkins/", false)]
+    [InlineData("jenkins:8443", "https://jenkins:8443/", true)]
+    [InlineData("jenkins", "https://jenkins/", true)]
+    public void A_bypass_entry_naming_the_default_port_matches_the_url_that_leaves_it_out(
+        string entry, string url, bool bypassed) =>
+        ProxyResolver.Create("proxy:8080", entry)!.IsBypassed(new Uri(url)).Should().Be(bypassed);
+
+    [Theory]
     [InlineData("http://proxy.corp:3128", "", "proxy.corp", 3128, true)]
     [InlineData("socks5://gw.corp", "", "gw.corp", 1080, true)]
     [InlineData("http://proxy.corp:3128", "*.example", "jenkins.example", 8443, false)]
