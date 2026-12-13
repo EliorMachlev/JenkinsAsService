@@ -45,9 +45,13 @@ if (CliCommands.TryResolve(args, out var command))
 // Service mode
 var basePath = AppContext.BaseDirectory;
 
-// Read config early to determine log level
+// Read config early to determine log level. The same sources, in the same order, as the host (BuildHost): its
+// environment variables and command line, then the file, which wins. Otherwise a mistyped Jenkins__... variable
+// would pass the type check below and throw in the binder instead, before the service lifetime could report it.
 var bootConfig = new ConfigurationBuilder()
     .SetBasePath(basePath)
+    .AddEnvironmentVariables()
+    .AddCommandLine(args)
     .AddJsonFile(ConfigFileName, optional: true)
     .Build();
 

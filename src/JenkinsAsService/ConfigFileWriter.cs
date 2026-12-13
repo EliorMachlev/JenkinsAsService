@@ -15,7 +15,8 @@ namespace JenkinsAsService;
 /// With a <see cref="FileSecurity"/> (Windows), the content never exists under any other DACL: an existing
 /// config gets it before it is replaced (the replace keeps the destination's DACL), the temporary file is created
 /// with it, and the result is set to it once more. Without one, an existing config keeps its DACL and a new one
-/// inherits the folder's, as a direct write would.
+/// inherits the folder's, as a direct write would; the temporary file for an existing config is then created with
+/// that config's DACL, so it is never readable by more principals than the file it replaces.
 /// </para>
 /// </summary>
 internal static class ConfigFileWriter
@@ -38,9 +39,17 @@ internal static class ConfigFileWriter
             new FileInfo(path).SetAccessControl(security);
         }
 
+        // Without one, the temporary file still takes the existing config's DACL, not the folder's inherited one:
+        // under Program Files that lets every local user read it, and it holds everything the config does.
+        var tempSecurity = security;
+        if (tempSecurity is null && exists && OperatingSystem.IsWindows())
+        {
+            tempSecurity = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+        }
+
         try
         {
-            using (var stream = CreateNew(tempPath, security))
+            using (var stream = CreateNew(tempPath, tempSecurity))
             using (var writer = new StreamWriter(stream, Encoding.UTF8))
             {
                 writer.Write(text);

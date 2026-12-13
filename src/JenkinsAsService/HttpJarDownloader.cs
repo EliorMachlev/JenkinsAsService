@@ -92,7 +92,14 @@ public sealed class HttpJarDownloader : IJarDownloader
         // replaces the bad one and a fresh hash is stored.
         _logger.LogWarning("{Jar} failed SHA-256 verification (tampered or corrupt) — forcing a fresh download",
             JarFilename);
-        await Fetch(jarUri, paths, FetchMode.Forced, ct);
+        if (await Fetch(jarUri, paths, FetchMode.Forced, ct) != FetchOutcome.Downloaded)
+        {
+            // A proxy or controller that answers even an unconditional GET with 304 leaves only the jar that just
+            // failed verification: never launch it. The bring-up retries.
+            throw new InvalidOperationException(
+                $"{JarFilename} failed SHA-256 verification and the server did not send a fresh copy (304 to an "
+                + "unconditional request); the cached jar is not used.");
+        }
     }
 
     // One GET. Conditional replays the stored validator (when a jar+sidecar pair exists) so an unchanged

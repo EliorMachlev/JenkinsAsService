@@ -362,7 +362,14 @@ public static class SecretWriter
                 + $"cannot be read to protect it with the new one. Supply it again ({setting.SupplyOption}).");
         }
 
-        _ = EnumNames.TryParse<DpapiScope>(ExistingString(existingSecret, ConfigKeys.Secret.DpapiScope), out var oldScope);
+        var oldScopeText = ExistingString(existingSecret, ConfigKeys.Secret.DpapiScope);
+        var oldScope = DpapiScope.Machine;
+        if (!string.IsNullOrWhiteSpace(oldScopeText) && !EnumNames.TryParse(oldScopeText, out oldScope))
+        {
+            throw new InvalidOperationException(
+                $"{setting.Path} is stored under an invalid {ConfigKeys.Secret.DpapiScopePath}, so it "
+                + $"cannot be read to protect it with the new one. Supply it again ({setting.SupplyOption}).");
+        }
         if (oldMode == mode && (mode != SecretMode.Dpapi || oldScope == scope) && !IsIdentityBound(mode, scope))
         {
             return null;
@@ -974,8 +981,17 @@ public static class SecretWriter
     private static string ProtectDpapi(string secret, DpapiScope scope)
     {
         var plainBytes = Encoding.UTF8.GetBytes(secret);
-        var encrypted = ProtectedData.Protect(plainBytes, SecretResolver.DpapiEntropy, scope.ToProtectionScope());
-        return Convert.ToBase64String(encrypted);
+        try
+        {
+            var encrypted = ProtectedData.Protect(plainBytes, SecretResolver.DpapiEntropy, scope.ToProtectionScope());
+            return Convert.ToBase64String(encrypted);
+        }
+        catch (CryptographicException ex)
+        {
+            // A refused write, reported like the others; e.g. User scope for an account whose DPAPI keys are not
+            // available. The message names the scope, never the value.
+            throw new InvalidOperationException($"DPAPI ({scope} scope) could not protect the value: {ex.Message}", ex);
+        }
     }
 
     private static string StoreEnvironmentVariable(string secret, string name)
@@ -999,7 +1015,14 @@ public static class SecretWriter
         {
             CredentialManager.SaveCredentials(target, new NetworkCredential(CredUserName, secret));
         }
-        catch (Exception ex) when (ex is not ArgumentException)
+        catch (ArgumentException ex)
+        {
+            // AdysTech refuses a blob over Credential Manager's 2560-byte limit (about 1280 characters).
+            throw new InvalidOperationException(
+                $"The value cannot be saved to Windows Credential Manager target '{target}': {ex.Message} " +
+                "Use another Secret:Mode for a value this long.", ex);
+        }
+        catch (Exception ex)
         {
             throw new InvalidOperationException(
                 $"Failed to save credential to Windows Credential Manager target '{target}'. " +

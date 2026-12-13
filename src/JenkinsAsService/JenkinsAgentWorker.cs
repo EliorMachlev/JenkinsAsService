@@ -72,9 +72,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IAgentProcess? _agent;
     private int _severeCount;
 
-    // Whether the lines since the last java.util.logging record belong to a CONFIG/FINE-family one: its stack
-    // trace then follows it to Debug instead of surfacing at Information once debug is off.
+    // Whether the last java.util.logging record was a CONFIG/FINE-family one: the stack trace that follows it then
+    // goes to Debug too instead of surfacing at Information once debug is off. Only stack-trace-shaped lines
+    // (StackTraceLine) count as its continuation, since stdout and stderr share this parser; reset at each start.
     private volatile bool _inDebugRecord;
+
+    private static readonly System.Text.RegularExpressions.Regex StackTraceLine = new(
+        @"^(?:\s+at\s|\s*\.\.\. \d+ more|\s*(?:Caused by|Suppressed): |(?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable)\b)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     // Timing is instance state (defaulted from the consts) so tests can shrink the stability window and
     // backoff to milliseconds and drive the full supervision loop deterministically.
@@ -783,8 +788,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     private IAgentProcess StartAgentProcess()
     {
+        _folders.EnsureStartingFolder();
         var psi = _commandLine.Build(_effectiveMethod);
         _currentRunReachedStability = false;
+        _inDebugRecord = false; // the last run's FINE record must not hide this run's start-up errors
         if (_remotingLogFile is not null)
         {
             // Remoting truncates its -agentLog file at start: keep the previous run's, which explains a crash.
@@ -853,7 +860,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     break;
             }
         }
-        else if (debug || _inDebugRecord)
+        else if (debug || (_inDebugRecord && StackTraceLine.IsMatch(line)))
         {
             // Written only while Logging:DebugMode is on: the continuation of a debug-level record stays there.
             _logger.LogDebug(OutputMessageTemplate, line);
@@ -1032,7 +1039,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         try
         {
             await _jarDownloader.Download(new Uri(_settings.Connection.Url), _agentDir, ct);
-            _agent = StartAgentProcess();
+            // Logged from the local: a stop may clear or dispose the field meanwhile.
+            var started = StartAgentProcess();
+            _agent = started;
 
             // The first successful start is the initial launch; subsequent ones are restarts (metric).
             if (_hasStartedOnce)
@@ -1042,11 +1051,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             _hasStartedOnce = true;
             _logger.LogInformation("Jenkins Agent started (Java PID: {Pid}, transport: {Transport})",
-                _agent.Id, _effectiveMethod);
+                started.Id, _effectiveMethod);
             return true;
         }
-        catch (Exception ex) when (ex is not (OperationCanceledException or WorkDirectoryMissingException))
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested)
+                                   && ex is not WorkDirectoryMissingException)
         {
+            // A cancellation that is not the service stopping (an inner timeout) is retried like any failure.
             _logger.LogError(ex, "Watchdog: Failed to download or start the agent — will retry");
             return false;
         }
