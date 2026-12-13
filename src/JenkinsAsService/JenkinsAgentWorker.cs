@@ -72,6 +72,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IAgentProcess? _agent;
     private int _severeCount;
 
+    // Whether the lines since the last java.util.logging record belong to a CONFIG/FINE-family one: its stack
+    // trace then follows it to Debug instead of surfacing at Information once debug is off.
+    private volatile bool _inDebugRecord;
+
     // Timing is instance state (defaulted from the consts) so tests can shrink the stability window and
     // backoff to milliseconds and drive the full supervision loop deterministically.
     private int _stabilityMs = StabilityMs;
@@ -496,6 +500,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // JVM would read back differently. Needs the Java version, so it runs after ResolveJavaPath.
     private void CheckArgumentFileCharset()
     {
+        // The proxy credentials reach the JVM as an @argfile, which only the Java 9+ launcher expands: Java 8 would
+        // take it for the main class and exit at every start. An undetected version is let through.
+        if (_jvmPlan.PassProxyCredentials && _javaMajor is < 9)
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.Agent.PassProxyCredentialsPath} needs Java 9 or later (the credentials go to the JVM in an "
+                + $"argument file, which Java {_javaMajor} does not read). Use a newer Java, or turn the option off.");
+        }
+
         if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
             _userJvmArguments, _settings.Agent.Encoding,
             [
@@ -805,6 +818,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // redacted nor logged. Stack-trace lines are not headers: they stay with their record's visibility below.
         if (!JavaLogLevel.TryParse(line, out _, out _) && JavaLogHeader.Matches(line))
         {
+            _inDebugRecord = false; // a new record starts: its level line decides
             if (debug)
             {
                 _logger.LogDebug(OutputMessageTemplate, SecretRedactor.Redact(line, _secretPatterns));
@@ -819,6 +833,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // The level as SimpleFormatter writes it, in the JVM's locale (JavaLogLevel).
         if (JavaLogLevel.TryParse(line, out var severity, out var message))
         {
+            _inDebugRecord = severity == JavaLogSeverity.Debug;
             switch (severity)
             {
                 case JavaLogSeverity.Debug:
@@ -838,8 +853,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     break;
             }
         }
-        else if (debug)
+        else if (debug || _inDebugRecord)
         {
+            // Written only while Logging:DebugMode is on: the continuation of a debug-level record stays there.
             _logger.LogDebug(OutputMessageTemplate, line);
         }
         else

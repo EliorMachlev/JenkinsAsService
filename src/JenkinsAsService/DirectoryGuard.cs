@@ -102,6 +102,15 @@ internal sealed class DirectoryGuard : IDisposable
     }
 
     /// <summary>
+    /// Holds <paramref name="path"/> as <see cref="OpenEntry"/> does, also with <c>READ_CONTROL</c>, so its owner and
+    /// DACL can be read (<see cref="ReadSecurity"/>) but not changed. Null when it cannot be opened.
+    /// </summary>
+    internal static DirectoryGuard? OpenToInspect(string path) =>
+        OperatingSystem.IsWindows()
+            ? Hold(path, NativeMethods.ReadAttributes | NativeMethods.ReadControl)
+            : OpenEntry(path);
+
+    /// <summary>
     /// Holds <paramref name="path"/> as <see cref="OpenEntry"/> does, also with <c>READ_CONTROL</c>, <c>WRITE_DAC</c>
     /// and, when granted, <c>WRITE_OWNER</c>, so its security is read and written through the handle
     /// (<see cref="ReadSecurity"/>, <see cref="WriteOwner"/>, <see cref="WriteDacl"/>) and never by path again: a

@@ -240,6 +240,24 @@ internal sealed class AgentFolderResolver(
                 "is on, so the agent is not started. Restore the folder (or the volume it is on), or run " +
                 $"'JenkinsAsService {GrantDataAccessCommand.Name}' to create it, then start the service.");
         }
+
+        // The default work folder is always the agent's starting folder (relative -workDir and -jar-cache values are
+        // resolved against it), even when a -workDir elsewhere is the one remoting uses or the missing-folder check
+        // is off. Missing, it would fail Process.Start with a bare "directory name is invalid" on every retry.
+        if (!Directory.Exists(workDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(workDir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Retried like any bring-up failure: a volume that comes back fixes it.
+                throw new IOException(
+                    $"The agent's starting folder {workDir} does not exist and could not be created ({ex.Message}), " +
+                    "so the agent is not started this time.", ex);
+            }
+        }
     }
 
     /// <summary>

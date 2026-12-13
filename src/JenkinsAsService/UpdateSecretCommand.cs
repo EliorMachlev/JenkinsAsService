@@ -75,10 +75,8 @@ public static class UpdateSecretCommand
                 return 1;
             }
 
-            if (!string.IsNullOrWhiteSpace(parsed.SetDataDir))
-            {
-                InstallRegistry.UpdateDataPath(parsed.SetDataDir, Console.Error.WriteLine);
-            }
+            // An empty value resets to the default folder, which must be recorded too.
+            InstallRegistry.UpdateDataPath(DataPaths.ComputeDataDirectory(parsed.SetDataDir), Console.Error.WriteLine);
 
             Console.WriteLine($"Data directory set to {parsed.SetDataDir}");
             return 0;

@@ -53,6 +53,15 @@ public class InstallerVerificationAuthoringTests
         Command(action).Should().Contain($"\"[{SkipArg}]\"");
     }
 
+    [Theory]
+    [InlineData("WriteConfig")]
+    [InlineData("UpgradeConfig")]
+    public void The_custom_actions_that_can_write_a_full_config_carry_the_service_account(string action)
+    {
+        // Without it the config DACL is not hardened and a Tpm key is not granted to the service account.
+        Command(action).Should().Contain("--service-account \"[SERVICE_ACCOUNT]\"");
+    }
+
     [Fact]
     public void With_a_proxy_on_a_fresh_install_WriteConfig_defers_its_reachability_check_to_WriteNetwork1()
     {

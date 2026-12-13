@@ -199,6 +199,10 @@
             Message="The CA certificate, remoting log and logging config paths cannot contain a double quote or end with a backslash." />
     <Launch Condition="Installed OR NOT (JENKINS_BASIC_AUTH_USER &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_BASIC_AUTH_USER &gt;&gt; &quot;\&quot; OR JENKINS_BASIC_AUTH_PASSWORD &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_BASIC_AUTH_PASSWORD &gt;&gt; &quot;\&quot;)"
             Message="The HTTP Basic user name and password cannot contain a double quote or end with a backslash when set through the installer. Set them afterwards with: JenkinsAsService.exe update-secret --merge --basic-auth-user NAME --basic-auth-password-env VAR." />
+    <!-- The custom arguments and allowed environment variables travel quoted mid-line on WriteAdvanced3: a trailing
+         '\' swallows the options after them, and a quote splits the value into stray tokens that fail the install. -->
+    <Launch Condition="Installed OR NOT (JENKINS_CUSTOM_ARGS &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_CUSTOM_ARGS &gt;&gt; &quot;\&quot; OR JENKINS_ALLOWED_ENV &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_ALLOWED_ENV &gt;&gt; &quot;\&quot;)"
+            Message="The custom Java arguments and allowed environment variables cannot contain a double quote or end with a backslash when set through the installer. Set quoted arguments afterwards with: JenkinsAsService.exe update-secret --merge --custom-args VALUE." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
     <!-- update-secret refuses a CA certificate while the Windows trust store is on, and a fresh install writes the
@@ -506,10 +510,12 @@
          identity, and inspects only the raw Secret:Value string (no decryption). Core args only, to stay under
          the MSI 255-char CA Target limit; they are used only if no secret is present (repair path), which is
          also the only time the URL is verified here: a preserved config writes nothing new, so checks nothing.
-         HideTarget for the same reason as WriteConfig: the formatted command line carries JENKINS_SECRET. -->
+         HideTarget for the same reason as WriteConfig: the formatted command line carries JENKINS_SECRET.
+         The service account is passed as WriteConfig passes it: a repair write without it would leave the new
+         config readable by local users and, in Tpm mode, a key the service account cannot use. -->
     <CustomAction Id="UpgradeConfig"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" "[JasSkipVerificationArg]"'
+                  ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" --service-account "[SERVICE_ACCOUNT]" "[JasSkipVerificationArg]"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
 
     <!-- Replace util:PermissionEx and util:ServiceConfig, which are unusable across architectures - see

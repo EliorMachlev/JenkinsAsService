@@ -115,6 +115,25 @@ public class ParseAgentOutputTests
         AssertLogged(logger, LogLevel.Debug, line[(line.IndexOf(": ", StringComparison.Ordinal) + 2)..]);
     }
 
+    [Fact]
+    public void The_stack_trace_of_a_fine_record_stays_at_Debug_and_the_next_record_is_visible_again()
+    {
+        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var worker = CreateWorker(logger, debugMode: false);
+
+        worker.ParseAgentOutput(Header);
+        worker.ParseAgentOutput("FINE: probe failed");
+        worker.ParseAgentOutput("java.io.IOException: refused");
+        worker.ParseAgentOutput("\tat hudson.remoting.Engine.run(Engine.java:1)");
+        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(), Arg.Any<object>(), Arg.Any<Exception?>(),
+            Arg.Any<Func<object, Exception?, string>>());
+
+        worker.ParseAgentOutput(Header);
+        worker.ParseAgentOutput("INFO: Connected");
+        worker.ParseAgentOutput("java.io.IOException: shown");
+        AssertLogged(logger, LogLevel.Information, "shown");
+    }
+
     private const string Header = "Dec 09, 2026 10:00:00 AM hudson.remoting.jnlp.Main createEngine";
 
     [Fact]

@@ -422,9 +422,9 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           <tr><td><code>JENKINS_METHOD</code></td><td><code>Auto</code></td><td><code>Connection:Method</code> &mdash; <code>Auto</code> / <code>WebSocket</code> / <code>Https</code></td></tr>
           <tr><td><code>JENKINS_DPAPI_SCOPE</code></td><td><code>Machine</code></td><td><code>Secret:DpapiScope</code> &mdash; <code>Machine</code> only; <code>User</code> is refused (the installer runs as SYSTEM). Set User scope afterwards with <code>update-secret --dpapi-scope User --impersonate</code></td></tr>
           <tr><td><code>JENKINS_VIA_FILE</code></td><td><code>1</code></td><td><code>Secret:ViaFile</code> &mdash; keep the secret off the process table. <code>0</code> turns it off; an empty value keeps the default</td></tr>
-          <tr><td><code>JENKINS_CUSTOM_ARGS</code></td><td>&mdash;</td><td><code>Agent:CustomArguments</code></td></tr>
+          <tr><td><code>JENKINS_CUSTOM_ARGS</code></td><td>&mdash;</td><td><code>Agent:CustomArguments</code> &mdash; no double quote or trailing backslash (refused); set quoted arguments afterwards with <code>update-secret --merge --custom-args</code></td></tr>
           <tr><td><code>JENKINS_SANITIZE_ENV</code></td><td><code>1</code></td><td><code>Hardening:SanitizeEnvironment</code>. <code>0</code> turns it off; an empty value keeps the default</td></tr>
-          <tr><td><code>JENKINS_ALLOWED_ENV</code></td><td>&mdash;</td><td><code>Hardening:AllowedEnvironmentVariables</code></td></tr>
+          <tr><td><code>JENKINS_ALLOWED_ENV</code></td><td>&mdash;</td><td><code>Hardening:AllowedEnvironmentVariables</code> &mdash; no double quote or trailing backslash (refused)</td></tr>
           <tr><td><code>JENKINS_EDEP</code></td><td><code>All</code></td><td><code>Hardening:ExternalDllExeProtection</code> &mdash; <code>All</code>, <code>Off</code>, or a comma-separated list of <code>BlockRemoteDlls</code>, <code>BlockLowLabelDlls</code>, <code>PreferSystem32Dlls</code></td></tr>
           <tr><td><code>JENKINS_DEBUG</code></td><td>&mdash;</td><td><code>Logging:DebugMode</code></td></tr>
           <tr><td><code>JENKINS_COMPACT_LOG</code></td><td>&mdash;</td><td><code>Logging:CompactLog</code> &mdash; CLEF JSON output</td></tr>

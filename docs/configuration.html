@@ -250,7 +250,7 @@
             <td><code>Agent:PassProxyCredentials</code></td>
             <td>No</td>
             <td><code>false</code> (every install)</td>
-            <td><strong>Opt-in.</strong> Also hand the proxy credentials to the agent JVM. They stay off the process table but become a JVM system property; read <a href="#proxy-credentials">Proxy credentials</a> before turning it on.</td>
+            <td><strong>Opt-in.</strong> Also hand the proxy credentials to the agent JVM. They stay off the process table but become a JVM system property; read <a href="#proxy-credentials">Proxy credentials</a> before turning it on. Needs Java 9 or later (they go to the JVM in an argument file); with Java 8 the start fails naming this setting.</td>
           </tr>
           <tr>
             <td><code>Agent:InternalDir</code></td>

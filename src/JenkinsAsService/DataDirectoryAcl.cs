@@ -103,19 +103,22 @@ public static class DataDirectoryAcl
             throw new IOException("The directory is a link (junction or symbolic link); its target is not changed.");
         }
 
+        using var caller = WindowsIdentity.GetCurrent();
+
         // Every entry below is checked against this; without it the check would be skipped for the root's children.
-        // And the root itself must be where it was named: a folder above it that is a junction (a renamed, user-owned
-        // D:\Agents replaced by one) would otherwise send the owner and DACL writes to wherever it points.
-        if (!rootGuard.IsAt(directory.FullName))
+        // And the root itself must be where it was named, or be redirected only by the machine's administrators: a
+        // folder above it that a local user turned into a junction (a renamed, user-owned D:\Agents replaced by one)
+        // would otherwise send the owner and DACL writes to wherever it points. An admin-made junction, mounted
+        // folder, short name or subst drive is the administrator's own choice and keeps working.
+        if (!rootGuard.IsAt(directory.FullName) && !RedirectionIsTrusted(directory, rootGuard, caller.User))
         {
             throw new IOException(rootGuard.FinalPath is null
                 ? "Windows could not report where the directory really is, so it cannot be checked for redirection; "
                     + "nothing is changed."
-                : $"The directory is really at '{rootGuard.FinalPath}' (a folder above it is a link, or the path uses a "
-                    + "short name or a subst drive); nothing is changed. Name it by its real, full path.");
+                : $"The directory is really at '{rootGuard.FinalPath}', reached through a link above it that is not "
+                    + "owned by SYSTEM or Administrators; nothing is changed. Name it by its real, full path.");
         }
 
-        using var caller = WindowsIdentity.GetCurrent();
         if (rootGuard.ReadSecurity().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier ownerSid
             && !IsTrustedOwner(ownerSid, caller.User))
         {
@@ -305,6 +308,54 @@ public static class DataDirectoryAcl
         security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
             .Cast<FileSystemAccessRule>()
             .Any(r => (SecurityIdentifier)r.IdentityReference == sid);
+
+    /// <summary>
+    /// For a root that is not where it was named: true when every link on the way to it (a junction, symbolic link or
+    /// mount point above it) is owned by a trusted principal, and the name, with all of those held, still leads to
+    /// the held root. A link a local user made is refused; a short name or subst drive involves no link and passes.
+    /// The folders above are held (without <c>FILE_SHARE_DELETE</c>) while this runs, so none of them can be swapped
+    /// between its owner check and the final re-resolve; after that only the held root is written, by handle.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static bool RedirectionIsTrusted(DirectoryInfo directory, DirectoryGuard rootGuard, SecurityIdentifier? caller)
+    {
+        if (rootGuard.FinalPath is null)
+        {
+            return false;
+        }
+
+        var held = new List<DirectoryGuard>();
+        try
+        {
+            for (var folder = directory.Parent; folder is not null; folder = folder.Parent)
+            {
+                var guard = DirectoryGuard.OpenToInspect(folder.FullName);
+                if (guard is null)
+                {
+                    return false;
+                }
+
+                held.Add(guard);
+                if (guard.IsLink
+                    && !(guard.ReadSecurity().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
+                         && IsTrustedOwner(owner, caller)))
+                {
+                    return false;
+                }
+            }
+
+            using var again = DirectoryGuard.OpenEntry(directory.FullName);
+            return again?.FinalPath is { } final
+                && string.Equals(final, rootGuard.FinalPath, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            foreach (var guard in held)
+            {
+                guard.Dispose();
+            }
+        }
+    }
 
     [SupportedOSPlatform("windows")]
     private static bool IsTrustedOwner(SecurityIdentifier owner, SecurityIdentifier? caller) =>
