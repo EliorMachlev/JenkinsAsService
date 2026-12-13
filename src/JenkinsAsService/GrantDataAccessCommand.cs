@@ -66,10 +66,23 @@ internal static class GrantDataAccessCommand
     {
         try
         {
-            var workDirectory = Directory.CreateDirectory(DataPaths.ComputeWorkDirectory(dataDirectory)).FullName;
-            if (AgentRemotingOptions.IsValidInternalDir(internalDir))
+            // Run as SYSTEM, in a tree the service account may write: each folder is held and checked before
+            // anything is created in it, so a work folder the account swapped for a junction is not followed.
+            // Held, it cannot be renamed or replaced until the next level exists.
+            var dataPath = Path.GetFullPath(dataDirectory);
+            Directory.CreateDirectory(dataPath); // there already after the grant; a link is left as it is
+            using var data = HeldFolder(dataPath);
+            if (data is null)
             {
-                Directory.CreateDirectory(Path.Join(workDirectory, AgentRemotingOptions.EffectiveInternalDir(internalDir)));
+                return true;
+            }
+
+            var workPath = Path.GetFullPath(DataPaths.ComputeWorkDirectory(dataDirectory));
+            Directory.CreateDirectory(workPath);
+            using var work = HeldFolder(workPath);
+            if (work is not null && AgentRemotingOptions.IsValidInternalDir(internalDir))
+            {
+                Directory.CreateDirectory(Path.Join(workPath, AgentRemotingOptions.EffectiveInternalDir(internalDir)));
             }
 
             return true;
@@ -79,6 +92,23 @@ internal static class GrantDataAccessCommand
             Console.WriteLine($"Error: could not create the work folder under the --path directory: {ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// <paramref name="path"/> held open, or null (with a warning) when it is a link or not where its name says:
+    /// nothing is then created in it, and the service's own start checks report the folder.
+    /// </summary>
+    private static DirectoryGuard? HeldFolder(string path)
+    {
+        var guard = DirectoryGuard.Open(path);
+        if (guard is { IsLink: false, IsDirectory: true } && (!OperatingSystem.IsWindows() || guard.IsAt(path)))
+        {
+            return guard;
+        }
+
+        guard?.Dispose();
+        Console.WriteLine($"Warning: '{path}' is a link, or not a plain folder; nothing was created in it.");
+        return null;
     }
 
     /// <summary>Short aliases for this command's options (<c>--p</c>, <c>--a</c>).</summary>

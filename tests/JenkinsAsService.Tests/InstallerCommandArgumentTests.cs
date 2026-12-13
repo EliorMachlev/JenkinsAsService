@@ -60,6 +60,36 @@ public class InstallerCommandArgumentTests
     }
 
     [Fact]
+    public void GrantDataAccess_creates_nothing_through_a_work_folder_that_is_a_link()
+    {
+        // The service account may write the data folder, so it can swap work\ for a link; this runs as SYSTEM.
+        var data = Path.Combine(Path.GetTempPath(), "JAS_Grant_" + Guid.NewGuid().ToString("N")[..8]);
+        var elsewhere = data + "_elsewhere";
+        Directory.CreateDirectory(data);
+        Directory.CreateDirectory(elsewhere);
+        try
+        {
+            try
+            {
+                Directory.CreateSymbolicLink(DataPaths.ComputeWorkDirectory(data), elsewhere);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return; // Windows needs Developer Mode or the privilege to create a symbolic link
+            }
+
+            GrantDataAccessCommand.CreateWorkDirectory(data, null).Should().BeTrue();
+
+            Directory.EnumerateFileSystemEntries(elsewhere).Should().BeEmpty("nothing is created through the link");
+        }
+        finally
+        {
+            Directory.Delete(data, recursive: true);
+            Directory.Delete(elsewhere, recursive: true);
+        }
+    }
+
+    [Fact]
     public void GrantDataAccess_creates_only_the_work_folder_for_an_invalid_internal_folder()
     {
         var data = Path.Combine(Path.GetTempPath(), "JAS_Grant_" + Guid.NewGuid().ToString("N")[..8]);

@@ -46,6 +46,18 @@ public class SecretPurgerTests
         _report.Should().NotBeEmpty();
     }
 
+    [Theory]
+    [MemberData(nameof(PointerModes))]
+    public void A_name_the_writer_never_uses_is_not_echoed(SecretMode mode)
+    {
+        // A hand-switched mode can leave the secret itself where the name belongs.
+        const string sentinel = "SENTINEL-left-in-Secret-Value-7f3a";
+
+        SecretPurger.Purge(mode, sentinel, _report.Add);
+
+        _report.Should().NotBeEmpty().And.NotContain(m => m.Contains(sentinel));
+    }
+
     [Fact]
     public void Removes_the_TPM_key()
     {
@@ -93,9 +105,11 @@ public class SecretPurgerTests
 
         SecretPurger.Purge(SecretMode.EnvironmentVariable, name, _report.Add);
 
-        _report.Should().ContainSingle(m => m.Contains(name, StringComparison.Ordinal));
+        // Named only as "the name stored in the config": a name the writer never uses may be the secret itself.
+        _report.Should().ContainSingle(m => m.Contains("the name stored in the config", StringComparison.Ordinal));
         _report.Should().NotContain(m =>
-            m.Contains(SecretStoreNames.EnvironmentVariable, StringComparison.Ordinal));
+            m.Contains(SecretStoreNames.EnvironmentVariable, StringComparison.Ordinal)
+            || m.Contains(name, StringComparison.Ordinal));
     }
 
     [Fact]

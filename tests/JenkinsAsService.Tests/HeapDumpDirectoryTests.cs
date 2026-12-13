@@ -195,4 +195,18 @@ public sealed class HeapDumpDirectoryTests : IDisposable
         Directory.Exists(dir).Should().BeFalse(string.Join(Environment.NewLine, messages));
         Directory.Exists(_dataDir).Should().BeFalse();
     }
+
+    [Fact]
+    public void A_file_with_the_folder_name_turns_dumps_off_instead_of_being_the_dump_path()
+    {
+        Directory.CreateDirectory(_dataDir);
+        var file = DataPaths.HeapDumpFolderPath(_dataDir);
+        File.WriteAllText(file, "keep");
+        var warnings = new List<string>();
+
+        HeapDumpDirectory.Prepare(_dataDir, warnings.Add).Should().BeNull("the JVM would write the dump over the file");
+
+        warnings.Should().ContainSingle();
+        File.ReadAllText(file).Should().Be("keep");
+    }
 }

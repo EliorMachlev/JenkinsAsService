@@ -541,6 +541,11 @@
          upgrade that changed the account then fails, the rollback brings the old service back under the old
          account: this gives the folder back to it. Scheduled just before GrantDataAccess, so it is in the
          rollback script whenever GrantDataAccess may have run. Return ignore: a rollback must not stop. -->
+    <!-- An installed version that recorded no account (it predates the value, or was given none) runs as the
+         default: the data folder is given back to that. Here, where the default is defined. -->
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountDefault"
+                 Value="$(var.JasDefaultServiceAccount)" After="RecordPreviousAccountX86" Sequence="execute"
+                 Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT JasPreviousServiceAccount" />
     <CustomAction Id="RollbackGrantDataAccess"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[JasPreviousServiceAccount]"'

@@ -167,6 +167,62 @@ public class InstallerServiceAccountRecoveryAuthoringTests
         error.Length.Should().BeLessThan(255, "CustomAction.Target is capped there (ICE03)");
     }
 
+    // ─── Rollback of the data-folder grant ───────────────────────────────────────
+
+    [Theory]
+    [InlineData("WIX_UPGRADE_DETECTED", Recorded, @"CORP\other", Recorded)]
+    [InlineData("Installed", Recorded, @"CORP\other", Recorded)]
+    [InlineData("WIX_UPGRADE_DETECTED", null, @"CORP\other", Default)]
+    [InlineData("WIX_UPGRADE_DETECTED", Recorded, Recorded, null)]
+    [InlineData("WIX_UPGRADE_DETECTED", Recorded, @"corp\JENKINS-AGENT$", null)]
+    [InlineData(null, null, @"CORP\other", null)]
+    public void A_failed_install_that_changed_the_account_gives_the_data_folder_back_to_the_previous_one(
+        string? state, string? recorded, string account, string? givenBack)
+    {
+        var props = new Dictionary<string, string>(StringComparer.Ordinal) { [Account] = account };
+        if (state is not null)
+        {
+            props[state] = "1";
+        }
+
+        if (recorded is not null)
+        {
+            props["JAS_SVCACCOUNT_X64"] = recorded;
+        }
+
+        var rows = RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty")
+            .Concat(RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty"))
+            .Where(r => Id(r) == "JasPreviousServiceAccount")
+            .ToList();
+        rows.Should().HaveCount(Keys.Length + 1, "one row per recorded key, then the default");
+        foreach (var row in rows.OrderBy(r => (string)r.Attribute("Action")! == "RecordPreviousAccountDefault"))
+        {
+            if (MsiCondition.Evaluate((string)row.Attribute("Condition")!, props))
+            {
+                props["JasPreviousServiceAccount"] = Format((string)row.Attribute("Value")!, props);
+            }
+        }
+
+        var package = RepoFiles.Installer("Package.wxs");
+        var custom = package.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom")
+            .Single(c => (string?)c.Attribute("Action") == "RollbackGrantDataAccess");
+        var scheduled = MsiCondition.Evaluate((string)custom.Attribute("Condition")!, props);
+
+        scheduled.Should().Be(givenBack is not null);
+        if (givenBack is not null)
+        {
+            props["JasPreviousServiceAccount"].Should().Be(givenBack);
+        }
+
+        var action = package.Descendants(Wix + "CustomAction").Single(c => Id(c) == "RollbackGrantDataAccess");
+        ((string?)action.Attribute("Execute")).Should().Be("rollback");
+        ((string?)action.Attribute("Return")).Should().Be("ignore");
+        ((string?)action.Attribute("ExeCommand")).Should().Contain("--account \"[JasPreviousServiceAccount]\"");
+        package.Descendants(Wix + "InstallExecuteSequence").Elements(Wix + "Custom")
+            .Single(c => (string?)c.Attribute("Action") == "GrantDataAccess")
+            .Attribute("After")!.Value.Should().Be("RollbackGrantDataAccess", "in the rollback script before the grant runs");
+    }
+
     private static XElement PasswordFlag() =>
         RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty")
             .Single(s => (string?)s.Attribute("Action") == "FlagMissingServicePassword");

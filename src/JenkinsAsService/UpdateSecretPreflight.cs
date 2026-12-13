@@ -209,8 +209,9 @@ internal static class UpdateSecretPreflight
                       settings.Agent.UseWindowsTrustStore)
                 : null)
             // The service refuses an unclosed quote or a malformed -workDir at start: not written in the first place.
+            // Only the value written is judged (update-secret never writes Agent:JvmArguments).
             ?? (judgesArguments
-                ? ServiceSettingsValidator.ArgumentsProblem(settings.Agent.JvmArguments, settings.Agent.CustomArguments)
+                ? ServiceSettingsValidator.ArgumentsProblem(jvmArguments: null, settings.Agent.CustomArguments)
                 : null);
         if (problem is null)
         {
