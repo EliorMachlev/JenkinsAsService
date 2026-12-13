@@ -71,7 +71,9 @@ internal sealed class AgentCommandLine
     {
         _effectiveMethod = effectiveMethod;
         var jarPath = Path.Combine(_inputs.AgentDir, JarFilename);
-        var normalizedUrl = $"{_settings.Connection.Url.TrimEnd(TrailingSlash)}{UrlPathSeparator}";
+        // Trimmed as Uri.TryCreate trims it when the URL is validated, probed and used for the download: a stray space
+        // would otherwise reach remoting's -url and fail every controller request.
+        var normalizedUrl = $"{_settings.Connection.Url.Trim().TrimEnd(TrailingSlash)}{UrlPathSeparator}";
 
         var psi = new ProcessStartInfo(_inputs.JavaExe)
         {

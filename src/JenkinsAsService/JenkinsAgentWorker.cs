@@ -1082,6 +1082,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // that catch treats as retryable.
         _folders.EnsureWorkDirectoryPresent();
         _folders.EnsureAll();
+        DataPaths.EnsureDirectory(_agentDir); // the jar cache: removed since start, every download would fail
         try
         {
             await TestConnectivity(ct);
