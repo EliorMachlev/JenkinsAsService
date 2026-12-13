@@ -520,10 +520,12 @@
          also the only time the URL is verified here: a preserved config writes nothing new, so checks nothing.
          HideTarget for the same reason as WriteConfig: the formatted command line carries JENKINS_SECRET.
          The service account is passed as WriteConfig passes it: a repair write without it would leave the new
-         config readable by local users and, in Tpm mode, a key the service account cannot use. -->
+         config readable by local users and, in Tpm mode, a key the service account cannot use. The data folder is
+         written only when the config was missing and is rebuilt here: otherwise that rebuild took the default
+         folder, while the registry record and GrantDataAccess kept DATAFOLDER. -->
     <CustomAction Id="UpgradeConfig"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" --service-account "[SERVICE_ACCOUNT]" "[JasSkipVerificationArg]"'
+                  ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" --service-account "[SERVICE_ACCOUNT]" "[JasSkipVerificationArg]" --set-data-dir "[DATAFOLDER]\"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
 
     <!-- Replace util:PermissionEx and util:ServiceConfig, which are unusable across architectures - see

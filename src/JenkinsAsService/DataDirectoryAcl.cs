@@ -222,7 +222,7 @@ public static class DataDirectoryAcl
                     ResetEntry(guard, account, caller);
                     if (guard.IsDirectory)
                     {
-                        open.Push((guard, new DirectoryInfo(entry.FullName).EnumerateFileSystemInfos().GetEnumerator()));
+                        open.Push((guard, DirectoryGuard.ListingOf(entry.FullName).EnumerateFileSystemInfos().GetEnumerator()));
                         pushed = true;
                     }
                 }

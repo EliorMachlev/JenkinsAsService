@@ -36,7 +36,11 @@ internal sealed class DirectoryGuard : IDisposable
         FinalPath = finalPath;
     }
 
-    /// <summary>True when the held path is a junction or a symbolic link (the link itself is held, not its target).</summary>
+    /// <summary>
+    /// True when the held path is a junction, a symbolic link or another name-surrogate reparse point (the link itself
+    /// is held, not its target). A reparse point that only stores the data differently (a deduplicated, WOF-compressed
+    /// or cloud placeholder file) is the entry itself and is not a link.
+    /// </summary>
     internal bool IsLink { get; }
 
     /// <summary>True when the held entry is a folder (or a link to one), false for a file.</summary>
@@ -271,7 +275,7 @@ internal sealed class DirectoryGuard : IDisposable
 
         // Read from the handle, now that it is held: the entry cannot change underneath this, and with
         // FILE_FLAG_OPEN_REPARSE_POINT they are the link's own attributes, not its target's.
-        if (!NativeMethods.GetFileInformationByHandleEx(handle, NativeMethods.FileBasicInfoClass, out var basic,
+        if (!NativeMethods.GetFileInformationByHandleEx(handle, NativeMethods.FileBasicInfoClass, out NativeMethods.FileBasicInfo basic,
                 (uint)Marshal.SizeOf<NativeMethods.FileBasicInfo>()))
         {
             handle.Dispose();
@@ -279,15 +283,34 @@ internal sealed class DirectoryGuard : IDisposable
         }
 
         var attributes = (FileAttributes)basic.FileAttributes;
-        return new DirectoryGuard(handle, attributes.HasFlag(FileAttributes.ReparsePoint),
-            attributes.HasFlag(FileAttributes.Directory), FinalPathOf(handle), attributes);
+        var isLink = false;
+        if (attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            // The tag says what kind: only a name surrogate (a junction, a symbolic link) points somewhere else.
+            // Unreadable, it is taken for a link: never entered, never secured as the entry itself.
+            isLink = !NativeMethods.GetFileInformationByHandleEx(handle, NativeMethods.FileAttributeTagInfoClass,
+                         out NativeMethods.FileAttributeTagInfo tag, (uint)Marshal.SizeOf<NativeMethods.FileAttributeTagInfo>())
+                     || (tag.ReparseTag & NativeMethods.ReparseTagNameSurrogate) != 0;
+        }
+
+        return new DirectoryGuard(handle, isLink, attributes.HasFlag(FileAttributes.Directory), FinalPathOf(handle),
+            attributes);
     }
+
+    /// <summary>
+    /// The folder at <paramref name="path"/>, to list: as written when its name ends in "." or " ", which a plain
+    /// <see cref="DirectoryInfo"/> trims (listing another folder, or none), the way <see cref="Hold"/> opens it.
+    /// </summary>
+    internal static DirectoryInfo ListingOf(string path) =>
+        OperatingSystem.IsWindows() && path.Length > 0 && path[^1] is '.' or ' '
+            ? new DirectoryInfo(Verbatim(path))
+            : new DirectoryInfo(path);
 
     /// <summary>
     /// <paramref name="path"/> with the <c>\\?\</c> (or <c>\\?\UNC\</c>) prefix, which Windows takes as written. A
     /// path that is not already fully qualified and canonical is resolved first.
     /// </summary>
-    private static string Verbatim(string path)
+    internal static string Verbatim(string path)
     {
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
         {
@@ -336,6 +359,8 @@ internal sealed class DirectoryGuard : IDisposable
         internal const uint WriteAttributes = 0x0100;
         internal const uint Delete = 0x00010000;
         internal const int FileBasicInfoClass = 0;
+        internal const int FileAttributeTagInfoClass = 9;
+        internal const uint ReparseTagNameSurrogate = 0x20000000;
         internal const int FileDispositionInfo = 4;
         internal const int FileDispositionInfoEx = 21;
         internal const uint DispositionDelete = 0x1;
@@ -387,9 +412,20 @@ internal sealed class DirectoryGuard : IDisposable
             public uint FileAttributes;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct FileAttributeTagInfo
+        {
+            public uint FileAttributes;
+            public uint ReparseTag;
+        }
+
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass,
             out FileBasicInfo info, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass,
+            out FileAttributeTagInfo info, uint size);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass,

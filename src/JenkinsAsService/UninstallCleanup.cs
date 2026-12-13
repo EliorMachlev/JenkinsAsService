@@ -295,8 +295,12 @@ internal static class UninstallCleanup
         var root = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory)));
 
         // Held for the whole walk, opened before it is inspected: nobody can swap the root for a link meanwhile.
-        // With DELETE, so the root itself is removed through this handle once it is empty.
+        // With DELETE, so the root itself is removed through this handle once it is empty. Asking for DELETE is
+        // refused while a process has the folder as its working folder (a console left open in it); its contents are
+        // still removed then, through a guard without DELETE, and only the folder itself stays.
         var rootGuard = DirectoryGuard.OpenToDelete(root.FullName);
+        var rootDeletable = rootGuard is not null;
+        rootGuard ??= DirectoryGuard.Open(root.FullName);
         if (rootGuard is null)
         {
             report($"Could not open data directory '{dataDirectory}' to remove it; it is left in place.");
@@ -332,6 +336,13 @@ internal static class UninstallCleanup
             DeleteTree(root, rootGuard.FinalPath, failures);
             if (failures.Count == 0 && OperatingSystem.IsWindows())
             {
+                if (!rootDeletable)
+                {
+                    report($"Removed the contents of data directory {dataDirectory}; the folder itself is in use by "
+                        + "another process and is left in place.");
+                    return;
+                }
+
                 // Through the handle, not by name: it is gone when the guard is disposed below.
                 TryDo(rootGuard.DeleteHeld, $"Removed data directory {dataDirectory}",
                     $"Could not remove data directory {dataDirectory}", report);
@@ -403,7 +414,11 @@ internal static class UninstallCleanup
     {
         // Held before it is inspected (DirectoryGuard): an entry the user owns cannot be swapped for a junction
         // between the checks and the delete, nor, for a folder, while the walk is inside it.
+        // Without DELETE when that is refused (a folder that is some process's working folder): its contents are
+        // still removed, and only it is reported.
         var guard = DirectoryGuard.OpenToDelete(entry.FullName);
+        var deletable = guard is not null;
+        guard ??= DirectoryGuard.OpenEntry(entry.FullName);
         if (guard is null)
         {
             if (Path.Exists(entry.FullName))
@@ -434,11 +449,18 @@ internal static class UninstallCleanup
                 if (guard.IsDirectory && !guard.IsLink)
                 {
                     var before = failures.Count;
-                    DeleteTree(new DirectoryInfo(entry.FullName), guard.FinalPath, failures);
+                    DeleteTree(DirectoryGuard.ListingOf(entry.FullName), guard.FinalPath, failures);
                     if (failures.Count != before)
                     {
                         return;
                     }
+                }
+
+                if (!deletable)
+                {
+                    failures.Add($"Could not remove {entry.FullName}: another process has it open (as its working "
+                        + "folder, or a file it has not shared for deletion).");
+                    return;
                 }
 
                 guard.DeleteHeld(); // a link is removed as itself; it is never entered

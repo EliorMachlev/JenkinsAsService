@@ -58,34 +58,10 @@ public static class UpdateSecretCommand
 
         // Focused operation: just persist the data directory and exit. Used by the installer's second
         // custom action — the value can't be appended to the main write command (MSI 255-char CA limit).
-        if (parsed.SetDataDir is not null)
+        // With --upgrade it is the folder a rebuilt config gets instead (RunUpgrade).
+        if (parsed.SetDataDir is not null && !parsed.Upgrade)
         {
-            if ((DataPaths.DataDirectoryProblem(parsed.SetDataDir)
-                    ?? (string.IsNullOrWhiteSpace(parsed.SetDataDir) ? null : DataPaths.InstallFolderOverlap(parsed.SetDataDir, basePath)))
-                is { } dataDirectoryProblem)
-            {
-                Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
-                return 1;
-            }
-
-            try
-            {
-                SecretWriter.SetDataDirectory(basePath, parsed.SetDataDir);
-            }
-            catch (Exception ex) when (IsRefusedWrite(ex))
-            {
-                // A config file that cannot be read is refused, never replaced (it may hold the secret). The
-                // message names the file, never its content.
-                Console.Error.WriteLine($"Error: {ex.Message} Nothing was written.");
-                verifier.Record(ex.Message);
-                return 1;
-            }
-
-            // An empty value resets to the default folder, which must be recorded too.
-            InstallRegistry.UpdateDataPath(DataPaths.ComputeDataDirectory(parsed.SetDataDir), Console.Error.WriteLine);
-
-            Console.WriteLine($"Data directory set to {parsed.SetDataDir}");
-            return 0;
+            return RunSetDataDir(basePath, parsed.SetDataDir, verifier);
         }
 
         // Installer-only path: surgically merge optional fields into an already-written config, then exit.
@@ -141,6 +117,38 @@ public static class UpdateSecretCommand
         return parsed.Silent
             ? RunSilent(basePath, parsed, verifier)
             : RunInteractive(basePath, parsed, verifier, input ?? Console.In);
+    }
+
+    private static string? DataDirArgumentProblem(string dataDirectory, string basePath) =>
+        DataPaths.DataDirectoryProblem(dataDirectory)
+        ?? (string.IsNullOrWhiteSpace(dataDirectory) ? null : DataPaths.InstallFolderOverlap(dataDirectory, basePath));
+
+    private static int RunSetDataDir(string basePath, string dataDirectory, UpdateSecretVerifier verifier)
+    {
+        if (DataDirArgumentProblem(dataDirectory, basePath) is { } dataDirectoryProblem)
+        {
+            Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
+            return 1;
+        }
+
+        try
+        {
+            SecretWriter.SetDataDirectory(basePath, dataDirectory);
+        }
+        catch (Exception ex) when (IsRefusedWrite(ex))
+        {
+            // A config file that cannot be read is refused, never replaced (it may hold the secret). The
+            // message names the file, never its content.
+            Console.Error.WriteLine($"Error: {ex.Message} Nothing was written.");
+            verifier.Record(ex.Message);
+            return 1;
+        }
+
+        // An empty value resets to the default folder, which must be recorded too.
+        InstallRegistry.UpdateDataPath(DataPaths.ComputeDataDirectory(dataDirectory), Console.Error.WriteLine);
+
+        Console.WriteLine($"Data directory set to {dataDirectory}");
+        return 0;
     }
 
     // ─── Silent mode ─────────────────────────────────────────────────────────
@@ -301,6 +309,16 @@ public static class UpdateSecretCommand
         //    a failed verification promises "nothing was written", which normalizing first would break.
         //    Normalization preserves the secret and never changes this state, so inspecting early is equivalent.
         var state = InspectConfig(basePath);
+        // A missing config is rebuilt below with the default data folder, while the installer's record and
+        // grant-data-access keep the recorded one: the installer passes that folder (--set-data-dir) for this case.
+        var rebuildsMissingConfig = state == ConfigState.NoSecret && !File.Exists(SecretWriter.ConfigPath(basePath));
+        if (rebuildsMissingConfig && args.SetDataDir is not null
+            && DataDirArgumentProblem(args.SetDataDir, basePath) is { } dataDirectoryProblem)
+        {
+            Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
+            return 1;
+        }
+
         if (state == ConfigState.NoSecret)
         {
             // Pre-create the event source (SYSTEM, elevated): a verification failure is recorded there.
@@ -370,7 +388,10 @@ public static class UpdateSecretCommand
             default: // NoSecret (missing or parseable-empty): repair by writing from the supplied args.
                      // Fails when none were supplied, exactly as a fresh silent install with no secret fails.
                 Console.WriteLine("No existing secret found — writing configuration from supplied arguments.");
-                return RunSilent(basePath, args, verifier, alreadyVerified: true);
+                var written = RunSilent(basePath, args, verifier, alreadyVerified: true);
+                return written == 0 && rebuildsMissingConfig && args.SetDataDir is not null
+                    ? RunSetDataDir(basePath, args.SetDataDir, verifier)
+                    : written;
         }
     }
 

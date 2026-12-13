@@ -504,6 +504,41 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
+    public void Upgrade_that_rebuilds_a_missing_config_writes_the_installers_data_folder()
+    {
+        // The installer's record and grant-data-access keep DATAFOLDER; a rebuilt config must not fall back to the default.
+        var dataDir = Path.Combine(Path.GetTempPath(), "jas-upgrade-data-" + Guid.NewGuid().ToString("N"));
+
+        var code = RunCommand(
+            ["update-secret", "--silent", "--upgrade", "--secret", "repaired", "--url", "https://new:8443",
+             "--mode", "Unprotected", "--set-data-dir", dataDir],
+            _tempDir);
+
+        code.Should().Be(0);
+        var j = ReadConfig().RootElement.GetProperty("Jenkins");
+        j.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("repaired");
+        j.GetProperty("Agent").GetProperty("DataDirectory").GetString().Should().Be(dataDir);
+    }
+
+    [Fact]
+    public void Upgrade_keeps_the_data_folder_of_an_existing_config()
+    {
+        // MoveDataDir, not the upgrade, moves a recorded folder; an existing config's own value stays.
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"},\"Agent\":{\"DataDirectory\":\"kept\"}}}");
+        var dataDir = Path.Combine(Path.GetTempPath(), "jas-upgrade-data-" + Guid.NewGuid().ToString("N"));
+
+        var code = RunCommand(
+            ["update-secret", "--silent", "--upgrade", "--secret", "repaired", "--url", "https://new:8443",
+             "--mode", "Unprotected", "--set-data-dir", dataDir],
+            _tempDir);
+
+        code.Should().Be(0);
+        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Agent").GetProperty("DataDirectory").GetString()
+            .Should().Be("kept");
+    }
+
+    [Fact]
     public void Upgrade_without_secret_and_no_args_fails()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),

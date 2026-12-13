@@ -212,6 +212,7 @@ internal static class UpdateSecretOptions
                                                   written config; appsettings.json ACL is hardened to deny Users.
           --set, --set-data-dir <path>            Only set Jenkins:DataDirectory in appsettings.json, then exit (used
                                                   by the installer; the writable data dir, separate from the binary).
+                                                  With --upgrade: the folder written when a missing config is rebuilt.
           --a, --agent-name <value>               Agent node label (default: hostname)
           --j, --java-path <value>                Folder containing java.exe, i.e. a JDK's bin folder (default:
                                                   JAVA_HOME at service start). Verified before it is written.
