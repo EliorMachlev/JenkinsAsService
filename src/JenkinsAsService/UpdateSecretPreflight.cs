@@ -189,7 +189,8 @@ internal static class UpdateSecretPreflight
                                || args.Fields.InstanceIdentity is not null || args.Fields.JnlpUrl is not null
                                || args.Fields.WebSocketHeaders is not null || args.Fields.HttpUsername is not null
                                || args.Fields.HttpPassword is not null || args.Fields.UseWindowsTrustStore is not null;
-        if (!judgesProxy && !judgesConnection)
+        var judgesArguments = args.Fields.CustomArguments is not null;
+        if (!judgesProxy && !judgesConnection && !judgesArguments)
         {
             return true;
         }
@@ -206,6 +207,10 @@ internal static class UpdateSecretPreflight
                 ? AgentConnectionOptions.Conflict(connection)
                   ?? ServiceSettingsValidator.CaCertificateTrustConflict(connection.CaCertificate,
                       settings.Agent.UseWindowsTrustStore)
+                : null)
+            // The service refuses an unclosed quote or a malformed -workDir at start: not written in the first place.
+            ?? (judgesArguments
+                ? ServiceSettingsValidator.ArgumentsProblem(settings.Agent.JvmArguments, settings.Agent.CustomArguments)
                 : null);
         if (problem is null)
         {

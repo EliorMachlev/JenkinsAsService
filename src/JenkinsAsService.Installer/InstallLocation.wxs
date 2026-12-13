@@ -252,6 +252,18 @@
                  After="RecoverServiceAccountFromArm64" Sequence="both"
                  Condition="JAS_SVCACCOUNT_X86 AND NOT SERVICE_ACCOUNT" />
 
+    <!-- The account the installed version runs as, whatever SERVICE_ACCOUNT now says: RollbackGrantDataAccess
+         (Package.wxs) gives the data folder back to it when an upgrade that changed the account fails. -->
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountX64" Value="[JAS_SVCACCOUNT_X64]"
+                 Before="CostFinalize" Sequence="execute"
+                 Condition="WIX_UPGRADE_DETECTED AND JAS_SVCACCOUNT_X64 AND NOT JasPreviousServiceAccount" />
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountArm64" Value="[JAS_SVCACCOUNT_ARM64]"
+                 After="RecordPreviousAccountX64" Sequence="execute"
+                 Condition="WIX_UPGRADE_DETECTED AND JAS_SVCACCOUNT_ARM64 AND NOT JasPreviousServiceAccount" />
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountX86" Value="[JAS_SVCACCOUNT_X86]"
+                 After="RecordPreviousAccountArm64" Sequence="execute"
+                 Condition="WIX_UPGRADE_DETECTED AND JAS_SVCACCOUNT_X86 AND NOT JasPreviousServiceAccount" />
+
     <!-- An upgrade that keeps (or is given) a password-based account needs SERVICE_PASSWORD: Windows never
          records it, and MajorUpgrade removes the old service at InstallInitialize, so finding out at
          InstallServices would leave no working service and nothing to restore it with. Checked here, after the

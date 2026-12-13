@@ -302,11 +302,12 @@ public static class SecretWriter
         }
 
         var scope = StoredDpapiScope(secret);
-        if (asIdentity is null && IsIdentityBound(mode, scope) && !RunsAsLocalSystem())
+        if (asIdentity is null && IsIdentityBound(mode, scope) && !(RunsAsLocalSystem() && CanReadAgentSecret(secret, mode, scope)))
         {
             // Stored in the caller's own vault or profile key, the service account could never read it back.
-            // SYSTEM is let through: the installer's merges run as SYSTEM, as did its full write of the agent
-            // secret, so the password lands where that secret is.
+            // SYSTEM is let through only when it can read the agent secret itself, proof that the secret lives in
+            // SYSTEM's store too (the installer's merges, run as SYSTEM right after its full write): a SYSTEM-run
+            // tool merging over a secret written as another account would strand the password the same way.
             throw new InvalidOperationException(
                 $"{setting.Path} is protected with {ConfigKeys.Secret.ModePath} {mode}"
                 + (mode == SecretMode.Dpapi ? $" ({scope} scope)" : "")
@@ -401,6 +402,29 @@ public static class SecretWriter
             throw new InvalidOperationException(
                 $"{setting.Path} is protected with the previous {ConfigKeys.Secret.ModePath} and could "
                 + $"not be read to protect it with the new one. Supply it again ({setting.SupplyOption}).", ex);
+        }
+    }
+
+    /// <summary>
+    /// Whether the current identity can read the stored agent secret: under an identity-bound mode, proof that
+    /// it is the identity the secret was stored as.
+    /// </summary>
+    private static bool CanReadAgentSecret(JsonObject? secret, SecretMode mode, DpapiScope scope)
+    {
+        var stored = ExistingString(secret, ConfigKeys.Secret.Value);
+        if (string.IsNullOrWhiteSpace(stored))
+        {
+            return false;
+        }
+
+        try
+        {
+            SecretResolver.ResolveValue(stored, mode, scope, ConfigKeys.Secret.ValuePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or CryptographicException)
+        {
+            return false;
         }
     }
 

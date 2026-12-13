@@ -46,7 +46,16 @@ internal static class HeapDumpDirectory
             return null;
         }
 
-        if (OperatingSystem.IsWindows() && Directory.Exists(directory))
+        if (!Directory.Exists(directory))
+        {
+            // Not created (a file has its name, or access was refused): the JVM would take the path as the dump
+            // file's own name, writing over that file, or fail the dump.
+            warn?.Invoke($"Heap dumps are off for this run: the heap-dump folder '{directory}' could not be created"
+                + (File.Exists(directory) ? " because a file has that name. Delete the file." : "."));
+            return null;
+        }
+
+        if (OperatingSystem.IsWindows())
         {
             TryRestrict(directory, warn);
         }

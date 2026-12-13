@@ -118,7 +118,9 @@ internal readonly record struct JarCacheValidator(ValidatorKind Kind, string Val
     }
 
     /// <summary>
-    /// Rejects control characters — <c>CR</c> and <c>LF</c> above all.
+    /// Accepts visible ASCII and space only: rejects control characters — <c>CR</c> and <c>LF</c> above all —
+    /// and anything past ASCII, which the HTTP handler refuses to send, so the request would fail on every start
+    /// (the sidecar is only rewritten after a download) instead of falling back to an unconditional GET.
     /// <para>
     /// The stored value is replayed via <c>TryAddWithoutValidation</c>, which by design performs no checks,
     /// so an embedded newline would let whatever wrote the sidecar inject extra request headers. The cache
@@ -131,7 +133,7 @@ internal readonly record struct JarCacheValidator(ValidatorKind Kind, string Val
     {
         foreach (var c in value)
         {
-            if (char.IsControl(c))
+            if (c is < ' ' or > '~')
             {
                 return false;
             }

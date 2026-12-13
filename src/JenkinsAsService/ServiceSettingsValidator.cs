@@ -117,6 +117,33 @@ internal static class ServiceSettingsValidator
             : null;
 
     /// <summary>
+    /// Why <c>Agent:JvmArguments</c> or <c>Agent:CustomArguments</c> cannot be used, or null. Shared with
+    /// <c>update-secret</c>, which refuses to write a value the service would then refuse to start with.
+    /// </summary>
+    internal static string? ArgumentsProblem(string? jvmArguments, string? customArguments)
+    {
+        // A quote left open swallows every argument after it into one, silently; most often a quoted folder ending in
+        // a backslash, whose \" reads as an escaped quote.
+        foreach (var (path, value) in new[]
+                 {
+                     (ConfigKeys.Agent.JvmArgumentsPath, jvmArguments),
+                     (ConfigKeys.Agent.CustomArgumentsPath, customArguments),
+                 })
+        {
+            if (AgentArgumentParser.HasUnclosedQuote(value))
+            {
+                return $"'{path}' has a double quote that is never closed. A quoted value ending in a backslash needs it "
+                       + "doubled (\"D:\\build tmp\\\\\"), since \\\" is an escaped quote.";
+            }
+        }
+
+        // The service resolves these itself before every start (the folders it checks and protects), so a malformed
+        // one is refused here by name rather than failing later as a path error.
+        return AgentRemotingOptions.OverridesProblem(
+            AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(customArguments)));
+    }
+
+    /// <summary>
     /// <c>Connection:CaCertificate</c> with <c>Agent:UseWindowsTrustStore</c>, refused at start and by
     /// <c>update-secret</c> before it writes: remoting adds the <c>-cert</c> certificate to a keystore of the JVM's
     /// trust store type, and for Windows-ROOT that is a write into the Windows certificate store, not a private
@@ -263,28 +290,9 @@ internal static class ServiceSettingsValidator
             }
         }
 
-        // A quote left open swallows every argument after it into one, silently; most often a quoted folder ending in
-        // a backslash, whose \" reads as an escaped quote.
-        foreach (var (path, value) in new[]
-                 {
-                     (ConfigKeys.Agent.JvmArgumentsPath, agent.JvmArguments),
-                     (ConfigKeys.Agent.CustomArgumentsPath, agent.CustomArguments),
-                 })
+        if (ArgumentsProblem(agent.JvmArguments, agent.CustomArguments) is { } argumentsProblem)
         {
-            if (AgentArgumentParser.HasUnclosedQuote(value))
-            {
-                throw new InvalidOperationException(
-                    $"'{path}' has a double quote that is never closed. A quoted value ending in a backslash needs it "
-                    + "doubled (\"D:\\build tmp\\\\\"), since \\\" is an escaped quote.");
-            }
-        }
-
-        // The service resolves these itself before every start (the folders it checks and protects), so a malformed
-        // one is refused here by name rather than failing later as a path error.
-        if (AgentRemotingOptions.OverridesProblem(
-                AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(agent.CustomArguments))) is { } overrideProblem)
-        {
-            throw new InvalidOperationException(overrideProblem);
+            throw new InvalidOperationException(argumentsProblem);
         }
 
         var tunnel = settings.Connection.Tunnel;

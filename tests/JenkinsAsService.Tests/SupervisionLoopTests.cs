@@ -331,6 +331,8 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
+        // Logged once the worker holds the agent: a stop before that has nothing to signal, and kills instead.
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins Agent started")));
 
         var sw = Stopwatch.StartNew();
         await StopQuietly(worker);
@@ -357,6 +359,8 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
+        // Logged once the worker holds the agent: a stop before that has nothing to signal, and kills instead.
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins Agent started")));
 
         var sw = Stopwatch.StartNew();
         await StopQuietly(worker);

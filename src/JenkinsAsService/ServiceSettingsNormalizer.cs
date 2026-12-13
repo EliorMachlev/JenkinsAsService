@@ -117,7 +117,9 @@ internal static class ServiceSettingsNormalizer
     {
         if (merged[ConfigKeys.Section]?[ConfigKeys.Hardening.Name] is JsonObject hardening
             && hardening[ConfigKeys.Hardening.ExternalDllExeProtection] is JsonValue value
-            && value.TryGetValue<string>(out var text)
+            // A hand-written 111 may be a JSON number: the service reads it as "111" all the same.
+            && (value.TryGetValue<string>(out var text)
+                || (value.GetValueKind() == JsonValueKind.Number && (text = value.ToJsonString()) is not null))
             && !ExternalDllExeProtectionMask.TryParse(text, out _)
             && ExternalDllExeProtectionMask.TryFromLegacy(text, out var legacy))
         {

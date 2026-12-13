@@ -750,8 +750,17 @@ internal static class UpdateSecretOptions
     /// </summary>
     internal static string? ParseProxyOption(ParseState state, string option, string? raw)
     {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return null;
+        }
+
         if (string.IsNullOrWhiteSpace(raw))
         {
+            // Not taken as unset: the installer reads any non-empty JENKINS_PROXY as a proxy and defers the URL's
+            // reachability check to the merge that writes it, which an ignored blank value would skip altogether.
+            Console.Error.WriteLine($"Error: {option} is blank. Leave it empty for no proxy.");
+            state.Failed = true;
             return null;
         }
 

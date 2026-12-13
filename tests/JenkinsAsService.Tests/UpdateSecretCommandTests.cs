@@ -481,6 +481,23 @@ public class UpdateSecretCommandTests : IDisposable
         File.ReadAllText(configPath).Should().Be("{}");
     }
 
+    [Theory]
+    [InlineData("-workDir \"D:\\agent work\\\"", "never closed")]
+    [InlineData("-internalDir a/b", "-internalDir")]
+    public void A_merged_custom_args_the_service_would_refuse_is_not_written(string customArgs, string expected)
+    {
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, "{}");
+        var code = 0;
+
+        var stderr = CaptureStderr(() => code = RunCommand(
+            ["update-secret", "--silent", "--merge", "--custom-args", customArgs], _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain(expected).And.Contain("Nothing was written");
+        File.ReadAllText(configPath).Should().Be("{}");
+    }
+
     // ─── Upgrade mode ─────────────────────────────────────────────────────────
 
     [Fact]

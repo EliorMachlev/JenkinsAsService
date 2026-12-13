@@ -537,6 +537,15 @@
                   ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[SERVICE_ACCOUNT]"'
                   Execute="deferred" Impersonate="no" />
 
+    <!-- grant-data-access replaces the folder's ACL outright, so the account it replaced loses access. When an
+         upgrade that changed the account then fails, the rollback brings the old service back under the old
+         account: this gives the folder back to it. Scheduled just before GrantDataAccess, so it is in the
+         rollback script whenever GrantDataAccess may have run. Return ignore: a rollback must not stop. -->
+    <CustomAction Id="RollbackGrantDataAccess"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[JasPreviousServiceAccount]"'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+
     <CustomAction Id="ConfigureRecovery"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='configure-recovery'
@@ -625,7 +634,9 @@
            after ServiceInstall for exactly this reason.) They must equally run BEFORE StartServices: the
            service is registered Start="install", so SCM launches it there, into a folder it must already be
            able to write. Test-MsiPlatform.ps1 asserts the window statically, on every package. -->
-      <Custom Action="GrantDataAccess" After="InstallServices" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RollbackGrantDataAccess" After="InstallServices"
+              Condition="NOT REMOVE=&quot;ALL&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
+      <Custom Action="GrantDataAccess" After="RollbackGrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="ConfigureRecovery" After="GrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <!-- Uninstall cleanup. Two parts of the condition, each load-bearing:
              REMOVE="ALL"             - a full uninstall, not a feature-level or partial removal.

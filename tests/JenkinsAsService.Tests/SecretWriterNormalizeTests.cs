@@ -64,12 +64,14 @@ public class SecretWriterNormalizeTests : IDisposable
     [InlineData("ProcessMitigations", "011", "BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("ExternalDllExeProtection", "111", "All")]
     [InlineData("ExternalDllExeProtection", "AllowNetworkImages", "BlockLowLabelDlls, PreferSystem32Dlls")]
-    public void An_edep_migration_alone_is_written(string key, string stored, string expected)
+    [InlineData("ExternalDllExeProtection", "111", "All", false)] // hand-written as a JSON number
+    [InlineData("ProcessMitigations", "111", "All", false)]
+    public void An_edep_migration_alone_is_written(string key, string stored, string expected, bool quoted = true)
     {
         File.WriteAllText(ConfigPath, """{"Jenkins":{"Secret":{"Value":"s"}}}""");
         SecretWriter.NormalizeConfig(_tempDir); // bring every other key to schema first
         var atSchema = File.ReadAllText(ConfigPath);
-        var edited = atSchema.Replace("\"ExternalDllExeProtection\": \"All\"", $"\"{key}\": \"{stored}\"",
+        var edited = atSchema.Replace("\"ExternalDllExeProtection\": \"All\"", $"\"{key}\": {(quoted ? $"\"{stored}\"" : stored)}",
             StringComparison.Ordinal);
         edited.Should().NotBe(atSchema, "the test must actually plant the old form");
         File.WriteAllText(ConfigPath, edited);
