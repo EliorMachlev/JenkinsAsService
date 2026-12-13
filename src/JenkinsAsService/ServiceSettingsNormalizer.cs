@@ -30,7 +30,14 @@ internal static class ServiceSettingsNormalizer
     // A repeated key fails the parse, inside the no-op guard below. Left to the default, the parse succeeds and the
     // JsonObject throws an ArgumentException when it is first enumerated, which escaped the upgrade's handler and
     // failed (rolled back) the MSI upgrade over a config the service itself reads.
-    private static readonly JsonDocumentOptions ParseOptions = new() { AllowDuplicateProperties = false };
+    // Comments and trailing commas as the service's own config provider and SecretWriter accept them: refused
+    // here, the upgrade silently skipped the reconcile (and the EDEP migration) for a config the service runs on.
+    private static readonly JsonDocumentOptions ParseOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
 
     internal static (string mergedJson, IReadOnlyList<string> addedPaths, IReadOnlyList<string> removedPaths)
         NormalizeJson(string existingJson) => NormalizeJson(existingJson, out _);

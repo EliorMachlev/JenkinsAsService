@@ -295,7 +295,8 @@ internal static class UninstallCleanup
         var root = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory)));
 
         // Held for the whole walk, opened before it is inspected: nobody can swap the root for a link meanwhile.
-        var rootGuard = DirectoryGuard.Open(root.FullName);
+        // With DELETE, so the root itself is removed through this handle once it is empty.
+        var rootGuard = DirectoryGuard.OpenToDelete(root.FullName);
         if (rootGuard is null)
         {
             report($"Could not open data directory '{dataDirectory}' to remove it; it is left in place.");
@@ -329,10 +330,17 @@ internal static class UninstallCleanup
             }
 
             DeleteTree(root, rootGuard.FinalPath, failures);
+            if (failures.Count == 0 && OperatingSystem.IsWindows())
+            {
+                // Through the handle, not by name: it is gone when the guard is disposed below.
+                TryDo(rootGuard.DeleteHeld, $"Removed data directory {dataDirectory}",
+                    $"Could not remove data directory {dataDirectory}", report);
+                return;
+            }
         }
         finally
         {
-            rootGuard.Dispose(); // an open folder cannot be removed
+            rootGuard.Dispose(); // an open folder cannot be removed by name
         }
 
         if (failures.Count == 0)
@@ -395,7 +403,7 @@ internal static class UninstallCleanup
     {
         // Held before it is inspected (DirectoryGuard): an entry the user owns cannot be swapped for a junction
         // between the checks and the delete, nor, for a folder, while the walk is inside it.
-        var guard = DirectoryGuard.OpenEntry(entry.FullName);
+        var guard = DirectoryGuard.OpenToDelete(entry.FullName);
         if (guard is null)
         {
             if (Path.Exists(entry.FullName))
@@ -413,6 +421,29 @@ internal static class UninstallCleanup
             guard.Dispose();
             failures.Add($"Could not remove {entry.FullName}: it is not where it was listed (a folder above it was "
                 + "replaced by a link during the delete); it and what is below it are left alone.");
+            return;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            // Deleted through the handle it was checked with: by name, after the handle is let go, a folder above it
+            // that its owner emptied and turned into a junction would send the delete into the junction's target.
+            // The held entry decides file, folder or link, not the listing, which may be stale.
+            using (guard)
+            {
+                if (guard.IsDirectory && !guard.IsLink)
+                {
+                    var before = failures.Count;
+                    DeleteTree(new DirectoryInfo(entry.FullName), guard.FinalPath, failures);
+                    if (failures.Count != before)
+                    {
+                        return;
+                    }
+                }
+
+                guard.DeleteHeld(); // a link is removed as itself; it is never entered
+            }
+
             return;
         }
 
@@ -447,15 +478,7 @@ internal static class UninstallCleanup
                 return;
             }
 
-            guard.Dispose(); // a link is removed as itself, below; it is never entered
-            folder.Refresh();
-
-            // Windows removes a junction or directory symlink with RemoveDirectory; elsewhere a link is a file.
-            if (OperatingSystem.IsWindows())
-            {
-                folder.Delete(recursive: false);
-                return;
-            }
+            guard.Dispose(); // a link is removed as itself, below; it is never entered (off Windows a link is a file)
         }
 
         File.Delete(entry.FullName);

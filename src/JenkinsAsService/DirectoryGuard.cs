@@ -24,9 +24,13 @@ internal sealed class DirectoryGuard : IDisposable
 {
     private readonly SafeFileHandle? _handle;
 
-    private DirectoryGuard(SafeFileHandle? handle, bool isLink, bool isDirectory, string? finalPath = null)
+    private readonly FileAttributes _attributes;
+
+    private DirectoryGuard(SafeFileHandle? handle, bool isLink, bool isDirectory, string? finalPath = null,
+        FileAttributes attributes = 0)
     {
         _handle = handle;
+        _attributes = attributes;
         IsLink = isLink;
         IsDirectory = isDirectory;
         FinalPath = finalPath;
@@ -120,6 +124,71 @@ internal sealed class DirectoryGuard : IDisposable
         return Hold(path, secure | NativeMethods.WriteOwner) ?? Hold(path, secure);
     }
 
+    /// <summary>
+    /// Holds <paramref name="path"/> as <see cref="OpenEntry"/> does, also with <c>DELETE</c>, <c>READ_CONTROL</c>
+    /// and <c>FILE_WRITE_ATTRIBUTES</c>, so <see cref="DeleteHeld"/> removes the held entry itself, never whatever
+    /// its name points at by the time a by-name delete would run: once the handle is let go, the owner of a folder
+    /// above it can swap that folder for a junction and send the delete elsewhere. Asking for <c>DELETE</c> is
+    /// refused while another process has the entry open without <c>FILE_SHARE_DELETE</c>, as a by-name delete would
+    /// be. Null when it cannot be opened.
+    /// </summary>
+    internal static DirectoryGuard? OpenToDelete(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return OpenEntry(path);
+        }
+
+        return Hold(path, NativeMethods.ReadAttributes | NativeMethods.ReadControl | NativeMethods.WriteAttributes
+            | NativeMethods.Delete);
+    }
+
+    /// <summary>
+    /// Deletes the held entry through the handle (a link as itself, a folder only when empty); it is gone once the
+    /// guard is disposed. Needs a guard from <see cref="OpenToDelete"/>.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    internal void DeleteHeld()
+    {
+        // POSIX semantics take the name away at once, even if another process still has the entry open with
+        // FILE_SHARE_DELETE (an indexer, an antivirus), so its parent is empty when its turn comes.
+        var flags = NativeMethods.DispositionDelete | NativeMethods.DispositionPosixSemantics
+            | NativeMethods.DispositionIgnoreReadOnly;
+        if (NativeMethods.SetFileInformationByHandle(Handle, NativeMethods.FileDispositionInfoEx, ref flags, sizeof(uint)))
+        {
+            return;
+        }
+
+        var error = (uint)Marshal.GetLastWin32Error();
+        if (error is not (NativeMethods.ErrorInvalidFunction or NativeMethods.ErrorNotSupported
+            or NativeMethods.ErrorInvalidParameter))
+        {
+            ThrowOnError(error);
+        }
+
+        // Older Windows, or a file system without the extended class: the classic disposition, which refuses a
+        // read-only entry (Git marks its object files read-only), so that flag is cleared first, through the handle.
+        if (_attributes.HasFlag(FileAttributes.ReadOnly))
+        {
+            var cleared = _attributes & ~FileAttributes.ReadOnly;
+            var basic = new NativeMethods.FileBasicInfo
+            {
+                FileAttributes = (uint)(cleared == 0 ? FileAttributes.Normal : cleared),
+            };
+            if (!NativeMethods.SetFileInformationByHandle(Handle, NativeMethods.FileBasicInfoClass, ref basic,
+                    (uint)Marshal.SizeOf<NativeMethods.FileBasicInfo>()))
+            {
+                ThrowOnError((uint)Marshal.GetLastWin32Error());
+            }
+        }
+
+        byte deleteFile = 1;
+        if (!NativeMethods.SetFileInformationByHandle(Handle, NativeMethods.FileDispositionInfo, ref deleteFile, 1))
+        {
+            ThrowOnError((uint)Marshal.GetLastWin32Error());
+        }
+    }
+
     /// <summary>The held entry's owner, group and DACL, read through the handle.</summary>
     [SupportedOSPlatform("windows")]
     internal FileSystemSecurity ReadSecurity()
@@ -189,7 +258,9 @@ internal sealed class DirectoryGuard : IDisposable
 
     private static DirectoryGuard? Hold(string path, uint access)
     {
-        var handle = NativeMethods.CreateFile(path, access,
+        // Verbatim: a path of MAX_PATH or more (a deep workspace) cannot be opened otherwise, and an unprefixed
+        // name ending in "." or " " is trimmed, which opens another entry or none.
+        var handle = NativeMethods.CreateFile(Verbatim(path), access,
             NativeMethods.ShareRead | NativeMethods.ShareWrite, IntPtr.Zero, NativeMethods.OpenExisting,
             NativeMethods.BackupSemantics | NativeMethods.OpenReparsePoint, IntPtr.Zero);
         if (handle.IsInvalid)
@@ -198,13 +269,42 @@ internal sealed class DirectoryGuard : IDisposable
             return null;
         }
 
-        // Read only now that it is held: the entry cannot change underneath this. GetAttributes reports the link
-        // itself, not its target.
-        var attributes = File.GetAttributes(path);
-        var isDirectory = attributes.HasFlag(FileAttributes.Directory);
-        FileSystemInfo held = isDirectory ? new DirectoryInfo(path) : new FileInfo(path);
-        return new DirectoryGuard(handle, attributes.HasFlag(FileAttributes.ReparsePoint) || held.LinkTarget is not null,
-            isDirectory, FinalPathOf(handle));
+        // Read from the handle, now that it is held: the entry cannot change underneath this, and with
+        // FILE_FLAG_OPEN_REPARSE_POINT they are the link's own attributes, not its target's.
+        if (!NativeMethods.GetFileInformationByHandleEx(handle, NativeMethods.FileBasicInfoClass, out var basic,
+                (uint)Marshal.SizeOf<NativeMethods.FileBasicInfo>()))
+        {
+            handle.Dispose();
+            return null;
+        }
+
+        var attributes = (FileAttributes)basic.FileAttributes;
+        return new DirectoryGuard(handle, attributes.HasFlag(FileAttributes.ReparsePoint),
+            attributes.HasFlag(FileAttributes.Directory), FinalPathOf(handle), attributes);
+    }
+
+    /// <summary>
+    /// <paramref name="path"/> with the <c>\\?\</c> (or <c>\\?\UNC\</c>) prefix, which Windows takes as written. A
+    /// path that is not already fully qualified and canonical is resolved first.
+    /// </summary>
+    private static string Verbatim(string path)
+    {
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            return path;
+        }
+
+        var full = path.Replace('/', '\\');
+        var segments = full.Split('\\');
+        var start = full.StartsWith(@"\\", StringComparison.Ordinal) ? 2 : 0; // "\\server": two empty segments
+        if (!Path.IsPathFullyQualified(full)
+            || segments.Skip(start).SkipLast(1).Any(segment => segment is "" or "." or "..")
+            || segments[^1] is "." or "..")
+        {
+            full = Path.GetFullPath(full);
+        }
+
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
     }
 
     private static string? FinalPathOf(SafeFileHandle handle)
@@ -233,6 +333,17 @@ internal sealed class DirectoryGuard : IDisposable
     {
         internal const uint ListDirectory = 0x0001;
         internal const uint ReadAttributes = 0x0080;
+        internal const uint WriteAttributes = 0x0100;
+        internal const uint Delete = 0x00010000;
+        internal const int FileBasicInfoClass = 0;
+        internal const int FileDispositionInfo = 4;
+        internal const int FileDispositionInfoEx = 21;
+        internal const uint DispositionDelete = 0x1;
+        internal const uint DispositionPosixSemantics = 0x2;
+        internal const uint DispositionIgnoreReadOnly = 0x10;
+        internal const uint ErrorInvalidFunction = 1;
+        internal const uint ErrorNotSupported = 50;
+        internal const uint ErrorInvalidParameter = 87;
         internal const uint ReadControl = 0x00020000;
         internal const uint WriteDac = 0x00040000;
         internal const uint WriteOwner = 0x00080000;
@@ -265,6 +376,32 @@ internal sealed class DirectoryGuard : IDisposable
         [DllImport("advapi32.dll")]
         internal static extern uint SetSecurityInfo(SafeFileHandle handle, int objectType, uint securityInfo,
             byte[]? owner, byte[]? group, byte[]? dacl, byte[]? sacl);
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct FileBasicInfo
+        {
+            public long CreationTime; // 0 = leave unchanged when written
+            public long LastAccessTime;
+            public long LastWriteTime;
+            public long ChangeTime;
+            public uint FileAttributes;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass,
+            out FileBasicInfo info, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass,
+            ref FileBasicInfo info, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, ref uint flags,
+            uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, ref byte deleteFile,
+            uint size);
 
         [DllImport("advapi32.dll")]
         internal static extern uint GetSecurityDescriptorLength(IntPtr securityDescriptor);

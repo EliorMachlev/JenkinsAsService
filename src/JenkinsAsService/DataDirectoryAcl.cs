@@ -202,7 +202,19 @@ public static class DataDirectoryAcl
 
                     if (guard.IsLink)
                     {
-                        continue; // its target is not ours to change, and not ours to descend into
+                        // Its target is not ours to change, and not ours to descend into. But a link someone
+                        // untrusted planted (where the agent will later create a folder: a relative home, jarCache, a
+                        // workspace) would have the service use a folder they control, so it is removed. The service
+                        // account's own (a build's junctions, pnpm's node_modules) are its business, and stay.
+                        if (guard.ReadSecurity().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier linkOwner
+                            && !IsTrustedOwner(linkOwner, caller) && linkOwner != account)
+                        {
+                            var finalPath = guard.FinalPath;
+                            guard.Dispose(); // held without FILE_SHARE_DELETE: the delete below needs its own handle
+                            RemoveLink(entry.FullName, finalPath, account, caller);
+                        }
+
+                        continue;
                     }
 
                     // The held entry decides file or folder, not the listing, which may be stale. Listing by name is
@@ -235,6 +247,35 @@ public static class DataDirectoryAcl
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Removes the link at <paramref name="path"/>, itself and never its target, through a handle that must still
+    /// hold a link at <paramref name="finalPath"/> owned by an untrusted principal (it was let go in between).
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static void RemoveLink(string path, string finalPath, SecurityIdentifier account, SecurityIdentifier? caller)
+    {
+        using var link = DirectoryGuard.OpenToDelete(path);
+        if (link is null)
+        {
+            if (!Path.Exists(path))
+            {
+                return; // gone already
+            }
+
+            throw new IOException($"'{path}', a link an untrusted account created, could not be opened to remove it.");
+        }
+
+        if (!link.IsLink || !string.Equals(link.FinalPath, finalPath, StringComparison.OrdinalIgnoreCase)
+            || link.ReadSecurity().GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner
+            || IsTrustedOwner(owner, caller) || owner == account)
+        {
+            throw new IOException($"'{path}', a link an untrusted account created, changed while it was being "
+                + "removed; nothing is changed.");
+        }
+
+        link.DeleteHeld();
     }
 
     /// <summary>
