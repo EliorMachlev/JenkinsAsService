@@ -409,6 +409,14 @@
                   ExeCommand='update-secret --silent --set-data-dir "[DATAFOLDER]\"'
                   Execute="deferred" Impersonate="no" />
 
+    <!-- SetDataDir's twin for an upgrade given a different DATAFOLDER, scheduled AFTER UpgradeConfig: run before it,
+         the Jenkins section it creates in a missing config made UpgradeConfig's repair write take the config for an
+         existing one, and drop the fresh-install defaults (UseWindowsTrustStore, UseConnectionProxy). -->
+    <CustomAction Id="MoveDataDir"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --set-data-dir "[DATAFOLDER]\"'
+                  Execute="deferred" Impersonate="no" />
+
     <!-- Advanced optional fields, applied via the update-secret merge flag. Split across seven CAs purely to
          keep each authored command under the MSI 255-char Target limit.
          EVERY [PROPERTY] expansion in every ExeCommand on this page is quoted, without exception. An empty
@@ -550,7 +558,9 @@
          install discards the copy at commit. RollbackConfig is scheduled just before SnapshotConfig: rollback runs
          in reverse, after every later step is undone and while the exe is still on disk. NOT Installed is a fresh
          install or the new product of an upgrade, never a repair or an uninstall. Return="ignore" on the rollback
-         and commit halves: neither may fail the transaction. -->
+         and commit halves: neither may fail the transaction. With rollback disabled (policy or DisableRollback)
+         Windows Installer runs neither rollback nor commit actions, so no copy is taken: one would never be discarded,
+         and would sit in the install folder holding the secret. -->
     <CustomAction Id="RollbackConfig"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='config-snapshot --restore'
@@ -578,7 +588,7 @@
          and performs the non-destructive reconcile instead of rewriting the full config. -->
     <InstallExecuteSequence>
       <Custom Action="RollbackConfig" After="InstallFiles" Condition="NOT Installed" />
-      <Custom Action="SnapshotConfig" After="RollbackConfig" Condition="NOT Installed" />
+      <Custom Action="SnapshotConfig" After="RollbackConfig" Condition="NOT Installed AND NOT RollbackDisabled" />
       <Custom Action="DiscardConfigSnapshot" After="SnapshotConfig" Condition="NOT Installed" />
       <Custom Action="WriteConfig" After="DiscardConfigSnapshot" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced1" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
@@ -592,15 +602,16 @@
       <Custom Action="WriteAdvanced9" After="WriteAdvanced8" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced10" After="WriteAdvanced9" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced11" After="WriteAdvanced10" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <!-- Also on an upgrade given a DATAFOLDER other than the recorded one (JasDataFolderChanged, InstallLocation.wxs):
-           the explicit value wins, as documented, in the config too, not only in the registry and the ACL. -->
-      <Custom Action="SetDataDir" After="WriteAdvanced11" Condition="(NOT Installed AND NOT WIX_UPGRADE_DETECTED) OR JasDataFolderChanged" />
+      <Custom Action="SetDataDir" After="WriteAdvanced11" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork3" After="WriteNetwork2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on
            disk) and Before StartServices (so the full config exists before SCM launches the service). -->
       <Custom Action="UpgradeConfig" After="SetDataDir" Condition="WIX_UPGRADE_DETECTED" />
+      <!-- An upgrade given a DATAFOLDER other than the recorded one (JasDataFolderChanged, InstallLocation.wxs): the
+           explicit value wins, as documented, in the config too, not only in the registry and the ACL. -->
+      <Custom Action="MoveDataDir" After="UpgradeConfig" Condition="JasDataFolderChanged" />
       <!-- Every non-uninstall path: fresh install, upgrade AND repair. The util: elements these replace were
            component-based and so re-ran whenever their component was (re)installed; the condition reproduces
            that rather than narrowing it, since a repair exists precisely to put back an ACL or a recovery

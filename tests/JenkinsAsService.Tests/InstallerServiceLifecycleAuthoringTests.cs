@@ -93,6 +93,21 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
+    public void A_changed_data_folder_on_upgrade_is_written_after_the_upgrade_reconcile()
+    {
+        // Before UpgradeConfig, the Jenkins section it creates in a missing config would make the repair write keep
+        // the POCO defaults instead of the fresh-install ones.
+        var rows = Sequence();
+        var move = rows.Single(c => (string?)c.Attribute("Action") == "MoveDataDir");
+        ((string?)move.Attribute("After")).Should().Be("UpgradeConfig");
+        ((string?)move.Attribute("Condition")).Should().Be("JasDataFolderChanged");
+        ((string?)rows.Single(c => (string?)c.Attribute("Action") == "SetDataDir").Attribute("Condition"))
+            .Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED");
+        InstallerVerificationAuthoringTests.Command("MoveDataDir")
+            .Should().Be(InstallerVerificationAuthoringTests.Command("SetDataDir"));
+    }
+
+    [Fact]
     public void ConfigureRecovery_still_applies_the_config_after_InstallServices_on_every_non_uninstall_path()
     {
         // The lifecycle settings ride on this action: it reads Jenkins:Service from the config, so it needs no

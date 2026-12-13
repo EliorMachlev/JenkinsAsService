@@ -11,10 +11,12 @@ namespace JenkinsAsService;
 /// </summary>
 public interface IAgentProcessLauncher
 {
-    /// <summary>Starts the process described by <paramref name="startInfo"/>, forwarding every stdout/stderr
-    /// line to <paramref name="onOutputLine"/>, under <paramref name="limits"/> (none when null). The returned handle
-    /// signals exit via <see cref="IAgentProcess.Exited"/>.</summary>
-    IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null);
+    /// <summary>Starts the process described by <paramref name="startInfo"/>, forwarding every stdout line to
+    /// <paramref name="onOutputLine"/> and every stderr line to <paramref name="onErrorLine"/> (to
+    /// <paramref name="onOutputLine"/> as well when null), under <paramref name="limits"/> (none when null). The
+    /// returned handle signals exit via <see cref="IAgentProcess.Exited"/>.</summary>
+    IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
+        Action<string>? onErrorLine = null);
 }
 
 /// <summary>A running agent process the watchdog can observe and kill.</summary>
@@ -72,9 +74,10 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
     /// </summary>
     internal static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(2);
 
-    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null)
+    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
+        Action<string>? onErrorLine = null)
     {
-        var handle = new SystemAgentProcess(startInfo, onOutputLine, limits ?? AgentJobLimits.None);
+        var handle = new SystemAgentProcess(startInfo, onOutputLine, limits ?? AgentJobLimits.None, onErrorLine);
         try
         {
             handle.Start();
@@ -136,21 +139,27 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         private AgentJobObject? _job;
         private volatile bool _disposed;
 
-        public SystemAgentProcess(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits limits)
+        public SystemAgentProcess(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits limits,
+            Action<string>? onErrorLine = null)
         {
             _limits = limits;
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
 
-            void OnDataReceived(object _, DataReceivedEventArgs e)
+            var onError = onErrorLine ?? onOutputLine;
+            _process.OutputDataReceived += (_, e) =>
             {
                 if (e.Data is not null)
                 {
                     onOutputLine(e.Data);
                 }
-            }
-
-            _process.OutputDataReceived += OnDataReceived;
-            _process.ErrorDataReceived += OnDataReceived;
+            };
+            _process.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is not null)
+                {
+                    onError(e.Data);
+                }
+            };
             // Subscribe before Start so a fast-exiting process doesn't miss the event.
             _process.Exited += (_, _) => _ = CompleteExitAsync();
         }

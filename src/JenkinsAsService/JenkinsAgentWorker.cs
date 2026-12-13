@@ -73,16 +73,34 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private int _severeCount;
 
     // Whether the last java.util.logging record was a CONFIG/FINE-family one: the stack trace that follows it then
-    // goes to Debug too instead of surfacing at Information once debug is off. Only stack-trace-shaped lines
-    // (StackTraceLine) count as its continuation, since stdout and stderr share this parser; reset at each start.
-    // Other lines are logged as usual and end the record only once its trace has frames (_debugTraceAtFrame): before
-    // the first frame they can be the rest of a multi-line exception message, whose frames must still stay at Debug.
-    private volatile bool _inDebugRecord;
-    private volatile bool _debugTraceAtFrame;
+    // goes to Debug too instead of surfacing at Information once debug is off. Kept per stream (java.util.logging
+    // writes to stderr), so a line on stdout never ends a record on stderr; reset at each start. Only
+    // stack-trace-shaped lines (StackTraceLine) count as its continuation. Other lines are logged as usual and end
+    // the record only once its trace has frames (AtFrame): before the first frame they can be the rest of a
+    // multi-line exception message, whose frames must still stay at Debug.
+    private sealed class DebugRecord
+    {
+        public volatile bool InRecord;
+        public volatile bool AtFrame;
+
+        public void Reset()
+        {
+            InRecord = false;
+            AtFrame = false;
+        }
+    }
+
+    private readonly DebugRecord _stdoutRecord = new();
+    private readonly DebugRecord _stderrRecord = new();
 
     // A frame of a stack trace (the "at" lines and "... N more"), as opposed to a throwable line.
     private static readonly System.Text.RegularExpressions.Regex StackFrameLine = new(
         @"^(?:\s+at\s|\s*\.\.\. \d+ more)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    // The cause or a suppressed exception of the trace before it.
+    private static readonly System.Text.RegularExpressions.Regex NestedTraceLine = new(
+        @"^\s*(?:Caused by|Suppressed): ",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex StackTraceLine = new(
@@ -799,15 +817,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _folders.EnsureStartingFolder();
         var psi = _commandLine.Build(_effectiveMethod);
         _currentRunReachedStability = false;
-        _inDebugRecord = false; // the last run's FINE record must not hide this run's start-up errors
-        _debugTraceAtFrame = false;
+        _stdoutRecord.Reset(); // the last run's FINE record must not hide this run's start-up errors
+        _stderrRecord.Reset();
         if (_remotingLogFile is not null)
         {
             // Remoting truncates its -agentLog file at start: keep the previous run's, which explains a crash.
             RemotingLog.Rotate(_remotingLogFile, _settings.Logging.RetainedLogs, msg => _logger.LogWarning("{Warning}", msg));
         }
 
-        var agent = _launcher.Start(psi, ParseAgentOutput, _jobLimits);
+        var agent = _launcher.Start(psi, ParseAgentStdout, _jobLimits, ParseAgentOutput);
         if (agent.JobLimitError is { } limitError)
         {
             _logger.LogWarning("Agent resource limits: {Reason}", limitError);
@@ -819,7 +837,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
         return agent;
     }
 
-    internal void ParseAgentOutput(string line)
+    // A line on stderr, where java.util.logging writes.
+    internal void ParseAgentOutput(string line) => ParseAgentOutput(line, _stderrRecord);
+
+    // A line on stdout: it has a debug record of its own, so it never ends the one on stderr.
+    internal void ParseAgentStdout(string line) => ParseAgentOutput(line, _stdoutRecord);
+
+    private void ParseAgentOutput(string line, DebugRecord record)
     {
         if (string.IsNullOrWhiteSpace(line))
         {
@@ -834,8 +858,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // redacted nor logged. Stack-trace lines are not headers: they stay with their record's visibility below.
         if (!JavaLogLevel.TryParse(line, out _, out _) && JavaLogHeader.Matches(line))
         {
-            _inDebugRecord = false; // a new record starts: its level line decides
-            _debugTraceAtFrame = false;
+            record.Reset(); // a new record starts: its level line decides
             if (debug)
             {
                 _logger.LogDebug(OutputMessageTemplate, SecretRedactor.Redact(line, _secretPatterns));
@@ -850,8 +873,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // The level as SimpleFormatter writes it, in the JVM's locale (JavaLogLevel).
         if (JavaLogLevel.TryParse(line, out var severity, out var message))
         {
-            _inDebugRecord = severity == JavaLogSeverity.Debug;
-            _debugTraceAtFrame = false;
+            record.InRecord = severity == JavaLogSeverity.Debug;
+            record.AtFrame = false;
             switch (severity)
             {
                 case JavaLogSeverity.Debug:
@@ -876,17 +899,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // A stack-trace line continues the record before it. Any other line is logged as usual; after a frame it
             // also ends a debug record, so a later exception printed outside java.util.logging (printStackTrace) is
             // not hidden under the last FINE one, while a multi-line exception message keeps its frames at Debug.
-            var continuesDebugRecord = _inDebugRecord && StackTraceLine.IsMatch(line);
-            if (_inDebugRecord)
+            // After a frame, a trace goes on only with a frame, "Caused by:" or "Suppressed:": a bare throwable line
+            // there starts a new trace, which ends the record as well.
+            var continuesDebugRecord = record.InRecord && StackTraceLine.IsMatch(line)
+                && !(record.AtFrame && !StackFrameLine.IsMatch(line) && !NestedTraceLine.IsMatch(line));
+            if (record.InRecord)
             {
                 if (continuesDebugRecord)
                 {
-                    _debugTraceAtFrame = StackFrameLine.IsMatch(line);
+                    record.AtFrame = StackFrameLine.IsMatch(line);
                 }
-                else if (_debugTraceAtFrame)
+                else if (record.AtFrame)
                 {
-                    _inDebugRecord = false;
-                    _debugTraceAtFrame = false;
+                    record.Reset();
                 }
             }
 

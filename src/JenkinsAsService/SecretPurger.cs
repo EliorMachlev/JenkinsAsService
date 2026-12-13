@@ -112,9 +112,10 @@ internal static class SecretPurger
         {
             // machineKey: true mirrors TpmSecretProtector.Protect(secret, serviceAccount) — production keys
             // are always machine-scoped. A user-scoped key belongs to a test, not to an installation.
-            TpmSecretProtector.DeleteKey(machineKey: true);
-            return Report(report, SecretStoreOutcome.Removed,
-                $"Removed {what} '{TpmSecretProtector.KeyName}'.");
+            return TpmSecretProtector.DeleteKey(machineKey: true)
+                ? Report(report, SecretStoreOutcome.Removed, $"Removed {what} '{TpmSecretProtector.KeyName}'.")
+                : Report(report, SecretStoreOutcome.AlreadyAbsent,
+                    $"{what} '{TpmSecretProtector.KeyName}' is already absent.");
         }
         catch (Exception ex)
         {

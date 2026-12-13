@@ -118,7 +118,7 @@ public class InstallerVerificationAuthoringTests
 
     public static TheoryData<string> UpdateSecretActions => new()
     {
-        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "WriteAdvanced4", "WriteAdvanced5", "WriteAdvanced6", "WriteAdvanced7", "WriteAdvanced8", "WriteAdvanced9", "WriteAdvanced10", "WriteAdvanced11", "UpgradeConfig", "SetDataDir", "WriteNetwork1", "WriteNetwork2", "WriteNetwork3"
+        "WriteConfig", "WriteAdvanced1", "WriteAdvanced2", "WriteAdvanced3", "WriteAdvanced4", "WriteAdvanced5", "WriteAdvanced6", "WriteAdvanced7", "WriteAdvanced8", "WriteAdvanced9", "WriteAdvanced10", "WriteAdvanced11", "UpgradeConfig", "SetDataDir", "MoveDataDir", "WriteNetwork1", "WriteNetwork2", "WriteNetwork3"
     };
 
     [Theory]

@@ -158,7 +158,8 @@ internal sealed class FakeAgentProcessLauncher : IAgentProcessLauncher
     /// <summary>The <see cref="AgentJobLimits"/> from the most recent <see cref="Start"/> call.</summary>
     public AgentJobLimits? LastLimits { get; private set; }
 
-    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null)
+    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
+        Action<string>? onErrorLine = null)
     {
         StartCount++;
         LastStartInfo = startInfo;

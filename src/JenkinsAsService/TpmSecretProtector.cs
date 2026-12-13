@@ -191,14 +191,18 @@ internal static class TpmSecretProtector
 
     // Removes the persisted key. Used by uninstall (SecretPurger) to leave no TPM object behind, and by the
     // round-trip tests so they don't litter the TPM store.
-    internal static void DeleteKey(bool machineKey)
+    // False when there was no key to delete.
+    internal static bool DeleteKey(bool machineKey)
     {
         var openOptions = machineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None;
-        if (CngKey.Exists(KeyName, Provider, openOptions))
+        if (!CngKey.Exists(KeyName, Provider, openOptions))
         {
-            using var key = CngKey.Open(KeyName, Provider, openOptions);
-            key.Delete();
+            return false;
         }
+
+        using var key = CngKey.Open(KeyName, Provider, openOptions);
+        key.Delete();
+        return true;
     }
 
     private static CngKey OpenOrCreateKey(bool machineKey)

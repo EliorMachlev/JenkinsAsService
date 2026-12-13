@@ -220,7 +220,7 @@
                  Condition="JAS_DATADIR_COMPONENT AND NOT DATAFOLDER" />
     <!-- The recorded data folder on its own, whether or not DATAFOLDER was passed, so an upgrade can tell that it was
          given a different one (first match wins, as above). Compared after CostFinalize, when DATAFOLDER is resolved
-         and ends in a backslash like the recorded value: a different folder sets JasDataFolderChanged, and SetDataDir
+         and ends in a backslash like the recorded value: a different folder sets JasDataFolderChanged, and MoveDataDir
          (Package.wxs) then writes it to the config too. Without that the registry and grant-data-access moved to the
          new folder while Agent:DataDirectory, which the service and purge read, stayed on the old one. -->
     <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromX64" Value="[JAS_DATADIR_X64]"
