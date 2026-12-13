@@ -211,6 +211,22 @@ public class ValidateSettingsTests
     }
 
     [Fact]
+    public void A_negative_max_retries_is_refused()
+    {
+        // HasExceededMaxRetries treats anything below 1 as "retry forever", so -1 used to pass as infinite.
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "secret" },
+            Recovery = new() { MaxRetries = -1 },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Recovery.MaxRetriesPath}*");
+    }
+
+    [Fact]
     public void A_single_retained_log_is_accepted()
     {
         var settings = new ServiceSettings

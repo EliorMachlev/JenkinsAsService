@@ -320,7 +320,7 @@ internal static class UninstallCleanup
                 report($"Could not restrict data directory {dataDirectory} before removing it: {aclError}");
             }
 
-            DeleteTree(root, failures);
+            DeleteTree(root, rootGuard.FinalPath, failures);
         }
         finally
         {
@@ -345,8 +345,14 @@ internal static class UninstallCleanup
     /// <summary>
     /// Deletes everything below <paramref name="directory"/> (not the folder itself). A link of any kind is
     /// deleted as an entry of its own; a real folder is re-checked immediately before it is descended into.
+    /// <para>
+    /// Holding a folder does not stop its owner turning it, once empty, into a junction in place, and the listing
+    /// below is by name. So, as in <see cref="DataDirectoryAcl"/>, every entry is held and must really be at
+    /// <paramref name="finalPath"/> (the held folder's final path) plus its name: a junction's target fails that,
+    /// and nothing in it is deleted. Null only off Windows, where there is no final path to compare.
+    /// </para>
     /// </summary>
-    private static void DeleteTree(DirectoryInfo directory, List<string> failures)
+    private static void DeleteTree(DirectoryInfo directory, string? finalPath, List<string> failures)
     {
         List<FileSystemInfo> entries;
         try
@@ -368,7 +374,7 @@ internal static class UninstallCleanup
         {
             try
             {
-                DeleteEntry(entry, failures);
+                DeleteEntry(entry, finalPath, failures);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -377,25 +383,48 @@ internal static class UninstallCleanup
         }
     }
 
-    private static void DeleteEntry(FileSystemInfo entry, List<string> failures)
+    private static void DeleteEntry(FileSystemInfo entry, string? parentFinalPath, List<string> failures)
     {
-        if (entry is DirectoryInfo folder)
+        // Held before it is inspected (DirectoryGuard): an entry the user owns cannot be swapped for a junction
+        // between the checks and the delete, nor, for a folder, while the walk is inside it.
+        var guard = DirectoryGuard.OpenEntry(entry.FullName);
+        if (guard is null)
         {
-            // Held before it is inspected (DirectoryGuard): a folder the user owns cannot be swapped for a junction
-            // between the link check and the walk, nor while the walk is inside it.
-            var guard = DirectoryGuard.Open(folder.FullName);
-            if (guard is null)
+            if (Path.Exists(entry.FullName))
             {
-                failures.Add($"Could not remove {folder.FullName}: it could not be opened to walk it safely.");
-                return;
+                failures.Add($"Could not remove {entry.FullName}: it could not be opened to remove it safely.");
             }
 
+            return; // or gone since it was listed
+        }
+
+        if (OperatingSystem.IsWindows()
+            && (guard.FinalPath is null || parentFinalPath is null
+                || !string.Equals(guard.FinalPath, Path.Join(parentFinalPath, entry.Name), StringComparison.OrdinalIgnoreCase)))
+        {
+            guard.Dispose();
+            failures.Add($"Could not remove {entry.FullName}: it is not where it was listed (a folder above it was "
+                + "replaced by a link during the delete); it and what is below it are left alone.");
+            return;
+        }
+
+        if (entry is not DirectoryInfo folder)
+        {
+            guard.Dispose(); // a file held without FILE_SHARE_DELETE cannot be deleted
+            if (!IsLink(entry) && entry.Attributes.HasFlag(FileAttributes.ReadOnly))
+            {
+                // Git marks its object files read-only; Windows refuses to delete those until the flag is cleared.
+                entry.Attributes &= ~FileAttributes.ReadOnly;
+            }
+        }
+        else
+        {
             if (!guard.IsLink)
             {
                 var before = failures.Count;
                 try
                 {
-                    DeleteTree(folder, failures);
+                    DeleteTree(folder, guard.FinalPath, failures);
                 }
                 finally
                 {
@@ -419,11 +448,6 @@ internal static class UninstallCleanup
                 folder.Delete(recursive: false);
                 return;
             }
-        }
-        else if (!IsLink(entry) && entry.Attributes.HasFlag(FileAttributes.ReadOnly))
-        {
-            // Git marks its object files read-only; Windows refuses to delete those until the flag is cleared.
-            entry.Attributes &= ~FileAttributes.ReadOnly;
         }
 
         File.Delete(entry.FullName);

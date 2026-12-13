@@ -376,7 +376,7 @@
             <td><code>Recovery:MaxRetries</code></td>
             <td>No</td>
             <td><code>0</code></td>
-            <td>Maximum consecutive agent <em>crashes</em> before the watchdog gives up and stops the service (so Windows Service Recovery / SCM can act, instead of leaving a dead agent behind a still-running service). A controller that is merely unreachable is retried indefinitely and does <strong>not</strong> count toward this limit. <code>0</code> = infinite (recommended).</td>
+            <td>Maximum consecutive agent <em>crashes</em> before the watchdog gives up and stops the service (so Windows Service Recovery / SCM can act, instead of leaving a dead agent behind a still-running service). A controller that is merely unreachable is retried indefinitely and does <strong>not</strong> count toward this limit. <code>0</code> = infinite (recommended). A negative value fails the start.</td>
           </tr>
           <tr>
             <td><code>Service:StopTimeoutSeconds</code></td>
@@ -862,7 +862,7 @@
     <p>An option given a value it cannot use &mdash; a misspelled level, a non-numeric count &mdash; is a <strong>hard error</strong>: the command reports every bad option, writes nothing, and exits 1. An option given an <em>empty</em> value is &quot;unset&quot; and is simply not applied, which is what an untouched installer field sends. The distinction matters because these run as MSI custom actions: a typo fails the install instead of quietly producing a service configured differently from what was asked for.</p>
     <pre data-lang="text"><code>JenkinsAsService.exe update-secret [options]
 
-  Secret input (pick one)
+  Secret input (exactly one; two or more are refused)
   --secret &lt;value&gt;       Plaintext secret (command-line)
   --secret-file &lt;path&gt;   Read from file (deleted after reading)
   --secret-env &lt;var&gt;     Read from named environment variable

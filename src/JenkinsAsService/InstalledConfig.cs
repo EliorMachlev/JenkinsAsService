@@ -42,5 +42,5 @@ internal static class InstalledConfig
     /// matches it, or <see langword="null"/> when it is empty or names no mode.
     /// </summary>
     internal static SecretMode? ParseSecretMode(string? value) =>
-        Enum.TryParse<SecretMode>(value, ignoreCase: true, out var mode) && Enum.IsDefined(mode) ? mode : null;
+        EnumNames.TryParse<SecretMode>(value, out var mode) ? mode : null;
 }

@@ -45,7 +45,7 @@ public static class UpdateSecretCommand
         }
 
         var parsed = ParseArgs(args);
-        if (parsed is null || !TryResolveProxyPassword(parsed) || !TryResolveConnectionSecrets(parsed))
+        if (parsed is null || !TryCheckSecretSources(parsed) || !TryResolveProxyPassword(parsed) || !TryResolveConnectionSecrets(parsed))
         {
             return 1;
         }
@@ -54,7 +54,9 @@ public static class UpdateSecretCommand
         // custom action — the value can't be appended to the main write command (MSI 255-char CA limit).
         if (parsed.SetDataDir is not null)
         {
-            if (DataPaths.DataDirectoryProblem(parsed.SetDataDir) is { } dataDirectoryProblem)
+            if ((DataPaths.DataDirectoryProblem(parsed.SetDataDir)
+                    ?? (string.IsNullOrWhiteSpace(parsed.SetDataDir) ? null : DataPaths.InstallFolderOverlap(parsed.SetDataDir)))
+                is { } dataDirectoryProblem)
             {
                 Console.Error.WriteLine($"Error: --set-data-dir: {dataDirectoryProblem} Nothing was written.");
                 return 1;

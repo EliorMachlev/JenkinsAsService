@@ -75,6 +75,12 @@ internal static class ServiceSettingsValidator
             throw new InvalidOperationException(ServiceLifecycle.StopTimeoutProblem);
         }
 
+        if (!RecoverySettings.IsValidMaxRetries(settings.Recovery.MaxRetries))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Recovery.MaxRetriesPath}' must be {RecoverySettings.MaxRetriesFormat}.");
+        }
+
         if (!LoggingSettings.IsValidRetainedLogs(settings.Logging.RetainedLogs))
         {
             throw new InvalidOperationException(

@@ -61,6 +61,21 @@ public static class SecretWriter
         var existingRoot = ReadExistingRoot(configPath);
         var existingJenkins = existingRoot?[ConfigSectionName] as JsonObject;
 
+        // A new value replaces the stored one, and a move to the system proxy or 'direct' discards the proxy
+        // password: either way the stored value is not kept, so it need not (and, when unreadable, must not have
+        // to) be reprotected. Read before the secret is stored too: an unreadable one refuses the write.
+        var discardsCredentials = optionalFields?.Proxy is { } newProxy && ProxyCredentialRules.ProxyDiscardsCredentials(newProxy);
+        var toReprotect = new List<(ProtectedSetting Setting, string Plain)>();
+        foreach (var setting in ProtectedSetting.All)
+        {
+            var replaced = optionalFields is not null && setting.SuppliedValue(optionalFields) is not null;
+            if (!replaced && !(setting == ProtectedSetting.ProxyPassword && discardsCredentials)
+                && ReadForReprotect(setting, existingJenkins, mode, dpapiScope) is { } plain)
+            {
+                toReprotect.Add((setting, plain));
+            }
+        }
+
         var configSecret = ProcessSecret(secret, mode, dpapiScope, serviceAccount);
         var jenkins = BuildJenkinsSection(
             configSecret, mode, server, agentName, javaPath, dpapiScope, controllerCertThumbprint, existingJenkins);
@@ -68,17 +83,9 @@ public static class SecretWriter
         string Protect(ProtectedSetting setting, string plain) =>
             ProcessProtected(setting, plain, mode, dpapiScope, serviceAccount);
 
-        // A new value replaces the stored one, and a move to the system proxy or 'direct' discards the proxy
-        // password: either way the stored value is not kept, so it need not (and, when unreadable, must not have
-        // to) be reprotected.
-        var discardsCredentials = optionalFields?.Proxy is { } newProxy && ProxyCredentialRules.ProxyDiscardsCredentials(newProxy);
-        foreach (var setting in ProtectedSetting.All)
+        foreach (var (setting, plain) in toReprotect)
         {
-            var replaced = optionalFields is not null && setting.SuppliedValue(optionalFields) is not null;
-            if (!replaced && !(setting == ProtectedSetting.ProxyPassword && discardsCredentials))
-            {
-                Reprotect(setting, jenkins, existingJenkins, mode, dpapiScope, Protect);
-            }
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] = Protect(setting, plain);
         }
 
         if (optionalFields is not null)
@@ -301,8 +308,7 @@ public static class SecretWriter
             return DpapiScope.Machine;
         }
 
-        if (int.TryParse(text, out _) || !Enum.TryParse<DpapiScope>(text, ignoreCase: true, out var scope)
-            || !Enum.IsDefined(scope))
+        if (!EnumNames.TryParse<DpapiScope>(text, out var scope))
         {
             throw new InvalidOperationException(
                 $"{ConfigKeys.Secret.Name}:{ConfigKeys.Secret.DpapiScope} is '{text}', which is not Machine or User.");
@@ -325,37 +331,40 @@ public static class SecretWriter
     /// and stored again as the writing identity, and refused when that identity cannot read it.
     /// </para>
     /// </summary>
-    private static void Reprotect(ProtectedSetting setting, JsonObject jenkins, JsonObject? existingJenkins,
-        SecretMode mode, DpapiScope scope, Func<ProtectedSetting, string, string> protect)
+    /// <summary>
+    /// The stored value of <paramref name="setting"/> in plain text when the new mode or scope must protect it
+    /// again, or null when it is absent or already protected as the write will leave it.
+    /// </summary>
+    private static string? ReadForReprotect(ProtectedSetting setting, JsonObject? existingJenkins,
+        SecretMode mode, DpapiScope scope)
     {
         var existingConnection = ExistingObject(existingJenkins, ConfigKeys.Connection.Name);
         var existingSecret = ExistingObject(existingJenkins, ConfigKeys.Secret.Name);
         var stored = ExistingString(existingConnection, setting.Key);
         if (string.IsNullOrWhiteSpace(stored))
         {
-            return;
+            return null;
         }
 
         var oldModeText = ExistingString(existingSecret, ConfigKeys.Secret.Mode);
         var oldMode = SecretMode.Unprotected;
         if (!string.IsNullOrWhiteSpace(oldModeText)
-            && (!Enum.TryParse(oldModeText, ignoreCase: true, out oldMode) || !Enum.IsDefined(oldMode)))
+            && !EnumNames.TryParse(oldModeText, out oldMode))
         {
             throw new InvalidOperationException(
                 $"{setting.Path} is stored under an invalid {ConfigKeys.Secret.ModePath}, so it "
                 + $"cannot be read to protect it with the new one. Supply it again ({setting.SupplyOption}).");
         }
 
-        _ = Enum.TryParse<DpapiScope>(ExistingString(existingSecret, ConfigKeys.Secret.DpapiScope), ignoreCase: true, out var oldScope);
+        _ = EnumNames.TryParse<DpapiScope>(ExistingString(existingSecret, ConfigKeys.Secret.DpapiScope), out var oldScope);
         if (oldMode == mode && (mode != SecretMode.Dpapi || oldScope == scope) && !IsIdentityBound(mode, scope))
         {
-            return;
+            return null;
         }
 
-        string plain;
         try
         {
-            plain = SecretResolver.ResolveValue(stored, oldMode, oldScope, setting.Path);
+            return SecretResolver.ResolveValue(stored, oldMode, oldScope, setting.Path);
         }
         catch (Exception ex) when (ex is InvalidOperationException or CryptographicException)
         {
@@ -363,8 +372,6 @@ public static class SecretWriter
                 $"{setting.Path} is protected with the previous {ConfigKeys.Secret.ModePath} and could "
                 + $"not be read to protect it with the new one. Supply it again ({setting.SupplyOption}).", ex);
         }
-
-        GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] = protect(setting, plain);
     }
 
     /// <summary>

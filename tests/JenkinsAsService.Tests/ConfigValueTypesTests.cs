@@ -25,6 +25,8 @@ public class ConfigValueTypesTests
     [InlineData("Jenkins:Logging:DebugMode", "yes", "'Logging:DebugMode' must be true or false.")]
     [InlineData("Jenkins:Connection:Method", "5", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Jenkins:Connection:Method", "Carrier-Pigeon", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
+    [InlineData("Jenkins:Connection:Method", "1", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
+    [InlineData("Jenkins:Connection:Method", "Auto,WebSocket", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Telemetry:Enabled", "on", "'Telemetry:Enabled' must be true or false.")]
     public void A_value_not_of_its_type_is_refused_by_name_without_echoing_it(string key, string value, string message)
     {
@@ -152,6 +154,8 @@ public class ConfigValueTypesTests
         { "Jenkins:Logging:DebugMode", "" },
         { "Jenkins:Connection:Method", "auto" },
         { "Jenkins:Connection:Method", "5" },
+        { "Jenkins:Connection:Method", "1" },
+        { "Jenkins:Connection:Method", "Auto,WebSocket" },
         { "Jenkins:Connection:Method", "Carrier-Pigeon" },
         { "Jenkins:Connection:Method", "" },
     };
@@ -171,8 +175,9 @@ public class ConfigValueTypesTests
             return;
         }
 
-        // Stricter than binding in one place: an enum number that names no member binds, and is refused here.
-        if (key == "Jenkins:Connection:Method" && value == "5")
+        // Stricter than binding in one place: an enum number (a member's or not) and a comma list bind, and are
+        // refused here; only a member's name is meant.
+        if (key == "Jenkins:Connection:Method" && value is "5" or "1" or "Auto,WebSocket")
         {
             bindingThrows.Should().NotThrow();
             problems.Should().ContainSingle().Which.Key.Should().Be(key);

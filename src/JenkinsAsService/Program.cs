@@ -282,11 +282,14 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
         Log.Information("Controller certificate pinning enabled for {Jar} download", JarFileName);
     }
 
-    // Resolved eagerly so a malformed address fails at startup with a clear message, rather than on the
-    // first download attempt where it would look like an unreachable controller.
-    var proxy = ProxyResolver.Create(
+    // Resolved eagerly so a malformed address is reported at startup, rather than on the first download attempt
+    // where it would look like an unreachable controller. Reported, not thrown: a throw here escapes BuildHost
+    // before ValidateBoundSettings, so under SCM the process would exit before connecting (a start failure, and
+    // no recovery). Validation refuses the setting by name instead.
+    var proxy = JarDownloadTrust.Optional(() => ProxyResolver.Create(
         jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey],
-        JarDownloadTrust.Optional(() => ResolveProxyCredentials(settings, proxyMode, secretResolver), WarnJarInput));
+        JarDownloadTrust.Optional(() => ResolveProxyCredentials(settings, proxyMode, secretResolver), WarnJarInput)),
+        WarnJarInput);
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
     // Everything replaces parts of the primary handler, so it is applied in ONE callback — calling

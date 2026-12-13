@@ -426,6 +426,11 @@ public sealed class RecoverySettings
 {
     /// <summary>Max auto-recovery attempts. 0 = infinite (default).</summary>
     public int MaxRetries { get; set; }
+
+    /// <summary>0 (infinite) or more; a negative count would silently mean infinite too.</summary>
+    internal static bool IsValidMaxRetries(int value) => value >= 0;
+
+    internal const string MaxRetriesFormat = "0 (retry forever) or a positive whole number";
 }
 
 /// <summary>

@@ -49,6 +49,12 @@ public static class DataDirectoryAcl
             return false;
         }
 
+        if (DataPaths.InstallFolderOverlap(directoryPath) is { } overlap)
+        {
+            log?.Invoke($"Error: --path: {overlap}");
+            return false;
+        }
+
         try
         {
             SecurityPrivileges.Run(() => GrantWindows(directoryPath, serviceAccount));

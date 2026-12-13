@@ -105,6 +105,34 @@ public class UpdateSecretCommandTests : IDisposable
         UpdateSecretOptions.ParseMode(input == "DPAPI" ? "NotAMode" : input).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("0")]                             // Unprotected by number: a plaintext secret nobody asked for
+    [InlineData("3")]
+    [InlineData("Dpapi,EnvironmentVariable")]     // OR'd to CredentialManager
+    public void ParseMode_refuses_numbers_and_comma_lists(string input)
+    {
+        UpdateSecretOptions.ParseMode(input).Should().BeNull();
+        InstalledConfig.ParseSecretMode(input).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("Machine,User")]
+    public void ParseDpapiScope_refuses_numbers_and_comma_lists(string input)
+    {
+        UpdateSecretOptions.ParseDpapiScope(input).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("-1", null)]
+    [InlineData("-3", null)]
+    [InlineData("0", 0)]
+    [InlineData("5", 5)]
+    public void ParseMaxRetries_refuses_a_negative_count(string input, int? expected)
+    {
+        UpdateSecretOptions.ParseMaxRetries(input).Should().Be(expected);
+    }
+
     // ─── Silent mode — successful write ──────────────────────────────────────
 
     [Fact]
@@ -162,6 +190,23 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(1);
+    }
+
+    [Fact]
+    public void Two_secret_sources_are_refused_and_the_secret_file_is_kept()
+    {
+        // --secret used to win silently, leaving the plaintext --secret-file on disk and the run reporting success.
+        var secretFile = Path.Combine(_tempDir, "secret.tmp");
+        File.WriteAllText(secretFile, "from-file");
+
+        var stderr = CaptureStderr(() => RunCommand(
+            ["update-secret", "--silent", "--secret", "from-arg", "--secret-file", secretFile,
+             "--url", "https://jenkins:8443", "--mode", "Unprotected"],
+            _tempDir).Should().Be(1));
+
+        stderr.Should().Contain("mutually exclusive");
+        File.Exists(secretFile).Should().BeTrue();
+        File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse();
     }
 
     // ─── --secret-env ─────────────────────────────────────────────────────────

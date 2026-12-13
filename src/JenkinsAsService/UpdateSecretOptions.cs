@@ -41,7 +41,7 @@ internal static class UpdateSecretOptions
         ("--debug", (s, o, v) => s.Fields = s.Fields with { DebugMode = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
         ("--compact-log", (s, o, v) => s.Fields = s.Fields with { CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
         ("--retained-logs", (s, o, v) => s.Fields = s.Fields with { RetainedLogs = ParseOrFail(s, o, v, ParseRetainedLogs, LoggingSettings.RetainedLogsFormat) }),
-        ("--max-retries", (s, o, v) => s.Fields = s.Fields with { MaxRetries = ParseOrFail(s, o, v, ParseInt, WholeNumber) }),
+        ("--max-retries", (s, o, v) => s.Fields = s.Fields with { MaxRetries = ParseOrFail(s, o, v, ParseMaxRetries, RecoverySettings.MaxRetriesFormat) }),
         // Appended, never inserted: allocation order decides aliases, so nothing above moves.
         ("--proxy", (s, o, v) => s.Fields = s.Fields with { Proxy = ParseProxyOption(s, o, v) }),
         ("--proxy-bypass", (s, _, v) => s.Fields = s.Fields with { ProxyBypass = ParseProxyBypassOption(v) }),
@@ -541,8 +541,8 @@ internal static class UpdateSecretOptions
             return null;
         }
 
-        // A bare number parses to any value of T; only named members are valid.
-        if (Enum.TryParse<T>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+        // Only a member's name: a number or a comma list would parse to some member (EnumNames).
+        if (EnumNames.TryParse<T>(value, out var parsed))
         {
             return parsed;
         }
@@ -658,6 +658,9 @@ internal static class UpdateSecretOptions
     internal static int? ParseInt(string? value) =>
         int.TryParse(value, out var n) ? n : null;
 
+    internal static int? ParseMaxRetries(string? value) =>
+        ParseInt(value) is { } n && RecoverySettings.IsValidMaxRetries(n) ? n : null;
+
     internal static int? ParseRetainedLogs(string? value) =>
         ParseInt(value) is { } n && LoggingSettings.IsValidRetainedLogs(n) ? n : null;
 
@@ -771,6 +774,22 @@ internal static class UpdateSecretOptions
         Console.Error.WriteLine($"Error: {option}: {problem}");
         state.Failed = true;
         return null;
+    }
+
+    /// <summary>False (reported) when more than one of <c>--secret</c>, <c>--secret-file</c> and <c>--secret-env</c> is given.</summary>
+    internal static bool TryCheckSecretSources(ParseState state)
+    {
+        (string Option, string? Value)[] sources =
+            [("--secret", state.SecretArg), ("--secret-file", state.SecretFile), ("--secret-env", state.SecretEnv)];
+        var given = sources.Where(s => s.Value is not null).Select(s => s.Option).ToArray();
+        if (given.Length > 1)
+        {
+            // Refused before any is read: one would win and a --secret-file would be left on disk unread.
+            Console.Error.WriteLine(SecretInput.MutuallyExclusive(given[0], given[1]));
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>

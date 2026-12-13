@@ -342,7 +342,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td><code>DATAFOLDER</code></td>
             <td>No</td>
             <td><code>C:\ProgramData\JenkinsAsService</code></td>
-            <td>Writable data directory root (logs + secret file at the root, cached <code>agent.jar</code> under <code>agent\</code>, agent <code>-workDir</code> under <code>work\</code>). The service account is granted write here; persisted to <code>Agent:DataDirectory</code> in <code>appsettings.json</code></td>
+            <td>Writable data directory root (logs + secret file at the root, cached <code>agent.jar</code> under <code>agent\</code>, agent <code>-workDir</code> under <code>work\</code>). The service account is granted write here, so it may not be the install folder or a folder containing it (the install is refused); persisted to <code>Agent:DataDirectory</code> in <code>appsettings.json</code></td>
           </tr>
           <tr>
             <td><code>JENKINS_URL</code></td>

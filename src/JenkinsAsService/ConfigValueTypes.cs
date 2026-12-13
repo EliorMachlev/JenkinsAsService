@@ -105,10 +105,16 @@ internal static class ConfigValueTypes
     {
         try
         {
-            // Binding accepts a number that names no member ("5"); the service would run with a mode that is none.
-            var parsed = value.Get(type);
+            // Binding accepts a number ("5", or "0" for a member) and a comma list whose OR names a member; only a
+            // member's name is a value the operator meant (EnumNames).
             var underlying = Nullable.GetUnderlyingType(type) ?? type;
-            return !underlying.IsEnum || (parsed is not null && Enum.IsDefined(underlying, parsed));
+            if (underlying.IsEnum)
+            {
+                return EnumNames.TryParse(underlying, value.Value, out _);
+            }
+
+            _ = value.Get(type);
+            return true;
         }
         catch (InvalidOperationException)
         {

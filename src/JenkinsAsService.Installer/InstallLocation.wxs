@@ -247,6 +247,13 @@
     <CustomAction Id="BlockMissingServicePassword"
                   Error="[ProductName] runs as [SERVICE_ACCOUNT], whose password Windows does not keep, and the upgrade removes the old service first. Re-run with SERVICE_PASSWORD, or with SERVICE_ACCOUNT set to a virtual or gMSA account." />
 
+    <!-- The service account gets inheritable Modify on DATAFOLDER (grant-data-access), so a DATAFOLDER that is
+         INSTALLFOLDER or a folder above it would let a build replace JenkinsAsService.exe, which the next repair,
+         upgrade or uninstall runs as SYSTEM. After CostFinalize both are resolved and end with a backslash, so the
+         prefix test is exact. grant-data-access refuses it too. -->
+    <CustomAction Id="BlockDataFolderOverInstallFolder"
+                  Error="DATAFOLDER ([DATAFOLDER]) must not be the install folder ([INSTALLFOLDER]) or a folder that contains it: the service account can change everything in the data folder." />
+
     <!-- ─── 4. The cross-architecture gate, which is deliberately ASYMMETRIC.
 
              All three packages share an UpgradeCode, so MajorUpgrade will happily replace any of them with
@@ -341,6 +348,8 @@
               Condition="$(var.ArchGateCondition)" />
       <Custom Action="BlockMissingServicePassword" After="FlagMissingServicePassword"
               Condition="JasServicePasswordMissing" />
+      <Custom Action="BlockDataFolderOverInstallFolder" After="CostFinalize"
+              Condition="NOT (REMOVE ~= &quot;ALL&quot;) AND DATAFOLDER AND INSTALLFOLDER ~&lt;&lt; DATAFOLDER" />
     </InstallUISequence>
 
     <InstallExecuteSequence>
@@ -348,6 +357,8 @@
               Condition="$(var.ArchGateCondition)" />
       <Custom Action="BlockMissingServicePassword" After="FlagMissingServicePassword"
               Condition="JasServicePasswordMissing" />
+      <Custom Action="BlockDataFolderOverInstallFolder" After="CostFinalize"
+              Condition="NOT (REMOVE ~= &quot;ALL&quot;) AND DATAFOLDER AND INSTALLFOLDER ~&lt;&lt; DATAFOLDER" />
     </InstallExecuteSequence>
 
   </Fragment>
