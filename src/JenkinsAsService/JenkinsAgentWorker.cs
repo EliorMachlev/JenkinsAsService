@@ -178,6 +178,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _cleanupToken = stoppingToken;
+        // First, before anything that can refuse the start: a start that keeps failing (a refused config, a secret
+        // that no longer resolves) would otherwise leave a crashed run's credential files on disk indefinitely.
+        DeleteStaleLaunchFiles();
         if (_exitStatus.Failed)
         {
             // Program's pre-flight refused the configuration and logged why. It runs the host anyway under SCM, so
@@ -245,6 +248,27 @@ public sealed class JenkinsAgentWorker : BackgroundService
         foreach (var name in AgentSecretFile.LaunchFileNames)
         {
             AgentSecretFile.Delete(Path.Join(_dataDir, name));
+        }
+    }
+
+    // DeleteLaunchFiles for the configured data folder, before the settings are validated: same names, same refusal
+    // of a configured input at one of them. A folder that cannot be worked out is left to the validation to report.
+    private void DeleteStaleLaunchFiles()
+    {
+        try
+        {
+            var dataDir = DataPaths.ComputeDataDirectory(_settings.Agent.DataDirectory);
+            RefuseLaunchFileInputs(dataDir);
+            foreach (var name in AgentSecretFile.LaunchFileNames)
+            {
+                AgentSecretFile.Delete(Path.Join(dataDir, name));
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException
+                                       or UnauthorizedAccessException or NotSupportedException
+                                       or System.Security.SecurityException)
+        {
+            // Validation reports the same problem, by name.
         }
     }
 
@@ -1011,7 +1035,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             ct.ThrowIfCancellationRequested();
 
-            if (!agent.Exited.IsCompleted && !agent.HasExited)
+            if (!agent.Exited.IsCompleted && StillRunning(agent))
             {
                 // Stability window elapsed, agent still running.
                 _currentRunReachedStability = true;
@@ -1173,6 +1197,20 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// loop has seen the exit disposes the process on another thread, and a disposed process throws rather than
     /// answering (<see cref="ObjectDisposedException"/> is an <see cref="InvalidOperationException"/>).
     /// </summary>
+    // Whether the agent is still running. A stop that begins after the loop's _stopping check disposes the process
+    // on another thread, and HasExited then throws: that counts as exited, and the exit path sees the stop.
+    internal static bool StillRunning(IAgentProcess agent)
+    {
+        try
+        {
+            return !agent.HasExited;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     internal static int ReadExitCode(IAgentProcess agent)
     {
         try
