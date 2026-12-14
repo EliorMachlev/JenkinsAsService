@@ -510,6 +510,7 @@
       <li>Fall back to <code>JAVA_HOME\bin</code></li>
       <li>If none work &rarr; log error and stop</li>
     </ol>
+    <p>When <code>Agent:JavaPath</code> is set but has no <code>java.exe</code> and <code>JAVA_HOME</code> supplies one, the service starts on that JDK and logs a warning naming the folder it used. Point <code>Agent:JavaPath</code> at the folder that contains <code>java.exe</code> to clear it.</p>
 
     <h2 id="url-validation">URL Validation</h2>
     <p>The <code>Connection:Url</code> is parsed using <code>System.Uri</code>:</p>

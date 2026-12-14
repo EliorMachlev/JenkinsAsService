@@ -303,7 +303,8 @@ internal static class AgentProxyJvmOptions
 
         var ownCredentials = userNames.Contains(ProxyCredentialsName)
             || AgentArgumentParser.Parse(settings.Agent.CustomArguments)
-                .Any(a => a.Equals(ProxyCredentialsAgentOption, StringComparison.Ordinal));
+                .Any(a => a.Equals(ProxyCredentialsAgentOption, StringComparison.Ordinal)
+                          || a.StartsWith(ProxyCredentialsAgentOption + "=", StringComparison.Ordinal));
         if (ownCredentials)
         {
             warnings.Add($"{setting}: not passed to the agent, because {ConfigKeys.Agent.JvmArgumentsPath} "

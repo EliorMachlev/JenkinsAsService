@@ -746,6 +746,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         _javaExe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, Environment.GetEnvironmentVariable("JAVA_HOME"));
         _logger.LogDebug("Resolved Java at: '{Path}'", Path.GetDirectoryName(_javaExe));
+        if (JavaPathResolver.FellBackFrom(_settings.Agent.JavaPath, _javaExe))
+        {
+            // Kept for installs whose JavaPath is the JDK root (it worked only through this fallback), but a
+            // broken path must not switch JDKs silently.
+            _logger.LogWarning(
+                $"{ConfigKeys.Agent.JavaPathPath} has no {{Exe}}; using '{{Path}}' from JAVA_HOME instead. Set it to the folder that contains java.exe",
+                "java.exe", Path.GetDirectoryName(_javaExe));
+        }
 
         // Decides which encoding options the JVM is given; unknown is safe (it gets all of them, see AgentJvmOptions).
         _javaMajor = JavaRuntimeVersion.Detect(_javaExe);

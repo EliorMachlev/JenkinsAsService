@@ -273,6 +273,7 @@ public class AgentProxyJvmOptionsTests
     [Theory]
     [InlineData("-DproxyCredentials=me:mine", "")]
     [InlineData("", "-proxyCredentials me:mine")]
+    [InlineData("", "-proxyCredentials=me:mine")]
     public void The_operators_own_credentials_win(string jvmArgs, string customArgs)
     {
         var plan = AgentProxyJvmOptions.Build(
