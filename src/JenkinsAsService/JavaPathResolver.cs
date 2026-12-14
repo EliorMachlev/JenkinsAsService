@@ -39,4 +39,16 @@ internal static class JavaPathResolver
         throw new InvalidOperationException(
             $"Cannot find java.exe. Set '{ConfigKeys.Agent.JavaPathPath}' in appsettings.json or the JAVA_HOME environment variable.");
     }
+
+    /// <summary>True when a Java path was configured but <paramref name="resolvedExe"/> came from <c>JAVA_HOME</c>.</summary>
+    internal static bool FellBackFrom(string? configuredPath, string resolvedExe)
+    {
+        if (string.IsNullOrWhiteSpace(configuredPath))
+        {
+            return false;
+        }
+
+        var configured = Path.Combine(configuredPath, JavaExeFilename);
+        return !string.Equals(configured, resolvedExe, StringComparison.OrdinalIgnoreCase);
+    }
 }

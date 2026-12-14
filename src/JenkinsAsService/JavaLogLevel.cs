@@ -2,9 +2,11 @@
 
 namespace JenkinsAsService;
 
-/// <summary>The three java.util.logging levels the agent's output is routed by.</summary>
+/// <summary>The java.util.logging levels the agent's output is routed by.</summary>
 internal enum JavaLogSeverity
 {
+    /// <summary>CONFIG, FINE, FINER, FINEST: below INFO, so logged at Debug.</summary>
+    Debug,
     Info,
     Warning,
     Severe,
@@ -16,7 +18,9 @@ internal enum JavaLogSeverity
 /// prints <c>WARNUNG:</c>, <c>警告:</c> or <c>严重:</c>; matched in English only, those warnings and errors were logged as
 /// Information and the SEVERE counter never moved (#166). The names are what OpenJDK 21 prints, measured across 17
 /// locales: only de, ja and zh_CN translate them. A JVM that translates for another locale still falls back to
-/// Information, as before.
+/// Information, as before. The levels below INFO (CONFIG and the FINE family, which the generated remoting debug
+/// configuration logs at) are matched in English only, and route to Debug: Logging:DebugMode is live, but the JVM keeps
+/// the logging configuration it started with, so turning debug off must not move its FINE trace to Information.
 /// </summary>
 internal static class JavaLogLevel
 {
@@ -28,6 +32,10 @@ internal static class JavaLogLevel
         ("INFO", JavaLogSeverity.Info),
         ("WARNING", JavaLogSeverity.Warning),
         ("SEVERE", JavaLogSeverity.Severe),
+        ("CONFIG", JavaLogSeverity.Debug),
+        ("FINE", JavaLogSeverity.Debug),
+        ("FINER", JavaLogSeverity.Debug),
+        ("FINEST", JavaLogSeverity.Debug),
         // de
         ("INFORMATION", JavaLogSeverity.Info),
         ("WARNUNG", JavaLogSeverity.Warning),

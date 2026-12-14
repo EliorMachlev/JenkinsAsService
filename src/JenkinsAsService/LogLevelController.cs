@@ -1,6 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Serilog.Core;
 using Serilog.Events;
 
@@ -24,13 +24,16 @@ internal sealed class LogLevelController : IHostedService, IDisposable
     /// </summary>
     internal static readonly LoggingLevelSwitch Switch = new(LogEventLevel.Information);
 
-    private readonly IOptionsMonitor<ServiceSettings> _monitor;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<LogLevelController> _logger;
     private IDisposable? _subscription;
+    private string? _reportedProblems;
 
-    public LogLevelController(IOptionsMonitor<ServiceSettings> monitor, ILogger<LogLevelController> logger)
+    // The configuration, not IOptionsMonitor: on a reload with a mistyped value anywhere in the file the monitor's
+    // binder throws inside the file watcher's callback, where nobody sees it, and the DebugMode change is dropped.
+    public LogLevelController(IConfiguration configuration, ILogger<LogLevelController> logger)
     {
-        _monitor = monitor;
+        _configuration = configuration;
         _logger = logger;
     }
 
@@ -40,8 +43,8 @@ internal sealed class LogLevelController : IHostedService, IDisposable
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        Apply(_monitor.CurrentValue.Logging.DebugMode, initial: true);
-        _subscription = _monitor.OnChange(settings => Apply(settings.Logging.DebugMode, initial: false));
+        Reload(initial: true);
+        _subscription = ChangeToken.OnChange(_configuration.GetReloadToken, () => Reload(initial: false));
         return Task.CompletedTask;
     }
 
@@ -50,6 +53,30 @@ internal sealed class LogLevelController : IHostedService, IDisposable
         _subscription?.Dispose();
         _subscription = null;
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Applies <c>Logging:DebugMode</c> as the file now has it. A value the binder would refuse is reported (once per
+    /// change), and a refused DebugMode leaves the level as it is; the next start fails on it, as at any start.
+    /// </summary>
+    private void Reload(bool initial)
+    {
+        var problems = ConfigValueTypes.Check(_configuration);
+        var reported = string.Join("\n", problems.Select(p => p.Message));
+        if (!initial && problems.Count > 0 && reported != _reportedProblems)
+        {
+            _logger.LogWarning("appsettings.json changed and has values the service refuses; the service will not start "
+                + "with them. {Problems}", reported);
+        }
+
+        _reportedProblems = reported;
+        var debugModeKey = $"{ConfigKeys.Section}:{ConfigKeys.Logging.DebugModePath}";
+        if (problems.Any(p => string.Equals(p.Key, debugModeKey, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        Apply(_configuration.GetValue<bool>(debugModeKey), initial);
     }
 
     private void Apply(bool debugMode, bool initial)

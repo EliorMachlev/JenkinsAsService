@@ -374,7 +374,10 @@ Write-Host "`n=== 3. Uninstall ==="
 # with an inert file - a handle the service happens to hold would otherwise confuse the result.
 Assert-That (Test-Path $sentinel) "sentinel is present going into the uninstall (guards the assertion below)"
 
-Invoke-Msi -LogName 'uninstall' -Arguments @('/x', $V2Msi)
+$uninstallLog = Get-MsiLogPath -Name 'uninstall'
+$code = Invoke-Msiexec -Arguments @('/x', $V2Msi) -LogPath $uninstallLog
+Assert-InstallerSucceeded -ExitCode $code -LogPath $uninstallLog -Activity 'msiexec'
+Assert-UninstallClean -ExitCode $code -LogPath $uninstallLog -Activity 'the uninstall'
 
 Assert-That ($null -eq (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) "service is removed"
 Assert-That (-not (Test-Path $configPath)) "appsettings.json is removed from the install folder"

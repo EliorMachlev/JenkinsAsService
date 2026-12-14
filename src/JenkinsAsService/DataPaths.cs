@@ -37,6 +37,21 @@ internal static class DataPaths
         EnsureDirectory(ComputeDataDirectory(configured));
 
     /// <summary>
+    /// Why <paramref name="dataDirectory"/> may not hold the data, or null. The service account gets inheritable
+    /// Modify on the data folder, so one that is, or contains, the install folder would let a build replace
+    /// <c>JenkinsAsService.exe</c>, which the next repair, upgrade or uninstall runs as SYSTEM.
+    /// </summary>
+    internal static string? InstallFolderOverlap(string dataDirectory, string? installFolder = null)
+    {
+        var install = PathRules.Normalize(installFolder ?? AppContext.BaseDirectory);
+        var data = PathRules.Normalize(Environment.ExpandEnvironmentVariables(dataDirectory.Trim()));
+        return PathRules.SamePath(data, install) || PathRules.IsStrictlyInside(install, data)
+            ? "The data folder must not be the install folder or a folder that contains it: the service account can "
+              + "change everything in the data folder."
+            : null;
+    }
+
+    /// <summary>
     /// Why <paramref name="configured"/> cannot be <c>Agent:DataDirectory</c>, or null when it can (empty means the
     /// default). The value must be fully qualified once environment variables are expanded: a relative one resolves
     /// against the working folder, which for a service is <c>C:\Windows\System32</c>, so the agent's data, logs and

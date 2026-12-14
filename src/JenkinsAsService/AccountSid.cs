@@ -13,14 +13,27 @@ namespace JenkinsAsService;
 /// <para>
 /// Virtual service accounts (<c>NT SERVICE\Name</c>) are computed from the name rather than looked up: their
 /// SID is name-derived and the OS cannot translate the name until the service exists, but the installer writes
-/// the config (and creates the TPM key) <em>before</em> InstallServices registers it. A lookup there fails, and
+/// the config (and creates the TPM key) <em>before</em> RegisterService registers it. A lookup there fails, and
 /// the grant it was for silently does not happen. Other identities (gMSA, domain and local accounts) are
-/// translated normally.
+/// translated normally, after the service manager's spellings (<c>LocalSystem</c>, <c>NT AUTHORITY\NetworkService</c>,
+/// <c>.\user</c>) are mapped to names or SIDs the lookup accepts.
 /// </para>
 /// </summary>
 internal static class AccountSid
 {
     internal const string VirtualServicePrefix = "NT SERVICE\\";
+
+    private const string LocalMachinePrefix = ".\\";
+
+    private static readonly Dictionary<string, WellKnownSidType> BuiltInSids = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["LocalSystem"] = WellKnownSidType.LocalSystemSid,
+        ["NT AUTHORITY\\SYSTEM"] = WellKnownSidType.LocalSystemSid,
+        ["NT AUTHORITY\\LocalService"] = WellKnownSidType.LocalServiceSid,
+        ["NT AUTHORITY\\Local Service"] = WellKnownSidType.LocalServiceSid,
+        ["NT AUTHORITY\\NetworkService"] = WellKnownSidType.NetworkServiceSid,
+        ["NT AUTHORITY\\Network Service"] = WellKnownSidType.NetworkServiceSid,
+    };
 
     /// <summary>
     /// The SID of <paramref name="account"/>. Throws <see cref="IdentityNotMappedException"/> when an account
@@ -36,6 +49,18 @@ internal static class AccountSid
             var serviceName = account[VirtualServicePrefix.Length..];
             ArgumentException.ThrowIfNullOrWhiteSpace(serviceName, nameof(account));
             return ComputeServiceSid(serviceName);
+        }
+
+        // The service manager's own spellings (ObjectName, and what SERVICE_ACCOUNT accepts): the account
+        // lookup does not know LocalSystem, the space-less built-in names or the ".\" local prefix.
+        if (BuiltInSids.TryGetValue(account.Trim(), out var wellKnown))
+        {
+            return new SecurityIdentifier(wellKnown, null);
+        }
+
+        if (account.StartsWith(LocalMachinePrefix, StringComparison.Ordinal))
+        {
+            account = Environment.MachineName + "\\" + account[LocalMachinePrefix.Length..];
         }
 
         return (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier));

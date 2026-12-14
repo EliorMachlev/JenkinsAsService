@@ -83,27 +83,88 @@ $detail = ($collisions | ForEach-Object { ($_.Group.Name) -join ' == ' }) -join 
 Assert-That ($collisions.Count -eq 0) `
     "all $($packages.Count) packages differ in content - none was copied rather than built$(if ($detail) { " (identical: $detail)" })"
 
-# Custom-action ORDER, asserted statically because nothing else catches it cheaply. Both of these CAs must
-# land strictly between InstallServices and StartServices, and both for the same reason: the default identity
-# is the VIRTUAL account NT SERVICE\Jenkins, whose SID does not exist until ServiceInstall creates the
-# service - so an ACL grant or a recovery-config call scheduled earlier cannot resolve the account and dies
+# Custom-action ORDER, asserted statically because nothing else catches it cheaply. The service is registered by
+# the RegisterService custom action (register-service), not ServiceInstall, after its snapshot for the rollback.
+# Both of these CAs must land strictly between RegisterService and StartServices, and both for the same reason:
+# the default identity is the VIRTUAL account NT SERVICE\Jenkins, whose SID does not exist until RegisterService
+# creates the service - so an ACL grant or a recovery-config call scheduled earlier cannot resolve the account and dies
 # 1722 -> 1603. They must also precede StartServices, which is where SCM actually launches the service into
 # the folder they have just made writable. Both bounds shipped wrong once: GrantDataAccess sat after
 # InstallFiles, which links, packages and passes every static check that existed - and fails only against a
 # real install, ten minutes into CI.
 foreach ($package in $packages) {
     $sequence = @{}
-    Get-MsiExecuteSequence -Path $package.Path | ForEach-Object { $sequence[$_.Action] = $_.Sequence }
+    $condition = @{}
+    Get-MsiExecuteSequence -Path $package.Path | ForEach-Object {
+        $sequence[$_.Action] = $_.Sequence
+        $condition[$_.Action] = $_.Condition
+    }
+
+    foreach ($action in 'RollbackRegisterService', 'SnapshotService', 'RegisterService') {
+        Assert-That ($sequence.ContainsKey($action)) "$($package.Name) schedules $action at all"
+    }
+    if ($sequence.ContainsKey('RegisterService')) {
+        Assert-That ($sequence['RegisterService'] -gt $sequence['InstallFiles']) `
+            ("$($package.Name): RegisterService ({0}) runs AFTER InstallFiles ({1}) - it runs the installed exe" -f $sequence['RegisterService'], $sequence['InstallFiles'])
+        foreach ($undo in 'RollbackRegisterService', 'SnapshotService') {
+            if ($sequence.ContainsKey($undo)) {
+                Assert-That ($sequence[$undo] -lt $sequence['RegisterService']) `
+                    ("$($package.Name): $undo ({0}) runs BEFORE RegisterService ({1}) - a rollback action undoes only what follows it" -f $sequence[$undo], $sequence['RegisterService'])
+            }
+        }
+    }
+
+    # Only a real uninstall deletes the service; the old product's removal during a major upgrade keeps it.
+    Assert-That ($sequence.ContainsKey('UnregisterService')) "$($package.Name) schedules UnregisterService at all"
+    if ($sequence.ContainsKey('UnregisterService')) {
+        Assert-That ($condition['UnregisterService'] -match 'NOT UPGRADINGPRODUCTCODE') `
+            "$($package.Name): UnregisterService is conditioned off UPGRADINGPRODUCTCODE - an upgrade keeps the service and its stored password"
+        Assert-That ($sequence['UnregisterService'] -gt $sequence['StopServices'] -and $sequence['UnregisterService'] -lt $sequence['RemoveFiles']) `
+            ("$($package.Name): UnregisterService ({0}) runs between StopServices and RemoveFiles" -f $sequence['UnregisterService'])
+    }
 
     foreach ($action in 'GrantDataAccess', 'ConfigureRecovery') {
         Assert-That ($sequence.ContainsKey($action)) "$($package.Name) schedules $action at all"
 
         if ($sequence.ContainsKey($action)) {
-            Assert-That ($sequence[$action] -gt $sequence['InstallServices']) `
-                ("$($package.Name): $action ({0}) runs AFTER InstallServices ({1}) - the virtual service account does not exist before it" -f $sequence[$action], $sequence['InstallServices'])
+            Assert-That ($sequence[$action] -gt $sequence['RegisterService']) `
+                ("$($package.Name): $action ({0}) runs AFTER RegisterService ({1}) - the virtual service account does not exist before it" -f $sequence[$action], $sequence['RegisterService'])
             Assert-That ($sequence[$action] -lt $sequence['StartServices']) `
                 ("$($package.Name): $action ({0}) runs BEFORE StartServices ({1}) - SCM launches the service there" -f $sequence[$action], $sequence['StartServices'])
         }
+    }
+
+    # The rollback that hands the data folder back to the previous account: same window (it resolves an
+    # account too), and before GrantDataAccess, since a rollback action covers only what follows it.
+    $rollback = 'RollbackGrantDataAccess'
+    Assert-That ($sequence.ContainsKey($rollback)) "$($package.Name) schedules $rollback at all"
+    if ($sequence.ContainsKey($rollback) -and $sequence.ContainsKey('GrantDataAccess')) {
+        Assert-That ($sequence[$rollback] -gt $sequence['RegisterService']) `
+            ("$($package.Name): $rollback ({0}) runs AFTER RegisterService ({1})" -f $sequence[$rollback], $sequence['RegisterService'])
+        Assert-That ($sequence[$rollback] -lt $sequence['GrantDataAccess']) `
+            ("$($package.Name): $rollback ({0}) runs BEFORE GrantDataAccess ({1}) - a rollback action undoes only what follows it" -f $sequence[$rollback], $sequence['GrantDataAccess'])
+    }
+
+    # The removal side. Both run after StopServices (the wait is for the stopping service's process, and purge
+    # deletes what it writes) and before RemoveFiles (the exe they run from must still be there, and RemoveFiles is
+    # what turns an exe still in use into 3010). Purge must also stay off the old product's removal during a major
+    # upgrade, or the upgrade deletes the config it is about to reconcile; the wait must not.
+    foreach ($action in 'WaitForServiceExit', 'PurgeInstallation') {
+        Assert-That ($sequence.ContainsKey($action)) "$($package.Name) schedules $action at all"
+        if ($sequence.ContainsKey($action)) {
+            Assert-That ($sequence[$action] -gt $sequence['StopServices']) `
+                ("$($package.Name): $action ({0}) runs AFTER StopServices ({1})" -f $sequence[$action], $sequence['StopServices'])
+            Assert-That ($sequence[$action] -lt $sequence['RemoveFiles']) `
+                ("$($package.Name): $action ({0}) runs BEFORE RemoveFiles ({1})" -f $sequence[$action], $sequence['RemoveFiles'])
+        }
+    }
+    if ($sequence.ContainsKey('WaitForServiceExit') -and $sequence.ContainsKey('PurgeInstallation')) {
+        Assert-That ($sequence['WaitForServiceExit'] -lt $sequence['PurgeInstallation']) `
+            "$($package.Name): WaitForServiceExit runs BEFORE PurgeInstallation - purge deletes what the exiting service holds"
+        Assert-That ($condition['WaitForServiceExit'] -notmatch 'UPGRADINGPRODUCTCODE') `
+            "$($package.Name): WaitForServiceExit also runs when an upgrade removes the old product (condition: $($condition['WaitForServiceExit']))"
+        Assert-That ($condition['PurgeInstallation'] -match 'NOT\s+UPGRADINGPRODUCTCODE') `
+            "$($package.Name): PurgeInstallation is skipped when an upgrade removes the old product (condition: $($condition['PurgeInstallation']))"
     }
 }
 

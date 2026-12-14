@@ -86,4 +86,16 @@ public class ResolveJavaPathTests
             Directory.Delete(homeDir, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("  ", false)]
+    [InlineData(@"C:\jdk\bin", false)]
+    [InlineData(@"C:\JDK\BIN", false)]
+    [InlineData(@"C:\jdk", true)]
+    [InlineData(@"C:\gone\bin", true)]
+    public void A_configured_path_that_was_not_used_is_reported(string? configured, bool fellBack)
+    {
+        JavaPathResolver.FellBackFrom(configured, Path.Combine(@"C:\jdk\bin", JavaExeFilename)).Should().Be(fellBack);
+    }
 }

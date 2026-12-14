@@ -262,7 +262,8 @@ internal static partial class AgentJvmOptions
 
     /// <summary>What <c>Agent:Encoding</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string EncodingFormat =
-        "a charset name such as UTF-8 (letters, digits and . : _ + -, starting with a letter or digit)";
+        "a charset name such as UTF-8 (letters, digits and . : _ + -, starting with a letter or digit) that " +
+        "writes plain ASCII unchanged (not UTF-16, UTF-32 or EBCDIC)";
 
     /// <summary>
     /// Whether <paramref name="value"/> is a usable <c>Agent:Encoding</c>: empty (JVM default), or a Java
@@ -271,7 +272,22 @@ internal static partial class AgentJvmOptions
     /// spaces and option-looking text off the command line.
     /// </summary>
     internal static bool IsValidEncoding(string? value) =>
-        string.IsNullOrWhiteSpace(value) || EncodingPattern().IsMatch(value.Trim());
+        string.IsNullOrWhiteSpace(value)
+        || (EncodingPattern().IsMatch(value.Trim()) && KeepsAscii(ResolveOutputEncoding(value)));
+
+    // The launch files (-secret @file, -cert @file, credentials) are written in UTF-8 and read by the agent in
+    // this charset: one that does not keep ASCII as is (UTF-16, UTF-32, EBCDIC) misreads even a hex secret.
+    // A charset .NET does not know is left to the JVM, as before.
+    private static bool KeepsAscii(Encoding? encoding)
+    {
+        if (encoding is null)
+        {
+            return true;
+        }
+
+        const string sample = "Az09 -_./:@\\";
+        return encoding.GetBytes(sample).AsSpan().SequenceEqual(System.Text.Encoding.ASCII.GetBytes(sample));
+    }
 
     /// <summary>
     /// The .NET encoding to decode the agent's output with, for a Java charset name, or null when .NET does
@@ -322,7 +338,7 @@ internal static partial class AgentJvmOptions
         return name.Replace('_', '-');
     }
 
-    [GeneratedRegex(@"^(\d{1,19})([kKmMgGtT])$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^([0-9]{1,19})([kKmMgGtT])$", RegexOptions.CultureInvariant)]
     private static partial Regex MaxHeapPattern();
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9.:_+\-]{0,63}$", RegexOptions.CultureInvariant)]

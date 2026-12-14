@@ -342,9 +342,23 @@ internal static class AgentDirectories
     {
         aside = null;
         var info = new DirectoryInfo(tempDirectory);
-        if (!info.Exists || !info.EnumerateFileSystemInfos().Any())
+        try
         {
-            return true;
+            if (!info.Exists || !info.EnumerateFileSystemInfos().Any())
+            {
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false; // Clean restricts its access first, then lists it, or warns: never fatal to the start
+        }
+
+        // A folder another user owns is not touched at all, as Clean leaves it (and warns): moved aside, it would
+        // only become an aside RemoveAside refuses to delete.
+        if (OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(info, ServiceFolderAcl.CurrentUser()))
+        {
+            return false;
         }
 
         var target = Path.Join(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(info.FullName)),
@@ -358,8 +372,17 @@ internal static class AgentDirectories
             return false;
         }
 
-        Directory.CreateDirectory(tempDirectory);
         aside = target;
+        try
+        {
+            Directory.CreateDirectory(tempDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Moved already: the aside is still deleted later, and the folder is re-created, with a warning naming
+            // the setting, before each bring-up.
+        }
+
         return true;
     }
 

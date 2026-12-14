@@ -331,6 +331,8 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
+        // Logged once the worker holds the agent: a stop before that has nothing to signal, and kills instead.
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins Agent started")));
 
         var sw = Stopwatch.StartNew();
         await StopQuietly(worker);
@@ -357,6 +359,8 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
+        // Logged once the worker holds the agent: a stop before that has nothing to signal, and kills instead.
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins Agent started")));
 
         var sw = Stopwatch.StartNew();
         await StopQuietly(worker);
@@ -397,7 +401,8 @@ public sealed class SupervisionLoopTests : IDisposable
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
-        await WaitUntil(() => _launcher.StartCount == 1);
+        // Started as the worker's agent, not only by the launcher: a stop before that has no agent to signal.
+        await WaitUntil(() => logger.Messages.Any(m => m.Contains("Jenkins Agent started")));
 
         var sw = Stopwatch.StartNew();
         await StopQuietly(worker);
@@ -690,17 +695,6 @@ public sealed class SupervisionLoopTests : IDisposable
         agent.Dispose();
 
         JenkinsAgentWorker.ReadExitCode(agent).Should().Be(-1);
-    }
-
-    [Fact]
-    public void Out_of_range_stop_timeout_is_clamped_with_a_warning_that_does_not_echo_it()
-    {
-        var logger = new CapturingLogger<JenkinsAgentWorker>();
-
-        _ = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 987_654);
-
-        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Service.StopTimeoutSecondsPath))
-            .Which.Should().NotContain("987654");
     }
 
     [Fact]

@@ -97,6 +97,16 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
         state.Failed.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\t")]
+    public void A_blank_proxy_is_refused_rather_than_read_as_unset(string raw)
+    {
+        var state = new UpdateSecretOptions.ParseState();
+        UpdateSecretOptions.ParseProxyOption(state, "--proxy", raw).Should().BeNull();
+        state.Failed.Should().BeTrue();
+    }
+
     [Fact]
     public void A_proxy_with_credentials_in_it_is_refused_without_echoing_them()
     {

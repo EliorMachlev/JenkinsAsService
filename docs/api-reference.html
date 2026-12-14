@@ -98,7 +98,7 @@
         </thead>
         <tbody>
           <tr><td><code>Enabled</code></td><td><code>bool</code></td><td><code>false</code></td><td>Opt in to OpenTelemetry metrics export</td></tr>
-          <tr><td><code>OtlpEndpoint</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty logs a warning and skips export even when <code>Enabled</code></td></tr>
+          <tr><td><code>OtlpEndpoint</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty logs a warning and skips export even when <code>Enabled</code>; a value that is not an absolute <code>http(s)://</code> URL fails the start</td></tr>
           <tr><td><code>ServiceName</code></td><td><code>string</code></td><td><code>"JenkinsAsService"</code></td><td><code>service.name</code> resource attribute</td></tr>
         </tbody>
       </table>
@@ -136,7 +136,7 @@
           <tr>
             <td><code>JavaPathResolver</code></td>
             <td><code>Resolve(configuredPath, javaHome)</code></td>
-            <td>Returns the full path to <code>java.exe</code>, trying <code>configuredPath</code> &rarr; <code>javaHome</code> &rarr; <code>javaHome\bin</code>. Throws when none contains <code>java.exe</code>.</td>
+            <td>Returns the full path to <code>java.exe</code>, trying <code>configuredPath</code> &rarr; <code>javaHome</code> &rarr; <code>javaHome\bin</code>. Throws when none contains <code>java.exe</code>. <code>FellBackFrom(configuredPath, resolvedExe)</code> tells the worker a set path was passed over for <code>JAVA_HOME</code>, which it logs as a warning.</td>
           </tr>
           <tr>
             <td><code>JavaRuntimeVersion</code></td>
@@ -279,7 +279,7 @@ string ResolveProtected(ServiceSettings settings, ProtectedSetting setting);</co
       <li><strong>Interactive</strong> &mdash; console prompts (server / mode / agent name / Java path, then the secret with masked input) live in <code>InteractiveConfigPrompts</code>, including <code>VerifyWithRetry</code>, the Retry / Skip / Cancel exchange after a failed verification, which takes its reader and writers as parameters.</li>
       <li><strong>Verification</strong> &mdash; every path that writes a URL or Java path runs <code>UpdateSecretVerifier</code> first. In a non-interactive run (silent, <code>--merge</code>, the <code>--upgrade</code> repair-write) a failure exits 1 and writes nothing; in the interactive flow the operator is offered Retry (with a corrected value), Skip (that check, for reachability and <code>java.exe</code> only) or Cancel, and only Cancel exits 1. <code>--skip-verification-steps</code> (<code>--svs</code>) turns off those two checks; the URL format rule stays on. See <a href="configuration.html#input-verification">Input verification</a>.</li>
       <li><strong><code>--silent</code></strong> &mdash; every value from flags; the secret may come from <code>--secret</code>, <code>--secret-file</code> (deleted after reading) or <code>--secret-env</code>.</li>
-      <li><strong><code>--impersonate</code></strong> &mdash; wraps the write in <code>WindowsIdentity.RunImpersonated</code> for Credential-Manager and User-scope DPAPI writes. The <code>LogonUser</code> P/Invoke is isolated in <code>ImpersonationRunner</code>.</li>
+      <li><strong><code>--impersonate</code></strong> &mdash; runs each protect or store of a secret (Credential Manager, User-scope DPAPI) under <code>WindowsIdentity.RunImpersonated</code>; the config file itself is read and written by the elevated caller, since the service account cannot write the install folder. The <code>LogonUser</code> P/Invoke is isolated in <code>ImpersonationRunner</code>.</li>
       <li><strong><code>--merge</code> / <code>--set-data-dir</code> / <code>--upgrade</code></strong> &mdash; the non-interactive installer paths, mapping to <code>MergeConfig</code>, <code>SetDataDirectory</code> and <code>NormalizeConfig</code>. <code>--upgrade</code> then preserves an existing secret or repair-writes from the supplied args; its presence check is a raw-string read of <code>Secret:Value</code> &mdash; no decryption &mdash; so it works as SYSTEM regardless of which identity the secret is bound to.</li>
       <li><strong>Value parsers</strong> &mdash; <code>ParseMode</code>, <code>ParseDpapiScope</code>, <code>ParseMethod</code>, <code>ParseBool</code>, <code>ParseInt</code>, <code>SanitizePathArgument</code> are <code>internal static</code> and tested directly.</li>
     </ul>
@@ -406,9 +406,9 @@ void KillAll();                       // Kill, plus processes the agent left beh
         </thead>
         <tbody>
           <tr>
-            <td><code>ProcessMitigations</code> + <code>MitigationMask</code></td>
+            <td><code>ExternalDllExeProtection</code> + <code>ExternalDllExeProtectionMask</code></td>
             <td><code>Resolve(configured, warn?)</code>, <code>Apply(mask, warn?)</code></td>
-            <td><code>Resolve</code> turns <code>Hardening:ProcessMitigations</code> into a <code>MitigationMask</code> (three digits: no remote, no low-integrity, prefer System32 DLL loads; a legacy level name is migrated with a warning, anything else malformed falls back to all three). <code>Apply</code> sets the image-load bits the mask selects, plus legacy extension-point injection disabled unconditionally. <code>default(MitigationMask)</code> is all three, so an uninitialised mask fails closed. <strong>These policies are inherited by the Java child and everything the build spawns beneath it</strong>, which is what makes them configurable &mdash; see <a href="configuration.html#process-mitigations">Process mitigations</a>. Best-effort &mdash; never blocks startup.</td>
+            <td><code>Resolve</code> turns <code>Hardening:ExternalDllExeProtection</code> into a <code>ExternalDllExeProtectionMask</code> (All, Off, or a list of BlockRemoteDlls / BlockLowLabelDlls / PreferSystem32Dlls; a legacy digit string or level name is honoured with a warning, anything else fails the start). <code>Apply</code> sets the image-load bits the mask selects, plus legacy extension-point injection disabled unconditionally. <code>default(ExternalDllExeProtectionMask)</code> is all three, so an uninitialised mask fails closed. <strong>These policies are inherited by the Java child and everything the build spawns beneath it</strong>, which is what makes them configurable &mdash; see <a href="configuration.html#process-mitigations">Process mitigations</a>. Best-effort &mdash; never blocks startup.</td>
           </tr>
           <tr>
             <td><code>EnvironmentSanitizer</code></td>
@@ -467,7 +467,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
       <li><strong>CLI dispatch</strong> &mdash; <code>CliCommands.TryResolve(args, out var command)</code> maps <code>args[0]</code> to a handler and exits; anything unrecognised falls through to service mode. Deliberately <em>before</em> Serilog init, since <code>Environment.Exit</code> skips the flush block. The verb table lives in <code>CliCommands</code> rather than inline so it can be tested: an unregistered verb still compiles, and its only symptom is the exe silently starting in <em>service</em> mode &mdash; which, for a verb invoked by an MSI custom action, is a failed install. <code>CliCommandsTests</code> asserts by reflection that every command type declaring a <code>Name</code> is dispatchable. The four verbs are <code>update-secret</code>, <code>purge</code>, <code>grant-data-access</code> and <code>configure-recovery</code>.</li>
       <li><strong>Boot config</strong> &mdash; a throwaway <code>ConfigurationBuilder</code> reads <code>Logging:DebugMode</code>, <code>Logging:CompactLog</code>, <code>Logging:RetainedLogs</code> and <code>Agent:DataDirectory</code> before the host exists.</li>
       <li><strong>Serilog</strong> &mdash; rolling file sink in the <em>data</em> directory (10&nbsp;MB, <code>RetainedLogs</code> kept; <code>agent.log</code> or <code>agent.clef</code>), Event Log sink at Warning+ when the source is usable, enrichers <code>ProcessId</code> / <code>MachineName</code> / <code>EnvironmentName</code>, and level overrides muting <code>Microsoft</code>, <code>System.Net.Http</code> and <code>Polly</code> below Warning.</li>
-      <li><strong><code>ProcessMitigations.Apply</code></strong> &mdash; hardens the service process, and by inheritance everything it launches.</li>
+      <li><strong><code>ExternalDllExeProtection.Apply</code></strong> &mdash; hardens the service process, and by inheritance everything it launches.</li>
       <li><strong>Host</strong> &mdash; <code>BuildHost(args, basePath)</code>, split into four single-purpose steps:
         <ul>
           <li><strong>Config source</strong> &mdash; <code>AddJsonFile(Path.Combine(basePath, "appsettings.json"), reloadOnChange: true)</code>, then <code>AddWindowsService(ServiceName = "Jenkins")</code> and <code>Configure&lt;ServiceSettings&gt;</code>.</li>

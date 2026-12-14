@@ -72,6 +72,41 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IAgentProcess? _agent;
     private int _severeCount;
 
+    // Whether the last java.util.logging record was a CONFIG/FINE-family one: the stack trace that follows it then
+    // goes to Debug too instead of surfacing at Information once debug is off. Kept per stream (java.util.logging
+    // writes to stderr), so a line on stdout never ends a record on stderr; reset at each start. Only
+    // stack-trace-shaped lines (StackTraceLine) count as its continuation. Other lines are logged as usual and end
+    // the record only once its trace has frames (AtFrame): before the first frame they can be the rest of a
+    // multi-line exception message, whose frames must still stay at Debug.
+    private sealed class DebugRecord
+    {
+        public volatile bool InRecord;
+        public volatile bool AtFrame;
+
+        public void Reset()
+        {
+            InRecord = false;
+            AtFrame = false;
+        }
+    }
+
+    private readonly DebugRecord _stdoutRecord = new();
+    private readonly DebugRecord _stderrRecord = new();
+
+    // A frame of a stack trace (the "at" lines and "... N more"), as opposed to a throwable line.
+    private static readonly System.Text.RegularExpressions.Regex StackFrameLine = new(
+        @"^(?:\s+at\s|\s*\.\.\. \d+ more)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    // The cause or a suppressed exception of the trace before it.
+    private static readonly System.Text.RegularExpressions.Regex NestedTraceLine = new(
+        @"^\s*(?:Caused by|Suppressed): ",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex StackTraceLine = new(
+        @"^(?:\s+at\s|\s*\.\.\. \d+ more|\s*(?:Caused by|Suppressed): |(?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable)\b)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     // Timing is instance state (defaulted from the consts) so tests can shrink the stability window and
     // backoff to milliseconds and drive the full supervision loop deterministically.
     private int _stabilityMs = StabilityMs;
@@ -129,8 +164,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _lifetime = lifetime;
         _exitStatus = exitStatus;
         _basePath = AppContext.BaseDirectory;
-        _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.ResolveStopTimeoutSeconds(
-            _settings.Service.StopTimeoutSeconds, message => logger.LogWarning("{Warning}", message)));
+        _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.ClampStopTimeoutSeconds(_settings.Service.StopTimeoutSeconds));
 
         _meter = new Meter(MeterName, MeterVersion);
         _restartCounter = _meter.CreateCounter<long>(
@@ -144,6 +178,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _cleanupToken = stoppingToken;
+        // First, before anything that can refuse the start: a start that keeps failing (a refused config, a secret
+        // that no longer resolves) would otherwise leave a crashed run's credential files on disk indefinitely.
+        DeleteStaleLaunchFiles();
         if (_exitStatus.Failed)
         {
             // Program's pre-flight refused the configuration and logged why. It runs the host anyway under SCM, so
@@ -211,6 +248,33 @@ public sealed class JenkinsAgentWorker : BackgroundService
         foreach (var name in AgentSecretFile.LaunchFileNames)
         {
             AgentSecretFile.Delete(Path.Join(_dataDir, name));
+        }
+    }
+
+    // DeleteLaunchFiles for the configured data folder, before the settings are validated: same names, same refusal
+    // of a configured input at one of them. A folder that cannot be worked out is left to the validation to report.
+    private void DeleteStaleLaunchFiles()
+    {
+        try
+        {
+            // A relative folder would resolve against the working folder (System32 for a service): not ours.
+            if (DataPaths.DataDirectoryProblem(_settings.Agent.DataDirectory) is not null)
+            {
+                return;
+            }
+
+            var dataDir = DataPaths.ComputeDataDirectory(_settings.Agent.DataDirectory);
+            RefuseLaunchFileInputs(dataDir);
+            foreach (var name in AgentSecretFile.LaunchFileNames)
+            {
+                AgentSecretFile.Delete(Path.Join(dataDir, name));
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException
+                                       or UnauthorizedAccessException or NotSupportedException
+                                       or System.Security.SecurityException)
+        {
+            // Validation reports the same problem, by name.
         }
     }
 
@@ -392,7 +456,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
         else
         {
-            _agentName = _settings.Connection.AgentName;
+            _agentName = _settings.Connection.AgentName.Trim();
         }
 
         _secrets = AgentConnectionSecrets.Resolve(_settings, _secretResolver);
@@ -497,6 +561,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // JVM would read back differently. Needs the Java version, so it runs after ResolveJavaPath.
     private void CheckArgumentFileCharset()
     {
+        // The proxy credentials reach the JVM as an @argfile, which only the Java 9+ launcher expands: Java 8 would
+        // take it for the main class and exit at every start. An undetected version is let through.
+        if (_jvmPlan.PassProxyCredentials && _javaMajor is < 9)
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.Agent.PassProxyCredentialsPath} needs Java 9 or later (the credentials go to the JVM in an "
+                + $"argument file, which Java {_javaMajor} does not read). Use a newer Java, or turn the option off.");
+        }
+
         if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
             _userJvmArguments, _settings.Agent.Encoding,
             [
@@ -703,6 +776,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         _javaExe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, Environment.GetEnvironmentVariable("JAVA_HOME"));
         _logger.LogDebug("Resolved Java at: '{Path}'", Path.GetDirectoryName(_javaExe));
+        if (JavaPathResolver.FellBackFrom(_settings.Agent.JavaPath, _javaExe))
+        {
+            // Kept for installs whose JavaPath is the JDK root (it worked only through this fallback), but a
+            // broken path must not switch JDKs silently.
+            _logger.LogWarning(
+                $"{ConfigKeys.Agent.JavaPathPath} has no {{Exe}}; using '{{Path}}' from JAVA_HOME instead. Set it to the folder that contains java.exe",
+                "java.exe", Path.GetDirectoryName(_javaExe));
+        }
 
         // Decides which encoding options the JVM is given; unknown is safe (it gets all of them, see AgentJvmOptions).
         _javaMajor = JavaRuntimeVersion.Detect(_javaExe);
@@ -771,15 +852,18 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     private IAgentProcess StartAgentProcess()
     {
+        _folders.EnsureStartingFolder();
         var psi = _commandLine.Build(_effectiveMethod);
         _currentRunReachedStability = false;
+        _stdoutRecord.Reset(); // the last run's FINE record must not hide this run's start-up errors
+        _stderrRecord.Reset();
         if (_remotingLogFile is not null)
         {
             // Remoting truncates its -agentLog file at start: keep the previous run's, which explains a crash.
             RemotingLog.Rotate(_remotingLogFile, _settings.Logging.RetainedLogs, msg => _logger.LogWarning("{Warning}", msg));
         }
 
-        var agent = _launcher.Start(psi, ParseAgentOutput, _jobLimits);
+        var agent = _launcher.Start(psi, ParseAgentStdout, _jobLimits, ParseAgentOutput);
         if (agent.JobLimitError is { } limitError)
         {
             _logger.LogWarning("Agent resource limits: {Reason}", limitError);
@@ -791,7 +875,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
         return agent;
     }
 
-    internal void ParseAgentOutput(string line)
+    // A line on stderr, where java.util.logging writes.
+    internal void ParseAgentOutput(string line) => ParseAgentOutput(line, _stderrRecord);
+
+    // A line on stdout: it has a debug record of its own, so it never ends the one on stderr.
+    internal void ParseAgentStdout(string line) => ParseAgentOutput(line, _stdoutRecord);
+
+    private void ParseAgentOutput(string line, DebugRecord record)
     {
         if (string.IsNullOrWhiteSpace(line))
         {
@@ -806,6 +896,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // redacted nor logged. Stack-trace lines are not headers: they stay with their record's visibility below.
         if (!JavaLogLevel.TryParse(line, out _, out _) && JavaLogHeader.Matches(line))
         {
+            record.Reset(); // a new record starts: its level line decides
             if (debug)
             {
                 _logger.LogDebug(OutputMessageTemplate, SecretRedactor.Redact(line, _secretPatterns));
@@ -820,8 +911,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // The level as SimpleFormatter writes it, in the JVM's locale (JavaLogLevel).
         if (JavaLogLevel.TryParse(line, out var severity, out var message))
         {
+            record.InRecord = severity == JavaLogSeverity.Debug;
+            record.AtFrame = false;
             switch (severity)
             {
+                case JavaLogSeverity.Debug:
+                    // Written only while Logging:DebugMode is on, whatever the JVM was started with.
+                    _logger.LogDebug(OutputMessageTemplate, message);
+                    break;
                 case JavaLogSeverity.Warning:
                     _logger.LogWarning(OutputMessageTemplate, message);
                     break;
@@ -835,13 +932,36 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     break;
             }
         }
-        else if (debug)
-        {
-            _logger.LogDebug(OutputMessageTemplate, line);
-        }
         else
         {
-            _logger.LogInformation(OutputMessageTemplate, line);
+            // A stack-trace line continues the record before it. Any other line is logged as usual; after a frame it
+            // also ends a debug record, so a later exception printed outside java.util.logging (printStackTrace) is
+            // not hidden under the last FINE one, while a multi-line exception message keeps its frames at Debug.
+            // After a frame, a trace goes on only with a frame, "Caused by:" or "Suppressed:": a bare throwable line
+            // there starts a new trace, which ends the record as well.
+            var continuesDebugRecord = record.InRecord && StackTraceLine.IsMatch(line)
+                && !(record.AtFrame && !StackFrameLine.IsMatch(line) && !NestedTraceLine.IsMatch(line));
+            if (record.InRecord)
+            {
+                if (continuesDebugRecord)
+                {
+                    record.AtFrame = StackFrameLine.IsMatch(line);
+                }
+                else if (record.AtFrame)
+                {
+                    record.Reset();
+                }
+            }
+
+            if (debug || continuesDebugRecord)
+            {
+                // Written only while Logging:DebugMode is on: the continuation of a debug-level record stays there.
+                _logger.LogDebug(OutputMessageTemplate, line);
+            }
+            else
+            {
+                _logger.LogInformation(OutputMessageTemplate, line);
+            }
         }
     }
 
@@ -921,7 +1041,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             ct.ThrowIfCancellationRequested();
 
-            if (!agent.Exited.IsCompleted && !agent.HasExited)
+            if (!agent.Exited.IsCompleted && StillRunning(agent))
             {
                 // Stability window elapsed, agent still running.
                 _currentRunReachedStability = true;
@@ -935,6 +1055,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             // ── Real agent death ──
+            // HasExited can be true before Exited completes, which waits (bounded) for the last output lines: the
+            // ones that say why the agent died. Read the SEVERE count and dispose only after they are in.
+            await WaitForOutputDrain(agent, ct);
+
             var severeCount = Interlocked.Exchange(ref _severeCount, 0);
             if (severeCount > 0)
             {
@@ -946,12 +1070,20 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             // A stop can begin after the check above, while the agent's own exit is being read: StopAsync then
             // kills and disposes it on its thread. The exit is still the stop, not a crash to count or recover.
-            if (_stopping)
+            // Checked and taken under the lock StopAsync sets _stopping in, so a stop cannot begin between the
+            // two and snapshot an agent this path then disposes under its graceful wait.
+            IAgentProcess? exited;
+            lock (_gracefulOwnerLock)
             {
-                return;
+                if (_stopping)
+                {
+                    return;
+                }
+
+                exited = Interlocked.Exchange(ref _agent, null);
             }
 
-            KillAgent(deliberateStop: false);
+            KillTakenAgent(exited, deliberateStop: false);
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
             crashCount++;
@@ -996,6 +1128,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // that catch treats as retryable.
         _folders.EnsureWorkDirectoryPresent();
         _folders.EnsureAll();
+        DataPaths.EnsureDirectory(_agentDir); // the jar cache: removed since start, every download would fail
         try
         {
             await TestConnectivity(ct);
@@ -1009,7 +1142,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         try
         {
             await _jarDownloader.Download(new Uri(_settings.Connection.Url), _agentDir, ct);
-            _agent = StartAgentProcess();
+            // Logged from the local: a stop may clear or dispose the field meanwhile.
+            var started = StartAgentProcess();
+            _agent = started;
 
             // The first successful start is the initial launch; subsequent ones are restarts (metric).
             if (_hasStartedOnce)
@@ -1019,11 +1154,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             _hasStartedOnce = true;
             _logger.LogInformation("Jenkins Agent started (Java PID: {Pid}, transport: {Transport})",
-                _agent.Id, _effectiveMethod);
+                started.Id, _effectiveMethod);
             return true;
         }
-        catch (Exception ex) when (ex is not (OperationCanceledException or WorkDirectoryMissingException))
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested)
+                                   && ex is not WorkDirectoryMissingException)
         {
+            // A cancellation that is not the service stopping (an inner timeout) is retried like any failure.
             _logger.LogError(ex, "Watchdog: Failed to download or start the agent — will retry");
             return false;
         }
@@ -1045,6 +1182,34 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _effectiveMethod = AgentTransport.Toggle(_effectiveMethod);
         _logger.LogWarning("Watchdog: {Previous} transport failed to stabilise — falling back to {Next}.",
             previous, _effectiveMethod);
+    }
+
+    /// <summary>Waits for <paramref name="agent"/>'s <see cref="IAgentProcess.Exited"/>, with a margin over the
+    /// launcher's own drain limit so a launcher that never completes it cannot stall the watchdog.</summary>
+    private static async Task WaitForOutputDrain(IAgentProcess agent, CancellationToken ct)
+    {
+        try
+        {
+            await agent.Exited.WaitAsync(AgentProcessLauncher.OutputDrainTimeout + TimeSpan.FromSeconds(1), ct);
+        }
+        catch (TimeoutException)
+        {
+            // Treated as exited all the same: HasExited said so.
+        }
+    }
+
+    // Whether the agent is still running. A stop that begins after the loop's _stopping check disposes the process
+    // on another thread, and HasExited then throws: that counts as exited, and the exit path sees the stop.
+    internal static bool StillRunning(IAgentProcess agent)
+    {
+        try
+        {
+            return !agent.HasExited;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

@@ -128,6 +128,8 @@ public class JarCacheValidatorTests : IDisposable
     [InlineData("\"v1\"\nX-Injected: evil")]
     [InlineData("\"v1\"\tpadded")]
     [InlineData("\"v1\"\u007f")]
+    [InlineData("\"v1\u00e9\"")] // the HTTP handler refuses non-ASCII header values: every request would fail
+    [InlineData("\"v1\ufffd\"")]
     public void Read_rejects_a_value_containing_control_characters(string malicious)
     {
         // The value is replayed through TryAddWithoutValidation, which checks nothing by design — an embedded

@@ -16,6 +16,13 @@ internal static class PurgeCommand
 {
     internal const string Name = "purge";
 
+    /// <summary>
+    /// Removes the secret from its stores and appsettings.json, and keeps the data directory. Run by the installer's
+    /// rollback of a failed fresh install: what WriteConfig wrote must not outlive it (the next attempt would keep its
+    /// values, and nothing is registered to uninstall), while the data folder may hold what was there before.
+    /// </summary>
+    internal const string ConfigOnlyOption = "--config-only";
+
     private const string UsageText = """
         Usage: JenkinsAsService purge
 
@@ -36,6 +43,8 @@ internal static class PurgeCommand
         Paths that are not fully qualified, drive roots, and well-known system directories are refused.
 
         Options:
+          --config-only           Remove the secret and appsettings.json only; keep the data directory
+                                  (the installer's rollback of a failed fresh install)
           --help                  Show this help
         """;
 
@@ -48,7 +57,26 @@ internal static class PurgeCommand
             return 0;
         }
 
+        // Only --config-only: a mistyped option must not fall through to the full purge, which deletes the data folder.
+        // Named by position, never echoed (CliOptionParser): a misplaced secret must not reach the log.
+        var options = args.Skip(args.Length > 0 && args[0] == Name ? 1 : 0).Select(CliCommands.TrimQuoted).ToArray();
+        for (var i = 0; i < options.Length; i++)
+        {
+            if (options[i] != ConfigOnlyOption)
+            {
+                Console.Error.WriteLine(CliOptionParser.Unrecognised(i + 1));
+                return 1;
+            }
+        }
+
         basePath ??= AppContext.BaseDirectory;
+
+        // StopServices returns at SERVICE_STOPPED, while the service process can still be shutting down and
+        // holding its log and this executable. Deleting under it fails, and the installer then reports a
+        // reboot (3010) to remove JenkinsAsService.exe; seen on the ARM64 CI runner.
+        WaitForOtherInstancesToExit(SiblingExitTimeout, Console.WriteLine);
+
+        var configOnly = options.Length > 0;
 
         // Read everything needed BEFORE anything is deleted. The config is both the map (where the data
         // directory is, which store holds the secret) and one of the things being removed.
@@ -70,7 +98,8 @@ internal static class PurgeCommand
             }
         }
 
-        UninstallCleanup.Purge(basePath, DataPaths.ComputeDataDirectory(settings.DataDirectory), Console.WriteLine);
+        UninstallCleanup.Purge(basePath, DataPaths.ComputeDataDirectory(settings.DataDirectory), Console.WriteLine,
+            keepDataDirectory: configOnly);
 
         if (outcome == SecretStoreOutcome.Failed)
         {
@@ -90,6 +119,70 @@ internal static class PurgeCommand
     /// store survived. A script can treat it as "needs attention" without treating it as "purge did nothing".
     /// </summary>
     internal const int SecretPurgeIncompleteExitCode = 2;
+
+    internal static readonly TimeSpan SiblingExitTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Waits, up to <paramref name="timeout"/> in total, for other processes started from this executable (the
+    /// stopped service on its way out) to exit. Returns how many were still running at the end.
+    /// </summary>
+    internal static int WaitForOtherInstancesToExit(TimeSpan timeout, Action<string> log)
+    {
+        var self = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(self))
+        {
+            return 0;
+        }
+
+        var deadline = DateTime.UtcNow + timeout;
+        var stillRunning = 0;
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(self)))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.Id == current.Id || !IsSameImage(process, self))
+                    {
+                        continue;
+                    }
+
+                    var left = deadline - DateTime.UtcNow;
+                    if (left <= TimeSpan.Zero || !process.WaitForExit(left))
+                    {
+                        stillRunning++;
+                    }
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
+                                              or NotSupportedException)
+                {
+                    // Exited meanwhile, or not ours to inspect: nothing to wait for.
+                }
+            }
+        }
+
+        if (stillRunning > 0)
+        {
+            log($"{stillRunning} other {Path.GetFileName(self)} process(es) still running; files they hold may stay behind.");
+        }
+
+        return stillRunning;
+    }
+
+    // A process on its way out can refuse to list its modules (ERROR_PARTIAL_COPY); one of the same name is then
+    // waited for rather than skipped, since an exiting service is exactly what is being waited for.
+    private static bool IsSameImage(System.Diagnostics.Process process, string self)
+    {
+        try
+        {
+            return string.Equals(process.MainModule?.FileName, self, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return true;
+        }
+    }
 
     /// <summary>What the purge needs out of the config before it deletes it.</summary>
     // Protected: each ProtectedSetting's stored value (the pointer, under the pointer modes), by key.

@@ -27,9 +27,31 @@ internal static class ServiceSettingsNormalizer
 
     private static readonly JsonSerializerOptions OutputOptions = new() { WriteIndented = true };
 
-    internal static (string mergedJson, IReadOnlyList<string> addedPaths, IReadOnlyList<string> removedPaths)
-        NormalizeJson(string existingJson)
+    // A repeated key fails the parse, inside the no-op guard below. Left to the default, the parse succeeds and the
+    // JsonObject throws an ArgumentException when it is first enumerated, which escaped the upgrade's handler and
+    // failed (rolled back) the MSI upgrade over a config the service itself reads.
+    // Comments and trailing commas as the service's own config provider and SecretWriter accept them: refused
+    // here, the upgrade silently skipped the reconcile (and the EDEP migration) for a config the service runs on.
+    private static readonly JsonDocumentOptions ParseOptions = new()
     {
+        AllowDuplicateProperties = false,
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    internal static (string mergedJson, IReadOnlyList<string> addedPaths, IReadOnlyList<string> removedPaths)
+        NormalizeJson(string existingJson) => NormalizeJson(existingJson, out _);
+
+    /// <param name="existingJson">The config file's text.</param>
+    /// <param name="migrated">
+    /// True when an earlier build's EDEP setting was moved to its current key or rewritten in the named form. Neither
+    /// adds nor removes a schema path, so a caller that writes only on added/removed paths must also write on this:
+    /// otherwise the migration is never saved and the service warns about the old form at every start.
+    /// </param>
+    internal static (string mergedJson, IReadOnlyList<string> addedPaths, IReadOnlyList<string> removedPaths)
+        NormalizeJson(string existingJson, out bool migrated)
+    {
+        migrated = false;
         var schema = new JsonObject
         {
             [ConfigKeys.Section] = SerializeDefaults(new ServiceSettings()),
@@ -39,9 +61,9 @@ internal static class ServiceSettingsNormalizer
         JsonObject existing;
         try
         {
-            if (JsonNode.Parse(existingJson) is not JsonObject parsed)
+            if (JsonNode.Parse(existingJson, documentOptions: ParseOptions) is not JsonObject parsed)
             {
-                // Unparseable or non-object root (missing/corrupt file, or e.g. a top-level array) — a no-op,
+                // Unparseable or non-object root (missing/corrupt file, a repeated key, or e.g. a top-level array) — a no-op,
                 // never a destructive rewrite. Hand the original text back untouched.
                 return (existingJson, [], []);
             }
@@ -55,9 +77,57 @@ internal static class ServiceSettingsNormalizer
 
         var added = new List<string>();
         var removed = new List<string>();
+        var renamed = RenameLegacyEdepKey(existing);
         var merged = Reconcile(schema, existing, prefix: "", added, removed);
+        migrated = MigrateEdepFormat(merged) | renamed;
 
         return (merged.ToJsonString(OutputOptions), added, removed);
+    }
+
+    // Earlier builds stored Hardening:ExternalDllExeProtection as Hardening:ProcessMitigations. Moved before the
+    // reconcile, which would otherwise prune the old key and add the new one at its default - silently turning back
+    // on a protection the operator had switched off for their builds. When both are present the new one wins.
+    private static bool RenameLegacyEdepKey(JsonObject existing)
+    {
+        // Found whatever their case, as the reconcile finds every key: a case-sensitive miss here let the reconcile
+        // prune the old key and add the new one at its default.
+        if (FindKey(existing, ConfigKeys.Section) is not { } section
+            || existing[section] is not JsonObject jenkins
+            || FindKey(jenkins, ConfigKeys.Hardening.Name) is not { } hardeningKey
+            || jenkins[hardeningKey] is not JsonObject hardening
+            || FindKey(hardening, ConfigKeys.Hardening.LegacyProcessMitigations) is not { } oldKey)
+        {
+            return false;
+        }
+
+        var old = hardening[oldKey];
+        hardening.Remove(oldKey);
+        if (FindKey(hardening, ConfigKeys.Hardening.ExternalDllExeProtection) is null)
+        {
+            hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = old;
+        }
+
+        return true;
+    }
+
+    // Hardening:ExternalDllExeProtection in an earlier build's format (three digits, or a level name) is rewritten in the
+    // named form with the same effect, so an upgrade converts it once instead of the service warning at every start.
+    // Anything else is preserved verbatim like every other value; a malformed one fails the start, not the upgrade.
+    private static bool MigrateEdepFormat(JsonObject merged)
+    {
+        if (merged[ConfigKeys.Section]?[ConfigKeys.Hardening.Name] is JsonObject hardening
+            && hardening[ConfigKeys.Hardening.ExternalDllExeProtection] is JsonValue value
+            // A hand-written 111 may be a JSON number: the service reads it as "111" all the same.
+            && (value.TryGetValue<string>(out var text)
+                || (value.GetValueKind() == JsonValueKind.Number && (text = value.ToJsonString()) is not null))
+            && !ExternalDllExeProtectionMask.TryParse(text, out _)
+            && ExternalDllExeProtectionMask.TryFromLegacy(text, out var legacy))
+        {
+            hardening[ConfigKeys.Hardening.ExternalDllExeProtection] = legacy.ToString();
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>The schema of <paramref name="poco"/> as JSON: every key at its default, enums as their names.</summary>

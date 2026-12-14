@@ -1,5 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using AdysTech.CredentialManager;
@@ -42,7 +44,7 @@ public sealed class SecretResolver : ISecretResolver
             SecretMode.Dpapi => ResolveDpapi(value, scope, settingName),
             SecretMode.EnvironmentVariable => ResolveEnvironmentVariable(value, settingName),
             SecretMode.CredentialManager => ResolveCredentialManager(value, settingName),
-            SecretMode.Tpm => TpmSecretProtector.Resolve(value),
+            SecretMode.Tpm => TpmSecretProtector.Resolve(value, settingName),
             _ => throw new InvalidOperationException($"Unknown SecretMode: '{mode}'.")
         };
     }
@@ -92,7 +94,19 @@ public sealed class SecretResolver : ISecretResolver
 
     private static string ResolveCredentialManager(string targetName, string settingName)
     {
-        var credential = CredentialManager.GetCredentials(targetName);
+        NetworkCredential? credential;
+        try
+        {
+            credential = CredentialManager.GetCredentials(targetName);
+        }
+        catch (Exception ex) when (ex is CredentialAPIException or ExternalException)
+        {
+            // A vault that cannot be read (no logon session, a profile not loaded) is a configuration error like a
+            // missing entry, not a crash: callers handle InvalidOperationException.
+            throw new InvalidOperationException(
+                $"The Windows Credential Manager entry named by {settingName} could not be read: {ex.Message}", ex);
+        }
+
         if (string.IsNullOrEmpty(credential?.Password))
         {
             throw new InvalidOperationException(

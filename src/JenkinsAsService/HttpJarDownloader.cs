@@ -92,7 +92,14 @@ public sealed class HttpJarDownloader : IJarDownloader
         // replaces the bad one and a fresh hash is stored.
         _logger.LogWarning("{Jar} failed SHA-256 verification (tampered or corrupt) — forcing a fresh download",
             JarFilename);
-        await Fetch(jarUri, paths, FetchMode.Forced, ct);
+        if (await Fetch(jarUri, paths, FetchMode.Forced, ct) != FetchOutcome.Downloaded)
+        {
+            // A proxy or controller that answers even an unconditional GET with 304 leaves only the jar that just
+            // failed verification: never launch it. The bring-up retries.
+            throw new InvalidOperationException(
+                $"{JarFilename} failed SHA-256 verification and the server did not send a fresh copy (304 to an "
+                + "unconditional request); the cached jar is not used.");
+        }
     }
 
     // One GET. Conditional replays the stored validator (when a jar+sidecar pair exists) so an unchanged
@@ -148,8 +155,10 @@ public sealed class HttpJarDownloader : IJarDownloader
             JarFilename, validator.ConditionalHeader, validator.Value);
     }
 
-    private static Uri BuildJarUri(Uri jenkinsUri) =>
-        new(jenkinsUri, $"{JnlpJarsPath}/{JarFilename}");
+    // Resolved against the URL as a folder, as AgentCommandLine passes it to the agent: without the trailing slash,
+    // a controller under a context path (https://ci:8443/jenkins) would lose its last segment and 404.
+    internal static Uri BuildJarUri(Uri jenkinsUri) =>
+        new(new Uri(jenkinsUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"), $"{JnlpJarsPath}/{JarFilename}");
 
     private static string Shorten(string hash) => hash[..Math.Min(ShortHashLength, hash.Length)];
 
@@ -318,8 +327,10 @@ public sealed class HttpJarDownloader : IJarDownloader
         {
             stored = (await File.ReadAllTextAsync(paths.Hash, ct)).Trim();
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // An unreadable hash is a mismatch: the jar is downloaded again, rather than the bring-up failing on
+            // every attempt.
             return false;
         }
 

@@ -103,6 +103,12 @@ internal static partial class AgentRemotingOptions
     // valid amount (up to 18 digits of days) overflows every integer type in nanoseconds.
     private static double? DurationSeconds(string text)
     {
+        // Remoting reads ASCII only; IgnoreCase would also let U+017F (long s) stand for "s" and fall to days.
+        if (!System.Text.Ascii.IsValid(text))
+        {
+            return null;
+        }
+
         var simple = SimpleDurationPattern().Match(text);
         if (simple.Success)
         {
@@ -274,11 +280,11 @@ internal static partial class AgentRemotingOptions
     [GeneratedRegex(@"^[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex InternalDirPattern();
 
-    [GeneratedRegex(@"^\+?(\d{1,18})(ns|ms|s|m|h|d)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\+?([0-9]{1,18})(ns|ms|s|m|h|d)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SimpleDurationPattern();
 
     // java.time.Duration.parse: days, hours, minutes and (fractional) seconds; at least one, and no bare "T".
-    [GeneratedRegex(@"^\+?P(?:(\d{1,9})D)?(?:T(?=\d)(?:(\d{1,9})H)?(?:(\d{1,9})M)?(?:(\d{1,9}(?:[.,]\d{1,9})?)S)?)?$",
+    [GeneratedRegex(@"^\+?P(?:([0-9]{1,9})D)?(?:T(?=[0-9])(?:([0-9]{1,9})H)?(?:([0-9]{1,9})M)?(?:([0-9]{1,9}(?:[.,][0-9]{1,9})?)S)?)?$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex IsoDurationPattern();
 }

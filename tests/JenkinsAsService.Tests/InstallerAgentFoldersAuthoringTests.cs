@@ -180,15 +180,16 @@ public class InstallerAgentFoldersAuthoringTests
             .Where(p => (string?)p.Attribute("Event") == "NewDialog").Select(p => (string?)p.Attribute("Value")).ToArray();
 
         NextTargets("NetworkOptionsDlg").Should().Equal(Page);
-        NextTargets(Page).Should().Equal("VerifyReadyDlg");
+        NextTargets(Page).Should().Equal("BeforeStartDlg");
 
         var pageBack = PageControls().Single(c => Id(c) == "Back").Elements(Wix + "Publish").Single();
         ((string?)pageBack.Attribute("Value")).Should().Be("NetworkOptionsDlg");
 
-        var back = ui.Descendants(Wix + "Publish")
-            .Single(p => (string?)p.Attribute("Dialog") == "VerifyReadyDlg" && (string?)p.Attribute("Control") == "Back");
-        ((string?)back.Attribute("Value")).Should().Be(Page);
-        ((string?)back.Attribute("Condition")).Should().Contain("NOT WIX_UPGRADE_DETECTED");
+        // The confirm page is reached through BeforeStartDlg, whose Back returns here on a fresh install only.
+        var back = ui.Descendants(Wix + "Dialog").Single(d => Id(d) == "BeforeStartDlg")
+            .Elements(Wix + "Control").Single(c => Id(c) == "Back").Elements(Wix + "Publish")
+            .Single(p => (string?)p.Attribute("Value") == Page);
+        ((string?)back.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED");
     }
 
     [Fact]

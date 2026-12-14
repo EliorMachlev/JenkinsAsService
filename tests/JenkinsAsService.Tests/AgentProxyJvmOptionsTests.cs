@@ -126,6 +126,41 @@ public class AgentProxyJvmOptionsTests
         warnings.Should().ContainSingle().Which.Should().Contain("ProxyBypass");
     }
 
+    /// <summary>
+    /// The JVM matches nonProxyHosts against the host alone: "jenkins.corp:8443" never matched, so the agent was
+    /// proxied while the jar download (whose bypass regex matches the whole URI) went direct, with no warning.
+    /// </summary>
+    [Theory]
+    [InlineData("jenkins.corp:8443", "jenkins.corp")]
+    [InlineData("*.corp.local:443", "*.corp.local")]
+    [InlineData("[fe80::1]:8443", "[fe80::1]")]
+    public void A_bypass_entry_with_a_port_reaches_the_JVM_as_its_host_with_a_warning(string entry, string host)
+    {
+        var warnings = new List<string>();
+        AgentProxyJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings)
+            .Should().Be($"{host}|ok.corp|localhost|127.*|[::1]");
+        warnings.Should().ContainSingle().Which.Should().Contain("ProxyBypass").And.Contain(entry)
+            .And.Contain("every port");
+    }
+
+    [Theory]
+    [InlineData("fe80::1")] // an unbracketed IPv6 address: its last group is not a port
+    [InlineData("[fe80::1]")]
+    [InlineData("jenkins.corp:")]
+    [InlineData("jenkins.corp:https")]
+    [InlineData(":8443")]
+    public void JvmEntry_keeps_an_entry_without_a_numeric_port(string entry)
+    {
+        AgentProxyJvmOptions.JvmEntry(entry).Should().BeSameAs(entry);
+    }
+
+    [Fact]
+    public void A_bypass_entry_with_a_port_counts_for_the_controller_host()
+    {
+        AgentProxyJvmOptions.ControllerBypassesProxy("https://jenkins.corp:8443", "jenkins.corp:8443").Should().BeTrue(
+            "the agent JVM now bypasses that host, so credentials must be withheld and NO_PROXY set as for any bypass");
+    }
+
     [Fact]
     public void A_lone_wildcard_bypasses_every_host_as_the_JDK_does()
     {
@@ -238,6 +273,7 @@ public class AgentProxyJvmOptionsTests
     [Theory]
     [InlineData("-DproxyCredentials=me:mine", "")]
     [InlineData("", "-proxyCredentials me:mine")]
+    [InlineData("", "-proxyCredentials=me:mine")]
     public void The_operators_own_credentials_win(string jvmArgs, string customArgs)
     {
         var plan = AgentProxyJvmOptions.Build(

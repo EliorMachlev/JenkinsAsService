@@ -358,23 +358,22 @@ public sealed class HardeningSettings
     public string AllowedEnvironmentVariables { get; set; } = "";
 
     /// <summary>
-    /// Which image-load process mitigations the service applies to itself, as three digits:
-    /// <c>NoRemoteImages</c>, <c>NoLowLabelImages</c>, <c>PreferSystem32Images</c>. <c>"111"</c> (default)
-    /// applies all three; <c>"011"</c> drops only the network-DLL block, the one a build loading tooling or
-    /// a native DLL from a share most often trips over (what the old <c>AllowNetworkImages</c> level did);
-    /// <c>"101"</c> drops only the low-integrity block; <c>"000"</c> applies none.
+    /// Which DLL-load process mitigations the service applies to itself: <c>All</c> (default), <c>Off</c>, or a
+    /// comma-separated list of <c>BlockRemoteDlls</c>, <c>BlockLowLabelDlls</c>, <c>PreferSystem32Dlls</c>.
+    /// <c>BlockLowLabelDlls, PreferSystem32Dlls</c> drops only the network-DLL block, the one a build loading tooling
+    /// or a native DLL from a share most often trips over.
     /// <para>
     /// These policies are <strong>inherited by child processes</strong>, so they reach <c>java.exe</c> and
     /// every compiler, test runner and script the agent spawns beneath it. Windows offers no way to undo
     /// that per-child, which is why each is a separate decision about what the <em>service</em> takes —
-    /// see <see cref="MitigationMask"/>. A level name an earlier build wrote (<c>Full</c> /
-    /// <c>AllowNetworkImages</c> / <c>Off</c>) is read as <c>111</c> / <c>011</c> / <c>000</c> with a warning;
-    /// any other malformed value is refused and all three are applied.
+    /// see <see cref="ExternalDllExeProtectionMask"/>. An earlier build's format (three digits such as <c>011</c>, or the level
+    /// names <c>Full</c> / <c>AllowNetworkImages</c>) is honoured with a warning and rewritten on upgrade, as is
+    /// the setting's earlier name, <c>ProcessMitigations</c>; any other value fails the start.
     /// </para>
     /// Typed as a string so the configuration binder needs no converter; parse it with
-    /// <see cref="MitigationMask.TryParse"/>.
+    /// <see cref="ExternalDllExeProtectionMask.TryParse"/>.
     /// </summary>
-    public string ProcessMitigations { get; set; } = "111";
+    public string ExternalDllExeProtection { get; set; } = ExternalDllExeProtectionMask.AllName;
 }
 
 /// <summary>Logging output options (<c>Jenkins:Logging</c>).</summary>
@@ -391,6 +390,15 @@ public sealed class LoggingSettings
 
     /// <summary>Number of rolled log files to keep. Oldest are permanently deleted. Default: 3.</summary>
     public int RetainedLogs { get; set; } = DefaultRetainedLogs;
+
+    /// <summary>What <see cref="RetainedLogs"/> accepts, in the validator's and <c>update-secret</c>'s messages.</summary>
+    internal const string RetainedLogsFormat = "a whole number of at least 1";
+
+    /// <summary>
+    /// At least one file: Serilog's file sink throws for zero or less while the logger is being built, before
+    /// anything can be logged, so such a value is refused where it is written and at start.
+    /// </summary>
+    internal static bool IsValidRetainedLogs(int retainedLogs) => retainedLogs >= 1;
 }
 
 /// <summary>
@@ -418,6 +426,11 @@ public sealed class RecoverySettings
 {
     /// <summary>Max auto-recovery attempts. 0 = infinite (default).</summary>
     public int MaxRetries { get; set; }
+
+    /// <summary>0 (infinite) or more; a negative count would silently mean infinite too.</summary>
+    internal static bool IsValidMaxRetries(int value) => value >= 0;
+
+    internal const string MaxRetriesFormat = "0 (retry forever) or a positive whole number";
 }
 
 /// <summary>

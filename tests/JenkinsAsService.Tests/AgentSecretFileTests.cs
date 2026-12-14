@@ -200,4 +200,33 @@ public class AgentSecretFileTests : IDisposable
         AgentSecretFile.LaunchFileAt(_tempDir + "/", _tempDir + "/" + AgentSecretFile.FileName)
             .Should().Be(AgentSecretFile.FileName);
     }
+
+    /// <summary>
+    /// An entry that appears at the name between the clear and the create makes the create fail. It is not the
+    /// writer's: the failed write must leave it, not delete it on the way out.
+    /// </summary>
+    [Fact]
+    public void A_file_that_appears_at_the_name_mid_write_is_not_deleted_by_the_failed_write()
+    {
+        var target = Path.Join(_tempDir, AgentSecretFile.FileName);
+        AgentSecretFile.BeforeCreateForTests.Value = path =>
+        {
+            if (path == target)
+            {
+                File.WriteAllText(path, "theirs");
+            }
+        };
+
+        try
+        {
+            var act = () => AgentSecretFile.Write(_tempDir, "secret");
+
+            act.Should().Throw<InvalidOperationException>().WithMessage($"*{target}*");
+            File.ReadAllText(target).Should().Be("theirs");
+        }
+        finally
+        {
+            AgentSecretFile.BeforeCreateForTests.Value = null;
+        }
+    }
 }

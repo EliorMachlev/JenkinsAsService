@@ -40,6 +40,42 @@ public static class CertificateThumbprintValidator
         return new string(buffer[..length]);
     }
 
+    /// <summary>What <see cref="IsValid"/> accepts, for the messages that refuse a value (never echoed).</summary>
+    internal const string Format =
+        "a SHA-256 thumbprint: 64 hex digits, which may be separated by colons, spaces or dashes";
+
+    /// <summary>
+    /// True for an empty value (no pinning) or a SHA-256 thumbprint: 64 hex digits once the separators
+    /// <see cref="Normalize"/> ignores (colons, dashes, white space, and the invisible marks a copy from the
+    /// certificate dialog carries) are removed. Anything else is refused at start and by <c>update-secret</c>
+    /// rather than normalized away: a SHA-1 thumbprint (what the Windows certificate dialog shows) or a typo
+    /// otherwise left a pin that matched no certificate, so every <c>agent.jar</c> download failed as if the
+    /// controller were unreachable, and the service retried it forever.
+    /// </summary>
+    internal static bool IsValid(string? thumbprint)
+    {
+        if (string.IsNullOrWhiteSpace(thumbprint))
+        {
+            return true;
+        }
+
+        var digits = 0;
+        foreach (var c in thumbprint)
+        {
+            if (Uri.IsHexDigit(c))
+            {
+                digits++;
+            }
+            else if (c is not (':' or '-') && !char.IsWhiteSpace(c)
+                     && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format)
+            {
+                return false;
+            }
+        }
+
+        return digits == 64;
+    }
+
     /// <summary>
     /// Returns <c>true</c> if <paramref name="certificate"/>'s SHA-256 thumbprint equals the
     /// normalized <paramref name="expectedThumbprint"/>. A null certificate never matches.

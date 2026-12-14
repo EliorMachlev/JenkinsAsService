@@ -92,7 +92,7 @@ public class ConfigAclHardenerTests : IDisposable
             return; // ACL hardening is a Windows-only operation
         }
 
-        // The installer writes the config before InstallServices registers NT SERVICE\Jenkins, so the name cannot
+        // The installer writes the config before RegisterService registers NT SERVICE\Jenkins, so the name cannot
         // be translated then. It used to be looked up, fail, and leave the file under its inherited ACL with only a
         // warning; the SID is now computed from the name, as for the TPM key.
         var account = @"NT SERVICE\JasNoSuchService" + Guid.NewGuid().ToString("N")[..TempDirSuffixLength];

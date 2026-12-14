@@ -25,7 +25,7 @@ public class SecretWriterMergeTests : IDisposable
             CustomArguments = "-noCertificateCheck",
             SanitizeEnvironment = false,
             AllowedEnvironmentVariables = "MAVEN_OPTS;GRADLE_USER_HOME",
-            ProcessMitigations = new MitigationMask(false, false, false),
+            ExternalDllExeProtection = new ExternalDllExeProtectionMask(false, false, false),
             DebugMode = true,
             CompactLog = true,
             RetainedLogs = 7,
@@ -40,8 +40,8 @@ public class SecretWriterMergeTests : IDisposable
         j.GetProperty("Hardening").GetProperty("SanitizeEnvironment").GetBoolean().Should().BeFalse();
         j.GetProperty("Hardening").GetProperty("AllowedEnvironmentVariables").GetString().Should().Be("MAVEN_OPTS;GRADLE_USER_HOME");
         // Written as the three-digit string (no-remote, no-low-label, prefer-System32), which is exactly
-        // what MitigationMask.TryParse reads back - not a level name, and not a number the binder would coerce.
-        j.GetProperty("Hardening").GetProperty("ProcessMitigations").GetString().Should().Be("000");
+        // what ExternalDllExeProtectionMask.TryParse reads back - the named form, not digits or a level name.
+        j.GetProperty("Hardening").GetProperty("ExternalDllExeProtection").GetString().Should().Be("Off");
         j.GetProperty("Logging").GetProperty("DebugMode").GetBoolean().Should().BeTrue();
         j.GetProperty("Logging").GetProperty("CompactLog").GetBoolean().Should().BeTrue();
         j.GetProperty("Logging").GetProperty("RetainedLogs").GetInt32().Should().Be(7);
@@ -80,35 +80,131 @@ public class SecretWriterMergeTests : IDisposable
         Jenkins().GetProperty("Connection").GetProperty("Method").GetString().Should().Be("Https");
     }
 
-    // A full write over a config from the build that stored level names migrates the name to the digits
+    // A full write over a config from an earlier build (digits, or level names) migrates the value to the names
     // with the same effect - through the same helper the service uses at startup - instead of resetting it.
     [Theory]
-    [InlineData("Full", "111")]
-    [InlineData("AllowNetworkImages", "011")]
-    [InlineData("Off", "000")]
-    [InlineData("101", "101")]
-    [InlineData("garbage", "111")]
+    [InlineData("Full", "All")]
+    [InlineData("AllowNetworkImages", "BlockLowLabelDlls, PreferSystem32Dlls")]
+    [InlineData("Off", "Off")]
+    [InlineData("101", "BlockRemoteDlls, PreferSystem32Dlls")]
+    [InlineData("111", "All")]
+    [InlineData("preferSystem32Dlls,blockRemoteDlls", "BlockRemoteDlls, PreferSystem32Dlls")]
     public void WriteConfig_migrates_a_legacy_mitigation_level(string stored, string expected)
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            $"{{\"Jenkins\":{{\"Hardening\":{{\"ExternalDllExeProtection\":\"{stored}\"}}}}}}");
+
+        SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://j:8443", null, null);
+
+        Jenkins().GetProperty("Hardening").GetProperty("ExternalDllExeProtection").GetString().Should().Be(expected);
+        ExternalDllExeProtection.Resolve(stored).ToString().Should().Be(expected, "runtime and writer must agree");
+    }
+
+    [Theory]
+    [InlineData("011", "BlockLowLabelDlls, PreferSystem32Dlls")]
+    [InlineData("Off", "Off")]
+    public void WriteConfig_moves_the_settings_earlier_name(string stored, string expected)
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
             $"{{\"Jenkins\":{{\"Hardening\":{{\"ProcessMitigations\":\"{stored}\"}}}}}}");
 
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://j:8443", null, null);
 
-        Jenkins().GetProperty("Hardening").GetProperty("ProcessMitigations").GetString().Should().Be(expected);
-        ProcessMitigations.Resolve(stored).ToString().Should().Be(expected, "runtime and writer must agree");
+        var hardening = Jenkins().GetProperty("Hardening");
+        hardening.GetProperty("ExternalDllExeProtection").GetString().Should().Be(expected);
+        hardening.TryGetProperty("ProcessMitigations", out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null, DpapiScope.User)]
+    [InlineData("Machine", DpapiScope.User)]
+    [InlineData("User", DpapiScope.Machine)]
+    public void A_merge_refuses_to_relabel_the_scope_of_a_dpapi_secret(string? stored, DpapiScope requested)
+    {
+        var scope = stored is null ? "" : $",\"DpapiScope\":\"{stored}\"";
+        var json = $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"Dpapi\",\"Value\":\"blob\"{scope}}}}}}}";
+        var path = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(path, json);
+
+        var merge = () => SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { DpapiScope = requested });
+
+        merge.Should().Throw<InvalidOperationException>().WithMessage("*cannot be changed by a merge*");
+        File.ReadAllText(path).Should().Be(json, "the secret is still encrypted with the old scope");
+    }
+
+    [Theory]
+    [InlineData("Dpapi", null, DpapiScope.Machine)]
+    [InlineData("Dpapi", "user", DpapiScope.User)]
+    [InlineData("Tpm", "Machine", DpapiScope.User)]
+    public void A_merge_accepts_the_scope_it_already_has_or_one_no_dpapi_secret_depends_on(
+        string mode, string? stored, DpapiScope requested)
+    {
+        var scope = stored is null ? "" : $",\"DpapiScope\":\"{stored}\"";
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"{mode}\",\"Value\":\"blob\"{scope}}}}}}}");
+
+        SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { DpapiScope = requested });
+
+        Jenkins().GetProperty("Secret").GetProperty("DpapiScope").GetString().Should().Be(requested.ToString());
+    }
+
+    [Theory]
+    [InlineData("3")]
+    [InlineData("Machnie")]
+    public void A_merged_password_is_refused_under_a_scope_the_file_does_not_name(string stored)
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"Dpapi\",\"Value\":\"blob\",\"DpapiScope\":\"{stored}\"}}}}}}");
+
+        var merge = () => SecretWriter.MergeConfig(_tempDir,
+            new ConfigMergeFields { Proxy = "http://proxy:3128", ProxyUsername = "u", ProxyPassword = "p" });
+
+        merge.Should().Throw<InvalidOperationException>().WithMessage("*not Machine or User*");
+    }
+
+    [Theory]
+    [InlineData("CredentialManager", "")]
+    [InlineData("Dpapi", ",\"DpapiScope\":\"User\"")]
+    public void A_merged_password_is_refused_without_impersonation_when_only_the_writer_could_read_it(string mode, string scope)
+    {
+        // The caller's vault or profile key: the service account could never read the password back.
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            $"{{\"Jenkins\":{{\"Secret\":{{\"Mode\":\"{mode}\",\"Value\":\"blob\"{scope}}}}}}}");
+
+        var merge = () => SecretWriter.MergeConfig(_tempDir,
+            new ConfigMergeFields { Proxy = "http://proxy:3128", ProxyUsername = "u", ProxyPassword = "p" });
+
+        merge.Should().Throw<InvalidOperationException>().WithMessage("*--impersonate*");
+        File.ReadAllText(Path.Combine(_tempDir, "appsettings.json")).Should().NotContain("proxy:3128");
+    }
+
+    [Fact]
+    public void WriteConfig_keeps_an_unreadable_mitigation_value_so_the_write_is_refused_on_it()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            "{\"Jenkins\":{\"Hardening\":{\"ExternalDllExeProtection\":\"garbage\"}}}");
+
+        SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://j:8443", null, null);
+
+        // Never silently reset to All: update-secret refuses before it gets here (PreviewTypeProblems).
+        Jenkins().GetProperty("Hardening").GetProperty("ExternalDllExeProtection").GetString().Should().Be("garbage");
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite: true)
+            .Should().ContainSingle(p => p.Key == "Jenkins:Hardening:ExternalDllExeProtection");
+        SecretWriter.PreviewTypeProblems(_tempDir,
+                new ConfigMergeFields { ExternalDllExeProtection = ExternalDllExeProtectionMask.All }, fullWrite: true)
+            .Should().BeEmpty("a value supplied in the run replaces it");
     }
 
     [Fact]
     public void WriteConfig_applies_a_supplied_mitigation_mask_over_the_stored_one()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            "{\"Jenkins\":{\"Hardening\":{\"ProcessMitigations\":\"111\"}}}");
+            "{\"Jenkins\":{\"Hardening\":{\"ExternalDllExeProtection\":\"111\"}}}");
 
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://j:8443", null, null,
-            optionalFields: new ConfigMergeFields { ProcessMitigations = new MitigationMask(false, true, true) });
+            optionalFields: new ConfigMergeFields { ExternalDllExeProtection = new ExternalDllExeProtectionMask(false, true, true) });
 
-        Jenkins().GetProperty("Hardening").GetProperty("ProcessMitigations").GetString().Should().Be("011");
+        Jenkins().GetProperty("Hardening").GetProperty("ExternalDllExeProtection").GetString().Should().Be("BlockLowLabelDlls, PreferSystem32Dlls");
     }
 
     [Fact]

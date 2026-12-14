@@ -534,4 +534,15 @@ public class HttpJarDownloaderTests : IDisposable
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    [Theory]
+    [InlineData("https://ci.example.com:8443", "https://ci.example.com:8443/jnlpJars/agent.jar")]
+    [InlineData("https://ci.example.com:8443/", "https://ci.example.com:8443/jnlpJars/agent.jar")]
+    [InlineData("https://ci.example.com/jenkins", "https://ci.example.com/jenkins/jnlpJars/agent.jar")]
+    [InlineData("https://ci.example.com/jenkins/", "https://ci.example.com/jenkins/jnlpJars/agent.jar")]
+    [InlineData("https://ci.example.com/a/b", "https://ci.example.com/a/b/jnlpJars/agent.jar")]
+    public void The_jar_is_downloaded_under_the_controller_context_path(string url, string expected)
+    {
+        HttpJarDownloader.BuildJarUri(new Uri(url)).AbsoluteUri.Should().Be(expected);
+    }
 }

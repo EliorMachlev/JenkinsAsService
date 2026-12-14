@@ -112,9 +112,10 @@ internal static class SecretPurger
         {
             // machineKey: true mirrors TpmSecretProtector.Protect(secret, serviceAccount) — production keys
             // are always machine-scoped. A user-scoped key belongs to a test, not to an installation.
-            TpmSecretProtector.DeleteKey(machineKey: true);
-            return Report(report, SecretStoreOutcome.Removed,
-                $"Removed {what} '{TpmSecretProtector.KeyName}'.");
+            return TpmSecretProtector.DeleteKey(machineKey: true)
+                ? Report(report, SecretStoreOutcome.Removed, $"Removed {what} '{TpmSecretProtector.KeyName}'.")
+                : Report(report, SecretStoreOutcome.AlreadyAbsent,
+                    $"{what} '{TpmSecretProtector.KeyName}' is already absent.");
         }
         catch (Exception ex)
         {
@@ -127,6 +128,20 @@ internal static class SecretPurger
         }
     }
 
+    private static readonly HashSet<string> DefaultNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        SecretStoreNames.EnvironmentVariable, SecretStoreNames.CredentialTarget,
+        SecretStoreNames.ProxyPasswordEnvironmentVariable, SecretStoreNames.ProxyPasswordCredentialTarget,
+        SecretStoreNames.WebSocketHeadersEnvironmentVariable, SecretStoreNames.WebSocketHeadersCredentialTarget,
+        SecretStoreNames.HttpPasswordEnvironmentVariable, SecretStoreNames.HttpPasswordCredentialTarget,
+    };
+
+    private static bool IsDefaultName(string name) => DefaultNames.Contains(name);
+
+    // Only the names the writer uses are quoted. Any other came from a hand edit, and may be the secret itself
+    // left in the setting when its mode was changed (SecretResolver never echoes it either).
+    private static string Shown(string name) => IsDefaultName(name) ? $"'{name}'" : "(the name stored in the config)";
+
     private static SecretStoreOutcome PurgeEnvironmentVariable(string name, Action<string> report)
     {
         const string what = "machine environment variable";
@@ -134,15 +149,15 @@ internal static class SecretPurger
         {
             if (Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine) is null)
             {
-                return Report(report, SecretStoreOutcome.AlreadyAbsent, $"{what} '{name}' is already absent.");
+                return Report(report, SecretStoreOutcome.AlreadyAbsent, $"{what} {Shown(name)} is already absent.");
             }
 
             Environment.SetEnvironmentVariable(name, null, EnvironmentVariableTarget.Machine);
-            return Report(report, SecretStoreOutcome.Removed, $"Removed {what} '{name}'.");
+            return Report(report, SecretStoreOutcome.Removed, $"Removed {what} {Shown(name)}.");
         }
         catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
         {
-            return Report(report, SecretStoreOutcome.Failed, $"Could not remove {what} '{name}': {ex.Message}");
+            return Report(report, SecretStoreOutcome.Failed, $"Could not remove {what} {Shown(name)}: {ex.Message}");
         }
     }
 
@@ -161,19 +176,26 @@ internal static class SecretPurger
         const string what = "Credential Manager entry";
         try
         {
+            // Checked first: RemoveCredentials throws, rather than returning false, for an entry that is not there.
+            if (CredentialManager.GetCredentials(target) is null)
+            {
+                return Report(report, SecretStoreOutcome.AlreadyAbsent,
+                    $"{what} {Shown(target)} was not found for this account.");
+            }
+
             return CredentialManager.RemoveCredentials(target, CredentialType.Generic)
-                ? Report(report, SecretStoreOutcome.Removed, $"Removed {what} '{target}'.")
+                ? Report(report, SecretStoreOutcome.Removed, $"Removed {what} {Shown(target)}.")
                 : Report(report, SecretStoreOutcome.AlreadyAbsent,
-                    $"{what} '{target}' was not found for this account.");
+                    $"{what} {Shown(target)} was not found for this account.");
         }
         catch (Exception ex)
         {
             // Unfiltered for the same reason as the TPM path: this crosses into a third-party wrapper over
             // the Win32 credential API, and an uninstall must complete regardless of what it throws.
             return Report(report, SecretStoreOutcome.Failed,
-                $"Could not remove {what} '{target}': {ex.Message}. " +
+                $"Could not remove {what} {Shown(target)}: {ex.Message}. " +
                 "If it was written with --impersonate, remove it while logged on as that account: " +
-                $"cmdkey /delete:{target}");
+                (IsDefaultName(target) ? $"cmdkey /delete:{target}" : "cmdkey /delete: with the name the config stored"));
         }
     }
 }

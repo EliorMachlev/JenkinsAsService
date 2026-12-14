@@ -64,6 +64,15 @@
       <RegistryKey Root="HKLM" Key="SOFTWARE\JenkinsAsService\$(var.InstallerPlatform)">
         <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RegistryValue Name="DataPath" Type="string" Value="[DATAFOLDER]" />
+        <!-- Not a location, but it has the same problem: SERVICE_ACCOUNT is a command-line-only property, so
+             an upgrade or repair that did not pass it again re-registered the service as the default virtual
+             account and grant-data-access re-ACL'd the data folder for it - a gMSA or domain account lost its
+             access with no error. Recovered below, after the locations. -->
+        <RegistryValue Name="ServiceAccount" Type="string" Value="[SERVICE_ACCOUNT]" />
+        <!-- Marks an install whose service is managed by register-service / unregister-service, which an upgrade
+             keeps. 1.15 and earlier wrote none: their ServiceInstall deletes the service when an upgrade removes
+             them, so upgrading from one still needs SERVICE_PASSWORD (FlagMissingServicePassword below). -->
+        <RegistryValue Name="ServiceRegistration" Type="string" Value="register-service" />
       </RegistryKey>
     </Component>
 
@@ -115,6 +124,38 @@
     <Property Id="JAS_DATADIR_COMPONENT" Secure="yes">
       <ComponentSearch Id="SearchDataByComponent"
                        Guid="$(var.JasDataFolderComponentGuid)" Type="directory" />
+    </Property>
+
+    <!-- The recorded service account, read from all three keys by all three packages: an account name is
+         not folder-shaped, so WIN64DUALFOLDERS has nothing to rewrite (see the note below). No
+         ComponentSearch fallback exists for it - an install that predates the value has none to find and
+         keeps the default, exactly as before. -->
+    <Property Id="JAS_SVCACCOUNT_X64" Secure="yes">
+      <RegistrySearch Id="SearchServiceAccountX64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x64"
+                      Name="ServiceAccount" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCACCOUNT_ARM64" Secure="yes">
+      <RegistrySearch Id="SearchServiceAccountArm64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\arm64"
+                      Name="ServiceAccount" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCACCOUNT_X86" Secure="yes">
+      <RegistrySearch Id="SearchServiceAccountX86" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x86"
+                      Name="ServiceAccount" Type="raw" Bitness="always32" />
+    </Property>
+
+    <!-- The marker above, read like the account. Any of the three found: the installed version keeps the service
+         across an upgrade (JasServiceKept). -->
+    <Property Id="JAS_SVCREG_X64" Secure="yes">
+      <RegistrySearch Id="SearchServiceRegistrationX64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x64"
+                      Name="ServiceRegistration" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCREG_ARM64" Secure="yes">
+      <RegistrySearch Id="SearchServiceRegistrationArm64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\arm64"
+                      Name="ServiceRegistration" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCREG_X86" Secure="yes">
+      <RegistrySearch Id="SearchServiceRegistrationX86" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x86"
+                      Name="ServiceRegistration" Type="raw" Bitness="always32" />
     </Property>
 
     <!-- ─── 3. Apply. SetProperty (a type-51 property-setting custom action) rather than SetDirectory, so the
@@ -196,6 +237,86 @@
     <SetProperty Id="DATAFOLDER" Action="RecoverDataDirFromComponent" Value="[JAS_DATADIR_COMPONENT]"
                  After="RecoverDataDirFromX86" Sequence="both"
                  Condition="JAS_DATADIR_COMPONENT AND NOT DATAFOLDER" />
+    <!-- The recorded data folder on its own, whether or not DATAFOLDER was passed, so an upgrade can tell that it was
+         given a different one (first match wins, as above). Compared after CostFinalize, when DATAFOLDER is resolved
+         and ends in a backslash like the recorded value: a different folder sets JasDataFolderChanged, and MoveDataDir
+         (Package.wxs) then writes it to the config too. Without that the registry and grant-data-access moved to the
+         new folder while Agent:DataDirectory, which the service and purge read, stayed on the old one. -->
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromX64" Value="[JAS_DATADIR_X64]"
+                 After="RecoverDataDirFromComponent" Sequence="execute"
+                 Condition="JAS_DATADIR_X64 AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromArm64" Value="[JAS_DATADIR_ARM64]"
+                 After="RecordedDataDirFromX64" Sequence="execute"
+                 Condition="JAS_DATADIR_ARM64 AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromX86" Value="[JAS_DATADIR_X86]"
+                 After="RecordedDataDirFromArm64" Sequence="execute"
+                 Condition="JAS_DATADIR_X86 AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromComponent" Value="[JAS_DATADIR_COMPONENT]"
+                 After="RecordedDataDirFromX86" Sequence="execute"
+                 Condition="JAS_DATADIR_COMPONENT AND NOT JasRecordedDataDir" />
+    <SetProperty Id="JasDataFolderChanged" Action="FlagDataFolderChanged" Value="1"
+                 After="CostFinalize" Sequence="execute"
+                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND JasRecordedDataDir AND DATAFOLDER AND NOT (DATAFOLDER ~= JasRecordedDataDir)" />
+    <!-- SERVICE_ACCOUNT has no Property-table default (Package.wxs), so `NOT SERVICE_ACCOUNT` reads as "not
+         passed, or passed empty" - the bundle forwards it empty - and an explicit account still wins. The
+         default is applied afterwards by the empty-value restore before CostFinalize, so it fills only what
+         these leave empty. They run after the gate, which a blocked migration never gets past anyway. -->
+    <SetProperty Id="SERVICE_ACCOUNT" Action="RecoverServiceAccountFromX64" Value="[JAS_SVCACCOUNT_X64]"
+                 After="BlockArchMigration" Sequence="both"
+                 Condition="JAS_SVCACCOUNT_X64 AND NOT SERVICE_ACCOUNT" />
+    <SetProperty Id="SERVICE_ACCOUNT" Action="RecoverServiceAccountFromArm64" Value="[JAS_SVCACCOUNT_ARM64]"
+                 After="RecoverServiceAccountFromX64" Sequence="both"
+                 Condition="JAS_SVCACCOUNT_ARM64 AND NOT SERVICE_ACCOUNT" />
+    <SetProperty Id="SERVICE_ACCOUNT" Action="RecoverServiceAccountFromX86" Value="[JAS_SVCACCOUNT_X86]"
+                 After="RecoverServiceAccountFromArm64" Sequence="both"
+                 Condition="JAS_SVCACCOUNT_X86 AND NOT SERVICE_ACCOUNT" />
+
+    <!-- The account the installed version runs as, whatever SERVICE_ACCOUNT now says: RollbackGrantDataAccess
+         (Package.wxs) gives the data folder back to it when an upgrade, or a repair, that changed the account
+         fails. A version that recorded none: the account its service logs on as (RecordPreviousAccountFromService, Package.wxs).
+         In both sequences: BeforeStartDlg warns about, and asks approval for, a repair that changes the account. -->
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountX64" Value="[JAS_SVCACCOUNT_X64]"
+                 Before="CostFinalize" Sequence="both"
+                 Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_X64 AND NOT JasPreviousServiceAccount" />
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountArm64" Value="[JAS_SVCACCOUNT_ARM64]"
+                 After="RecordPreviousAccountX64" Sequence="both"
+                 Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_ARM64 AND NOT JasPreviousServiceAccount" />
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountX86" Value="[JAS_SVCACCOUNT_X86]"
+                 After="RecordPreviousAccountArm64" Sequence="both"
+                 Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_X86 AND NOT JasPreviousServiceAccount" />
+
+    <!-- Whether SERVICE_ACCOUNT logs on with a password: not a virtual account (NT SERVICE\), a built-in one
+         (NT AUTHORITY\, LocalSystem) or a gMSA (ending in $); an empty account gets the virtual default later.
+         ServiceRegistration.NeedsPassword applies the same test. A flag rather than the test inline in the error
+         rows: those are authored once per sequence, and the define that keeps the gate's two rows identical cannot
+         carry the quoted literals this needs. -->
+    <SetProperty Id="JasAccountNeedsPassword" Action="FlagAccountNeedsPassword" Value="1"
+                 After="RecoverServiceAccountFromX86" Sequence="both"
+                 Condition="SERVICE_ACCOUNT AND NOT (SERVICE_ACCOUNT ~&lt;&lt; &quot;NT SERVICE\&quot; OR SERVICE_ACCOUNT ~&lt;&lt; &quot;NT AUTHORITY\&quot; OR SERVICE_ACCOUNT ~= &quot;LocalSystem&quot; OR SERVICE_ACCOUNT &gt;&gt; &quot;$&quot;)" />
+    <SetProperty Id="JasServiceKept" Action="FlagServiceKept" Value="1"
+                 After="FlagAccountNeedsPassword" Sequence="both"
+                 Condition="JAS_SVCREG_X64 OR JAS_SVCREG_ARM64 OR JAS_SVCREG_X86" />
+
+    <!-- The service is registered in place by register-service (Package.wxs), and an unchanged account keeps the
+         password Windows stored, so an upgrade needs SERVICE_PASSWORD only from 1.15 or earlier (no JasServiceKept):
+         MajorUpgrade removes the old product at InstallInitialize and its ServiceInstall deletes the service, so
+         finding out at RegisterService would leave no working service and nothing to restore it with. Checked here,
+         after the account is final and long before RemoveExistingProducts. A fresh install is not blocked: nothing
+         is removed first, and register-service refuses a password-based account without one, changing nothing.
+         A repair that changes the account is checked in Package.wxs (BlockAccountChangeWithoutPassword). -->
+    <SetProperty Id="JasServicePasswordMissing" Action="FlagMissingServicePassword" Value="1"
+                 After="FlagServiceKept" Sequence="both"
+                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND NOT JasServiceKept AND JasAccountNeedsPassword AND NOT SERVICE_PASSWORD" />
+    <!-- Under 255 characters (ICE03), like BlockArchMigration. -->
+    <CustomAction Id="BlockMissingServicePassword"
+                  Error="[ProductName] runs as [SERVICE_ACCOUNT], whose password Windows does not keep, and upgrading from 1.15 or earlier removes the old service first. Re-run with SERVICE_PASSWORD (needed this once)." />
+
+    <!-- The service account gets inheritable Modify on DATAFOLDER (grant-data-access), so a DATAFOLDER that is
+         INSTALLFOLDER or a folder above it would let a build replace JenkinsAsService.exe, which the next repair,
+         upgrade or uninstall runs as SYSTEM. After CostFinalize both are resolved and end with a backslash, so the
+         prefix test is exact. grant-data-access refuses it too. -->
+    <CustomAction Id="BlockDataFolderOverInstallFolder"
+                  Error="DATAFOLDER ([DATAFOLDER]) must not be the install folder ([INSTALLFOLDER]) or a folder that contains it: the service account can change everything in the data folder." />
 
     <!-- ─── 4. The cross-architecture gate, which is deliberately ASYMMETRIC.
 
@@ -289,11 +410,19 @@
     <InstallUISequence>
       <Custom Action="BlockArchMigration" After="RecoverDataDirFromComponent"
               Condition="$(var.ArchGateCondition)" />
+      <Custom Action="BlockMissingServicePassword" After="FlagMissingServicePassword"
+              Condition="JasServicePasswordMissing" />
+      <Custom Action="BlockDataFolderOverInstallFolder" After="CostFinalize"
+              Condition="NOT (REMOVE ~= &quot;ALL&quot;) AND DATAFOLDER AND INSTALLFOLDER ~&lt;&lt; DATAFOLDER" />
     </InstallUISequence>
 
     <InstallExecuteSequence>
       <Custom Action="BlockArchMigration" After="RecoverDataDirFromComponent"
               Condition="$(var.ArchGateCondition)" />
+      <Custom Action="BlockMissingServicePassword" After="FlagMissingServicePassword"
+              Condition="JasServicePasswordMissing" />
+      <Custom Action="BlockDataFolderOverInstallFolder" After="CostFinalize"
+              Condition="NOT (REMOVE ~= &quot;ALL&quot;) AND DATAFOLDER AND INSTALLFOLDER ~&lt;&lt; DATAFOLDER" />
     </InstallExecuteSequence>
 
   </Fragment>

@@ -50,9 +50,25 @@ internal static class ProxyResolver
     /// </summary>
     private const string BypassUriPattern = "^[^:]+://{0}(:[0-9]+)?(/.*)?$";
 
+    /// <summary>
+    /// <see cref="BypassUriPattern"/> for an entry naming its scheme's default port: <c>{0}</c> the escaped entry,
+    /// <c>{1}</c> the schemes that port is the default of, <c>{2}</c> the escaped host without the port.
+    /// </summary>
+    private const string DefaultPortBypassUriPattern = "^(?:[^:]+://{0}(:[0-9]+)?|(?:{1})://{2})(/.*)?$";
+
+    /// <summary>A bypass entry ending in a port: a host name or IPv4 address, or a bracketed IPv6 address.</summary>
+    private static readonly Regex HostWithPort = new(@"^(?<host>\[[^\]]+\]|[^:\[\]]+):(?<port>[0-9]+)$",
+        RegexOptions.CultureInvariant);
+
     private static readonly char[] BypassSeparators = [';', ','];
 
     private const int DefaultSocksPort = 1080;
+
+    /// <summary>
+    /// The hosts an explicit proxy never sees: the JVM's own <c>http.nonProxyHosts</c> default, which the agent keeps
+    /// (<see cref="AgentProxyJvmOptions.LocalNonProxyHosts"/>), so the download and the agent take the same route.
+    /// </summary>
+    internal static readonly string[] LoopbackBypass = AgentProxyJvmOptions.LocalNonProxyHosts.Split('|');
 
     /// <summary>
     /// Classifies the configured value: empty/whitespace &rarr; <see cref="ProxyMode.System"/>,
@@ -128,15 +144,17 @@ internal static class ProxyResolver
             return null; // System: inherit the handler default. Direct: the caller clears UseProxy instead.
         }
 
-        var result = new WebProxy(ParseAddress(proxy!)) { BypassProxyOnLocal = true, Credentials = credentials };
-
-        var entries = ParseBypassList(bypass);
-        if (entries.Length > 0)
+        // Not BypassProxyOnLocal: .NET's "local" also means any dotless host (http://jenkins:8080) and any host in the
+        // machine's DNS domain, while the agent JVM's nonProxyHosts keeps only loopback direct. With it, the jar
+        // download and the reachability probe went straight to such a controller while the agent went through the
+        // proxy, so a start looked healthy up to the agent's own connection. Loopback is listed explicitly instead,
+        // the same three entries the JVM gets (AgentProxyJvmOptions.LocalNonProxyHosts).
+        return new WebProxy(ParseAddress(proxy!))
         {
-            result.BypassList = [.. entries.Select(ToBypassRegex)];
-        }
-
-        return result;
+            BypassProxyOnLocal = false,
+            Credentials = credentials,
+            BypassList = [.. ParseBypassList(bypass).Concat(LoopbackBypass).Select(ToBypassRegex)],
+        };
     }
 
     /// <summary>
@@ -184,8 +202,27 @@ internal static class ProxyResolver
     {
         // Escape first, then reinstate the wildcard as "any run of non-separator characters", so a '*' is the
         // only metacharacter an operator can use and a literal '.' cannot match an arbitrary character.
-        var host = Regex.Escape(entry.Trim()).Replace(Wildcard, WildcardPattern, StringComparison.Ordinal);
+        var trimmed = entry.Trim();
+        var withPort = HostWithPort.Match(trimmed);
+        if (!withPort.Success || DefaultPortSchemes(withPort.Groups["port"].Value) is not { } schemes)
+        {
+            return string.Format(CultureInfo.InvariantCulture, BypassUriPattern, HostPattern(trimmed));
+        }
 
-        return string.Format(CultureInfo.InvariantCulture, BypassUriPattern, host);
+        // .NET matches the URI with a scheme-default port left out (https://jenkins, not https://jenkins:443), so an
+        // entry naming that port must also match its host bare - for that scheme only.
+        var host = HostPattern(withPort.Groups["host"].Value);
+        return string.Format(CultureInfo.InvariantCulture, DefaultPortBypassUriPattern, HostPattern(trimmed), schemes,
+            host);
     }
+
+    private static string HostPattern(string host) =>
+        Regex.Escape(host).Replace(Wildcard, WildcardPattern, StringComparison.Ordinal);
+
+    private static string? DefaultPortSchemes(string port) => port switch
+    {
+        "80" => "http|ws",
+        "443" => "https|wss",
+        _ => null,
+    };
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Runtime.InteropServices;
+using Microsoft.Extensions.Configuration;
 using System.Runtime.Versioning;
 
 namespace JenkinsAsService;
@@ -23,13 +24,13 @@ namespace JenkinsAsService;
 /// — so the attribute is honoured, and inheritance simply wins.
 /// </para>
 /// <para>
-/// So <c>Jenkins:Hardening:ProcessMitigations</c> selects what the <em>service</em> takes, not what it
-/// passes down — three independent digits, see <see cref="MitigationMask"/>. The
-/// <see cref="MitigationMask.NoRemoteImagesFlag"/> block is the one builds most often hit, but each is its own
+/// So <c>Jenkins:Hardening:ExternalDllExeProtection</c> selects what the <em>service</em> takes, not what it
+/// passes down — three independent switches, see <see cref="ExternalDllExeProtectionMask"/>. The
+/// <see cref="ExternalDllExeProtectionMask.NoRemoteImagesFlag"/> block is the one builds most often hit, but each is its own
 /// decision because none of them can be withheld from the build tree while the service holds it.
 /// </para>
 /// </summary>
-internal static class ProcessMitigations
+internal static class ExternalDllExeProtection
 {
     private enum PolicyType
     {
@@ -38,8 +39,8 @@ internal static class ProcessMitigations
         ProcessImageLoadPolicy = 10,
     }
 
-    // The PROCESS_MITIGATION_IMAGE_LOAD_POLICY bits live on MitigationMask, which is what turns the
-    // configured digits into them - one definition, so the config format and the P/Invoke cannot disagree.
+    // The PROCESS_MITIGATION_IMAGE_LOAD_POLICY bits live on ExternalDllExeProtectionMask, which is what turns the
+    // configured names into them - one definition, so the config format and the P/Invoke cannot disagree.
 
     // PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY flag bits.
     // Current Windows enables this before the process runs, so the call below commonly fails with
@@ -52,42 +53,67 @@ internal static class ProcessMitigations
     private static extern bool SetProcessMitigationPolicy(PolicyType policy, ref uint buffer, nuint length);
 
     /// <summary>
-    /// Resolves the configured value to a mask, falling back to <see cref="MitigationMask.All"/> when it is
-    /// missing or malformed and reporting that via <paramref name="warn"/>. Pure, so the one part of this
-    /// type carrying a decision is testable without touching the real policy — which cannot be undone once
-    /// set, and is inherited by everything the test process later spawns.
+    /// Resolves the configured value to a mask: empty is <see cref="ExternalDllExeProtectionMask.All"/>, a value an earlier build
+    /// wrote (<see cref="ExternalDllExeProtectionMask.TryFromLegacy"/>) keeps its meaning with a warning, and anything else is
+    /// <see cref="ExternalDllExeProtectionMask.All"/> — fail closed. That last case is not a warning: <see cref="Problem"/> refuses
+    /// it and the start fails (<see cref="ConfigValueTypes"/>); the mask only covers the moments before it does.
+    /// Pure, so the one part of this type carrying a decision is testable without touching the real policy — which
+    /// cannot be undone once set, and is inherited by everything the test process later spawns.
     /// </summary>
-    internal static MitigationMask Resolve(string? configured, Action<string>? warn = null)
+    internal static ExternalDllExeProtectionMask Resolve(string? configured, Action<string>? warn = null)
     {
         if (string.IsNullOrWhiteSpace(configured))
         {
-            return MitigationMask.All;
+            return ExternalDllExeProtectionMask.All;
         }
 
-        if (MitigationMask.TryParse(configured, out var mask))
+        if (ExternalDllExeProtectionMask.TryParse(configured, out var mask))
         {
             return mask;
         }
 
-        // A level name written by the previous build (Full / AllowNetworkImages / Off) keeps the meaning it
-        // was written with. Warned, so the operator re-saves it as digits, but honoured: resetting it to all
-        // three would break the very build the operator lowered it for, at the first service restart.
-        if (MitigationMask.TryFromLegacyName(configured, out var legacy))
+        // Honoured, not reset: resetting it to all three would break the very build the operator lowered it for,
+        // at the first service restart. update-secret rewrites it in the named form.
+        if (ExternalDllExeProtectionMask.TryFromLegacy(configured, out var legacy))
         {
             warn?.Invoke(
-                $"{ConfigKeys.Hardening.ProcessMitigationsPath} uses a level name from an earlier version; "
-                + "applying its three-digit equivalent. Rewrite the setting as three 0/1 digits.");
+                $"{ConfigKeys.Hardening.ExternalDllExeProtectionPath} uses the format of an earlier version; applying "
+                + $"'{legacy}'. Rewrite the setting as '{legacy}'.");
             return legacy;
         }
 
-        // Fail towards the most protective set, never the least: a value this build cannot read is a
-        // mistake, and guessing "they meant to turn things off" would silently weaken the agent. The value
-        // itself is deliberately not echoed - messages about invalid input name the setting, never its value.
-        warn?.Invoke(
-            $"{ConfigKeys.Hardening.ProcessMitigationsPath}: expected three characters, each 0 or 1; "
-            + "applying all mitigations.");
-        return MitigationMask.All;
+        return ExternalDllExeProtectionMask.All;
     }
+
+    /// <summary>
+    /// The configured setting under <paramref name="jenkins"/>: <c>Hardening:ExternalDllExeProtection</c>, or the
+    /// name earlier builds used (<c>Hardening:ProcessMitigations</c>) when only that is present - an upgrade moves
+    /// it, so this only covers a config edited by hand after the upgrade. <paramref name="legacy"/> says which.
+    /// </summary>
+    internal static IConfigurationSection Setting(IConfiguration jenkins, out bool legacy)
+    {
+        var current = jenkins.GetSection(ConfigKeys.Hardening.ExternalDllExeProtectionPath);
+        var old = jenkins.GetSection(ConfigKeys.Hardening.LegacyProcessMitigationsPath);
+        // By key presence, not Exists(): a JSON null is no value but still a present key, and the writer and the
+        // upgrade normalizer both let a present new key win. Exists() would hand a stale old value the start.
+        legacy = !IsPresent(jenkins, ConfigKeys.Hardening.ExternalDllExeProtection) && old.Exists();
+        return legacy ? old : current;
+    }
+
+    private static bool IsPresent(IConfiguration jenkins, string key) =>
+        jenkins.GetSection(ConfigKeys.Hardening.Name).GetChildren()
+            .Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Why a stored <c>Hardening:ExternalDllExeProtection</c> value is refused, or <c>null</c> when it is usable (empty,
+    /// the named form, or an earlier build's format). Names the setting, never echoes the value.
+    /// </summary>
+    internal static string? Problem(string? configured) =>
+        string.IsNullOrWhiteSpace(configured)
+        || ExternalDllExeProtectionMask.TryParse(configured, out _)
+        || ExternalDllExeProtectionMask.TryFromLegacy(configured, out _)
+            ? null
+            : $"'{ConfigKeys.Hardening.ExternalDllExeProtectionPath}' must be {ExternalDllExeProtectionMask.ValidForms}.";
 
     /// <summary>
     /// Applies the image-load mitigations selected by <paramref name="mask"/>, plus extension-point-disable
@@ -95,7 +121,7 @@ internal static class ProcessMitigations
     /// already-set, or insufficient rights) is reported via <paramref name="warn"/> and skipped.
     /// </summary>
     /// <returns><c>false</c> off-Windows, where nothing was attempted.</returns>
-    internal static bool Apply(MitigationMask mask, Action<string>? warn = null)
+    internal static bool Apply(ExternalDllExeProtectionMask mask, Action<string>? warn = null)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -107,7 +133,7 @@ internal static class ProcessMitigations
     }
 
     [SupportedOSPlatform("windows")]
-    private static void ApplyWindows(MitigationMask mask, Action<string>? warn)
+    private static void ApplyWindows(ExternalDllExeProtectionMask mask, Action<string>? warn)
     {
         TryApply(
             PolicyType.ProcessImageLoadPolicy,

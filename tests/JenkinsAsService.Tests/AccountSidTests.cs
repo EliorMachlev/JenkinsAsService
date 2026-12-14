@@ -23,6 +23,41 @@ public class AccountSidTests
         AccountSid.Resolve(@"NT SERVICE\JasNoSuchService").Value.Should().StartWith("S-1-5-80-");
     }
 
+    [Theory]
+    [InlineData("LocalSystem", "S-1-5-18")]
+    [InlineData(@"NT AUTHORITY\SYSTEM", "S-1-5-18")]
+    [InlineData(@"NT AUTHORITY\LocalService", "S-1-5-19")]
+    [InlineData(@"nt authority\local service", "S-1-5-19")]
+    [InlineData(@"NT AUTHORITY\NetworkService", "S-1-5-20")]
+    [InlineData(@"NT AUTHORITY\Network Service", "S-1-5-20")]
+    public void The_service_managers_built_in_names_resolve(string account, string sid)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // SecurityIdentifier is Windows-only
+        }
+
+        AccountSid.Resolve(account).Value.Should().Be(sid);
+    }
+
+    [Fact]
+    public void A_dot_prefixed_local_account_resolves_like_the_machine_name_form()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // SecurityIdentifier is Windows-only
+        }
+
+        using var current = WindowsIdentity.GetCurrent();
+        var parts = current.Name.Split('\\');
+        if (!parts[0].Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+        {
+            return; // a domain account has no ".\" form
+        }
+
+        AccountSid.Resolve(@".\" + parts[1]).Should().Be(current.User!);
+    }
+
     [Fact]
     public void Other_accounts_are_translated()
     {

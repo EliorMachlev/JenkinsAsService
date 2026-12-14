@@ -141,6 +141,19 @@ public class ServiceSettingsNormalizerTests
         removed.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("""{"Jenkins":{"Secret":{"Value":"a"},"Secret":{"Value":"b"}}}""")]
+    [InlineData("""{"Jenkins":{"Secret":{"Value":"a"}},"Jenkins":{"Logging":{}}}""")]
+    public void A_repeated_key_is_a_no_op_not_an_exception(string existing)
+    {
+        // It used to parse, then throw ArgumentException on enumeration, past the upgrade's handler.
+        var (mergedJson, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
+
+        mergedJson.Should().Be(existing);
+        added.Should().BeEmpty();
+        removed.Should().BeEmpty();
+    }
+
     [Fact]
     public void Top_level_array_is_a_no_op()
     {
@@ -166,21 +179,76 @@ public class ServiceSettingsNormalizerTests
 
         var (_, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
 
-        added.Should().Contain("Jenkins:Hardening:ProcessMitigations");
-        Merged(existing)["Jenkins"]!["Hardening"]!["ProcessMitigations"]!.GetValue<string>().Should().Be("111");
+        added.Should().Contain("Jenkins:Hardening:ExternalDllExeProtection");
+        Merged(existing)["Jenkins"]!["Hardening"]!["ExternalDllExeProtection"]!.GetValue<string>().Should().Be("All");
     }
 
     [Fact]
     public void Upgrade_preserves_an_explicitly_chosen_mitigation_level()
     {
         const string existing = """
-            { "Jenkins": { "Hardening": { "ProcessMitigations": "101" } } }
+            { "Jenkins": { "Hardening": { "ExternalDllExeProtection": "preferSystem32Dlls,BlockRemoteDlls" } } }
             """;
 
         var (_, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
 
-        added.Should().NotContain("Jenkins:Hardening:ProcessMitigations");
-        Merged(existing)["Jenkins"]!["Hardening"]!["ProcessMitigations"]!.GetValue<string>()
-            .Should().Be("101");
+        added.Should().NotContain("Jenkins:Hardening:ExternalDllExeProtection");
+        Merged(existing)["Jenkins"]!["Hardening"]!["ExternalDllExeProtection"]!.GetValue<string>()
+            .Should().Be("preferSystem32Dlls,BlockRemoteDlls");
+    }
+
+    [Theory]
+    [InlineData("101", "BlockRemoteDlls, PreferSystem32Dlls")]
+    [InlineData("111", "All")]
+    [InlineData("000", "Off")]
+    [InlineData("AllowNetworkImages", "BlockLowLabelDlls, PreferSystem32Dlls")]
+    [InlineData("garbage", "garbage")]   // not migrated, and not reset: it fails the start instead
+    public void Upgrade_rewrites_an_earlier_mitigation_format_in_the_named_form(string stored, string expected)
+    {
+        var existing = $$"""{ "Jenkins": { "Hardening": { "ExternalDllExeProtection": "{{stored}}" } } }""";
+
+        Merged(existing)["Jenkins"]!["Hardening"]!["ExternalDllExeProtection"]!.GetValue<string>().Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("011", "BlockLowLabelDlls, PreferSystem32Dlls")]
+    [InlineData("Off", "Off")]
+    [InlineData("BlockRemoteDlls", "BlockRemoteDlls")]
+    public void Upgrade_moves_the_settings_earlier_name_keeping_its_value(string stored, string expected)
+    {
+        // Reconcile alone would prune ExternalDllExeProtection and add ExternalDllExeProtection at All, silently turning
+        // a protection the operator had switched off back on.
+        var existing = $$"""{ "Jenkins": { "Hardening": { "ProcessMitigations": "{{stored}}" } } }""";
+
+        var hardening = Merged(existing)["Jenkins"]!["Hardening"]!.AsObject();
+
+        hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be(expected);
+        hardening.ContainsKey("ProcessMitigations").Should().BeFalse();
+    }
+
+    [Fact]
+    public void Upgrade_keeps_the_new_name_when_both_are_present()
+    {
+        var existing = """
+            { "Jenkins": { "Hardening": { "ProcessMitigations": "Off", "ExternalDllExeProtection": "BlockRemoteDlls" } } }
+            """;
+
+        var hardening = Merged(existing)["Jenkins"]!["Hardening"]!.AsObject();
+
+        hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be("BlockRemoteDlls");
+        hardening.ContainsKey("ProcessMitigations").Should().BeFalse();
+    }
+
+    // The service reads keys whatever their case, so the rename must too: missed, the old key was pruned and the new
+    // one added at All, turning back on what the operator had switched off.
+    [Theory]
+    [InlineData("""{ "jenkins": { "hardening": { "processMitigations": "Off" } } }""", "Off")]
+    [InlineData("""{ "JENKINS": { "Hardening": { "PROCESSMITIGATIONS": "Off", "externalDllExeProtection": "BlockRemoteDlls" } } }""", "BlockRemoteDlls")]
+    public void Upgrade_moves_the_earlier_name_whatever_the_case_of_its_keys(string existing, string expected)
+    {
+        var hardening = Merged(existing)["Jenkins"]!["Hardening"]!.AsObject();
+
+        hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be(expected);
+        hardening.Select(p => p.Key).Should().NotContain(k => k.Equals("ProcessMitigations", StringComparison.OrdinalIgnoreCase));
     }
 }

@@ -13,11 +13,8 @@ using Serilog.Formatting.Compact;
 
 const string ConfigFileName = ConfigKeys.FileName;
 const string ConfigSectionName = ConfigKeys.Section;
-const string DebugModeKey = ConfigKeys.Logging.DebugModePath;
-const string CompactLogKey = ConfigKeys.Logging.CompactLogPath;
-const string RetainedLogsKey = ConfigKeys.Logging.RetainedLogsPath;
 const string DataDirectoryKey = ConfigKeys.Agent.DataDirectoryPath;
-const string MitigationsKey = ConfigKeys.Hardening.ProcessMitigationsPath;
+const string EdepKey = ConfigKeys.Hardening.ExternalDllExeProtectionPath;
 const string ControllerCertThumbprintKey = ConfigKeys.Connection.ControllerCertThumbprintPath;
 const string ProxyKey = ConfigKeys.Connection.ProxyPath;
 const string ProxyBypassKey = ConfigKeys.Connection.ProxyBypassPath;
@@ -48,16 +45,20 @@ if (CliCommands.TryResolve(args, out var command))
 // Service mode
 var basePath = AppContext.BaseDirectory;
 
-// Read config early to determine log level
+// Read config early to determine log level. The same sources, in the same order, as the host (BuildHost): its
+// environment variables and command line, then the file, which wins. Otherwise a mistyped Jenkins__... variable
+// would pass the type check below and throw in the binder instead, before the service lifetime could report it.
 var bootConfig = new ConfigurationBuilder()
     .SetBasePath(basePath)
+    .AddEnvironmentVariables()
+    .AddCommandLine(args)
     .AddJsonFile(ConfigFileName, optional: true)
     .Build();
 
 var jenkinsSection = bootConfig.GetSection(ConfigSectionName);
-var debugMode = jenkinsSection.GetValue<bool>(DebugModeKey);
-var compactLog = jenkinsSection.GetValue<bool>(CompactLogKey);
-var retainedLogs = jenkinsSection.GetValue<int?>(RetainedLogsKey) ?? LoggingSettings.DefaultRetainedLogs;
+// Never throws: this runs before the logger and outside the try below, where an exception would end the process
+// with nothing logged. An unusable value gets its default here only to build the logger; the start still fails.
+var bootLogging = BootLoggingSettings.Read(jenkinsSection);
 
 // Logs go to the writable data directory (separate from the read-only install folder), not next to
 // the binary. Resolved here so the file sink points at the same place the worker writes its artifacts. A relative
@@ -67,37 +68,48 @@ var configuredDataDir = jenkinsSection[DataDirectoryKey];
 var dataDir = DataPaths.ResolveDataDirectory(
     DataPaths.DataDirectoryProblem(configuredDataDir) is null ? configuredDataDir : null);
 
-Log.Logger = BuildLogger(debugMode, compactLog, retainedLogs, dataDir);
+Log.Logger = BuildLogger(bootLogging.DebugMode, bootLogging.CompactLog, bootLogging.RetainedLogs, dataDir);
+
+// A setting whose value is not of its type (a number that is not a number, ...) fails the start: logged here as an
+// error, and its default bound in its place only so the host can be built and the failure reported as below.
+var typeProblems = ConfigValueTypes.Check(bootConfig);
+foreach (var problem in typeProblems)
+{
+    Log.Error("Invalid configuration: {Reason} Fix: {Path}", problem.Message, Path.Combine(basePath, ConfigFileName));
+}
 
 // Harden the service process: block remote and low-integrity DLL loads, prefer System32 for system DLLs, and legacy
 // extension-point injection. Best-effort - never blocks startup. These policies are INHERITED by the
 // Java child and everything the build spawns beneath it, which is why they are configurable at all;
-// see ProcessMitigations for the measurement and MitigationMask for what each digit costs.
-var mitigationMask = ProcessMitigations.Resolve(
-    jenkinsSection[MitigationsKey], msg => Log.Warning("{Warning}", msg));
-ProcessMitigations.Apply(mitigationMask, msg => Log.Warning("{Warning}", msg));
+// see ExternalDllExeProtection for the measurement and ExternalDllExeProtectionMask for what each switch costs.
+var edepSetting = ExternalDllExeProtection.Setting(jenkinsSection, out var legacyEdepKey);
+if (legacyEdepKey)
+{
+    Log.Warning("{Old} has been renamed {Key}; rename it in appsettings.json.",
+        ConfigKeys.Hardening.LegacyProcessMitigationsPath, EdepKey);
+}
 
-if (mitigationMask != MitigationMask.All)
+var edepMask = ExternalDllExeProtection.Resolve(edepSetting.Value, msg => Log.Warning("{Warning}", msg));
+ExternalDllExeProtection.Apply(edepMask, msg => Log.Warning("{Warning}", msg));
+
+if (edepMask != ExternalDllExeProtectionMask.All)
 {
     // A reduced security posture is an operator decision, but it must be visible in the log of the machine
-    // it applies to - not only in a config file somebody has to think to go and read. The digits are named
-    // rather than printed raw, because "101" in a log tells nobody which one was dropped.
+    // it applies to - not only in a config file somebody has to think to go and read.
     Log.Warning(
-        "Process mitigations reduced ({Key} = {Mask}): network-DLL block {NoRemote}, "
-        + "low-integrity block {NoLowLabel}, System32 preference {PreferSystem32}. "
-        + "The Java agent and the build tree beneath it inherit this.",
-        MitigationsKey, mitigationMask.ToString(),
-        mitigationMask.NoRemoteImages, mitigationMask.NoLowLabelImages, mitigationMask.PreferSystem32Images);
+        "External DLL/EXE protection reduced: {Key} = {Mask}. The Java agent and the build tree beneath it inherit this.",
+        EdepKey, edepMask.ToString());
 }
 
 try
 {
-    var host = BuildHost(args, basePath);
+    var host = BuildHost(args, basePath, ConfigValueTypes.Overrides(typeProblems));
 
     // Resolved before RunAsync, which disposes the host and its services.
     var exitStatus = host.Services.GetRequiredService<ServiceExitStatus>();
 
-    if (!ValidateBoundSettings(host, basePath))
+    // Validated even after a type problem, so every refused setting is in the log at once.
+    if (!ValidateBoundSettings(host, basePath) || typeProblems.Count > 0)
     {
         exitStatus.MarkFailed();
 
@@ -185,7 +197,7 @@ static void ConfigureFileSink(LoggerConfiguration logConfig, bool compactLog, in
     }
 }
 
-static IHost BuildHost(string[] args, string basePath)
+static IHost BuildHost(string[] args, string basePath, IEnumerable<KeyValuePair<string, string?>> typeOverrides)
 {
     var builder = Host.CreateApplicationBuilder(args);
 
@@ -196,6 +208,10 @@ static IHost BuildHost(string[] args, string basePath)
     // (see LogLevelController); it is added last so it wins over the default source.
     builder.Configuration.AddJsonFile(
         Path.Combine(basePath, ConfigFileName), optional: true, reloadOnChange: true);
+
+    // Defaults in place of values ConfigValueTypes refused (the start fails on those), after the file so they win.
+    // Without them the binder throws while the host is built, before the service lifetime connects.
+    builder.Configuration.AddInMemoryCollection(typeOverrides);
 
     builder.Services.AddWindowsService(options => options.ServiceName = ServiceName);
     ConfigureServiceLifetime(builder, builder.Configuration.GetSection(ConfigSectionName));
@@ -213,8 +229,8 @@ static IHost BuildHost(string[] args, string basePath)
 // Service:StopTimeoutSeconds bounds the worker's graceful stop (signal, wait, kill). The host must wait longer
 // than that: HostOptions.ShutdownTimeout bounds every hosted service's StopAsync, and the service lifetime reports
 // STOPPED once it elapses - after which the process may exit mid-wait and orphan the agent tree instead of killing
-// it. Read here, not from the bound options, because HostOptions is fixed when the host is built. A malformed value
-// takes the default; the worker's own binding reports it.
+// it. Read here, not from the bound options, because HostOptions is fixed when the host is built. A malformed or
+// out-of-range value only gets a usable number here; ConfigValueTypes and validation fail the start on it.
 static void ConfigureServiceLifetime(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig)
 {
     int? configured;
@@ -227,7 +243,7 @@ static void ConfigureServiceLifetime(HostApplicationBuilder builder, IConfigurat
         configured = null;
     }
 
-    var stopTimeout = ServiceLifecycle.ResolveStopTimeoutSeconds(configured ?? ServiceLifecycle.DefaultStopTimeoutSeconds);
+    var stopTimeout = ServiceLifecycle.ClampStopTimeoutSeconds(configured ?? ServiceLifecycle.DefaultStopTimeoutSeconds);
     builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = ServiceLifecycle.HostShutdownTimeout(stopTimeout));
 
     // Replaces the lifetime AddWindowsService registered (the last registration wins), adding pre-shutdown so a
@@ -270,11 +286,14 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
         Log.Information("Controller certificate pinning enabled for {Jar} download", JarFileName);
     }
 
-    // Resolved eagerly so a malformed address fails at startup with a clear message, rather than on the
-    // first download attempt where it would look like an unreachable controller.
-    var proxy = ProxyResolver.Create(
+    // Resolved eagerly so a malformed address is reported at startup, rather than on the first download attempt
+    // where it would look like an unreachable controller. Reported, not thrown: a throw here escapes BuildHost
+    // before ValidateBoundSettings, so under SCM the process would exit before connecting (a start failure, and
+    // no recovery). Validation refuses the setting by name instead.
+    var proxy = JarDownloadTrust.Optional(() => ProxyResolver.Create(
         jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey],
-        JarDownloadTrust.Optional(() => ResolveProxyCredentials(settings, proxyMode, secretResolver), WarnJarInput));
+        JarDownloadTrust.Optional(() => ResolveProxyCredentials(settings, proxyMode, secretResolver), WarnJarInput)),
+        WarnJarInput);
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
 
     // Everything replaces parts of the primary handler, so it is applied in ONE callback — calling
@@ -436,6 +455,12 @@ static void ConfigureTelemetry(HostApplicationBuilder builder)
         return;
     }
 
+    // Refused by ValidateBoundSettings, which fails the start naming the setting; not built here, where it would throw.
+    if (TelemetrySettings.Problem(telemetry) is not null)
+    {
+        return;
+    }
+
     if (string.IsNullOrWhiteSpace(telemetry.OtlpEndpoint))
     {
         Log.Warning("Telemetry is enabled but OtlpEndpoint is not configured — metrics will not be exported.");
@@ -448,7 +473,7 @@ static void ConfigureTelemetry(HostApplicationBuilder builder)
         {
             metrics.AddMeter(JenkinsAgentWorker.MeterName);
             metrics.AddRuntimeInstrumentation();
-            metrics.AddOtlpExporter(o => o.Endpoint = new Uri(telemetry.OtlpEndpoint));
+            metrics.AddOtlpExporter(o => o.Endpoint = new Uri(telemetry.OtlpEndpoint.Trim()));
         });
 }
 
@@ -479,6 +504,15 @@ static bool ValidateBoundSettings(IHost host, string basePath)
         // Single source of truth for mandatory-field/URL rules (empty Url/Secret, explicit port, valid URL),
         // so a bad config fails the clean pre-flight here instead of faulting later inside the worker.
         ServiceSettingsValidator.Validate(settings);
+
+        // The Telemetry section is a sibling of Jenkins, outside ServiceSettings.
+        var telemetry = host.Services.GetRequiredService<IConfiguration>().GetSection(TelemetrySectionName)
+            .Get<TelemetrySettings>() ?? new TelemetrySettings();
+        if (TelemetrySettings.Problem(telemetry) is { } telemetryProblem)
+        {
+            throw new InvalidOperationException(telemetryProblem);
+        }
+
         return true;
     }
     catch (InvalidOperationException ex)

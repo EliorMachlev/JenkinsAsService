@@ -71,7 +71,9 @@ internal sealed class AgentCommandLine
     {
         _effectiveMethod = effectiveMethod;
         var jarPath = Path.Combine(_inputs.AgentDir, JarFilename);
-        var normalizedUrl = $"{_settings.Connection.Url.TrimEnd(TrailingSlash)}{UrlPathSeparator}";
+        // Trimmed as Uri.TryCreate trims it when the URL is validated, probed and used for the download: a stray space
+        // would otherwise reach remoting's -url and fail every controller request.
+        var normalizedUrl = $"{_settings.Connection.Url.Trim().TrimEnd(TrailingSlash)}{UrlPathSeparator}";
 
         var psi = new ProcessStartInfo(_inputs.JavaExe)
         {
@@ -91,6 +93,9 @@ internal sealed class AgentCommandLine
         {
             EnvironmentSanitizer.Apply(psi.Environment, _settings.Hardening.AllowedEnvironmentVariables);
         }
+
+        // Whatever the sanitizer keeps: the variables this service's own secrets live in are never the agent's.
+        RemoveSecretVariables(psi.Environment, _settings);
 
         // After the sanitizer, so the build steps the agent starts use Agent:TempDirectory whatever it keeps.
         if (_inputs.Folders.TempDir is { } tempDir)
@@ -313,6 +318,30 @@ internal sealed class AgentCommandLine
         }
 
         return jvm;
+    }
+
+    /// <summary>
+    /// Under <see cref="SecretMode.EnvironmentVariable"/> the agent secret and the protected connection settings are
+    /// machine variables (the stored values are their names), which the service inherits like any other. The
+    /// resolver reads them from the machine store, so the agent never needs them; passed on, every build step could
+    /// read the secret the launch files keep off the command line. Removed even with sanitization off or the name
+    /// allow-listed. Names compare case-insensitively, as Windows does.
+    /// </summary>
+    internal static void RemoveSecretVariables(IDictionary<string, string?> environment, ServiceSettings settings)
+    {
+        if (settings.Secret.Mode != SecretMode.EnvironmentVariable)
+        {
+            return;
+        }
+
+        var names = ProtectedSetting.All.Select(p => p.StoredValue(settings.Connection))
+            .Prepend(settings.Secret.Value)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in environment.Keys.Where(names.Contains).ToList())
+        {
+            environment.Remove(key);
+        }
     }
 
     /// <summary>

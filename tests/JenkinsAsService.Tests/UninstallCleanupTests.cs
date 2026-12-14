@@ -18,6 +18,20 @@ public class UninstallCleanupTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    // ---- The stopped service may still be exiting when the installer runs purge -------------------------
+
+    [Fact]
+    public void Waiting_for_other_instances_is_bounded_and_never_counts_itself()
+    {
+        var lines = new List<string>();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        var left = PurgeCommand.WaitForOtherInstancesToExit(TimeSpan.FromSeconds(1), lines.Add);
+
+        timer.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+        lines.Should().HaveCount(left == 0 ? 0 : 1, "one line, and only when something is left running");
+    }
+
     // ---- IsSafeToDelete: the guard on a recursive delete that runs as SYSTEM --------------------------
 
     [Theory]
@@ -51,6 +65,67 @@ public class UninstallCleanupTests : IDisposable
 
         UninstallCleanup.IsSafeToDelete(path).Should().BeFalse();
         UninstallCleanup.IsSafeToDelete(path + Path.DirectorySeparatorChar).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(Environment.SpecialFolder.Windows, @"System32\drivers")]
+    [InlineData(Environment.SpecialFolder.System, @"config\systemprofile")]
+    public void Refuses_folders_anywhere_inside_system_trees(Environment.SpecialFolder folder, string below)
+    {
+        var root = Environment.GetFolderPath(folder);
+        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
+        {
+            return; // not present on this machine
+        }
+
+        var path = Path.Join(root, below);
+        UninstallCleanup.IsSafeToDelete(path).Should().BeFalse("it passes the depth check but lies inside {0}", root);
+        UninstallCleanup.IsSafeToRestrict(path).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Program_Files_is_a_tree_for_delete_but_only_itself_for_restrict()
+    {
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (string.IsNullOrEmpty(programFiles) || !Path.IsPathFullyQualified(programFiles))
+        {
+            return; // not present on this machine
+        }
+
+        UninstallCleanup.IsSafeToDelete(Path.Join(programFiles, @"Java\jdk-21")).Should().BeFalse();
+        UninstallCleanup.IsSafeToDelete(Path.Join(programFiles, "JenkinsAgentData")).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(programFiles).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(Path.Join(programFiles, "JenkinsAgentData"))
+            .Should().BeTrue("an earlier release accepted it as the data folder, and an upgrade recovers it");
+    }
+
+    [Fact]
+    public void Refuses_a_whole_user_profile_but_accepts_a_folder_inside_one()
+    {
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var profiles = Path.GetDirectoryName(profile);
+        if (string.IsNullOrEmpty(profiles) || !Path.IsPathFullyQualified(profile))
+        {
+            return;
+        }
+
+        // Run as SYSTEM, the profile is C:\Windows\System32\config\systemprofile: inside the Windows tree, which is
+        // protected on its own and correctly refused, so a folder inside it is no acceptance case.
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrEmpty(windows) && Path.GetRelativePath(windows, profiles) is var relative
+            && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !Path.IsPathRooted(relative))
+        {
+            return;
+        }
+
+        // Two levels deep, so the depth rule alone let another account's profile through.
+        var someoneElse = Path.Join(profiles, "jas-other-user");
+        UninstallCleanup.IsSafeToDelete(someoneElse).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(someoneElse).Should().BeFalse();
+        UninstallCleanup.IsSafeToRestrict(profiles).Should().BeFalse();
+
+        UninstallCleanup.IsSafeToDelete(Path.Join(someoneElse, "jenkins")).Should().BeTrue();
     }
 
     [Fact]
@@ -111,6 +186,26 @@ public class UninstallCleanupTests : IDisposable
 
         Directory.Exists(data).Should().BeFalse("the data tree is removed with its contents");
         File.Exists(config).Should().BeFalse("the config holds the secret and must not survive uninstall");
+    }
+
+    [Fact]
+    public void Deletes_config_temp_files_a_crashed_write_left_and_nothing_else()
+    {
+        var install = CreateDirectory("install");
+        var data = CreateDirectory("data", "JenkinsAsServiceData");
+        var leftover = Path.Combine(install, "appsettings.json." + Guid.NewGuid().ToString("N") + ".tmp");
+        var snapshotLeftover = Path.Combine(install,
+            ConfigSnapshotCommand.SnapshotFileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        var unrelated = Path.Combine(install, "notes.tmp");
+        File.WriteAllText(leftover, "s3cret");
+        File.WriteAllText(snapshotLeftover, "s3cret");
+        File.WriteAllText(unrelated, "keep");
+
+        UninstallCleanup.Purge(install, data, _ => { });
+
+        File.Exists(leftover).Should().BeFalse("a half-written config holds the secret too");
+        File.Exists(snapshotLeftover).Should().BeFalse();
+        File.Exists(unrelated).Should().BeTrue("only the config's own temp files are ours");
     }
 
     [Fact]
@@ -237,6 +332,24 @@ public class UninstallCleanupTests : IDisposable
 
         exitCode.Should().Be(0);
         Directory.Exists(data).Should().BeFalse();
+        File.Exists(Path.Combine(install, "appsettings.json")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Purge_config_only_removes_the_config_and_keeps_the_data_directory()
+    {
+        // The rollback of a failed fresh install: the data folder may hold what was there before the install.
+        var install = CreateDirectory("install");
+        var data = CreateDirectory("relocated", "JenkinsData");
+        File.WriteAllText(
+            Path.Combine(install, "appsettings.json"),
+            JsonSerializer.Serialize(new { Jenkins = new { Agent = new { DataDirectory = data } } }));
+        File.WriteAllText(Path.Combine(data, "agent.log"), "log");
+
+        var exitCode = PurgeCommand.Run([PurgeCommand.Name, PurgeCommand.ConfigOnlyOption], install);
+
+        exitCode.Should().Be(0);
+        File.Exists(Path.Combine(data, "agent.log")).Should().BeTrue();
         File.Exists(Path.Combine(install, "appsettings.json")).Should().BeFalse();
     }
 

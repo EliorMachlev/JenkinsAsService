@@ -20,7 +20,8 @@ internal static class ControllerUrl
         None,
         NotAbsolute,
         HasUserInfo,
-        NoExplicitPort
+        NoExplicitPort,
+        HasQueryOrFragment
     }
 
     /// <summary>
@@ -41,7 +42,14 @@ internal static class ControllerUrl
             return Problem.HasUserInfo;
         }
 
-        return HasExplicitPort(url) ? Problem.None : Problem.NoExplicitPort;
+        if (!HasExplicitPort(url))
+        {
+            return Problem.NoExplicitPort;
+        }
+
+        // The agent's -url is this value plus "/": a ?query or #fragment would end up before that slash, and
+        // remoting would call the wrong endpoints while the jar download (which drops them) still worked.
+        return url.Trim().IndexOfAny(['?', '#']) >= 0 ? Problem.HasQueryOrFragment : Problem.None;
     }
 
     /// <summary>The reason, phrased to follow the setting or option name: "Connection:Url {reason}".</summary>
@@ -50,6 +58,7 @@ internal static class ControllerUrl
         Problem.NotAbsolute => "is not a valid absolute URL",
         Problem.HasUserInfo => "must not contain credentials (user:password@); the agent secret is configured separately",
         Problem.NoExplicitPort => "must include an explicit port",
+        Problem.HasQueryOrFragment => "must not contain a query (?) or fragment (#)",
         _ => "is valid"
     };
 

@@ -50,8 +50,8 @@ $script:LogDirectoryName = 'msi-logs'
 
 # How long one installer process may run before it is declared hung. A healthy install here takes seconds
 # to a couple of minutes; without a bound a wedged msiexec held the runner until the job was killed
-# (~45 min) and left no log. 1460 is ERROR_TIMEOUT, so the caller sees an ordinary non-zero code.
-$script:InstallerTimeoutSeconds = 600
+# (~45 min) and left no log. A timeout throws; 1460 (ERROR_TIMEOUT) is only named in that message.
+$script:InstallerTimeoutSeconds = 300
 $script:TimeoutExitCode = 1460
 $script:LogDirectory = $null
 
@@ -210,7 +210,7 @@ function Invoke-InstallerProcess {
     .DESCRIPTION
         Returns the code rather than throwing: one suite asserts on a NON-zero code as its main result, so a
         failure here is data. Callers that do want a failure to be fatal pass the code to
-        Assert-InstallerSucceeded.
+        Assert-InstallerSucceeded. A hang is the exception: it throws, after killing what is left of the install.
     #>
     [CmdletBinding()]
     [OutputType([int])]
@@ -226,19 +226,34 @@ function Invoke-InstallerProcess {
     $null = $process.Handle
     if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
         Write-Host "::error::$FilePath did not finish within $TimeoutSeconds s - treating it as hung"
-        if ($LogPath -and (Test-Path $LogPath)) {
-            Write-Host '  last lines of the installer log:'
-            Get-Content $LogPath -Tail 60 | ForEach-Object { Write-Host "    $_" }
+        # The log named here, then the chained package logs Burn writes beside its own (<name>_*.log): for a
+        # bundle the hang is in one of those.
+        $logs = @()
+        if ($LogPath) {
+            $logs += @($LogPath)
+            $logs += @(Get-ChildItem -Path (Split-Path $LogPath -Parent) -ErrorAction SilentlyContinue `
+                    -Filter "$([IO.Path]::GetFileNameWithoutExtension($LogPath))_*.log" |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName)
+        }
+        foreach ($log in $logs | Where-Object { Test-Path $_ }) {
+            Write-Host "  last lines of $(Split-Path -Leaf $log):"
+            Get-Content $log -Tail 60 | ForEach-Object { Write-Host "    $_" }
         }
         # What is still running, to show what the installer was waiting on.
         Get-Process msiexec, JenkinsAsService* -ErrorAction SilentlyContinue |
             ForEach-Object { Write-Host "  running: $($_.ProcessName) pid $($_.Id)" }
         & taskkill.exe /PID $process.Id /T /F | Out-Null
-        # A hang must fail the suite on its own: suites that EXPECT a refusal treat any non-success code as
-        # the answer they wanted, and 1460 would otherwise satisfy them.
+        # The client's tree is not the installer: the server-side msiexec (a child of the msiserver service)
+        # and the custom-action processes it started keep running and hold the installer mutex.
+        Get-Process JenkinsAsService* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        # Not Stop-Service: it waits with no bound, and a service that will not stop would hang the step anyway.
+        & sc.exe stop msiserver | Out-Null
+        # Fatal: every later step would wait out the same timeout against a machine left mid-install, and the
+        # job's own timeout would then cancel the run before the logs are uploaded. Also not a return code,
+        # since suites that EXPECT a refusal treat any non-success code as the answer they wanted.
         Assert-That -Condition $false -Message "$FilePath finished within $TimeoutSeconds s"
-        Write-Host "  exit code $script:TimeoutExitCode (timeout)"
-        return $script:TimeoutExitCode
+        throw "$FilePath did not finish within $TimeoutSeconds s (treated as exit code $script:TimeoutExitCode)"
     }
     Write-Host "  exit code $($process.ExitCode)"
     return $process.ExitCode
@@ -282,6 +297,30 @@ function Assert-InstallerSucceeded {
         Get-Content $LogPath -Tail $TailLines | ForEach-Object { Write-Host "    $_" }
     }
     throw "$Activity exit code $ExitCode"
+}
+
+function Assert-UninstallClean {
+    <#
+    .SYNOPSIS
+        Asserts that an uninstall exited 0, not merely "succeeded": 3010 there means a file it should have
+        removed was still in use and is left for a reboot, which a later "install folder is removed" assertion
+        reports only as a mystery. The log's in-use and reboot lines say which file.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][int]$ExitCode,
+        [Parameter(Mandatory)][string]$LogPath,
+        [Parameter(Mandatory)][string]$Activity
+    )
+    Assert-That ($ExitCode -eq 0) "$Activity exits 0 (exit code $ExitCode)"
+    if ($ExitCode -ne 3010) { return }
+
+    $logs = @($LogPath) + @(Get-ChildItem -Path (Split-Path $LogPath -Parent) -ErrorAction SilentlyContinue `
+            -Filter "$([IO.Path]::GetFileNameWithoutExtension($LogPath))_*.log" | Select-Object -ExpandProperty FullName)
+    foreach ($log in $logs | Where-Object { Test-Path $_ }) {
+        Select-String -Path $log -Pattern 'Scheduling reboot operation', 'in use' -SimpleMatch |
+            Select-Object -First 20 | ForEach-Object { Write-Host "    $(Split-Path -Leaf $log): $($_.Line)" }
+    }
 }
 
 function Get-RecordedLocation {
@@ -361,5 +400,5 @@ function Get-PeMachine {
 
 Export-ModuleMember -Function Get-JasLocationKeyPath, Get-JasServiceName, Get-JasDefaultInstallFolder,
     Get-MsiLogPath, Assert-VersionLadder, Assert-That, Complete-AssertionReport,
-    Test-InstallerSuccess, Invoke-InstallerProcess, Invoke-Msiexec, Assert-InstallerSucceeded,
+    Test-InstallerSuccess, Invoke-InstallerProcess, Invoke-Msiexec, Assert-InstallerSucceeded, Assert-UninstallClean,
     Get-RecordedLocation, Get-InstalledPlatform, Get-InstalledConfig, Get-PeMachine

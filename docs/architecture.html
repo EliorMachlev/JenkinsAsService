@@ -89,11 +89,14 @@
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; AgentProcessLauncher.cs                       # IAgentProcessLauncher/IAgentProcess seam
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ConsoleCtrlSignal.cs, AgentJobObject.cs,       # graceful stop: CTRL+C to java.exe, and the
 &#x2502;   &#x2502;   &#x2502;   PreshutdownServiceLifetime.cs, ServiceLifecycle.cs # job tracking its tree; pre-shutdown; Jenkins:Service rules
-&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ProcessMitigations.cs, MitigationMask.cs, EnvironmentSanitizer.cs, ConfigAclHardener.cs,
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ExternalDllExeProtection.cs, ExternalDllExeProtectionMask.cs, EnvironmentSanitizer.cs, ConfigAclHardener.cs,
 &#x2502;   &#x2502;   &#x2502;   EventLogSourceInstaller.cs                    # Hardening
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; DataDirectoryAcl.cs, GrantDataAccessCommand.cs,   # data-folder ACL grant, and
 &#x2502;   &#x2502;   &#x2502;   ServiceRecoveryConfigurator.cs,               # the SCM failure actions - both
 &#x2502;   &#x2502;   &#x2502;   ConfigureRecoveryCommand.cs                   # EXE custom actions, not WiX util:
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ServiceRegistration.cs, RegisterServiceCommand.cs, # the SCM registration (EXE CAs, not ServiceInstall):
+&#x2502;   &#x2502;   &#x2502;   UnregisterServiceCommand.cs,                  # updated in place so an upgrade keeps the service
+&#x2502;   &#x2502;   &#x2502;   ServiceSnapshotCommand.cs, ServiceCommandLog.cs # and its stored password; snapshot = rollback undo
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ServiceExitStatus.cs                          # exit code 1 on a failed self-stop, for SCM recovery
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; CliCommands.cs                                # the verb table (tested by reflection)
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; CliOptionParser.cs                            # shared help/parse/run prologue and option walk
@@ -101,6 +104,7 @@
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; UninstallCleanup.cs, SecretPurger.cs,         # the 'purge' verb (uninstall CA):
 &#x2502;   &#x2502;   &#x2502;   SecretStoreNames.cs,                      # env-var / credential names, shared with the writer
 &#x2502;   &#x2502;   &#x2502;   PurgeCommand.cs                           # data dir, config, and the secret's store
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; WaitForExitCommand.cs                         # 'wait-for-exit' (removal CA): lets the stopped service exit
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; Properties/AssemblyInfo.cs # Explicit assembly attributes (required for Codacy)
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; appsettings.json           # Shipped configuration template
 &#x2502;   &#x2502;   &#x2514;&#x2500;&#x2500; packages.lock.json         # Locked NuGet restore
@@ -425,8 +429,8 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Agent:DataDirectory)
             <td>Secret file write/overwrite/delete, ACL: inheritance broken, Users denied (incl. removing a seeded Users grant), writing identity keeps write+delete rights</td>
           </tr>
           <tr>
-            <td><code>CertificateThumbprintValidatorTests</code> / <code>ProcessMitigationsTests</code> / <code>DataPathsTests</code></td>
-            <td>Thumbprint normalization/pinning match, mitigation flag set per three-digit mask, legacy level-name migration, fail-closed default, data-directory resolution/expansion</td>
+            <td><code>CertificateThumbprintValidatorTests</code> / <code>ExternalDllExeProtectionTests</code> / <code>DataPathsTests</code></td>
+            <td>Thumbprint normalization/pinning match, mitigation flag set per named-switch list, legacy level-name migration, fail-closed default, data-directory resolution/expansion</td>
           </tr>
         </tbody>
       </table>

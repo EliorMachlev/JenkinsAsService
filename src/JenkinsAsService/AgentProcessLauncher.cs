@@ -11,10 +11,12 @@ namespace JenkinsAsService;
 /// </summary>
 public interface IAgentProcessLauncher
 {
-    /// <summary>Starts the process described by <paramref name="startInfo"/>, forwarding every stdout/stderr
-    /// line to <paramref name="onOutputLine"/>, under <paramref name="limits"/> (none when null). The returned handle
-    /// signals exit via <see cref="IAgentProcess.Exited"/>.</summary>
-    IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null);
+    /// <summary>Starts the process described by <paramref name="startInfo"/>, forwarding every stdout line to
+    /// <paramref name="onOutputLine"/> and every stderr line to <paramref name="onErrorLine"/> (to
+    /// <paramref name="onOutputLine"/> as well when null), under <paramref name="limits"/> (none when null). The
+    /// returned handle signals exit via <see cref="IAgentProcess.Exited"/>.</summary>
+    IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
+        Action<string>? onErrorLine = null);
 }
 
 /// <summary>A running agent process the watchdog can observe and kill.</summary>
@@ -24,7 +26,10 @@ public interface IAgentProcess : IDisposable
     bool HasExited { get; }
     int ExitCode { get; }
 
-    /// <summary>Completes when the process exits (from natural death or <see cref="Kill"/>).</summary>
+    /// <summary>
+    /// Completes when the process exits (from natural death or <see cref="Kill"/>) and its remaining output has been
+    /// delivered, waiting at most <see cref="AgentProcessLauncher.OutputDrainTimeout"/> for the latter.
+    /// </summary>
     Task Exited { get; }
 
     /// <summary>Why a requested resource limit (<see cref="AgentJobLimits"/>) is not in force, or null when all are.</summary>
@@ -61,9 +66,18 @@ public interface IAgentProcess : IDisposable
 /// <summary>Production launcher backed by <see cref="System.Diagnostics.Process"/>.</summary>
 internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 {
-    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null)
+    /// <summary>
+    /// How long an exit waits for the last redirected output after the process is gone. <see cref="Process.Exited"/>
+    /// fires on the process handle, not at the end of the pipes, so the final lines (the ones saying why the agent
+    /// died) can still be in flight; the worker then counts SEVERE lines and disposes the process, which cancels the
+    /// readers. Bounded because a child that inherited the pipes (a build step, a daemon) keeps them open forever.
+    /// </summary>
+    internal static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(2);
+
+    public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
+        Action<string>? onErrorLine = null)
     {
-        var handle = new SystemAgentProcess(startInfo, onOutputLine, limits ?? AgentJobLimits.None);
+        var handle = new SystemAgentProcess(startInfo, onOutputLine, limits ?? AgentJobLimits.None, onErrorLine);
         try
         {
             handle.Start();
@@ -78,6 +92,33 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         return handle;
     }
 
+    /// <summary>
+    /// Runs a tree kill under <see cref="IAgentProcess.Kill"/>'s never-throws contract. A tree kill reports a process
+    /// it could not terminate (access denied, or the OS racing its exit) as an <see cref="AggregateException"/> of
+    /// <see cref="Win32Exception"/>s, not as a bare one, so catching only the latter let it escape into the worker,
+    /// where it skipped disposing the handle and deleting the launch files on stop, and failed the service on a crash.
+    /// </summary>
+    internal static void KillQuietly(Action kill)
+    {
+        try
+        {
+            kill();
+        }
+        catch (InvalidOperationException)
+        {
+            // Process already exited (or was never associated) — nothing to kill.
+        }
+        catch (Win32Exception)
+        {
+            // Kill can fail (access denied, or the OS races the process's own exit). Abandoning a
+            // possibly-orphaned process is better than faulting the watchdog; the handle is discarded.
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.All(e => e is Win32Exception or InvalidOperationException))
+        {
+            // Part of the tree could not be killed: the same case as above, once per process.
+        }
+    }
+
     private sealed class SystemAgentProcess : IAgentProcess
     {
         // Captured in a local (not read from a field) so a late-delivered Exited from THIS process can never
@@ -87,6 +128,10 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         private readonly Process _process;
         private readonly AgentJobLimits _limits;
 
+        // Set once Start has begun reading output (or given up); an exit before that has nothing to drain yet.
+        private readonly TaskCompletionSource _readersStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         // How often a stop re-checks the job while it waits for the tree to drain.
         private static readonly TimeSpan TreePollInterval = TimeSpan.FromMilliseconds(250);
 
@@ -94,42 +139,87 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         private AgentJobObject? _job;
         private volatile bool _disposed;
 
-        public SystemAgentProcess(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits limits)
+        public SystemAgentProcess(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits limits,
+            Action<string>? onErrorLine = null)
         {
             _limits = limits;
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
 
-            void OnDataReceived(object _, DataReceivedEventArgs e)
+            var onError = onErrorLine ?? onOutputLine;
+            _process.OutputDataReceived += (_, e) =>
             {
                 if (e.Data is not null)
                 {
                     onOutputLine(e.Data);
                 }
-            }
-
-            _process.OutputDataReceived += OnDataReceived;
-            _process.ErrorDataReceived += OnDataReceived;
+            };
+            _process.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is not null)
+                {
+                    onError(e.Data);
+                }
+            };
             // Subscribe before Start so a fast-exiting process doesn't miss the event.
-            _process.Exited += (_, _) => _exitTcs.TrySetResult();
+            _process.Exited += (_, _) => _ = CompleteExitAsync();
+        }
+
+        private async Task CompleteExitAsync()
+        {
+            try
+            {
+                await _readersStarted.Task;
+
+                // Unlike Exited, WaitForExitAsync also waits for the redirected streams to reach end of file.
+                using var drain = new CancellationTokenSource(OutputDrainTimeout);
+                await _process.WaitForExitAsync(drain.Token);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or ObjectDisposedException)
+            {
+                // Pipes held open by a surviving child, or the process already disposed: report the exit anyway.
+            }
+            finally
+            {
+                _exitTcs.TrySetResult();
+            }
         }
 
         public void Start()
         {
-            // So java.exe inherits "process CTRL+C" rather than "ignore it"; see ConsoleCtrlSignal.
-            ConsoleCtrlSignal.StartChild(_process.Start);
-            // As early as possible, so the build processes the agent starts are inherited into the job. A
-            // failure only costs the graceful stop its view of orphans (and the limits); see AgentJobObject.
-            _job = AgentJobObject.TryCreateFor(_process, _limits, out var jobError, out var limitError);
-            JobLimitError = _job is null && _limits.Any ? $"no job object for the resource limits: {jobError}" : limitError;
+            var started = false;
+            try
+            {
+                // So java.exe inherits "process CTRL+C" rather than "ignore it"; see ConsoleCtrlSignal.
+                ConsoleCtrlSignal.StartChild(_process.Start);
+                started = true;
+                // As early as possible, so the build processes the agent starts are inherited into the job. A
+                // failure only costs the graceful stop its view of orphans (and the limits); see AgentJobObject.
+                _job = AgentJobObject.TryCreateFor(_process, _limits, out var jobError, out var limitError);
+                JobLimitError = _job is null && _limits.Any ? $"no job object for the resource limits: {jobError}" : limitError;
+
+                _process.BeginOutputReadLine();
+                _process.BeginErrorReadLine();
+            }
+            catch when (started)
+            {
+                // java.exe is already running, but the caller only sees the exception and never holds this handle:
+                // left alive it would be an agent no stop, crash or shutdown path can reach, and the retry would
+                // start a second one under the same name. KillAll never throws.
+                KillAll();
+                throw;
+            }
+            finally
+            {
+                // An Exited that already fired waits on this, so the drain sees the readers that are now running.
+                _readersStarted.TrySetResult();
+            }
+
             // Defensive: if the process already exited between Start() and the subscription above
             // (extremely rare), fire the signal now so the watchdog doesn't wait.
             if (_process.HasExited)
             {
-                _exitTcs.TrySetResult();
+                _ = CompleteExitAsync();
             }
-
-            _process.BeginOutputReadLine();
-            _process.BeginErrorReadLine();
         }
 
         public int Id => _process.Id;
@@ -139,25 +229,13 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         public string? JobLimitError { get; private set; }
         public long? PeakJobMemoryUsed => _job?.PeakJobMemoryUsed;
 
-        public void Kill()
+        public void Kill() => KillQuietly(() =>
         {
-            try
+            if (!_process.HasExited)
             {
-                if (!_process.HasExited)
-                {
-                    _process.Kill(entireProcessTree: true);
-                }
+                _process.Kill(entireProcessTree: true);
             }
-            catch (InvalidOperationException)
-            {
-                // Process already exited — nothing to kill.
-            }
-            catch (Win32Exception)
-            {
-                // Kill can fail (access denied, or the OS races the process's own exit). Abandoning a
-                // possibly-orphaned process is better than faulting the watchdog; the handle is discarded.
-            }
-        }
+        });
 
         public bool RequestGracefulExit(out string? failure)
         {

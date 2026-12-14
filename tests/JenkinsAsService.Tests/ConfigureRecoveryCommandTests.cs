@@ -124,17 +124,17 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
             .And.Contain("not a list or object").And.EndWith("Nothing was changed.");
     }
 
-    [Fact]
-    public void An_out_of_range_timeout_is_clamped_with_a_warning()
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("100000")]
+    public void An_out_of_range_timeout_is_an_error_that_does_not_echo_the_value(string value)
     {
-        WriteConfig("""{ "StopTimeoutSeconds": 100000 }""");
-        var log = new List<string>();
+        WriteConfig($$"""{ "StopTimeoutSeconds": {{value}} }""");
 
-        ConfigureRecoveryCommand.ReadLifecycle(_dir, log.Add, out var error)!.StopTimeoutSeconds
-            .Should().Be(ServiceLifecycle.MaxStopTimeoutSeconds);
+        ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
 
-        error.Should().BeNull();
-        log.Should().ContainSingle().Which.Should().StartWith("Warning:").And.NotContain("100000");
+        error.Should().StartWith("Error:").And.Contain(ConfigKeys.Service.StopTimeoutSecondsPath)
+            .And.NotContain(value).And.EndWith("Nothing was changed.");
     }
 
     [Fact]

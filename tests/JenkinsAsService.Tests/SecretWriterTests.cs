@@ -166,24 +166,57 @@ public class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_survives_a_wrong_typed_existing_field()
+    public void WriteConfig_keeps_a_wrong_typed_existing_field_as_written_instead_of_replacing_it()
     {
-        // A hand-edited config where RetainedLogs is a string and CustomArguments is a number. WriteConfig
-        // must fall back to defaults for the bad-typed fields rather than throwing and aborting the write.
+        // A hand-edited config where RetainedLogs is a word, CustomArguments a number and DebugMode a list. The write
+        // must not throw, and must not replace them with defaults without a word: a mistyped value stays as written
+        // (update-secret refuses it before writing; the service refuses it at start), and a number where text
+        // belongs is kept as the text the service binds.
         const string existingJson =
             "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"}," +
             "\"Secret\":{\"Value\":\"old\",\"Mode\":\"Unprotected\"}," +
             "\"Agent\":{\"CustomArguments\":123}," +
-            "\"Logging\":{\"RetainedLogs\":\"three\"}}}";
+            "\"Logging\":{\"RetainedLogs\":\"three\",\"DebugMode\":[true],\"CompactLog\":\"True\"}}}";
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), existingJson);
 
         var act = () => SecretWriter.WriteConfig(_tempDir, "new", SecretMode.Unprotected, "https://new:8443", null, null);
 
         act.Should().NotThrow();
         var jenkins = Jenkins();
-        jenkins.GetProperty("Logging").GetProperty("RetainedLogs").GetInt32().Should().Be(3, "the bad value falls back to the default");
-        jenkins.GetProperty("Agent").GetProperty("CustomArguments").GetString().Should().Be("");
+        jenkins.GetProperty("Logging").GetProperty("RetainedLogs").GetString().Should().Be("three");
+        jenkins.GetProperty("Logging").GetProperty("DebugMode")[0].GetBoolean().Should().BeTrue();
+        jenkins.GetProperty("Logging").GetProperty("CompactLog").GetBoolean().Should().BeTrue("a value the binder reads is normalized");
+        jenkins.GetProperty("Agent").GetProperty("CustomArguments").GetString().Should().Be("123");
         jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("new");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PreviewTypeProblems_reports_a_kept_mistyped_value_but_not_one_this_write_replaces(bool fullWrite)
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            """{ "Jenkins": { "Logging": { "RetainedLogs": "three" }, "Recovery": { "MaxRetries": 7.5 } }, "Telemetry": { "Enabled": "on" } }""");
+
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite).Select(p => p.Key)
+            .Should().BeEquivalentTo("Jenkins:Logging:RetainedLogs", "Jenkins:Recovery:MaxRetries", "Telemetry:Enabled");
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields { RetainedLogs = 5, MaxRetries = 2 }, fullWrite)
+            .Select(p => p.Key).Should().Equal("Telemetry:Enabled");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PreviewTypeProblems_keeps_a_structured_enum_or_text_value_instead_of_its_default(bool fullWrite)
+    {
+        // A full write once read {"bad":true} as empty and wrote Auto in its place, so the write passed.
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
+            """{ "Jenkins": { "Connection": { "Method": { "bad": true }, "ControllerCertThumbprint": ["AAAA"] } } }""");
+
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite).Select(p => p.Key)
+            .Should().BeEquivalentTo("Jenkins:Connection:Method", "Jenkins:Connection:ControllerCertThumbprint");
+        SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields { Method = ConnectionMethod.WebSocket }, fullWrite)
+            .Select(p => p.Key).Should().Equal("Jenkins:Connection:ControllerCertThumbprint");
     }
 
     [Fact]

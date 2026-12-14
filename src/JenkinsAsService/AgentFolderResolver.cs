@@ -243,6 +243,30 @@ internal sealed class AgentFolderResolver(
     }
 
     /// <summary>
+    /// The default work folder is always the agent's starting folder (relative <c>-workDir</c> and <c>-jar-cache</c>
+    /// values are resolved against it), even when a <c>-workDir</c> elsewhere is the one remoting uses or the
+    /// missing-folder check is off. Missing, it would fail <c>Process.Start</c> with a bare "directory name is
+    /// invalid". Called inside the bring-up, so a failure here (a volume still mounting) is retried.
+    /// </summary>
+    internal void EnsureStartingFolder()
+    {
+        if (Directory.Exists(workDir))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(workDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException(
+                $"The agent's starting folder {workDir} does not exist and could not be created ({ex.Message}).", ex);
+        }
+    }
+
+    /// <summary>
     /// The first folder remoting's <c>-failIfWorkDirIsMissing</c> would find missing - the work directory, then the
     /// internal folder in it (<c>Agent:InternalDir</c>, default <c>remoting</c>) - or null when both exist.
     /// </summary>

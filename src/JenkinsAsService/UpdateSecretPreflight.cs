@@ -128,6 +128,44 @@ internal static class UpdateSecretPreflight
         }.OfType<string>());
 
     /// <summary>
+    /// Refuses a write that would leave a value of the wrong type in the config (<see cref="ConfigValueTypes"/>):
+    /// one already in the file that this write does not replace. A write used to replace such a value with its
+    /// default without a word; it now keeps what is in the file, and this refuses the write instead, naming every such
+    /// setting (never its value), so the install fails where the operator sees it rather than the service at start.
+    /// Runs on every write, as an existing value is judged whatever is being written. A config file that cannot be
+    /// read at all (not JSON, not an object; <see cref="SecretWriter.ConfigReadProblem"/>) is refused here first,
+    /// before a --secret-file is consumed: the write used to replace it whole, stored secret and settings included.
+    /// </summary>
+    internal static bool CheckTypesBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
+        bool fullWrite)
+    {
+        if (SecretWriter.ConfigReadProblem(basePath) is { } readProblem)
+        {
+            EventLogSourceInstaller.Ensure(EventLogSourceInstaller.DefaultSource, EventLogSourceInstaller.DefaultLogName);
+            Console.Error.WriteLine($"Error: {readProblem} Nothing was written.");
+            verifier.Record(readProblem);
+            return false;
+        }
+
+        var problems = SecretWriter.PreviewTypeProblems(basePath, args.Fields, fullWrite);
+        if (problems.Count == 0)
+        {
+            return true;
+        }
+
+        EventLogSourceInstaller.Ensure(EventLogSourceInstaller.DefaultSource, EventLogSourceInstaller.DefaultLogName);
+        var configPath = SecretWriter.ConfigPath(basePath);
+        foreach (var problem in problems)
+        {
+            var message = $"{problem.Message} Fix it in {configPath}, or supply it in this run.";
+            Console.Error.WriteLine($"Error: {message} Nothing was written.");
+            verifier.Record(message);
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// The cross-field rules a write can break, judged against the config as it will be after the write
     /// (<see cref="SecretWriter.PreviewSettings"/>: a full write or a merge, which differ in the defaults a
     /// brand-new config gets), so a combination the service or remoting refuses fails here, before anything is
@@ -151,7 +189,8 @@ internal static class UpdateSecretPreflight
                                || args.Fields.InstanceIdentity is not null || args.Fields.JnlpUrl is not null
                                || args.Fields.WebSocketHeaders is not null || args.Fields.HttpUsername is not null
                                || args.Fields.HttpPassword is not null || args.Fields.UseWindowsTrustStore is not null;
-        if (!judgesProxy && !judgesConnection)
+        var judgesArguments = args.Fields.CustomArguments is not null;
+        if (!judgesProxy && !judgesConnection && !judgesArguments)
         {
             return true;
         }
@@ -168,6 +207,11 @@ internal static class UpdateSecretPreflight
                 ? AgentConnectionOptions.Conflict(connection)
                   ?? ServiceSettingsValidator.CaCertificateTrustConflict(connection.CaCertificate,
                       settings.Agent.UseWindowsTrustStore)
+                : null)
+            // The service refuses an unclosed quote or a malformed -workDir at start: not written in the first place.
+            // Only the value written is judged (update-secret never writes Agent:JvmArguments).
+            ?? (judgesArguments
+                ? ServiceSettingsValidator.ArgumentsProblem(jvmArguments: null, settings.Agent.CustomArguments)
                 : null);
         if (problem is null)
         {

@@ -20,14 +20,14 @@ internal static class UpdateSecretOptions
     // CliAliases), and this puts --m on mitigations ahead of --mode and --method.
     private static readonly (string Name, ValueHandler Apply)[] ValueOptions =
     [
-        ("--mitigations", (s, o, v) => s.Fields = s.Fields with { ProcessMitigations = ParseOrFail(s, o, v, ParseMitigations) }),
+        (ExternalDllExeProtectionOption, (s, o, v) => s.Fields = s.Fields with { ExternalDllExeProtection = ParseOrFail(s, o, v, ParseExternalDllExeProtection) }),
         ("--secret", (s, _, v) => s.SecretArg = v),
         ("--secret-file", (s, _, v) => s.SecretFile = v),
         ("--secret-env", (s, _, v) => s.SecretEnv = v),
         ("--url", (s, _, v) => s.Url = v),
         ("--mode", (s, o, v) => s.Mode = ParseOrFail(s, o, v, ParseMode)),
         ("--dpapi-scope", (s, o, v) => s.Fields = s.Fields with { DpapiScope = ParseOrFail(s, o, v, ParseDpapiScope) }),
-        ("--thumbprint", (s, _, v) => s.Thumbprint = v),
+        ("--thumbprint", (s, o, v) => s.Thumbprint = ParseThumbprint(s, o, v)),
         ("--service-account", (s, _, v) => s.ServiceAccount = v),
         ("--set-data-dir", (s, _, v) => s.SetDataDir = SanitizePathArgument(v)),
         ("--agent-name", (s, _, v) => s.AgentName = v),
@@ -40,8 +40,8 @@ internal static class UpdateSecretOptions
         ("--allowed-env", (s, _, v) => s.Fields = s.Fields with { AllowedEnvironmentVariables = v }),
         ("--debug", (s, o, v) => s.Fields = s.Fields with { DebugMode = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
         ("--compact-log", (s, o, v) => s.Fields = s.Fields with { CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--retained-logs", (s, o, v) => s.Fields = s.Fields with { RetainedLogs = ParseOrFail(s, o, v, ParseInt, WholeNumber) }),
-        ("--max-retries", (s, o, v) => s.Fields = s.Fields with { MaxRetries = ParseOrFail(s, o, v, ParseInt, WholeNumber) }),
+        ("--retained-logs", (s, o, v) => s.Fields = s.Fields with { RetainedLogs = ParseOrFail(s, o, v, ParseRetainedLogs, LoggingSettings.RetainedLogsFormat) }),
+        ("--max-retries", (s, o, v) => s.Fields = s.Fields with { MaxRetries = ParseOrFail(s, o, v, ParseMaxRetries, RecoverySettings.MaxRetriesFormat) }),
         // Appended, never inserted: allocation order decides aliases, so nothing above moves.
         ("--proxy", (s, o, v) => s.Fields = s.Fields with { Proxy = ParseProxyOption(s, o, v) }),
         ("--proxy-bypass", (s, _, v) => s.Fields = s.Fields with { ProxyBypass = ParseProxyBypassOption(v) }),
@@ -56,7 +56,7 @@ internal static class UpdateSecretOptions
         ("--exit-on-oom", (s, o, v) => s.Fields = s.Fields with { ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
         ("--heap-dump-on-oom", (s, o, v) => s.Fields = s.Fields with { HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
         ("--encoding", (s, o, v) => s.Fields = s.Fields with { Encoding = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidEncoding, EncodingExpected) }),
-        ("--stop-timeout", (s, o, v) => s.Fields = s.Fields with { StopTimeoutSeconds = ParseOrFail(s, o, v, ParseStopTimeout, StopTimeoutRange) }),
+        ("--stop-timeout", (s, o, v) => s.Fields = s.Fields with { StopTimeoutSeconds = ParseOrFail(s, o, v, ParseStopTimeout, ServiceLifecycle.StopTimeoutRange) }),
         ("--delayed-auto-start", (s, o, v) => s.Fields = s.Fields with { DelayedAutoStart = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
         ("--dependencies", (s, o, v) => s.Fields = s.Fields with { Dependencies = ParseDependenciesOrFail(s, o, v) }),
         ("--internal-dir", (s, o, v) => s.Fields = s.Fields with { InternalDir = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidInternalDir, InternalDirExpected) }),
@@ -101,6 +101,7 @@ internal static class UpdateSecretOptions
         ("--upgrade", s => s.Upgrade = true),
         ("--skip-verification-steps", s => s.SkipVerification = true),
         ("--defer-reachability", s => s.DeferReachability = true),
+        (GrantConfigOption, s => s.GrantConfig = true),
     ];
 
     // The one option whose alias is chosen rather than allocated. The shortest free prefix would be --sk:
@@ -114,10 +115,13 @@ internal static class UpdateSecretOptions
     // --heap-dump-on-oom is chosen too: allocated, it would take --h from --help, which is allocated last.
     // --home-dir likewise (--hom). The #114-#136 options with a chosen alias are explained at their entries. --internal-dir would be allocated --i, which --impersonate (a flag, allocated after
     // the value options) has always had, so it is --in.
+    internal const string ExternalDllExeProtectionOption = "--external-dll-exe-protection";
+
     private static readonly Dictionary<string, string> ExplicitAliases =
         new(StringComparer.Ordinal)
         {
             ["--skip-verification-steps"] = "--svs",
+            [ExternalDllExeProtectionOption] = "--edep",
             ["--heap-dump-on-oom"] = "--hd",
             ["--home-dir"] = "--hom",
             ["--internal-dir"] = "--in",
@@ -139,6 +143,10 @@ internal static class UpdateSecretOptions
     // option, and an allocated alias would take a prefix from the options an operator does type.
     internal const string DeferReachabilityOption = "--defer-reachability";
 
+    // Installer-only, like --defer-reachability, so it gets no alias either: an alias would be allocated from the
+    // free prefixes and the documented ones must not move.
+    internal const string GrantConfigOption = "--grant-config";
+
     // The options whose value may legitimately read like a help flag: free-form text. For every other value
     // option a help token in the value position is not a value (a URL, a mode, a path is never "--help"), so
     // `--url --help` still prints usage instead of writing "--help" as the URL and reporting success.
@@ -147,6 +155,24 @@ internal static class UpdateSecretOptions
 
     private static readonly Dictionary<string, ValueHandler> ValueHandlers =
         ValueOptions.ToDictionary(o => o.Name, o => o.Apply, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether a help token in <paramref name="args"/> stands where an option's value goes. Usage is still printed
+    /// (see <see cref="FreeFormValueOptions"/>), but in a silent run nothing was written, and an exit code of 0
+    /// would tell the installer's custom action that the configuration was.
+    /// </summary>
+    internal static bool HelpTokenIsAValue(string[] args)
+    {
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i] is "--help" or "--h" or "-h" && ValueHandlers.ContainsKey(Aliases.Resolve(args[i - 1])))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal static readonly Dictionary<string, Action<ParseState>> FlagHandlers =
         FlagOptions.ToDictionary(o => o.Name, o => o.Apply, StringComparer.Ordinal);
@@ -158,13 +184,18 @@ internal static class UpdateSecretOptions
         name.StartsWith("--secret", StringComparison.Ordinal) || name.StartsWith("--proxy-password", StringComparison.Ordinal)
         || name.StartsWith("--basic-auth-password", StringComparison.Ordinal);
 
-    // Long option -> short alias (--m for --mitigations), allocated in table order. The --secret* options
+    // Long option -> short alias (--u for --url), allocated in table order. The --secret* options
     // are reserved but get no alias - see CliAliases.
     internal static readonly CliAliases Aliases = new(
         ValueOptions.Select(o => o.Name).Concat(FlagOptions.Select(o => o.Name)).Append("--help")
-            .Where(name => !IsSecretOption(name) && name != DeferReachabilityOption),
-        ValueOptions.Select(o => o.Name).Where(IsSecretOption),
+            .Where(name => !IsSecretOption(name) && name != DeferReachabilityOption && name != GrantConfigOption),
+        ValueOptions.Select(o => o.Name).Where(IsSecretOption).Append(RetiredMitigationsAlias),
         ExplicitAliases);
+
+    // --m was the alias of --mitigations, now --external-dll-exe-protection (--edep). Reserved, not reallocated: an
+    // old script's "--m Off" then fails as an unknown option instead of being read as "--mode Off", and no other
+    // option's allocated alias shifts.
+    private const string RetiredMitigationsAlias = "--m";
 
     internal static readonly string UsageText = $"""
         Usage: JenkinsAsService update-secret [options]
@@ -186,10 +217,13 @@ internal static class UpdateSecretOptions
                                                   written config; appsettings.json ACL is hardened to deny Users.
           --set, --set-data-dir <path>            Only set Jenkins:DataDirectory in appsettings.json, then exit (used
                                                   by the installer; the writable data dir, separate from the binary).
+                                                  With --upgrade: the folder written when a missing config is rebuilt.
           --a, --agent-name <value>               Agent node label (default: hostname)
           --j, --java-path <value>                Folder containing java.exe, i.e. a JDK's bin folder (default:
                                                   JAVA_HOME at service start). Verified before it is written.
           --i, --impersonate                      Run Credential Manager write as a different user account.
+                                                  With --merge: required to merge a password when the secret mode
+                                                  is CredentialManager or Dpapi with User scope (not as SYSTEM).
                                                   Interactive: prompts for username and password.
                                                   Silent: requires --username; password from env JAS_IMPERSONATE_PASSWORD.
           --us, --username <value>                Windows account for impersonation (DOMAIN\account)
@@ -205,18 +239,19 @@ internal static class UpdateSecretOptions
           --c, --custom-args <value>              Extra java.exe arguments
           --sa, --sanitize-env <bool>             Sanitize the agent child environment (true/false)
           --al, --allowed-env <value>             Extra env var names to pass through (semicolon/comma separated)
-          --m, --mitigations <digits>             Image-load mitigations applied to the service, and inherited by the
-                                                  build, as three 0/1 digits: no-remote, no-low-label, prefer-System32.
-                                                  "111" (default) applies all three; "011" drops only the network-DLL
-                                                  block (a build loading tools or DLLs from a share); "101" drops only
-                                                  the low-integrity block; "000" applies none.
+          --edep, --external-dll-exe-protection <list>
+                                                  DLL/EXE-load protections applied to the service, and inherited by the
+                                                  build: All (default), Off, or a comma-separated list of
+                                                  BlockRemoteDlls (DLLs from network shares), BlockLowLabelDlls
+                                                  (low-integrity DLLs), PreferSystem32Dlls. A build loading tools or
+                                                  DLLs from a share needs BlockLowLabelDlls,PreferSystem32Dlls.
           --up, --upgrade                         Reconcile appsettings.json to the current schema on MSI upgrade:
                                                   add new settings at their defaults, prune settings the schema no longer
                                                   defines, and preserve existing values and the secret. If no secret is
                                                   present, falls back to a full write from --secret/--url/--mode.
           --de, --debug <bool>                    Verbose Java agent logging (true/false)
           --co, --compact-log <bool>              Compact JSON log format (true/false)
-          --r, --retained-logs <int>              Number of rolled log files to keep
+          --r, --retained-logs <int>              Number of rolled log files to keep (at least 1)
           --ma, --max-retries <int>               Max auto-recovery attempts (0 = infinite)
           --max, --max-heap <size>                Agent:MaxHeap - maximum JVM heap (-Xmx), e.g. 512m or 1g;
                                                   "default" clears it (JVM default).
@@ -244,6 +279,9 @@ internal static class UpdateSecretOptions
           --defer-reachability                    Installer use: skip only the URL's TCP check, because a later --merge
                                                   that writes --proxy checks the stored URL through that proxy. Any
                                                   --merge writing --proxy or --proxy-bypass does that check.
+          --grant-config                          Installer use: give appsettings.json (and a Tpm secret's key) to
+                                                  --service-account alone and write nothing else. A repair that changes the
+                                                  service account runs it.
           --px, --proxy <value>                   Connection:Proxy: host:port or http://host:port (no credentials in it),
                                                   'system' (write empty: the system proxy) or 'direct'. Format-checked
                                                   before it is written; --svs does not skip that.
@@ -339,7 +377,6 @@ internal static class UpdateSecretOptions
         AgentJobLimits.MemoryLimitRange(AgentJobLimits.EffectiveMaxMemoryLimitMb);
     private const string CpuRateExpected = AgentJobLimits.CpuRateFormat;
     private const string SocketTimeoutExpected = AgentRemotingProperties.SocketTimeoutFormat;
-    private static readonly string StopTimeoutRange = $"a whole number from 0 to {ServiceLifecycle.MaxStopTimeoutSeconds}";
 
     // Mutable accumulator used by ParseArgs; returned directly to avoid a 10-parameter constructor.
     // Internal so tests can assert what was parsed rather than how the argument array looks afterwards.
@@ -375,6 +412,9 @@ internal static class UpdateSecretOptions
         /// controller is reached through and checks the URL through it then (the installer, #112).
         /// </summary>
         public bool DeferReachability;
+
+        /// <summary>--grant-config: re-grant the existing config (and its TPM key) to --service-account only.</summary>
+        public bool GrantConfig;
 
         // The raw inputs of the three protected settings. Each is checked and resolved ONCE, before any write path
         // runs, into its PLAINTEXT member of Fields (ProxyPassword, WebSocketHeaders, HttpPassword).
@@ -533,8 +573,8 @@ internal static class UpdateSecretOptions
             return null;
         }
 
-        // A bare number parses to any value of T; only named members are valid.
-        if (Enum.TryParse<T>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+        // Only a member's name: a number or a comma list would parse to some member (EnumNames).
+        if (EnumNames.TryParse<T>(value, out var parsed))
         {
             return parsed;
         }
@@ -551,26 +591,40 @@ internal static class UpdateSecretOptions
         ParseEnumOption<DpapiScope>(value, "dpapi-scope", "Machine, User");
 
     /// <summary>
-    /// The three-digit mitigation mask. Empty is "unset" and silent, per <see cref="ParseOrFail"/>; a
-    /// non-empty value that is not three 0/1 digits names the format rather than being ignored.
+    /// The mitigation list (<see cref="ExternalDllExeProtectionMask.TryParse"/>). Empty is "unset" and silent, per
+    /// <see cref="ParseOrFail"/>; anything else that is not the named form names the valid forms rather than being
+    /// ignored.
     /// </summary>
-    internal static MitigationMask? ParseMitigations(string? value)
+    internal static ExternalDllExeProtectionMask? ParseExternalDllExeProtection(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             return null;
         }
 
-        if (MitigationMask.TryParse(value, out var mask))
+        if (ExternalDllExeProtectionMask.TryParse(value, out var mask))
         {
             return mask;
         }
 
-        // Level names from the previous build (Full / AllowNetworkImages / Off) are deliberately NOT accepted
-        // here: they are migrated when found in a stored config, but a new command line states digits.
-        Console.Error.WriteLine(
-            "Error: --mitigations: expected three characters, each 0 or 1. Valid: digits in the order "
-            + "no-remote, no-low-label, prefer-System32, e.g. 111, 011 or 101.");
+        // An earlier build's format (digits, level names) is deliberately NOT accepted here: it is migrated when
+        // found in a stored config, but a new command line states names.
+        Console.Error.WriteLine($"Error: {ExternalDllExeProtectionOption}: unrecognised value. Valid: {ExternalDllExeProtectionMask.ValidForms}.");
+        return null;
+    }
+
+    // --thumbprint: CertificateThumbprintValidator.IsValid, the rule the service applies at start.
+    internal static string? ParseThumbprint(ParseState state, string option, string? raw)
+    {
+        // Empty keeps its meaning (the installer passes an empty JENKINS_THUMBPRINT: no pinning); anything else
+        // must be the thumbprint the service accepts at start, or it is a hard error naming the option, not the value.
+        if (CertificateThumbprintValidator.IsValid(raw))
+        {
+            return raw;
+        }
+
+        Console.Error.WriteLine($"Error: {option} expects {CertificateThumbprintValidator.Format}.");
+        state.Failed = true;
         return null;
     }
 
@@ -636,8 +690,12 @@ internal static class UpdateSecretOptions
     internal static int? ParseInt(string? value) =>
         int.TryParse(value, out var n) ? n : null;
 
-    // Unlike Service:StopTimeoutSeconds read at service start (clamped with a warning, so a bad value cannot
-    // stop the service starting), an out-of-range value here is refused: it is being written, not read.
+    internal static int? ParseMaxRetries(string? value) =>
+        ParseInt(value) is { } n && RecoverySettings.IsValidMaxRetries(n) ? n : null;
+
+    internal static int? ParseRetainedLogs(string? value) =>
+        ParseInt(value) is { } n && LoggingSettings.IsValidRetainedLogs(n) ? n : null;
+
     internal static int? ParseMemoryLimit(string? value) =>
         ParseInt(value) is { } n && AgentJobLimits.IsValidMemoryLimit(n) ? n : null;
 
@@ -648,7 +706,7 @@ internal static class UpdateSecretOptions
         ParseInt(value) is { } n && AgentRemotingProperties.IsValidSocketTimeout(n) ? n : null;
 
     internal static int? ParseStopTimeout(string? value) =>
-        ParseInt(value) is { } n and >= 0 and <= ServiceLifecycle.MaxStopTimeoutSeconds ? n : null;
+        ParseInt(value) is { } n && ServiceLifecycle.IsValidStopTimeoutSeconds(n) ? n : null;
 
     /// <summary>
     /// <c>--dependencies</c>: empty is "unset" (an untouched installer field), <c>none</c> clears the list, and
@@ -703,8 +761,17 @@ internal static class UpdateSecretOptions
     /// </summary>
     internal static string? ParseProxyOption(ParseState state, string option, string? raw)
     {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return null;
+        }
+
         if (string.IsNullOrWhiteSpace(raw))
         {
+            // Not taken as unset: the installer reads any non-empty JENKINS_PROXY as a proxy and defers the URL's
+            // reachability check to the merge that writes it, which an ignored blank value would skip altogether.
+            Console.Error.WriteLine($"Error: {option} is blank. Leave it empty for no proxy.");
+            state.Failed = true;
             return null;
         }
 
@@ -748,6 +815,22 @@ internal static class UpdateSecretOptions
         Console.Error.WriteLine($"Error: {option}: {problem}");
         state.Failed = true;
         return null;
+    }
+
+    /// <summary>False (reported) when more than one of <c>--secret</c>, <c>--secret-file</c> and <c>--secret-env</c> is given.</summary>
+    internal static bool TryCheckSecretSources(ParseState state)
+    {
+        (string Option, string? Value)[] sources =
+            [("--secret", state.SecretArg), ("--secret-file", state.SecretFile), ("--secret-env", state.SecretEnv)];
+        var given = sources.Where(s => s.Value is not null).Select(s => s.Option).ToArray();
+        if (given.Length > 1)
+        {
+            // Refused before any is read: one would win and a --secret-file would be left on disk unread.
+            Console.Error.WriteLine(SecretInput.MutuallyExclusive(given[0], given[1]));
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>

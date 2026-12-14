@@ -36,9 +36,10 @@ internal static class TpmSecretProtector
         Protect(secret, serviceAccount, machineKey: true);
 
     /// <summary>Decrypts a base64 ciphertext produced by <see cref="Protect(string, string?)"/> using the
-    /// machine-scoped TPM key.</summary>
-    internal static string Resolve(string base64Cipher) =>
-        Resolve(base64Cipher, machineKey: true);
+    /// machine-scoped TPM key. <paramref name="settingName"/> is the <c>Section:Key</c> the value came from (the
+    /// agent secret, the proxy password or the WebSocket headers), named in error messages.</summary>
+    internal static string Resolve(string base64Cipher, string settingName) =>
+        Resolve(base64Cipher, machineKey: true, settingName);
 
     // machineKey is overridable so tests can round-trip with a user-scoped key (no elevation required);
     // production always uses machine-scoped keys created by the elevated installer.
@@ -63,7 +64,7 @@ internal static class TpmSecretProtector
         }
     }
 
-    internal static string Resolve(string base64Cipher, bool machineKey)
+    internal static string Resolve(string base64Cipher, bool machineKey, string settingName = ConfigKeys.Secret.ValuePath)
     {
         byte[] cipher;
         try
@@ -73,14 +74,14 @@ internal static class TpmSecretProtector
         catch (FormatException ex)
         {
             throw new InvalidOperationException(
-                "AgentSecret is not valid Base64. Re-run update-secret with --mode Tpm to re-encrypt.", ex);
+                $"{settingName} is not valid Base64. Re-run update-secret with --mode Tpm to re-encrypt.", ex);
         }
 
         var openOptions = machineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None;
         if (!CngKey.Exists(KeyName, Provider, openOptions))
         {
             throw new InvalidOperationException(
-                "TPM key not found. The secret was protected on a different machine, or the TPM was " +
+                $"TPM key not found, so {settingName} cannot be decrypted. It was protected on a different machine, or the TPM was " +
                 "cleared/reset. Re-run update-secret with --mode Tpm on this machine.");
         }
 
@@ -93,7 +94,7 @@ internal static class TpmSecretProtector
         catch (CryptographicException ex)
         {
             throw new InvalidOperationException(
-                "TPM decryption failed. The service account may lack use-rights on the TPM key, or the " +
+                $"TPM decryption failed for {settingName}. The service account may lack use-rights on the TPM key, or the " +
                 "ciphertext is corrupt. Re-run update-secret with --mode Tpm and --service-account.", ex);
         }
     }
@@ -190,14 +191,18 @@ internal static class TpmSecretProtector
 
     // Removes the persisted key. Used by uninstall (SecretPurger) to leave no TPM object behind, and by the
     // round-trip tests so they don't litter the TPM store.
-    internal static void DeleteKey(bool machineKey)
+    // False when there was no key to delete.
+    internal static bool DeleteKey(bool machineKey)
     {
         var openOptions = machineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None;
-        if (CngKey.Exists(KeyName, Provider, openOptions))
+        if (!CngKey.Exists(KeyName, Provider, openOptions))
         {
-            using var key = CngKey.Open(KeyName, Provider, openOptions);
-            key.Delete();
+            return false;
         }
+
+        using var key = CngKey.Open(KeyName, Provider, openOptions);
+        key.Delete();
+        return true;
     }
 
     private static CngKey OpenOrCreateKey(bool machineKey)
@@ -220,25 +225,126 @@ internal static class TpmSecretProtector
         return CngKey.Create(CngAlgorithm.Rsa, KeyName, creationParams);
     }
 
-    // Replaces the key's DACL: SYSTEM + Administrators full control, the service account read/use only.
-    private static void GrantKeyAccess(CngKey key, string serviceAccount)
+    // SYSTEM and Administrators full control: the installer (SYSTEM) re-protects and uninstall deletes the key.
+    private static DiscretionaryAcl BaseKeyDacl()
     {
-        var account = ResolveAccountSid(serviceAccount);
-        var system = ServiceAcl.LocalSystem;
-        var admins = ServiceAcl.Administrators;
-
         var dacl = new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3);
-        dacl.AddAccess(AccessControlType.Allow, system, GenericAll, InheritanceFlags.None, PropagationFlags.None);
-        dacl.AddAccess(AccessControlType.Allow, admins, GenericAll, InheritanceFlags.None, PropagationFlags.None);
+        dacl.AddAccess(AccessControlType.Allow, ServiceAcl.LocalSystem, GenericAll, InheritanceFlags.None, PropagationFlags.None);
+        dacl.AddAccess(AccessControlType.Allow, ServiceAcl.Administrators, GenericAll, InheritanceFlags.None, PropagationFlags.None);
+        return dacl;
+    }
+
+    // Replaces the key's DACL: SYSTEM + Administrators full control, the service account read/use only.
+    private static void GrantKeyAccess(CngKey key, string serviceAccount) =>
+        key.SetProperty(new CngProperty(SecurityDescriptorProperty, ReaderOnlyDescriptor(ResolveAccountSid(serviceAccount)),
+            DaclSecurityInformation | CngPropertyOptions.Persist));
+
+    /// <summary>The key's whole descriptor: SYSTEM + Administrators full control, <paramref name="account"/> read/use
+    /// only, and nobody else.</summary>
+    internal static byte[] ReaderOnlyDescriptor(SecurityIdentifier account)
+    {
+        var dacl = BaseKeyDacl();
         dacl.AddAccess(AccessControlType.Allow, account, GenericRead, InheritanceFlags.None, PropagationFlags.None);
 
         var sd = new CommonSecurityDescriptor(
-            isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent, admins, null, null, dacl);
+            isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent, ServiceAcl.Administrators, null, null, dacl);
         var sdBytes = new byte[sd.BinaryLength];
         sd.GetBinaryForm(sdBytes, 0);
+        return sdBytes;
+    }
 
-        key.SetProperty(new CngProperty(
-            SecurityDescriptorProperty, sdBytes, DaclSecurityInformation | CngPropertyOptions.Persist));
+    /// <summary>
+    /// Gives the existing machine key to <paramref name="serviceAccount"/> ALONE: every other reader, the previous
+    /// service account included, loses it. For a repair that changes SERVICE_ACCOUNT (update-secret --grant-config),
+    /// whose rollback runs this again with the previous account. The key itself is kept: it is non-exportable, so its
+    /// DACL is the only way to it, and a new key would mean re-encrypting every protected value during a repair.
+    /// False when there is no machine key.
+    /// </summary>
+    internal static bool ReplaceExistingKeyAccess(string serviceAccount)
+    {
+        var account = ResolveAccountSid(serviceAccount);
+        try
+        {
+            if (!CngKey.Exists(KeyName, Provider, CngKeyOpenOptions.MachineKey))
+            {
+                return false;
+            }
+
+            using var key = CngKey.Open(KeyName, Provider, CngKeyOpenOptions.MachineKey);
+            key.SetProperty(new CngProperty(
+                SecurityDescriptorProperty, ReaderOnlyDescriptor(account), DaclSecurityInformation | CngPropertyOptions.Persist));
+            return true;
+        }
+        catch (CryptographicException ex)
+        {
+            throw new InvalidOperationException(
+                $"Could not give {serviceAccount} the TPM key: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// Adds read/use rights for <paramref name="serviceAccount"/> to the existing machine key, keeping every grant it
+    /// already has. An upgrade that changes SERVICE_ACCOUNT keeps the secret (and so never calls
+    /// <see cref="Protect(string, string?)"/>), which left the key usable only by the previous account. Additive, not a
+    /// replacement: a rolled-back upgrade restores the previous account, which must still be able to decrypt.
+    /// False when there is no machine key.
+    /// </summary>
+    internal static bool GrantExistingKeyAccess(string serviceAccount)
+    {
+        var account = ResolveAccountSid(serviceAccount);
+        try
+        {
+            if (!CngKey.Exists(KeyName, Provider, CngKeyOpenOptions.MachineKey))
+            {
+                return false;
+            }
+
+            using var key = CngKey.Open(KeyName, Provider, CngKeyOpenOptions.MachineKey);
+            var current = key.GetProperty(SecurityDescriptorProperty, DaclSecurityInformation).GetValue();
+            var updated = WithReader(current, account);
+            if (updated is not null)
+            {
+                key.SetProperty(new CngProperty(
+                    SecurityDescriptorProperty, updated, DaclSecurityInformation | CngPropertyOptions.Persist));
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            // ArgumentException: a descriptor CommonSecurityDescriptor cannot parse.
+            throw new InvalidOperationException(
+                $"Could not grant {serviceAccount} use-rights on the TPM key: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>The key's security descriptor with <paramref name="account"/> allowed to read/use it, or <c>null</c>
+    /// when it already is.</summary>
+    internal static byte[]? WithReader(byte[]? descriptor, SecurityIdentifier account)
+    {
+        var sd = descriptor is { Length: > 0 }
+            ? new CommonSecurityDescriptor(isContainer: false, isDS: false, descriptor, 0)
+            : new CommonSecurityDescriptor(isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent,
+                ServiceAcl.Administrators, null, null, BaseKeyDacl());
+        // A NULL DACL grants everyone everything, and CommonSecurityDescriptor shows it as an Everyone-full-control
+        // ACL, so it is detected on the raw form: replace it with the installer's base grants.
+        if (descriptor is { Length: > 0 } && new RawSecurityDescriptor(descriptor, 0).DiscretionaryAcl is null)
+        {
+            sd.DiscretionaryAcl = BaseKeyDacl();
+        }
+        foreach (var ace in sd.DiscretionaryAcl!)
+        {
+            if (ace is CommonAce { AceQualifier: AceQualifier.AccessAllowed } allowed
+                && allowed.SecurityIdentifier == account && (allowed.AccessMask & GenericRead) == GenericRead)
+            {
+                return null;
+            }
+        }
+
+        sd.DiscretionaryAcl.AddAccess(AccessControlType.Allow, account, GenericRead, InheritanceFlags.None, PropagationFlags.None);
+        var bytes = new byte[sd.BinaryLength];
+        sd.GetBinaryForm(bytes, 0);
+        return bytes;
     }
 
     /// <summary>

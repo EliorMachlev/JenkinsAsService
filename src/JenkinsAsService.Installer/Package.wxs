@@ -23,7 +23,7 @@
     <?define JasDefaultDpapiScope = "Machine" ?>
     <?define JasDefaultRetainedLogs = "3" ?>
     <?define JasDefaultMaxRetries = "0" ?>
-    <?define JasDefaultMitigations = "111" ?>
+    <?define JasDefaultEdep = "All" ?>
     <?define JasDefaultServiceAccount = "NT SERVICE\Jenkins" ?>
 
     <Icon Id="Logo.ico" SourceFile="$(var.ProjectDir)..\..\Resources\Logo.ico" />
@@ -46,25 +46,27 @@
          reproduces current behaviour. Bool fields use "1" (checked) / "" (unchecked) from checkboxes. -->
     <Property Id="JENKINS_METHOD" Value="$(var.JasDefaultMethod)" Secure="yes" />
     <Property Id="JENKINS_DPAPI_SCOPE" Value="$(var.JasDefaultDpapiScope)" Secure="yes" />
+    <!-- JENKINS_VIA_FILE / JENKINS_SANITIZE_ENV default ON, so they are NOT checkbox properties: an unset
+         property forwarded by the bundle arrives empty, and an empty checkbox property is "unchecked", which
+         silently turned both protections off on every .exe install. Empty is restored to 1 below, 0 / false /
+         no / off turns one off, and the wizard's boxes are the UI-only JAS_VIA_FILE_BOX / JAS_SANITIZE_ENV_BOX,
+         seeded below and written back as 1 or 0 by Next - the same shape as the trust-store box. -->
     <Property Id="JENKINS_VIA_FILE" Value="1" Secure="yes" />
     <Property Id="JENKINS_CUSTOM_ARGS" Secure="yes" />
     <Property Id="JENKINS_ALLOWED_ENV" Secure="yes" />
     <Property Id="JENKINS_SANITIZE_ENV" Value="1" Secure="yes" />
-    <!-- Three 0/1 digits: no-remote, no-low-label, prefer-System32. Secure, because the wizard composes
+    <!-- All, Off, or a comma-separated list of BlockRemoteDlls, BlockLowLabelDlls, PreferSystem32Dlls (the
+         format update-secret's - -external-dll-exe-protection takes). Secure, because the wizard composes
          it in the UI sequence and it has to survive the handoff to the elevated execute sequence. -->
-    <Property Id="JENKINS_MITIGATIONS" Value="$(var.JasDefaultMitigations)" Secure="yes" />
+    <Property Id="JENKINS_EDEP" Value="$(var.JasDefaultEdep)" Secure="yes" />
 
-    <!-- UI-only, and deliberately NOT Secure: none of these reaches a custom action. MITIGATIONS_MODE is
+    <!-- UI-only, and deliberately NOT Secure: none of these reaches a custom action. EDEP_MODE is
          the Full/Custom radio (ICE34 requires a RadioButtonGroup's property to have a Property row), the
-         JENKINS_MIT_* trio are the per-flag checkboxes, and the JAS_MIT_B* are the scratch digits the Next
-         button concatenates. The checkboxes have no Property row: they are seeded by the SeedMitigation*
-         SetProperty rows below, which tick all three unless an incoming JENKINS_MITIGATIONS clears a digit -
-         so Custom starts from Full rather than from 000, and an operator who picks Custom and presses Next
-         without touching a box still installs 111. Full does not consult the boxes at all. -->
-    <Property Id="JENKINS_MITIGATIONS_MODE" Value="Full" />
-    <Property Id="JAS_MIT_B1" Value="1" />
-    <Property Id="JAS_MIT_B2" Value="1" />
-    <Property Id="JAS_MIT_B3" Value="1" />
+         JENKINS_EDEP_* trio are the per-flag checkboxes, which the Next button turns into the value. The checkboxes have no Property row: they are seeded by the SeedEdep*
+         SetProperty rows below, which tick all three unless an incoming JENKINS_EDEP leaves a switch
+         out - so Custom starts from Full rather than from Off, and an operator who picks Custom and presses Next
+         without touching a box still installs All. Full does not consult the boxes at all. -->
+    <Property Id="JENKINS_EDEP_MODE" Value="Full" />
     <Property Id="JENKINS_DEBUG" Secure="yes" />
     <Property Id="JENKINS_COMPACT_LOG" Secure="yes" />
     <Property Id="JENKINS_RETAINED_LOGS" Value="$(var.JasDefaultRetainedLogs)" Secure="yes" />
@@ -120,8 +122,15 @@
          For a password-based or gMSA account override SERVICE_ACCOUNT='DOMAIN\svc' (+ '$' for gMSA) and
          SERVICE_PASSWORD (empty for gMSA/virtual). The data-folder ACL is derived from SERVICE_ACCOUNT, so
          there is one identity to get right; the separate SERVICE_ACCOUNT_DOMAIN/SERVICE_ACCOUNT_NAME pair
-         the old util:PermissionEx authoring needed is gone. ─── -->
-    <Property Id="SERVICE_ACCOUNT" Value="$(var.JasDefaultServiceAccount)" Secure="yes" />
+         the old util:PermissionEx authoring needed is gone.
+         NO Value here, unlike the other defaulted settings: an upgrade or repair that does not pass
+         SERVICE_ACCOUNT again must keep the recorded account (InstallLocation.wxs recovers it), and a
+         Property-table default would read as "passed". The default comes from the empty-value restore below,
+         which runs after the recovery. The password is never recorded, and it is needed only when the service
+         is created or changes account: a fresh install, an approved repair that changes the account, and an
+         upgrade from 1.15 or earlier, whose removal still deletes the service. register-service updates an
+         existing registration in place, keeping the password Windows stored for it. ─── -->
+    <Property Id="SERVICE_ACCOUNT" Secure="yes" />
     <Property Id="SERVICE_PASSWORD" Secure="yes" Hidden="yes" />
 
     <!-- Opt-out of update-secret's verification of the URL and Java path it writes (absolute URL with an
@@ -161,6 +170,12 @@
          say what is wrong. LaunchConditions runs first. A full path has a drive (":\") or is a UNC path ("\\"); this is a
          one-sided check, and update-secret and grant-data-access still refuse what it lets through. Unset is fine: the
          default folders apply, or InstallLocation.wxs recovered the previous install's absolute ones. -->
+    <!-- The MSI writes the config as SYSTEM, so a User-scope DPAPI secret would be bound to SYSTEM's profile, not the
+         service account's. The merge that once took the scope only relabelled the Machine-scope secret, which left
+         it readable by any local process while the config claimed User. Refused; update-secret with its impersonate option does
+         it as the service account. -->
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_DPAPI_SCOPE OR JENKINS_DPAPI_SCOPE ~= &quot;Machine&quot;"
+            Message="JENKINS_DPAPI_SCOPE can only be Machine when set through the installer, which runs as SYSTEM. For User scope, install with Machine and then run, as an administrator: JenkinsAsService.exe update-secret --mode Dpapi --dpapi-scope User --impersonate --username ACCOUNT (password in JAS_IMPERSONATE_PASSWORD)." />
     <Launch Condition="Installed OR NOT DATAFOLDER OR DATAFOLDER &gt;&lt; &quot;:\&quot; OR DATAFOLDER &lt;&lt; &quot;\\&quot;"
             Message="DATAFOLDER must be a full path, such as D:\JenkinsData, or a UNC path. A relative path cannot be used." />
     <Launch Condition="Installed OR NOT INSTALLFOLDER OR INSTALLFOLDER &gt;&lt; &quot;:\&quot; OR INSTALLFOLDER &lt;&lt; &quot;\\&quot;"
@@ -186,6 +201,10 @@
             Message="The CA certificate, remoting log and logging config paths cannot contain a double quote or end with a backslash." />
     <Launch Condition="Installed OR NOT (JENKINS_BASIC_AUTH_USER &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_BASIC_AUTH_USER &gt;&gt; &quot;\&quot; OR JENKINS_BASIC_AUTH_PASSWORD &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_BASIC_AUTH_PASSWORD &gt;&gt; &quot;\&quot;)"
             Message="The HTTP Basic user name and password cannot contain a double quote or end with a backslash when set through the installer. Set them afterwards with: JenkinsAsService.exe update-secret --merge --basic-auth-user NAME --basic-auth-password-env VAR." />
+    <!-- The custom arguments and allowed environment variables travel quoted mid-line on WriteAdvanced3: a trailing
+         '\' swallows the options after them, and a quote splits the value into stray tokens that fail the install. -->
+    <Launch Condition="Installed OR NOT (JENKINS_CUSTOM_ARGS &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_CUSTOM_ARGS &gt;&gt; &quot;\&quot; OR JENKINS_ALLOWED_ENV &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_ALLOWED_ENV &gt;&gt; &quot;\&quot;)"
+            Message="The custom Java arguments and allowed environment variables cannot contain a double quote or end with a backslash when set through the installer. Set quoted arguments afterwards with: JenkinsAsService.exe update-secret --merge --custom-args VALUE." />
     <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
     <!-- update-secret refuses a CA certificate while the Windows trust store is on, and a fresh install writes the
@@ -216,10 +235,11 @@
          nothing on the bundle side ever could.
          Restored before CostFinalize, so both the wizard and the custom actions see the real value, and with
          Sequence="both" because a silent install executes only the execute table.
-         DELIBERATELY NOT DONE FOR THE CHECKBOX PROPERTIES (JENKINS_VIA_FILE, JENKINS_SANITIZE_ENV,
-         JENKINS_DEBUG, JENKINS_COMPACT_LOG): there empty is a real value, "unchecked", and restoring a
-         default would make a cleared checkbox impossible to express. Nor for DATAFOLDER, a directory whose
-         empty case is what lets InstallLocation.wxs recover the previous install's path. -->
+         DELIBERATELY NOT DONE FOR THE CHECKBOX PROPERTIES (JENKINS_DEBUG, JENKINS_COMPACT_LOG and the other
+         opt-in boxes): there empty is a real value, "unchecked", and also their default, so nothing is lost.
+         JENKINS_VIA_FILE and JENKINS_SANITIZE_ENV default on and are therefore restored here; their boxes are
+         separate UI-only properties (see above). Nor for DATAFOLDER, a directory whose empty case is what lets
+         InstallLocation.wxs recover the previous install's path. -->
     <SetProperty Id="JENKINS_SECRET_MODE" Value="$(var.JasDefaultSecretMode)" Before="CostFinalize"
                  Sequence="both" Condition="NOT JENKINS_SECRET_MODE" />
     <SetProperty Id="JENKINS_METHOD" Value="$(var.JasDefaultMethod)" Before="CostFinalize"
@@ -230,38 +250,61 @@
                  Sequence="both" Condition="NOT JENKINS_RETAINED_LOGS" />
     <SetProperty Id="JENKINS_MAX_RETRIES" Value="$(var.JasDefaultMaxRetries)" Before="CostFinalize"
                  Sequence="both" Condition="NOT JENKINS_MAX_RETRIES" />
-    <SetProperty Id="JENKINS_MITIGATIONS" Value="$(var.JasDefaultMitigations)" Before="CostFinalize"
-                 Sequence="both" Condition="NOT JENKINS_MITIGATIONS" />
+    <SetProperty Id="JENKINS_EDEP" Value="$(var.JasDefaultEdep)" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_EDEP" />
+    <SetProperty Id="JENKINS_VIA_FILE" Value="1" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_VIA_FILE" />
+    <SetProperty Id="JENKINS_SANITIZE_ENV" Value="1" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_SANITIZE_ENV" />
+    <!-- For SERVICE_ACCOUNT this is also the ONLY source of the default (no Property-table value), applied
+         after InstallLocation.wxs has recovered a recorded account. -->
     <SetProperty Id="SERVICE_ACCOUNT" Value="$(var.JasDefaultServiceAccount)" Before="CostFinalize"
                  Sequence="both" Condition="NOT SERVICE_ACCOUNT" />
 
-    <!-- ─── Seed the Advanced Options mitigation controls from an incoming JENKINS_MITIGATIONS ───
-         A full-UI install with JENKINS_MITIGATIONS=011 on the msiexec command line used to install 111: the
-         Next button on AdvancedOptionsDlg recomposes the property from the radio (default Full) and the three
-         checkboxes, so the command-line value never survived the wizard. These rows make the controls SHOW
-         the incoming value instead, so pressing Next reproduces it - and the operator can see and change it.
+    <!-- ─── Seed the Advanced Options mitigation controls from an incoming JENKINS_EDEP ───
+         Without these, a full-UI install with JENKINS_EDEP="BlockLowLabelDlls, PreferSystem32Dlls" on the
+         msiexec command line installed All: the Next button on AdvancedOptionsDlg recomposes the property from the
+         radio (default Full) and the three checkboxes. These rows make the controls SHOW the incoming value
+         instead, so pressing Next reproduces it - and the operator can see and change it.
          UI sequence only: /qn and /passive never draw the dialog, never press Next, and pass the property
          straight through to WriteAdvanced3 exactly as before. An upgrade never shows the page either.
-         Each condition enumerates the valid digit strings explicitly rather than using << / >> substring
-         tests, so a malformed value (a level name, "11") matches nothing: the boxes stay ticked and the
-         mode stays Full. In the wizard that installs 111; a silent install still hands the malformed value
-         to update-secret, which rejects it.
-         A box is ticked ("1") unless its digit is 0 in a valid incoming mask, in which case it is simply left
-         unset (no Property row), which is how an MSI checkbox renders cleared. Order relative
-         to the empty-value restore above does not matter: empty matches no listed value, which yields Full
-         and three ticked boxes - the same as the restored 111. -->
-    <SetProperty Id="JENKINS_MITIGATIONS_MODE" Action="SeedMitigationMode" Value="Custom" Before="CostFinalize"
+         Each condition enumerates the valid values explicitly (~=, ignoring case; the names in their canonical
+         order, with ", " or "," between them) rather than using substring tests, so a malformed value, or an
+         earlier build's digits, matches nothing: the boxes stay ticked and the mode stays Full. A pair in the
+         other order is valid to the service (a set, not a list), so the SeedEdepOrder* rows first rewrite it in
+         canonical order - same meaning, and listing both orders in each condition would pass the 255 characters
+         the Condition column holds (ICE03). Three names in any order mean All, which is what nothing matching
+         seeds. In
+         the wizard that installs All; a silent install still hands the value to update-secret, which rejects
+         anything but the named form.
+         A box is ticked ("1") unless a valid incoming value leaves its switch out, in which case it is simply
+         left unset (no Property row), which is how an MSI checkbox renders cleared. Order relative to the
+         empty-value restore above does not matter: empty matches no listed value, which yields Full and three
+         ticked boxes - the same as the restored All. Generated from the eight masks; edit them together. -->
+    <SetProperty Id="JENKINS_EDEP" Action="SeedEdepOrderRemoteLow" Value="BlockRemoteDlls, BlockLowLabelDlls" Before="SeedEdepOrderRemoteSys32"
                  Sequence="ui"
-                 Condition="JENKINS_MITIGATIONS = &quot;000&quot; OR JENKINS_MITIGATIONS = &quot;001&quot; OR JENKINS_MITIGATIONS = &quot;010&quot; OR JENKINS_MITIGATIONS = &quot;011&quot; OR JENKINS_MITIGATIONS = &quot;100&quot; OR JENKINS_MITIGATIONS = &quot;101&quot; OR JENKINS_MITIGATIONS = &quot;110&quot;" />
-    <SetProperty Id="JENKINS_MIT_REMOTE" Action="SeedMitigationRemote" Value="1" Before="CostFinalize"
+                 Condition="JENKINS_EDEP ~= &quot;BlockLowLabelDlls, BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls,BlockRemoteDlls&quot;" />
+    <SetProperty Id="JENKINS_EDEP" Action="SeedEdepOrderRemoteSys32" Value="BlockRemoteDlls, PreferSystem32Dlls" Before="SeedEdepOrderLowSys32"
                  Sequence="ui"
-                 Condition="NOT (JENKINS_MITIGATIONS = &quot;000&quot; OR JENKINS_MITIGATIONS = &quot;001&quot; OR JENKINS_MITIGATIONS = &quot;010&quot; OR JENKINS_MITIGATIONS = &quot;011&quot;)" />
-    <SetProperty Id="JENKINS_MIT_LOWLABEL" Action="SeedMitigationLowLabel" Value="1" Before="CostFinalize"
+                 Condition="JENKINS_EDEP ~= &quot;PreferSystem32Dlls, BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls,BlockRemoteDlls&quot;" />
+    <SetProperty Id="JENKINS_EDEP" Action="SeedEdepOrderLowSys32" Value="BlockLowLabelDlls, PreferSystem32Dlls" Before="SeedEdepRemote"
                  Sequence="ui"
-                 Condition="NOT (JENKINS_MITIGATIONS = &quot;000&quot; OR JENKINS_MITIGATIONS = &quot;001&quot; OR JENKINS_MITIGATIONS = &quot;100&quot; OR JENKINS_MITIGATIONS = &quot;101&quot;)" />
-    <SetProperty Id="JENKINS_MIT_SYS32" Action="SeedMitigationSys32" Value="1" Before="CostFinalize"
+                 Condition="JENKINS_EDEP ~= &quot;PreferSystem32Dlls, BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls,BlockLowLabelDlls&quot;" />
+    <SetProperty Id="JENKINS_EDEP_REMOTE" Action="SeedEdepRemote" Value="1" Before="SeedEdepLowLabel"
                  Sequence="ui"
-                 Condition="NOT (JENKINS_MITIGATIONS = &quot;000&quot; OR JENKINS_MITIGATIONS = &quot;010&quot; OR JENKINS_MITIGATIONS = &quot;100&quot; OR JENKINS_MITIGATIONS = &quot;110&quot;)" />
+                 Condition="NOT (JENKINS_EDEP ~= &quot;BlockLowLabelDlls, PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls,PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;)" />
+    <SetProperty Id="JENKINS_EDEP_LOWLABEL" Action="SeedEdepLowLabel" Value="1" Before="SeedEdepSys32"
+                 Sequence="ui"
+                 Condition="NOT (JENKINS_EDEP ~= &quot;BlockRemoteDlls, PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls,PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;PreferSystem32Dlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;)" />
+    <SetProperty Id="JENKINS_EDEP_SYS32" Action="SeedEdepSys32" Value="1" Before="SeedEdepMode"
+                 Sequence="ui"
+                 Condition="NOT (JENKINS_EDEP ~= &quot;BlockRemoteDlls, BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls,BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;BlockRemoteDlls&quot; OR JENKINS_EDEP ~= &quot;BlockLowLabelDlls&quot; OR JENKINS_EDEP ~= &quot;Off&quot;)" />
+    <!-- Custom exactly when a box was left cleared above, i.e. for every valid value except All. Derived from
+         the boxes rather than enumerating the ten values again: that list is 478 characters, and the sequence
+         table's Condition column holds 255 (ICE03). Hence the Before chain: the boxes must be seeded first. -->
+    <SetProperty Id="JENKINS_EDEP_MODE" Action="SeedEdepMode" Value="Custom" Before="CostFinalize"
+                 Sequence="ui"
+                 Condition="NOT JENKINS_EDEP_REMOTE OR NOT JENKINS_EDEP_LOWLABEL OR NOT JENKINS_EDEP_SYS32" />
 
     <!-- ─── Seed the Network Options checkboxes ───
          Ticked (the fresh-install default) unless the incoming property says off, in which case the box is left
@@ -272,6 +315,11 @@
                  Condition="NOT (JENKINS_WINDOWS_TRUST_STORE ~= &quot;0&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;false&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;no&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;off&quot;)" />
     <SetProperty Id="JAS_AGENT_PROXY_BOX" Action="SeedAgentProxyBox" Value="1" Before="CostFinalize" Sequence="ui"
                  Condition="NOT (JENKINS_USE_CONNECTION_PROXY ~= &quot;0&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;false&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;no&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;off&quot;)" />
+    <!-- The Security / Advanced Options boxes for the two default-on protections, seeded the same way. -->
+    <SetProperty Id="JAS_VIA_FILE_BOX" Action="SeedViaFileBox" Value="1" Before="CostFinalize" Sequence="ui"
+                 Condition="NOT (JENKINS_VIA_FILE ~= &quot;0&quot; OR JENKINS_VIA_FILE ~= &quot;false&quot; OR JENKINS_VIA_FILE ~= &quot;no&quot; OR JENKINS_VIA_FILE ~= &quot;off&quot;)" />
+    <SetProperty Id="JAS_SANITIZE_ENV_BOX" Action="SeedSanitizeEnvBox" Value="1" Before="CostFinalize" Sequence="ui"
+                 Condition="NOT (JENKINS_SANITIZE_ENV ~= &quot;0&quot; OR JENKINS_SANITIZE_ENV ~= &quot;false&quot; OR JENKINS_SANITIZE_ENV ~= &quot;no&quot; OR JENKINS_SANITIZE_ENV ~= &quot;off&quot;)" />
 
     <!-- Prefill the Java Path field from JAVA_HOME so the wizard shows the detected JDK and how it was found.
          UI sequence only and gated on an empty value, so a silent install that sets no explicit java path
@@ -363,6 +411,14 @@
                   ExeCommand='update-secret --silent --set-data-dir "[DATAFOLDER]\"'
                   Execute="deferred" Impersonate="no" />
 
+    <!-- SetDataDir's twin for an upgrade given a different DATAFOLDER, scheduled AFTER UpgradeConfig: run before it,
+         the Jenkins section it creates in a missing config made UpgradeConfig's repair write take the config for an
+         existing one, and drop the fresh-install defaults (UseWindowsTrustStore, UseConnectionProxy). -->
+    <CustomAction Id="MoveDataDir"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --set-data-dir "[DATAFOLDER]\"'
+                  Execute="deferred" Impersonate="no" />
+
     <!-- Advanced optional fields, applied via the update-secret merge flag. Split across seven CAs purely to
          keep each authored command under the MSI 255-char Target limit.
          EVERY [PROPERTY] expansion in every ExeCommand on this page is quoted, without exception. An empty
@@ -375,7 +431,7 @@
          is one easy character to leave out. -->
     <CustomAction Id="WriteAdvanced1"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --merge --method "[JENKINS_METHOD]" --dpapi-scope "[JENKINS_DPAPI_SCOPE]" --via-file "[JENKINS_VIA_FILE]" --max-retries "[JENKINS_MAX_RETRIES]"'
+                  ExeCommand='update-secret --silent --merge --method "[JENKINS_METHOD]" --via-file "[JENKINS_VIA_FILE]" --max-retries "[JENKINS_MAX_RETRIES]"'
                   Execute="deferred" Impersonate="no" />
     <CustomAction Id="WriteAdvanced2"
                   FileRef="JenkinsAsService.exe"
@@ -383,7 +439,7 @@
                   Execute="deferred" Impersonate="no" />
     <CustomAction Id="WriteAdvanced3"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --merge --custom-args "[JENKINS_CUSTOM_ARGS]" --allowed-env "[JENKINS_ALLOWED_ENV]" --mitigations "[JENKINS_MITIGATIONS]" --agent-name "[JENKINS_AGENT_NAME]"'
+                  ExeCommand='update-secret --silent --merge --custom-args "[JENKINS_CUSTOM_ARGS]" --allowed-env "[JENKINS_ALLOWED_ENV]" --external-dll-exe-protection "[JENKINS_EDEP]" --agent-name "[JENKINS_AGENT_NAME]"'
                   Execute="deferred" Impersonate="no" />
     <!-- The agent JVM settings: a fourth merge, because WriteAdvanced3 has no room left under the limit. An
          unset JENKINS_MAX_HEAP arrives as "" and is not applied; an unticked box arrives as "" and writes false. -->
@@ -392,7 +448,7 @@
                   ExeCommand='update-secret --silent --merge --max-heap "[JENKINS_MAX_HEAP]" --exit-on-oom "[JENKINS_EXIT_ON_OOM]" --heap-dump-on-oom "[JENKINS_HEAP_DUMP_ON_OOM]"'
                   Execute="deferred" Impersonate="no" />
     <!-- Service start-up settings. Only WRITTEN here, to Jenkins:Service in the config: ConfigureRecovery, which
-         runs after InstallServices on install, upgrade and repair, reads them back and applies them to the SCM,
+         runs after RegisterService on install, upgrade and repair, reads them back and applies them to the SCM,
          checking that every named dependency exists (a missing one fails the install, naming it). The config is
          the source of truth, so an upgrade re-applies what the config holds and a later edit takes effect by
          re-running configure-recovery. -->
@@ -464,10 +520,14 @@
          identity, and inspects only the raw Secret:Value string (no decryption). Core args only, to stay under
          the MSI 255-char CA Target limit; they are used only if no secret is present (repair path), which is
          also the only time the URL is verified here: a preserved config writes nothing new, so checks nothing.
-         HideTarget for the same reason as WriteConfig: the formatted command line carries JENKINS_SECRET. -->
+         HideTarget for the same reason as WriteConfig: the formatted command line carries JENKINS_SECRET.
+         The service account is passed as WriteConfig passes it: a repair write without it would leave the new
+         config readable by local users and, in Tpm mode, a key the service account cannot use. The data folder is
+         written only when the config was missing and is rebuilt here: otherwise that rebuild took the default
+         folder, while the registry record and GrantDataAccess kept DATAFOLDER. -->
     <CustomAction Id="UpgradeConfig"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" "[JasSkipVerificationArg]"'
+                  ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" --service-account "[SERVICE_ACCOUNT]" "[JasSkipVerificationArg]" --set-data-dir "[DATAFOLDER]\"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
 
     <!-- Replace util:PermissionEx and util:ServiceConfig, which are unusable across architectures - see
@@ -479,10 +539,122 @@
                   ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[SERVICE_ACCOUNT]"'
                   Execute="deferred" Impersonate="no" />
 
+    <!-- grant-data-access replaces the folder's ACL outright, so the account it replaced loses access. When an
+         upgrade that changed the account then fails, the rollback brings the old service back under the old
+         account: this gives the folder back to it. Scheduled just before GrantDataAccess, so it is in the
+         rollback script whenever GrantDataAccess may have run. Return ignore: a rollback must not stop. -->
+    <!-- An installed version that recorded no account (1.15 and earlier predate the value) may run as any
+         account: the one its registered service logs on as is taken, never the default, which would hand a
+         custom account's folder to NT SERVICE\Jenkins. No service either: no rollback grant, as before.
+         The Services key is not redirected under WOW64, so one search serves all three packages. -->
+    <Property Id="JAS_SERVICE_LOGON" Secure="yes">
+      <RegistrySearch Id="SearchServiceLogon" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\Jenkins"
+                      Name="ObjectName" Type="raw" />
+    </Property>
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountFromService"
+                 Value="[JAS_SERVICE_LOGON]" After="RecordPreviousAccountX86" Sequence="both"
+                 Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SERVICE_LOGON AND NOT JasPreviousServiceAccount" />
+    <CustomAction Id="RollbackGrantDataAccess"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[JasPreviousServiceAccount]"'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <!-- A REPAIR given a SERVICE_ACCOUNT other than the installed one. RegisterService moves the service to
+         the new account and GrantDataAccess gives it the data folder, but no config is written on a repair, so the
+         kept appsettings.json (and a Tpm secret's key) would still name the old account: a service that cannot
+         read its own config. RegrantConfig gives both to the new account, and RollbackRegrantConfig back to the
+         old one if the repair fails.
+         The old account loses access, so the change needs the operator's approval: the BeforeStartDlg checkbox,
+         or APPROVE_ACCOUNT_CHANGE=1 on the command line. Without it the repair is refused before anything is
+         changed - a silent repair cannot ask, and must not change the account unasked. -->
+    <Property Id="APPROVE_ACCOUNT_CHANGE" Secure="yes" />
+    <SetProperty Id="JasRepairChangesAccount" Action="FlagRepairAccountChange" Value="1"
+                 After="CostFinalize" Sequence="execute"
+                 Condition="Installed AND NOT (REMOVE ~= &quot;ALL&quot;) AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
+    <!-- Under 255 characters (ICE03), like the other block messages. -->
+    <CustomAction Id="BlockUnapprovedAccountChange"
+                  Error="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT], which loses access to its config and data. Re-run with APPROVE_ACCOUNT_CHANGE=1 to approve, or without SERVICE_ACCOUNT." />
+    <CustomAction Id="RegrantConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --grant-config --service-account "[SERVICE_ACCOUNT]"'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="RollbackRegrantConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --grant-config --service-account "[JasPreviousServiceAccount]"'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+
     <CustomAction Id="ConfigureRecovery"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='configure-recovery'
                   Execute="deferred" Impersonate="no" />
+
+    <!-- ─── The service registration, in place of ServiceInstall (see Service.wxs). ───
+         RegisterService creates the service or updates it in place on install, upgrade and repair. The account is
+         changed only when it differs from the one the service logs on as, and the password is passed on only when
+         given, so a password-based account keeps the one Windows stored. HideTarget: the command line carries
+         SERVICE_PASSWORD. SnapshotService records the registration before it changes (or that there was none);
+         RollbackRegisterService puts it back, or deletes the service this run created; the commit discards the
+         record. Same shape and the same RollbackDisabled rule as the config snapshot below. -->
+    <CustomAction Id="RollbackRegisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='service-snapshot --restore'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="SnapshotService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='service-snapshot --save'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="RegisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='register-service --account "[SERVICE_ACCOUNT]" --password "[SERVICE_PASSWORD]"'
+                  Execute="deferred" Impersonate="no" HideTarget="yes" />
+    <CustomAction Id="DiscardServiceSnapshot"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='service-snapshot --discard'
+                  Execute="commit" Impersonate="no" Return="ignore" />
+
+    <!-- A real uninstall deletes the service; the old product's removal during an upgrade does not, which is the
+         point of the redesign. If the uninstall then fails, the rollback registers the service again as the
+         account it logged on as (JAS_SERVICE_LOGON) and re-applies the failure actions; a password-based account
+         then needs its password set in services.msc, since Windows never gives one back. Rollback runs in reverse,
+         so RollbackUnregisterService runs before RollbackUnregisterRecovery, and both after RemoveFiles' rollback
+         has put the exe back. -->
+    <CustomAction Id="RollbackUnregisterRecovery"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='configure-recovery'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RollbackUnregisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='register-service --rollback --account "[JAS_SERVICE_LOGON]"'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UnregisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='unregister-service'
+                  Execute="deferred" Impersonate="no" />
+
+    <!-- An upgrade never changes the account: over a version that keeps the service (JasServiceKept,
+         InstallLocation.wxs), a SERVICE_ACCOUNT other than the recorded one is refused before anything is
+         changed. The change belongs to an approved repair of the installed version first (APPROVE_ACCOUNT_CHANGE),
+         which re-grants the config, its key and the data folder. An upgrade from 1.15 or earlier recreates the
+         service anyway, so the account it is given applies there, as before. Under 255 characters (ICE03). -->
+    <SetProperty Id="JasUpgradeChangesAccount" Action="FlagUpgradeAccountChange" Value="1"
+                 After="CostFinalize" Sequence="execute"
+                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND JasServiceKept AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
+    <CustomAction Id="BlockUpgradeAccountChange"
+                  Error="An upgrade does not change the service account ([JasPreviousServiceAccount]). Change it first with a repair of the installed version (SERVICE_ACCOUNT, APPROVE_ACCOUNT_CHANGE=1), then upgrade." />
+    <!-- An approved repair that moves the service to a password-based account must be given the password: the
+         new account has none stored. Refused before anything is changed rather than failing at RegisterService. -->
+    <CustomAction Id="BlockAccountChangeWithoutPassword"
+                  Error="This repair moves the service to [SERVICE_ACCOUNT], which needs a password. Re-run with SERVICE_PASSWORD." />
+
+    <!-- Every removal, upgrades included: StopServices returns at SERVICE_STOPPED while the service process can
+         still be exiting and holding JenkinsAsService.exe, and RemoveFiles then defers the delete to a reboot
+         (3010). PurgeInstallation waits too, but it is skipped when an upgrade removes the old product. Changes
+         nothing; Return="ignore", since a process that outlives the wait only costs that reboot. It runs from the
+         package being removed, so an upgrade benefits from the second upgrade after this one onwards. -->
+    <CustomAction Id="WaitForServiceExit"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='wait-for-exit'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
 
     <!-- Uninstall-only CA: delete the runtime data directory and appsettings.json. Windows Installer removes
          only what it installed, and neither of those was installed - the config is written by WriteConfig and
@@ -492,6 +664,31 @@
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='purge'
                   Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <!-- The undo for appsettings.json, which is not in the File table, so InstallFiles' rollback leaves it as the
+         write chain left it: a fresh install's half-written config (and, under the pointer modes and Tpm, the secret
+         in a store outside it), or an upgrade's config already reconciled to the new schema while the old binaries
+         come back. SnapshotConfig copies the config aside (under its own DACL) before anything writes it, or records
+         that there was none; RollbackConfig puts the copy back, or with none recorded removes what the install wrote
+         (purge config-only; the data directory is kept, since it may hold what was there before); a successful
+         install discards the copy at commit. RollbackConfig is scheduled just before SnapshotConfig: rollback runs
+         in reverse, after every later step is undone and while the exe is still on disk. NOT Installed is a fresh
+         install or the new product of an upgrade, never a repair or an uninstall. Return="ignore" on the rollback
+         and commit halves: neither may fail the transaction. With rollback disabled (policy or DisableRollback)
+         Windows Installer runs neither rollback nor commit actions, so no copy is taken: one would never be discarded,
+         and would sit in the install folder holding the secret. -->
+    <CustomAction Id="RollbackConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='config-snapshot --restore'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="SnapshotConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='config-snapshot --save'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="DiscardConfigSnapshot"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='config-snapshot --discard'
+                  Execute="commit" Impersonate="no" Return="ignore" />
 
     <!-- All CAs must run AFTER InstallFiles (the exe must be on disk to invoke) and BEFORE StartServices:
          the service is registered with Start="install" (ServiceControl, Wait="yes"), so SCM launches it at
@@ -506,7 +703,10 @@
          preserving that ordering guarantee. UpgradeConfig runs on upgrade only (Condition WIX_UPGRADE_DETECTED)
          and performs the non-destructive reconcile instead of rewriting the full config. -->
     <InstallExecuteSequence>
-      <Custom Action="WriteConfig" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="RollbackConfig" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="SnapshotConfig" After="RollbackConfig" Condition="NOT Installed AND NOT RollbackDisabled" />
+      <Custom Action="DiscardConfigSnapshot" After="SnapshotConfig" Condition="NOT Installed" />
+      <Custom Action="WriteConfig" After="DiscardConfigSnapshot" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced1" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced2" After="WriteAdvanced1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
@@ -525,19 +725,44 @@
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on
            disk) and Before StartServices (so the full config exists before SCM launches the service). -->
       <Custom Action="UpgradeConfig" After="SetDataDir" Condition="WIX_UPGRADE_DETECTED" />
+      <!-- An upgrade given a DATAFOLDER other than the recorded one (JasDataFolderChanged, InstallLocation.wxs): the
+           explicit value wins, as documented, in the config too, not only in the registry and the ACL. -->
+      <Custom Action="MoveDataDir" After="UpgradeConfig" Condition="JasDataFolderChanged" />
       <!-- Every non-uninstall path: fresh install, upgrade AND repair. The util: elements these replace were
            component-based and so re-ran whenever their component was (re)installed; the condition reproduces
            that rather than narrowing it, since a repair exists precisely to put back an ACL or a recovery
            setting somebody has cleared. Both are idempotent.
-           BOTH must sit strictly between InstallServices and StartServices, and for the SAME reason, not two:
+           BOTH must sit strictly between RegisterService and StartServices, and for the SAME reason, not two:
            the default identity is the VIRTUAL account NT SERVICE\Jenkins, whose SID does not exist until
-           ServiceInstall creates the service. Grant the ACL before that and LookupAccountName cannot resolve
-           it - 1722 from the custom action, 1603, rollback. (util:PermissionEx scheduled its deferred apply
-           after ServiceInstall for exactly this reason.) They must equally run BEFORE StartServices: the
+           the service is created (RegisterService, formerly ServiceInstall). Grant the ACL before that and
+           LookupAccountName cannot resolve it - 1722 from the custom action, 1603, rollback. (util:PermissionEx
+           scheduled its deferred apply after ServiceInstall for exactly this reason.) They must equally run
+           BEFORE StartServices: the
            service is registered Start="install", so SCM launches it there, into a folder it must already be
            able to write. Test-MsiPlatform.ps1 asserts the window statically, on every package. -->
-      <Custom Action="GrantDataAccess" After="InstallServices" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <!-- The registration first: GrantDataAccess and ConfigureRecovery act on the service, which RegisterService
+           creates, and all of it must be done before StartServices. InstallServices has nothing left to install
+           (no ServiceInstall); it stays the anchor so the window keeps its place. -->
+      <Custom Action="RollbackRegisterService" After="InstallServices" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="SnapshotService" After="RollbackRegisterService" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT RollbackDisabled" />
+      <Custom Action="RegisterService" After="SnapshotService" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="DiscardServiceSnapshot" After="RegisterService" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RollbackGrantDataAccess" After="DiscardServiceSnapshot"
+              Condition="NOT REMOVE=&quot;ALL&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
+      <Custom Action="GrantDataAccess" After="RollbackGrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="ConfigureRecovery" After="GrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <!-- A repair that changes the account: refused unless approved, before anything is changed; when approved,
+           the kept config is re-granted in the same window as GrantDataAccess (the virtual account's SID exists
+           only after RegisterService, and the service starts at StartServices). The rollback row comes first so it
+           is in the rollback script whenever RegrantConfig may have run. -->
+      <Custom Action="BlockUnapprovedAccountChange" After="FlagRepairAccountChange"
+              Condition="JasRepairChangesAccount AND NOT APPROVE_ACCOUNT_CHANGE" />
+      <Custom Action="BlockAccountChangeWithoutPassword" After="BlockUnapprovedAccountChange"
+              Condition="JasRepairChangesAccount AND JasAccountNeedsPassword AND NOT SERVICE_PASSWORD" />
+      <Custom Action="BlockUpgradeAccountChange" After="FlagUpgradeAccountChange"
+              Condition="JasUpgradeChangesAccount" />
+      <Custom Action="RollbackRegrantConfig" After="ConfigureRecovery" Condition="JasRepairChangesAccount" />
+      <Custom Action="RegrantConfig" After="RollbackRegrantConfig" Condition="JasRepairChangesAccount" />
       <!-- Uninstall cleanup. Two parts of the condition, each load-bearing:
              REMOVE="ALL"             - a full uninstall, not a feature-level or partial removal.
              NOT UPGRADINGPRODUCTCODE - the old product's removal during a MAJOR UPGRADE must not purge.
@@ -548,6 +773,14 @@
            Before RemoveFiles, so the exe is still on disk to invoke and the emptied install folder can then
            be removed normally. StopServices has already run by this point, so the service no longer holds
            its log file open. -->
+      <Custom Action="WaitForServiceExit" Before="PurgeInstallation" Condition="REMOVE=&quot;ALL&quot;" />
+      <!-- The same two conditions as PurgeInstallation, for the same reason: an upgrade keeps the service. -->
+      <Custom Action="RollbackUnregisterRecovery" After="WaitForServiceExit"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND JAS_SERVICE_LOGON" />
+      <Custom Action="RollbackUnregisterService" After="RollbackUnregisterRecovery"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND JAS_SERVICE_LOGON" />
+      <Custom Action="UnregisterService" After="RollbackUnregisterService"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PurgeInstallation" Before="RemoveFiles"
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>

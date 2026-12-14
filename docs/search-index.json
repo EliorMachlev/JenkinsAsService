@@ -153,9 +153,9 @@
         "keywords": ["secret via file", "secret off command line", "process table", "get-process", "wmi commandline", "secret file"]
       },
       {
-        "title": "Process mitigations",
+        "title": "External DLL/EXE protection (process mitigations)",
         "url": "configuration.html#process-mitigations",
-        "keywords": ["process mitigations", "mitigation policy", "allow network images", "unc dll", "mapped drive", "noremoteimages", "image load policy", "inherited by child", "build breaks", "hardening level"]
+        "keywords": ["external dll exe protection", "edep", "externaldllexeprotection", "process mitigations", "mitigation policy", "allow network images", "unc dll", "mapped drive", "noremoteimages", "image load policy", "inherited by child", "build breaks", "hardening level"]
       },
       {
         "title": "Environment sanitization",

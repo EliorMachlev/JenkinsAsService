@@ -214,7 +214,7 @@ function Get-MsiControlEvent {
 function Get-MsiExecuteSequence {
     <#
     .SYNOPSIS
-        The package's InstallExecuteSequence as Action/Sequence pairs.
+        The package's InstallExecuteSequence as Action/Sequence/Condition rows.
     .DESCRIPTION
         Custom-action ORDER carries real constraints that nothing in the authoring enforces and no build
         catches - a CA scheduled a few hundred sequence numbers too early still links, still installs on a
@@ -222,7 +222,7 @@ function Get-MsiExecuteSequence {
         back turns that into a static check. Sequence is an integer column, so it is read with IntegerData;
         StringData returns the formatted text and would sort lexically.
     .OUTPUTS
-        Objects with Action and Sequence, ascending.
+        Objects with Action, Sequence and Condition (empty when unconditional).
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -232,7 +232,7 @@ function Get-MsiExecuteSequence {
     try {
         $view = $msi.Database.GetType().InvokeMember(
             'OpenView', 'InvokeMethod', $null, $msi.Database,
-            @('SELECT Action, Sequence FROM InstallExecuteSequence'))
+            @('SELECT Action, Sequence, Condition FROM InstallExecuteSequence'))
         try {
             $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
             while ($true) {
@@ -242,6 +242,7 @@ function Get-MsiExecuteSequence {
                     [pscustomobject]@{
                         Action   = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
                         Sequence = [int]$record.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $record, 2)
+                        Condition = [string]$record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 3)
                     }
                 }
                 finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record) }

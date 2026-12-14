@@ -1,4 +1,5 @@
 // Copyright (c) 2024 All rights reserved
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using FluentAssertions;
@@ -93,6 +94,34 @@ public class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
+    public void An_upgrade_grant_adds_the_new_account_and_keeps_the_previous_one()
+    {
+        var previous = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        var next = new SecurityIdentifier("S-1-5-21-1-2-3-1002");
+        var first = TpmSecretProtector.WithReader(null, previous)!;
+
+        var both = new CommonSecurityDescriptor(false, false, TpmSecretProtector.WithReader(first, next)!, 0);
+
+        both.DiscretionaryAcl!.Cast<CommonAce>().Select(ace => ace.SecurityIdentifier)
+            .Should().Contain([previous, next]);
+        TpmSecretProtector.WithReader(first, previous).Should().BeNull("an account already granted is not added twice");
+    }
+
+    [Fact]
+    public void A_repair_grant_gives_the_key_to_the_new_account_alone()
+    {
+        var previous = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        var next = new SecurityIdentifier("S-1-5-21-1-2-3-1002");
+
+        var sd = new CommonSecurityDescriptor(false, false, TpmSecretProtector.ReaderOnlyDescriptor(next), 0);
+        var readers = sd.DiscretionaryAcl!.Cast<CommonAce>().Select(ace => ace.SecurityIdentifier).ToList();
+
+        readers.Should().Contain(next).And.NotContain(previous, "the previous account loses the key on a repair");
+        readers.Should().Contain(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), "the installer re-protects as SYSTEM");
+        readers.Should().HaveCount(3, "SYSTEM, Administrators and the service account, nobody else");
+    }
+
+    [Fact]
     public void Protect_then_resolve_round_trips_the_secret()
     {
         if (ShouldBailOut(_tpm, "no TPM / Platform Crypto Provider is available on this host"))
@@ -147,6 +176,17 @@ public class TpmSecretProtectorTests : IDisposable
         var act = () => TpmSecretProtector.Resolve("not valid base64!!!", machineKey: false);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*Base64*");
+    }
+
+    /// <summary>The proxy password and WebSocket headers share the agent secret's mode: a failure names its own setting.</summary>
+    [Fact]
+    public void A_resolve_failure_names_the_setting_it_came_from()
+    {
+        var act = () => SecretResolver.ResolveValue("not valid base64!!!", SecretMode.Tpm, DpapiScope.Machine,
+            ConfigKeys.Connection.ProxyPasswordPath);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:ProxyPassword*not valid Base64*")
+            .Which.Message.Should().NotContain("AgentSecret").And.NotContain(ConfigKeys.Secret.ValuePath);
     }
 
     [Fact]

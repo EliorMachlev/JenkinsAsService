@@ -33,7 +33,7 @@ public class ConfigBindingTests
             "Secret": { "Value": "cipher", "Mode": "Tpm", "DpapiScope": "User", "ViaFile": false },
             "Agent": { "JavaPath": "C:/jdk/bin", "CustomArguments": "-noCertificateCheck", "JvmArguments": "-Xmx256m", "DataDirectory": "D:/data" },
             "Hardening": { "SanitizeEnvironment": false, "AllowedEnvironmentVariables": "MAVEN_OPTS",
-                           "ProcessMitigations": "101" },
+                           "ExternalDllExeProtection": "BlockRemoteDlls, PreferSystem32Dlls" },
             "Logging": { "DebugMode": true, "CompactLog": true, "RetainedLogs": 7 },
             "Recovery": { "MaxRetries": 5 }
           }
@@ -59,7 +59,7 @@ public class ConfigBindingTests
         s.Agent.DataDirectory.Should().Be("D:/data");
         s.Hardening.SanitizeEnvironment.Should().BeFalse();
         s.Hardening.AllowedEnvironmentVariables.Should().Be("MAVEN_OPTS");
-        s.Hardening.ProcessMitigations.Should().Be("101");
+        s.Hardening.ExternalDllExeProtection.Should().Be("BlockRemoteDlls, PreferSystem32Dlls");
         s.Logging.DebugMode.Should().BeTrue();
         s.Logging.CompactLog.Should().BeTrue();
         s.Logging.RetainedLogs.Should().Be(7);
@@ -116,7 +116,9 @@ public class ConfigBindingTests
         try
         {
             // Simulate the installer: WriteConfig then the merge CAs.
-            SecretWriter.WriteConfig(tempDir, "secret", SecretMode.Dpapi, "https://jenkins:8443", "agent-x", @"C:\jdk");
+            // The scope comes from the full write: a merge may not relabel a Dpapi secret's scope.
+            SecretWriter.WriteConfig(tempDir, "secret", SecretMode.Dpapi, "https://jenkins:8443", "agent-x", @"C:\jdk",
+                DpapiScope.User);
             SecretWriter.MergeConfig(tempDir, new ConfigMergeFields
             {
                 Method = ConnectionMethod.WebSocket,

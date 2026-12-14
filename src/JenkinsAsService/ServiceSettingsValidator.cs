@@ -37,6 +37,13 @@ internal static class ServiceSettingsValidator
 
         ValidateProxy(settings.Connection);
 
+        if (!CertificateThumbprintValidator.IsValid(settings.Connection.ControllerCertThumbprint))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.ControllerCertThumbprintPath}' must be {CertificateThumbprintValidator.Format}. " +
+                "Leave it empty not to pin the agent.jar download.");
+        }
+
         if (DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is { } dataDirectoryProblem)
         {
             throw new InvalidOperationException(dataDirectoryProblem);
@@ -62,6 +69,24 @@ internal static class ServiceSettingsValidator
         ValidateAgentLogging(settings.Agent);
         ValidateResourceLimits(settings.Agent);
         ValidateRemotingProperties(settings.Remoting);
+
+        if (!ServiceLifecycle.IsValidStopTimeoutSeconds(settings.Service.StopTimeoutSeconds))
+        {
+            throw new InvalidOperationException(ServiceLifecycle.StopTimeoutProblem);
+        }
+
+        if (!RecoverySettings.IsValidMaxRetries(settings.Recovery.MaxRetries))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Recovery.MaxRetriesPath}' must be {RecoverySettings.MaxRetriesFormat}.");
+        }
+
+        if (!LoggingSettings.IsValidRetainedLogs(settings.Logging.RetainedLogs))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Logging.RetainedLogsPath}' must be {LoggingSettings.RetainedLogsFormat} " +
+                $"(default {LoggingSettings.DefaultRetainedLogs}).");
+        }
     }
 
 
@@ -92,6 +117,33 @@ internal static class ServiceSettingsValidator
             : null;
 
     /// <summary>
+    /// Why <c>Agent:JvmArguments</c> or <c>Agent:CustomArguments</c> cannot be used, or null. Shared with
+    /// <c>update-secret</c>, which refuses to write a value the service would then refuse to start with.
+    /// </summary>
+    internal static string? ArgumentsProblem(string? jvmArguments, string? customArguments)
+    {
+        // A quote left open swallows every argument after it into one, silently; most often a quoted folder ending in
+        // a backslash, whose \" reads as an escaped quote.
+        foreach (var (path, value) in new[]
+                 {
+                     (ConfigKeys.Agent.JvmArgumentsPath, jvmArguments),
+                     (ConfigKeys.Agent.CustomArgumentsPath, customArguments),
+                 })
+        {
+            if (AgentArgumentParser.HasUnclosedQuote(value))
+            {
+                return $"'{path}' has a double quote that is never closed. A quoted value ending in a backslash needs it "
+                       + "doubled (\"D:\\build tmp\\\\\"), since \\\" is an escaped quote.";
+            }
+        }
+
+        // The service resolves these itself before every start (the folders it checks and protects), so a malformed
+        // one is refused here by name rather than failing later as a path error.
+        return AgentRemotingOptions.OverridesProblem(
+            AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(customArguments)));
+    }
+
+    /// <summary>
     /// <c>Connection:CaCertificate</c> with <c>Agent:UseWindowsTrustStore</c>, refused at start and by
     /// <c>update-secret</c> before it writes: remoting adds the <c>-cert</c> certificate to a keystore of the JVM's
     /// trust store type, and for Windows-ROOT that is a write into the Windows certificate store, not a private
@@ -110,6 +162,13 @@ internal static class ServiceSettingsValidator
     /// </summary>
     private static void ValidateConnectionOptions(ConnectionSettings connection, bool useWindowsTrustStore)
     {
+        if (!IsValidAgentName(connection.AgentName))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.AgentNamePath}' must be a Jenkins node name: no control characters and none of " +
+                $"{AgentNameForbidden}. Leave it empty to use the computer name.");
+        }
+
         if (!AgentConnectionOptions.IsValidDirect(connection.Direct))
         {
             throw new InvalidOperationException(
@@ -151,6 +210,15 @@ internal static class ServiceSettingsValidator
             throw new InvalidOperationException(conflict);
         }
     }
+
+    // The characters Jenkins refuses in a node name (Jenkins.checkGoodName). '@' also matters to remoting itself:
+    // a -name argument starting with it is read as a file of arguments.
+    private const string AgentNameForbidden = "?*/\\%!@#$^&|<>[]:;";
+
+    /// <summary>Whether <paramref name="name"/> is empty (the computer name is used) or a name Jenkins accepts.</summary>
+    internal static bool IsValidAgentName(string? name) =>
+        string.IsNullOrWhiteSpace(name)
+        || (name.Trim().AsSpan().IndexOfAny(AgentNameForbidden) < 0 && !name.Any(char.IsControl));
 
     // Agent:RemotingLogFile and Agent:LoggingConfig (#125): file paths, with the agent folders' path rule.
     private static void ValidateAgentLogging(AgentSettings agent)
@@ -238,12 +306,9 @@ internal static class ServiceSettingsValidator
             }
         }
 
-        // The service resolves these itself before every start (the folders it checks and protects), so a malformed
-        // one is refused here by name rather than failing later as a path error.
-        if (AgentRemotingOptions.OverridesProblem(
-                AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(agent.CustomArguments))) is { } overrideProblem)
+        if (ArgumentsProblem(agent.JvmArguments, agent.CustomArguments) is { } argumentsProblem)
         {
-            throw new InvalidOperationException(overrideProblem);
+            throw new InvalidOperationException(argumentsProblem);
         }
 
         var tunnel = settings.Connection.Tunnel;

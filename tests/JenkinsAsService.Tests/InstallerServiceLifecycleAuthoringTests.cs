@@ -35,11 +35,13 @@ public class InstallerServiceLifecycleAuthoringTests
     {
         var service = RepoFiles.Installer("Service.wxs");
 
-        foreach (var element in new[] { "ServiceInstall", "ServiceControl" })
-        {
-            ((string?)service.Descendants(Wix + element).Single().Attribute("Name"))
-                .Should().Be(ServiceLifecycle.ServiceName, $"{element} must name the service configure-recovery configures");
-        }
+        // register-service creates it under ServiceLifecycle.ServiceName; ServiceControl starts and stops that one.
+        service.Descendants(Wix + "ServiceInstall").Should().BeEmpty(
+            "ServiceInstall deletes the service whenever an upgrade removes the old product; register-service owns it");
+        var control = service.Descendants(Wix + "ServiceControl").Single();
+        ((string?)control.Attribute("Name")).Should().Be(ServiceLifecycle.ServiceName,
+            "ServiceControl must name the service register-service creates");
+        control.Attribute("Remove").Should().BeNull("only unregister-service deletes it, and only on a real uninstall");
     }
 
     [Fact]
@@ -93,10 +95,25 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void ConfigureRecovery_still_applies_the_config_after_InstallServices_on_every_non_uninstall_path()
+    public void A_changed_data_folder_on_upgrade_is_written_after_the_upgrade_reconcile()
+    {
+        // Before UpgradeConfig, the Jenkins section it creates in a missing config would make the repair write keep
+        // the POCO defaults instead of the fresh-install ones.
+        var rows = Sequence();
+        var move = rows.Single(c => (string?)c.Attribute("Action") == "MoveDataDir");
+        ((string?)move.Attribute("After")).Should().Be("UpgradeConfig");
+        ((string?)move.Attribute("Condition")).Should().Be("JasDataFolderChanged");
+        ((string?)rows.Single(c => (string?)c.Attribute("Action") == "SetDataDir").Attribute("Condition"))
+            .Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED");
+        InstallerVerificationAuthoringTests.Command("MoveDataDir")
+            .Should().Be(InstallerVerificationAuthoringTests.Command("SetDataDir"));
+    }
+
+    [Fact]
+    public void ConfigureRecovery_still_applies_the_config_after_RegisterService_on_every_non_uninstall_path()
     {
         // The lifecycle settings ride on this action: it reads Jenkins:Service from the config, so it needs no
-        // new arguments, and its existing window (after InstallServices, before StartServices) is the right one.
+        // new arguments, and its existing window (after RegisterService, before StartServices) is the right one.
         InstallerVerificationAuthoringTests.Command("ConfigureRecovery").Should().Be("configure-recovery");
 
         var rows = Sequence();
@@ -148,6 +165,77 @@ public class InstallerServiceLifecycleAuthoringTests
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim());
 
         forwarded.Should().Contain([DelayedProperty, DependenciesProperty]);
+    }
+
+    [Fact]
+    public void The_service_is_registered_in_place_before_the_grants_and_kept_by_an_upgrade()
+    {
+        var rows = Sequence();
+        string? After(string action) => (string?)rows.Single(c => (string?)c.Attribute("Action") == action).Attribute("After");
+        string? Condition(string action) => (string?)rows.Single(c => (string?)c.Attribute("Action") == action).Attribute("Condition");
+
+        // Rollback row first, then the snapshot, the registration and the commit-time discard, then the grants.
+        After("RollbackRegisterService").Should().Be("InstallServices");
+        After("SnapshotService").Should().Be("RollbackRegisterService");
+        After("RegisterService").Should().Be("SnapshotService");
+        After("DiscardServiceSnapshot").Should().Be("RegisterService");
+        After("RollbackGrantDataAccess").Should().Be("DiscardServiceSnapshot");
+        foreach (var action in new[] { "RollbackRegisterService", "RegisterService", "DiscardServiceSnapshot" })
+        {
+            Condition(action).Should().Be("NOT REMOVE=\"ALL\"", $"{action} runs on install, upgrade and repair");
+        }
+
+        Condition("SnapshotService").Should().Be("NOT REMOVE=\"ALL\" AND NOT RollbackDisabled");
+
+        // Only a real uninstall deletes it; the old product's removal during an upgrade must not.
+        Condition("UnregisterService").Should().Be("REMOVE=\"ALL\" AND NOT UPGRADINGPRODUCTCODE");
+        After("UnregisterService").Should().Be("RollbackUnregisterService");
+        Condition("RollbackUnregisterService").Should().Contain("NOT UPGRADINGPRODUCTCODE");
+
+        InstallerVerificationAuthoringTests.Command("RegisterService")
+            .Should().Be("register-service --account \"[SERVICE_ACCOUNT]\" --password \"[SERVICE_PASSWORD]\"");
+        InstallerVerificationAuthoringTests.Command("RollbackRegisterService").Should().Be("service-snapshot --restore");
+        InstallerVerificationAuthoringTests.Command("SnapshotService").Should().Be("service-snapshot --save");
+        InstallerVerificationAuthoringTests.Command("DiscardServiceSnapshot").Should().Be("service-snapshot --discard");
+        InstallerVerificationAuthoringTests.Command("UnregisterService").Should().Be("unregister-service");
+
+        var actions = RepoFiles.Installer("Package.wxs").Descendants(Wix + "CustomAction").ToList();
+        string? Attr(string id, string name) => (string?)actions.Single(c => Id(c) == id).Attribute(name);
+        Attr("RegisterService", "HideTarget").Should().Be("yes", "the command line carries SERVICE_PASSWORD");
+        Attr("RollbackRegisterService", "Execute").Should().Be("rollback");
+        Attr("DiscardServiceSnapshot", "Execute").Should().Be("commit");
+        Attr("RegisterService", "Impersonate").Should().Be("no");
+        Attr("UnregisterService", "Impersonate").Should().Be("no");
+    }
+
+    [Theory]
+    // Over a version that keeps the service, an upgrade given another account is refused before anything changes.
+    [InlineData(true, @"CORP\svc", @"CORP\other", true)]
+    [InlineData(true, @"CORP\svc", @"corp\SVC", false)]
+    // 1.15 and earlier delete the service on upgrade anyway, so the account given applies there.
+    [InlineData(false, @"CORP\svc", @"CORP\other", false)]
+    public void An_upgrade_does_not_change_the_account(bool kept, string previous, string account, bool refused)
+    {
+        var props = new Dictionary<string, string>
+        {
+            ["WIX_UPGRADE_DETECTED"] = "{00000000-0000-0000-0000-000000000000}",
+            ["JasPreviousServiceAccount"] = previous,
+            ["SERVICE_ACCOUNT"] = account,
+        };
+        if (kept)
+        {
+            props["JasServiceKept"] = "1";
+        }
+
+        var package = RepoFiles.Installer("Package.wxs");
+        var flag = package.Descendants(Wix + "SetProperty").Single(s => (string?)s.Attribute("Action") == "FlagUpgradeAccountChange");
+        ((string?)flag.Attribute("After")).Should().Be("CostFinalize", "before InstallInitialize removes the old product");
+        MsiCondition.Evaluate((string)flag.Attribute("Condition")!, props).Should().Be(refused);
+
+        var block = Sequence().Single(c => (string?)c.Attribute("Action") == "BlockUpgradeAccountChange");
+        ((string?)block.Attribute("After")).Should().Be("FlagUpgradeAccountChange");
+        ((string)package.Descendants(Wix + "CustomAction").Single(c => Id(c) == "BlockUpgradeAccountChange")
+            .Attribute("Error")!).Length.Should().BeLessThan(255, "CustomAction.Target is capped there (ICE03)");
     }
 
     private static List<XElement> Sequence() =>

@@ -60,7 +60,10 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("https://user@jenkins.example.com:8443/x", "HasUserInfo")]
     [InlineData("https://user:p%40ss@jenkins.example.com:8443", "HasUserInfo")]
     [InlineData("https://user@[::1]:8443", "HasUserInfo")]
-    [InlineData("https://jenkins.example.com:8443/p?c=a@b", "None")]   // an @ after the authority is not userinfo
+    [InlineData("https://jenkins.example.com:8443/p/a@b", "None")]   // an @ after the authority is not userinfo
+    // The agent's -url is the value plus "/": a query or fragment would sit before it.
+    [InlineData("https://jenkins.example.com:8443/jenkins?x=1", "HasQueryOrFragment")]
+    [InlineData("https://jenkins.example.com:8443/#a", "HasQueryOrFragment")]
     [InlineData("not-a-url", "NotAbsolute")]
     [InlineData("", "NotAbsolute")]
     public void The_url_rule_is_absolute_with_an_explicit_port(string url, string expected)
@@ -570,14 +573,102 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         File.ReadAllText(ConfigPath).Should().Be(original);
     }
 
+    // ─── A mistyped value already in the file ───────────────────────────────
+
+    private const string MistypedConfig =
+        """{ "Jenkins": { "Secret": { "Value": "live", "Mode": "Unprotected" }, "Logging": { "RetainedLogs": "three" } } }""";
+
+    [Theory]
+    [InlineData("--merge", "--debug", "1")]
+    [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected", "--svs")]
+    public void A_write_over_a_mistyped_value_is_refused_by_name_and_writes_nothing(params string[] args)
+    {
+        File.WriteAllText(ConfigPath, MistypedConfig);
+        var recorded = new List<string>();
+
+        var (code, _, stderr) = Run(["--silent", .. args], TestVerifiers.AlwaysReachable(recorded));
+
+        code.Should().Be(1);
+        File.ReadAllText(ConfigPath).Should().Be(MistypedConfig);
+        stderr.Should().Contain("'Logging:RetainedLogs' must be a whole number").And.Contain("Nothing was written")
+            .And.NotContain("three");
+        recorded.Should().ContainSingle().Which.Should().Contain("Logging:RetainedLogs");
+    }
+
+    [Fact]
+    public void An_upgrade_repair_write_over_a_mistyped_value_leaves_the_file_unreconciled()
+    {
+        // No secret, so the upgrade repair-writes; the refusal must come before the reconcile touches the file.
+        const string sparse = """{ "Jenkins": { "Logging": { "RetainedLogs": "three" } } }""";
+        File.WriteAllText(ConfigPath, sparse);
+        var recorded = new List<string>();
+
+        var (code, _, stderr) = Run(
+            ["--silent", "--upgrade", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected", "--svs"],
+            TestVerifiers.AlwaysReachable(recorded));
+
+        code.Should().Be(1);
+        File.ReadAllText(ConfigPath).Should().Be(sparse);
+        stderr.Should().Contain("'Logging:RetainedLogs' must be a whole number");
+        recorded.Should().ContainSingle().Which.Should().Contain("Logging:RetainedLogs");
+    }
+
+    [Fact]
+    public void A_failed_impersonated_write_is_recorded_like_any_other_refused_write()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // LogonUser
+        }
+
+        var recorded = new List<string>();
+        var previous = Environment.GetEnvironmentVariable("JAS_IMPERSONATE_PASSWORD");
+        Environment.SetEnvironmentVariable("JAS_IMPERSONATE_PASSWORD", "not-the-password");
+        try
+        {
+            var (code, _, stderr) = Run(["--silent", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
+                "--svs", "--impersonate", "--username", "JasNoSuchUser" + Guid.NewGuid().ToString("N")[..8]],
+                TestVerifiers.AlwaysReachable(recorded));
+
+            code.Should().Be(1);
+            stderr.Should().Contain("LogonUser failed");
+            recorded.Should().ContainSingle().Which.Should().Contain("LogonUser failed",
+                "an EXE custom action loses stderr; the event log is where the reason survives");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("JAS_IMPERSONATE_PASSWORD", previous);
+        }
+    }
+
+    [Fact]
+    public void A_merge_that_supplies_the_mistyped_value_replaces_it()
+    {
+        File.WriteAllText(ConfigPath, MistypedConfig);
+
+        Run(["--silent", "--merge", "--retained-logs", "5"], TestVerifiers.AlwaysReachable()).Code.Should().Be(0);
+
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath))!["Jenkins"]!["Logging"]!["RetainedLogs"]!
+            .GetValue<int>().Should().Be(5);
+    }
+
     [Fact]
     public void Set_data_dir_verifies_nothing()
     {
         var checker = Substitute.For<IConnectivityChecker>();
 
-        Run(["--silent", "--set-data-dir", _tempDir, "--url", _unreachableUrl], new UpdateSecretVerifier(checker, 100))
+        // A folder of its own: the config folder stands in for the install folder, which the data folder may not be.
+        var dataDir = Path.Join(_tempDir, "data");
+        Run(["--silent", "--set-data-dir", dataDir, "--url", _unreachableUrl], new UpdateSecretVerifier(checker, 100))
             .Code.Should().Be(0);
         checker.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Set_data_dir_refuses_the_folder_holding_the_config()
+    {
+        // The overlap is judged against the folder the command writes the config in, not the test host's own.
+        Run(["--silent", "--set-data-dir", _tempDir], TestVerifiers.AlwaysReachable()).Code.Should().Be(1);
     }
 
     // ─── The installer's quoted, possibly-empty skip argument ─────────────────

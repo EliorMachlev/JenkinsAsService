@@ -191,4 +191,91 @@ public class ValidateSettingsTests
         var act = () => ServiceSettingsValidator.Validate(settings);
         act.Should().NotThrow();
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void A_retained_log_count_below_one_is_refused_by_name(int retained)
+    {
+        // Serilog's file sink throws for these while the logger is built, so they must never reach it.
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "secret" },
+            Logging = new() { RetainedLogs = retained },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Logging.RetainedLogsPath}*at least 1*");
+    }
+
+    [Fact]
+    public void A_negative_max_retries_is_refused()
+    {
+        // HasExceededMaxRetries treats anything below 1 as "retry forever", so -1 used to pass as infinite.
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "secret" },
+            Recovery = new() { MaxRetries = -1 },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Recovery.MaxRetriesPath}*");
+    }
+
+    [Fact]
+    public void A_single_retained_log_is_accepted()
+    {
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "secret" },
+            Logging = new() { RetainedLogs = 1 },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(601, false)]
+    [InlineData(0, true)]
+    [InlineData(600, true)]
+    public void A_stop_timeout_outside_0_to_600_fails_the_start_by_name(int seconds, bool accepted)
+    {
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Url = "https://jenkins:8443" },
+            Secret = new() { Value = "secret" },
+            Service = new() { StopTimeoutSeconds = seconds },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        if (accepted)
+        {
+            act.Should().NotThrow();
+        }
+        else
+        {
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage($"*{ConfigKeys.Service.StopTimeoutSecondsPath}*0 to 600*");
+        }
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("build-01", true)]
+    [InlineData("build agent.lab", true)]
+    [InlineData("@node1", false)]
+    [InlineData("a/b", false)]
+    [InlineData("a:b", false)]
+    [InlineData("a\tb", false)]
+    public void AgentName_is_a_name_Jenkins_accepts(string name, bool valid) =>
+        ServiceSettingsValidator.IsValidAgentName(name).Should().Be(valid);
 }
