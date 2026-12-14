@@ -587,9 +587,9 @@
              loses its config and data folder, so Next waits for the operator's approval. The checkbox sets
              APPROVE_ACCOUNT_CHANGE, the same property a silent repair must be given; without it the execute
              sequence refuses the repair (BlockUnapprovedAccountChange). -->
-        <Control Id="AccountText" Type="Text" X="25" Y="180" Width="320" Height="28" NoPrefix="yes" Hidden="yes"
+        <Control Id="AccountText" Type="Text" X="25" Y="176" Width="320" Height="34" NoPrefix="yes" Hidden="yes"
                  ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
-                 Text="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT]. The config and data folder are given to the new account; the old one loses access." />
+                 Text="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT]. The old account loses the config, its key and the data folder to the new one." />
         <Control Id="ApproveAccountChange" Type="CheckBox" X="25" Y="212" Width="320" Height="17" Hidden="yes"
                  Property="APPROVE_ACCOUNT_CHANGE" CheckBoxValue="1" ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
                  Text="I approve changing the service account" />

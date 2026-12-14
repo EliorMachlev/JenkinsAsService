@@ -280,7 +280,7 @@ internal static class UpdateSecretOptions
                                                   that writes --proxy checks the stored URL through that proxy. Any
                                                   --merge writing --proxy or --proxy-bypass does that check.
           --grant-config                          Installer use: give appsettings.json (and a Tpm secret's key) to
-                                                  --service-account and write nothing else. A repair that changes the
+                                                  --service-account alone and write nothing else. A repair that changes the
                                                   service account runs it.
           --px, --proxy <value>                   Connection:Proxy: host:port or http://host:port (no credentials in it),
                                                   'system' (write empty: the system proxy) or 'direct'. Format-checked

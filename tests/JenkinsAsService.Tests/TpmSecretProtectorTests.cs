@@ -108,6 +108,20 @@ public class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
+    public void A_repair_grant_gives_the_key_to_the_new_account_alone()
+    {
+        var previous = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        var next = new SecurityIdentifier("S-1-5-21-1-2-3-1002");
+
+        var sd = new CommonSecurityDescriptor(false, false, TpmSecretProtector.ReaderOnlyDescriptor(next), 0);
+        var readers = sd.DiscretionaryAcl!.Cast<CommonAce>().Select(ace => ace.SecurityIdentifier).ToList();
+
+        readers.Should().Contain(next).And.NotContain(previous, "the previous account loses the key on a repair");
+        readers.Should().Contain(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), "the installer re-protects as SYSTEM");
+        readers.Should().HaveCount(3, "SYSTEM, Administrators and the service account, nobody else");
+    }
+
+    [Fact]
     public void Protect_then_resolve_round_trips_the_secret()
     {
         if (ShouldBailOut(_tpm, "no TPM / Platform Crypto Provider is available on this host"))

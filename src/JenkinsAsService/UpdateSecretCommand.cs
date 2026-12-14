@@ -370,8 +370,10 @@ public static class UpdateSecretCommand
     // folder (grant-data-access), but writes no config: the kept file's DACL, and a Tpm secret's key, still name
     // the previous account, so the service could not read its own config. This gives both to the new account and
     // changes nothing else. The installer runs it only after the operator approved the change, and runs it again
-    // with the previous account if the repair rolls back. Unlike an upgrade a TPM grant failure is an error here:
-    // the account is known to change, so the service would start without access to its secret.
+    // with the previous account if the repair rolls back. The TPM key is given to the new account alone, not added
+    // to as on an upgrade: the old account loses it like the file, and the rollback run gives it back. A failure
+    // is an error here, unlike an upgrade: the account is known to change, so the service would start without
+    // access to its secret.
     private static int RunGrantConfig(string basePath, ParseState args, UpdateSecretVerifier verifier)
     {
         if (args.Merge || args.Upgrade || args.SetDataDir is not null)
@@ -400,7 +402,7 @@ public static class UpdateSecretCommand
             if (InstalledConfig.ParseSecretMode(
                     InstalledConfig.TryReadJenkinsSection(basePath)?[ConfigKeys.Secret.ModePath]) == SecretMode.Tpm)
             {
-                TpmSecretProtector.GrantExistingKeyAccess(args.ServiceAccount);
+                TpmSecretProtector.ReplaceExistingKeyAccess(args.ServiceAccount);
             }
         }
         catch (InvalidOperationException ex)

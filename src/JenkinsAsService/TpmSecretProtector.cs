@@ -235,9 +235,14 @@ internal static class TpmSecretProtector
     }
 
     // Replaces the key's DACL: SYSTEM + Administrators full control, the service account read/use only.
-    private static void GrantKeyAccess(CngKey key, string serviceAccount)
+    private static void GrantKeyAccess(CngKey key, string serviceAccount) =>
+        key.SetProperty(new CngProperty(SecurityDescriptorProperty, ReaderOnlyDescriptor(ResolveAccountSid(serviceAccount)),
+            DaclSecurityInformation | CngPropertyOptions.Persist));
+
+    /// <summary>The key's whole descriptor: SYSTEM + Administrators full control, <paramref name="account"/> read/use
+    /// only, and nobody else.</summary>
+    internal static byte[] ReaderOnlyDescriptor(SecurityIdentifier account)
     {
-        var account = ResolveAccountSid(serviceAccount);
         var dacl = BaseKeyDacl();
         dacl.AddAccess(AccessControlType.Allow, account, GenericRead, InheritanceFlags.None, PropagationFlags.None);
 
@@ -245,9 +250,36 @@ internal static class TpmSecretProtector
             isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent, ServiceAcl.Administrators, null, null, dacl);
         var sdBytes = new byte[sd.BinaryLength];
         sd.GetBinaryForm(sdBytes, 0);
+        return sdBytes;
+    }
 
-        key.SetProperty(new CngProperty(
-            SecurityDescriptorProperty, sdBytes, DaclSecurityInformation | CngPropertyOptions.Persist));
+    /// <summary>
+    /// Gives the existing machine key to <paramref name="serviceAccount"/> ALONE: every other reader, the previous
+    /// service account included, loses it. For a repair that changes SERVICE_ACCOUNT (update-secret --grant-config),
+    /// whose rollback runs this again with the previous account. The key itself is kept: it is non-exportable, so its
+    /// DACL is the only way to it, and a new key would mean re-encrypting every protected value during a repair.
+    /// False when there is no machine key.
+    /// </summary>
+    internal static bool ReplaceExistingKeyAccess(string serviceAccount)
+    {
+        var account = ResolveAccountSid(serviceAccount);
+        try
+        {
+            if (!CngKey.Exists(KeyName, Provider, CngKeyOpenOptions.MachineKey))
+            {
+                return false;
+            }
+
+            using var key = CngKey.Open(KeyName, Provider, CngKeyOpenOptions.MachineKey);
+            key.SetProperty(new CngProperty(
+                SecurityDescriptorProperty, ReaderOnlyDescriptor(account), DaclSecurityInformation | CngPropertyOptions.Persist));
+            return true;
+        }
+        catch (CryptographicException ex)
+        {
+            throw new InvalidOperationException(
+                $"Could not give {serviceAccount} the TPM key: {ex.Message}", ex);
+        }
     }
 
     /// <summary>
