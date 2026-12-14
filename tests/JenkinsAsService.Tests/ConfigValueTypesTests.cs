@@ -28,6 +28,10 @@ public class ConfigValueTypesTests
     [InlineData("Jenkins:Connection:Method", "1", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Jenkins:Connection:Method", "Auto,WebSocket", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Telemetry:Enabled", "on", "'Telemetry:Enabled' must be true or false.")]
+    [InlineData("Jenkins:Logging:RetainedLogs", "0x10", "'Logging:RetainedLogs' must be a whole number.")]
+    [InlineData("Jenkins:Recovery:MaxRetries", "#10", "'Recovery:MaxRetries' must be a whole number.")]
+    [InlineData("Jenkins:Hardening", "off", "'Hardening' must be a section of settings, not a single value.")]
+    [InlineData("Telemetry", "off", "'Telemetry' must be a section of settings, not a single value.")]
     public void A_value_not_of_its_type_is_refused_by_name_without_echoing_it(string key, string value, string message)
     {
         var problems = ConfigValueTypes.Check(Config((key, value)));
@@ -36,6 +40,24 @@ public class ConfigValueTypesTests
             p.Key == key && p.Message == message);
         problems[0].Message.Should().NotContain(value);
     }
+
+    [Theory]
+    [InlineData("Jenkins:Logging:RetainedLogs", " 12 ")]
+    [InlineData("Jenkins:Recovery:MaxRetries", "-1")]
+    [InlineData("Jenkins:Recovery:MaxRetries", "+3")]
+    public void A_decimal_whole_number_is_accepted(string key, string value) =>
+        ConfigValueTypes.Check(Config((key, value))).Should().BeEmpty();
+
+    [Theory]
+    [InlineData("\u0663m")]          // Arabic-Indic three
+    [InlineData("PT\u0663M")]
+    [InlineData("\uFF15h")]          // fullwidth five
+    public void A_duration_in_non_ASCII_digits_is_refused_without_throwing(string value) =>
+        AgentRemotingOptions.IsValidNoReconnectAfter(value).Should().BeFalse();
+
+    [Fact]
+    public void An_empty_section_is_accepted() =>
+        ConfigValueTypes.Check(Json("""{ "Jenkins": { "Hardening": {} }, "Telemetry": {} }""")).Should().BeEmpty();
 
     [Theory]
     [InlineData("""{ "Jenkins": { "Logging": { "RetainedLogs": [3] } } }""", "Jenkins:Logging:RetainedLogs")]
@@ -175,9 +197,10 @@ public class ConfigValueTypesTests
             return;
         }
 
-        // Stricter than binding in one place: an enum number (a member's or not) and a comma list bind, and are
-        // refused here; only a member's name is meant.
-        if (key == "Jenkins:Connection:Method" && value is "5" or "1" or "Auto,WebSocket")
+        // Stricter than binding in two places: an enum number (a member's or not) and a comma list bind, and are
+        // refused here, since only a member's name is meant; a hex whole number binds, and only decimal is meant.
+        if ((key == "Jenkins:Connection:Method" && value is "5" or "1" or "Auto,WebSocket")
+            || (key == "Jenkins:Logging:RetainedLogs" && value == "0x10"))
         {
             bindingThrows.Should().NotThrow();
             problems.Should().ContainSingle().Which.Key.Should().Be(key);

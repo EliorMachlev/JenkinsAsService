@@ -456,7 +456,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
         else
         {
-            _agentName = _settings.Connection.AgentName;
+            _agentName = _settings.Connection.AgentName.Trim();
         }
 
         _secrets = AgentConnectionSecrets.Resolve(_settings, _secretResolver);

@@ -322,7 +322,7 @@ internal static partial class AgentJvmOptions
         return name.Replace('_', '-');
     }
 
-    [GeneratedRegex(@"^(\d{1,19})([kKmMgGtT])$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^([0-9]{1,19})([kKmMgGtT])$", RegexOptions.CultureInvariant)]
     private static partial Regex MaxHeapPattern();
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9.:_+\-]{0,63}$", RegexOptions.CultureInvariant)]

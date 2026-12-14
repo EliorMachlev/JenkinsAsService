@@ -54,6 +54,15 @@ internal static class ConfigValueTypes
 
     private static void Walk(IConfigurationSection section, Type type, object defaults, List<Problem> problems)
     {
+        // The binder ignores a single value where a section belongs ("Hardening": "off"), keeping every default
+        // without a word. An empty object ({}) reads as a null value, so only a real value is reported.
+        if (section.Value is not null)
+        {
+            problems.Add(new Problem(section.Path,
+                $"'{DisplayName(section.Path)}' must be a section of settings, not a single value.", ""));
+            return;
+        }
+
         foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (!property.CanWrite || property.GetIndexParameters().Length > 0)
@@ -113,6 +122,12 @@ internal static class ConfigValueTypes
                 return EnumNames.TryParse(underlying, value.Value, out _);
             }
 
+            // The integer type converters also take hex ("0x10", "#10"); a setting only takes a decimal number.
+            if (IsInteger(underlying) && !DecimalInteger(value.Value))
+            {
+                return false;
+            }
+
             _ = value.Get(type);
             return true;
         }
@@ -120,6 +135,21 @@ internal static class ConfigValueTypes
         {
             return false;
         }
+    }
+
+    private static bool IsInteger(Type type) =>
+        type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(byte)
+        || type == typeof(uint) || type == typeof(ulong) || type == typeof(ushort) || type == typeof(sbyte);
+
+    private static bool DecimalInteger(string? text)
+    {
+        var trimmed = text.AsSpan().Trim();
+        if (trimmed.Length > 0 && trimmed[0] is '+' or '-')
+        {
+            trimmed = trimmed[1..];
+        }
+
+        return trimmed.Length > 0 && !trimmed.ContainsAnyExcept("0123456789");
     }
 
     // Settings are named relative to the Jenkins section everywhere else (ConfigKeys.*Path); Telemetry keeps its own.
