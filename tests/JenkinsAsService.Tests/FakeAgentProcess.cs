@@ -140,7 +140,8 @@ internal sealed class FakeAgentProcessLauncher : IAgentProcessLauncher
 {
     private readonly ConcurrentQueue<FakeAgentProcess> _queued = new();
     public ConcurrentQueue<FakeAgentProcess> Started { get; } = new();
-    public int StartCount { get; private set; }
+    private int _startCount;
+    public int StartCount => Volatile.Read(ref _startCount);
 
     /// <summary>The <see cref="ProcessStartInfo"/> from the most recent <see cref="Start"/> call, so tests can
     /// assert on the launched command line (e.g. that <c>-noReconnect</c> is or isn't present).</summary>
@@ -161,9 +162,10 @@ internal sealed class FakeAgentProcessLauncher : IAgentProcessLauncher
     public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
         Action<string>? onErrorLine = null)
     {
-        StartCount++;
+        // Recorded before the count goes up: tests wait on StartCount from another thread, then read these.
         LastStartInfo = startInfo;
         LastLimits = limits;
+        Interlocked.Increment(ref _startCount);
         var process = _queued.TryDequeue(out var next) ? next : new FakeAgentProcess();
         Started.Enqueue(process);
         return process;
