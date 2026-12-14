@@ -249,7 +249,7 @@ The watchdog is event-driven — it awaits the process exit signal, not a pollin
 
 **Bring-up (no live agent)** — used for both first launch and recovery, so a transient outage at boot doesn't fault the service:
 
-Before the first bring-up, an agent a previous run left behind is stopped (the counterpart of WinSW's Runaway Process Killer, JENKINS-39231): every started `java.exe` is recorded in `agent.pid` in the data folder (PID, image name, start time), the record is dropped when the agent is killed, and a record whose process still matches all three at start-up means the service died without stopping it, so its tree is killed before a second agent connects under the same name.
+Before the first bring-up, an agent a previous run left behind is stopped (the counterpart of WinSW's Runaway Process Killer, JENKINS-39231): every started `java.exe` is recorded in `agent.pid` in the data folder (PID, image name, start time), the record is dropped when the agent is killed, and a record whose process still matches all three at start-up means the service died without stopping it, so its tree is killed before a second agent connects under the same name. If it cannot be stopped, the service stops with a message naming the PID rather than start a second agent beside it.
 
 1. Wait with exponential backoff (10s, 20s, 40s, ... capped at 300s)
 2. Test TCP connectivity — an **unreachable** controller is retried indefinitely and never counts toward `MaxRetries`

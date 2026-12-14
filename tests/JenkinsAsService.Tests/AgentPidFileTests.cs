@@ -11,33 +11,61 @@ public sealed class AgentPidFileTests
 
     private static string PidPath(string dir) => Path.Join(dir, AgentPidFile.FileName);
 
+    private sealed class FakeLeftover(AgentProcessIdentity? identity, bool dies = true, Exception? killFails = null)
+        : ILeftoverProcess
+    {
+        public int Kills { get; private set; }
+        public bool Disposed { get; private set; }
+        public AgentProcessIdentity? Identity => identity;
+        public bool HasExited { get; private set; }
+
+        public void KillTree(TimeSpan wait)
+        {
+            Kills++;
+            if (killFails is not null)
+            {
+                throw killFails;
+            }
+
+            HasExited = dies;
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
     [Fact]
-    public void A_recorded_agent_still_running_is_killed_and_the_record_dropped()
+    public void A_recorded_agent_still_running_is_killed_through_the_handle_it_was_checked_on()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
-        List<int> killed = [];
+        var process = new FakeLeftover(Agent);
+        List<int> opened = [];
 
-        var result = AgentPidFile.KillLeftover(dir, _ => { }, id => id == Agent.Id ? Agent : null, killed.Add);
+        var result = AgentPidFile.KillLeftover(dir, _ => { }, id =>
+        {
+            opened.Add(id);
+            return process;
+        });
 
         result.Should().Be(Agent);
-        killed.Should().Equal(Agent.Id);
+        opened.Should().Equal(Agent.Id); // opened once: checked and killed on the same handle
+        process.Kills.Should().Be(1);
+        process.Disposed.Should().BeTrue();
         File.Exists(PidPath(dir)).Should().BeFalse();
     }
 
     [Theory]
-    [InlineData("other", 0)]   // PID reused by another image
-    [InlineData("java", 1)]    // PID reused by a later java
+    [InlineData("other", 0)] // PID reused by another image
+    [InlineData("java", 1)]  // PID reused by a later java
     public void A_reused_pid_is_never_killed(string name, int laterTicks)
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
-        var running = Agent with { Name = name, StartTimeUtc = Agent.StartTimeUtc.AddTicks(laterTicks) };
-        List<int> killed = [];
+        var process = new FakeLeftover(Agent with { Name = name, StartTimeUtc = Agent.StartTimeUtc.AddTicks(laterTicks) });
 
-        AgentPidFile.KillLeftover(dir, _ => { }, _ => running, killed.Add).Should().BeNull();
+        AgentPidFile.KillLeftover(dir, _ => { }, _ => process).Should().BeNull();
 
-        killed.Should().BeEmpty();
+        process.Kills.Should().Be(0);
         File.Exists(PidPath(dir)).Should().BeFalse();
     }
 
@@ -45,13 +73,13 @@ public sealed class AgentPidFileTests
     public void A_gone_process_or_no_record_kills_nothing()
     {
         using var dir = new TempDirectory();
-        List<int> killed = [];
-        AgentPidFile.KillLeftover(dir, _ => { }, _ => Agent, killed.Add).Should().BeNull();
+        var process = new FakeLeftover(Agent);
+        AgentPidFile.KillLeftover(dir, _ => { }, _ => process).Should().BeNull();
 
         AgentPidFile.Write(dir, Agent, _ => { });
-        AgentPidFile.KillLeftover(dir, _ => { }, _ => null, killed.Add).Should().BeNull();
+        AgentPidFile.KillLeftover(dir, _ => { }, _ => null).Should().BeNull();
 
-        killed.Should().BeEmpty();
+        process.Kills.Should().Be(0);
         File.Exists(PidPath(dir)).Should().BeFalse();
     }
 
@@ -66,25 +94,37 @@ public sealed class AgentPidFileTests
     {
         using var dir = new TempDirectory();
         File.WriteAllText(PidPath(dir), text);
-        List<int> killed = [];
+        var process = new FakeLeftover(Agent);
 
-        AgentPidFile.KillLeftover(dir, _ => { }, _ => Agent, killed.Add).Should().BeNull();
+        AgentPidFile.KillLeftover(dir, _ => { }, _ => process).Should().BeNull();
 
-        killed.Should().BeEmpty();
+        process.Kills.Should().Be(0);
         File.Exists(PidPath(dir)).Should().BeFalse();
     }
 
     [Fact]
-    public void A_failed_kill_is_reported_not_thrown()
+    public void A_failed_kill_keeps_the_record_and_refuses_the_start()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
-        List<string> warnings = [];
 
-        AgentPidFile.KillLeftover(dir, warnings.Add, _ => Agent, _ => throw new InvalidOperationException("denied"))
-            .Should().BeNull();
+        var act = () => AgentPidFile.KillLeftover(dir, _ => { },
+            _ => new FakeLeftover(Agent, killFails: new InvalidOperationException("denied")));
 
-        warnings.Should().ContainSingle().Which.Should().Contain("PID 4242").And.Contain("denied");
+        act.Should().Throw<LeftoverAgentException>().WithMessage("*PID 4242*denied*");
+        File.Exists(PidPath(dir)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void An_agent_still_running_after_the_kill_refuses_the_start()
+    {
+        using var dir = new TempDirectory();
+        AgentPidFile.Write(dir, Agent, _ => { });
+
+        var act = () => AgentPidFile.KillLeftover(dir, _ => { }, _ => new FakeLeftover(Agent, dies: false));
+
+        act.Should().Throw<LeftoverAgentException>().WithMessage("*still running*");
+        File.Exists(PidPath(dir)).Should().BeTrue();
     }
 
     [Fact]

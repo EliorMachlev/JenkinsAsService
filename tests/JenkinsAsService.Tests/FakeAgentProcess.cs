@@ -113,7 +113,16 @@ internal sealed class FakeAgentProcess : IAgentProcess
     /// <summary>What <see cref="SampleActivity"/> reports; null (the default) = cannot be seen.</summary>
     public AgentTreeActivity? Activity { get; set; }
 
-    public AgentTreeActivity? SampleActivity() => Activity;
+    public AgentTreeActivity? SampleActivity()
+    {
+        Interlocked.Increment(ref _samples);
+        return Activity;
+    }
+
+    private int _samples;
+
+    /// <summary>How many times the worker sampled the tree; lets a test wait for an observation, not a delay.</summary>
+    public int SampleCount => Volatile.Read(ref _samples);
 
     /// <summary>Counted as a kill too: callers that only care that the agent was killed still see one.</summary>
     public void KillAll()

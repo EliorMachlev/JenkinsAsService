@@ -226,7 +226,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             // Normal shutdown
         }
-        catch (WorkDirectoryMissingException ex)
+        catch (Exception ex) when (ex is WorkDirectoryMissingException or LeftoverAgentException)
         {
             // An operator condition, not a fault: the message says what to do, a stack trace would only bury it.
             _logger.LogError("{Reason} Stopping the service.", ex.Message);
@@ -1166,6 +1166,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     "{Minutes} min ({Setting}).",
                     AgentJar.FileName, (int)update.IdleWindow.TotalMinutes, ConfigKeys.Agent.JarUpdateIdleMinutesPath);
             }
+
+            // The controller check can take a while: a build that started meanwhile must reset the idle window
+            // before it is judged, not one pass later.
+            update.Observe(agent.SampleActivity(), NowForJarUpdate());
         }
 
         if (!update.ShouldApply(NowForJarUpdate()) || _stopping)
@@ -1427,8 +1431,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
             agent.Kill();
         }
 
+        // Only once it is gone: Kill never throws, so a tree it could not end would otherwise lose its record, and
+        // a service that then died would start a second agent beside it. A slow exit only leaves a stale record,
+        // which the next start ignores once the process no longer matches.
+        var gone = agent.HasExited;
         agent.Dispose();
-        AgentPidFile.Delete(_dataDir);
+        if (gone)
+        {
+            AgentPidFile.Delete(_dataDir);
+        }
 
         // The SEVERE tally belongs to the run that produced it. The crash path reads and clears it just
         // before calling this; clearing here stops a deliberate kill (shutdown, session migration) from

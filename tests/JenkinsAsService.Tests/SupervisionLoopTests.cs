@@ -1483,7 +1483,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
-        await Task.Delay(100, TestContext.Current.CancellationToken); // a few passes: the tree is seen idle from now on
+        await WaitUntil(() => first.SampleCount >= 2); // the tree has been seen idle at minute 0
 
         Interlocked.Exchange(ref minutes, 31);
         await WaitUntil(() => _launcher.StartCount == 2);
@@ -1525,9 +1525,21 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
-        await Task.Delay(100, TestContext.Current.CancellationToken);
+        if (!disabled && !http)
+        {
+            await WaitUntil(() => first.SampleCount >= 2);
+        }
+
+        var seen = first.SampleCount;
         Interlocked.Exchange(ref minutes, 120);
-        await Task.Delay(200, TestContext.Current.CancellationToken);
+        if (!disabled && !http)
+        {
+            await WaitUntil(() => first.SampleCount >= seen + 2); // judged busy at minute 120, more than once
+        }
+        else
+        {
+            await Task.Delay(200, TestContext.Current.CancellationToken); // nothing to wait for: proving a negative
+        }
 
         _launcher.StartCount.Should().Be(1);
         first.GracefulExitRequests.Should().Be(0);

@@ -366,7 +366,10 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 
                 var agentPid = _process.Id;
                 var builds = job.ProcessIds().Count(id => id != agentPid && !IsConsoleHost(id));
-                return new AgentTreeActivity(started, builds);
+
+                // A step that started and ended during the listing is in neither the old count nor the list: a
+                // changed count means the sample is not one consistent moment, so report it as unknown (= busy).
+                return job.TotalProcessCount == started ? new AgentTreeActivity(started, builds) : null;
             }
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or Win32Exception or NotSupportedException)
             {
