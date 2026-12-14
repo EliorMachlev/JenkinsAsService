@@ -247,6 +247,66 @@ internal static class TpmSecretProtector
     }
 
     /// <summary>
+    /// Adds read/use rights for <paramref name="serviceAccount"/> to the existing machine key, keeping every grant it
+    /// already has. An upgrade that changes SERVICE_ACCOUNT keeps the secret (and so never calls
+    /// <see cref="Protect(string, string?)"/>), which left the key usable only by the previous account. Additive, not a
+    /// replacement: a rolled-back upgrade restores the previous account, which must still be able to decrypt.
+    /// False when there is no machine key.
+    /// </summary>
+    internal static bool GrantExistingKeyAccess(string serviceAccount)
+    {
+        var account = ResolveAccountSid(serviceAccount);
+        try
+        {
+            if (!CngKey.Exists(KeyName, Provider, CngKeyOpenOptions.MachineKey))
+            {
+                return false;
+            }
+
+            using var key = CngKey.Open(KeyName, Provider, CngKeyOpenOptions.MachineKey);
+            var current = key.GetProperty(SecurityDescriptorProperty, DaclSecurityInformation).GetValue();
+            var updated = WithReader(current, account);
+            if (updated is not null)
+            {
+                key.SetProperty(new CngProperty(
+                    SecurityDescriptorProperty, updated, DaclSecurityInformation | CngPropertyOptions.Persist));
+            }
+
+            return true;
+        }
+        catch (CryptographicException ex)
+        {
+            throw new InvalidOperationException(
+                $"Could not grant {serviceAccount} use-rights on the TPM key: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>The key's security descriptor with <paramref name="account"/> allowed to read/use it, or <c>null</c>
+    /// when it already is.</summary>
+    internal static byte[]? WithReader(byte[]? descriptor, SecurityIdentifier account)
+    {
+        var sd = descriptor is { Length: > 0 }
+            ? new CommonSecurityDescriptor(isContainer: false, isDS: false, descriptor, 0)
+            : new CommonSecurityDescriptor(isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent,
+                ServiceAcl.Administrators, null, null,
+                new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3));
+        sd.DiscretionaryAcl ??= new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3);
+        foreach (var ace in sd.DiscretionaryAcl)
+        {
+            if (ace is CommonAce { AceQualifier: AceQualifier.AccessAllowed } allowed
+                && allowed.SecurityIdentifier == account && (allowed.AccessMask & GenericRead) == GenericRead)
+            {
+                return null;
+            }
+        }
+
+        sd.DiscretionaryAcl.AddAccess(AccessControlType.Allow, account, GenericRead, InheritanceFlags.None, PropagationFlags.None);
+        var bytes = new byte[sd.BinaryLength];
+        sd.GetBinaryForm(bytes, 0);
+        return bytes;
+    }
+
+    /// <summary>
     /// Resolves the service account through <see cref="AccountSid"/> (which computes a virtual service account's
     /// SID, since the installer grants key access before the service exists), naming the option on failure.
     /// </summary>

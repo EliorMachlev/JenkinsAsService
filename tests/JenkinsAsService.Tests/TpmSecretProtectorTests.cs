@@ -1,4 +1,5 @@
 // Copyright (c) 2024 All rights reserved
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using FluentAssertions;
@@ -90,6 +91,20 @@ public class TpmSecretProtectorTests : IDisposable
             try { TpmSecretProtector.DeleteKey(machineKey: false); } catch { /* best-effort cleanup */ }
             try { TpmSecretProtector.DeleteKey(machineKey: true); } catch { /* best-effort cleanup */ }
         }
+    }
+
+    [Fact]
+    public void An_upgrade_grant_adds_the_new_account_and_keeps_the_previous_one()
+    {
+        var previous = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        var next = new SecurityIdentifier("S-1-5-21-1-2-3-1002");
+        var first = TpmSecretProtector.WithReader(null, previous)!;
+
+        var both = new CommonSecurityDescriptor(false, false, TpmSecretProtector.WithReader(first, next)!, 0);
+
+        both.DiscretionaryAcl!.Cast<CommonAce>().Select(ace => ace.SecurityIdentifier)
+            .Should().Contain([previous, next]);
+        TpmSecretProtector.WithReader(first, previous).Should().BeNull("an account already granted is not added twice");
     }
 
     [Fact]

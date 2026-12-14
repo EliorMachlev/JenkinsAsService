@@ -89,17 +89,39 @@ public static class SecretWriter
         string Protect(ProtectedSetting setting, string plain) =>
             AsIdentity(() => ProcessProtected(setting, plain, mode, dpapiScope, serviceAccount))!;
 
-        foreach (var (setting, plain) in toReprotect)
+        try
         {
-            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] = Protect(setting, plain);
+            foreach (var (setting, plain) in toReprotect)
+            {
+                GetOrCreate(jenkins, ConfigKeys.Connection.Name)[setting.Key] = Protect(setting, plain);
+            }
+
+            if (optionalFields is not null)
+            {
+                ApplyFields(jenkins, WithoutWriteParameters(optionalFields), Protect);
+            }
+
+            WriteRoot(configPath, existingRoot, jenkins, security);
+        }
+        catch when (existingRoot is null)
+        {
+            // A first write that fails after storing values in a pointer store leaves no config naming them, so
+            // neither a rollback's purge nor an uninstall would find them. An existing config still names its
+            // stores (the same default names), so they are left to it.
+            AsIdentity(() =>
+            {
+                RemoveUnwrittenStores(jenkins, mode);
+                return null;
+            });
+            throw;
         }
 
-        if (optionalFields is not null)
+        // A protected value this write cleared or discarded ("") no longer needs the store the writer put it in.
+        AsIdentity(() =>
         {
-            ApplyFields(jenkins, WithoutWriteParameters(optionalFields), Protect);
-        }
-
-        WriteRoot(configPath, existingRoot, jenkins, security);
+            RemoveClearedStores(existingJenkins, jenkins);
+            return null;
+        });
 
         // Emit every schema key on a fresh install. BuildJenkinsSection covers the whole Jenkins schema, but not
         // the Telemetry section, which would otherwise be absent until an MSI upgrade ran the reconcile, and it
@@ -167,6 +189,15 @@ public static class SecretWriter
 
         ApplyFields(jenkins, fields, (setting, plain) => ProtectWithConfiguredMode(jenkins, setting, plain, asIdentity));
         WriteRoot(configPath, existingRoot, jenkins);
+
+        // A cleared value's Credential Manager entry belongs to the identity that stored it, as on the full write.
+        var existing = existingRoot?[ConfigSectionName] as JsonObject;
+        string? Clear()
+        {
+            RemoveClearedStores(existing, jenkins);
+            return null;
+        }
+        _ = asIdentity is null ? Clear() : asIdentity(Clear);
     }
 
     // WriteConfig takes these from its own parameters (the scope the secret was protected with, the server, the
@@ -629,6 +660,54 @@ public static class SecretWriter
     {
         ArgumentNullException.ThrowIfNull(basePath);
         return Path.Join(basePath, ConfigFileName);
+    }
+
+    // The stores this write's pointer mode filled, read back from the section it built. Best-effort: the write's
+    // own failure is what the caller reports.
+    private static void RemoveUnwrittenStores(JsonObject jenkins, SecretMode mode)
+    {
+        if (mode is not (SecretMode.EnvironmentVariable or SecretMode.CredentialManager))
+        {
+            return;
+        }
+
+        SecretPurger.Purge(
+            mode, ExistingString(ExistingObject(jenkins, ConfigKeys.Secret.Name), ConfigKeys.Secret.Value), Console.WriteLine);
+        var connection = ExistingObject(jenkins, ConfigKeys.Connection.Name);
+        foreach (var setting in ProtectedSetting.All)
+        {
+            if (!string.IsNullOrWhiteSpace(ExistingString(connection, setting.Key)))
+            {
+                SecretPurger.PurgeProtected(setting, mode, ExistingString(connection, setting.Key), Console.WriteLine);
+            }
+        }
+    }
+
+    // A pointer-mode value the write cleared left its variable or credential behind - a proxy password readable by
+    // every local user, under EnvironmentVariable. Only the writer's own default names are removed: a custom name
+    // is a store the operator manages.
+    private static void RemoveClearedStores(JsonObject? existingJenkins, JsonObject jenkins)
+    {
+        var oldMode = InstalledConfig.ParseSecretMode(
+            ExistingString(ExistingObject(existingJenkins, ConfigKeys.Secret.Name), ConfigKeys.Secret.Mode));
+        if (oldMode is not (SecretMode.EnvironmentVariable or SecretMode.CredentialManager))
+        {
+            return;
+        }
+
+        var oldConnection = ExistingObject(existingJenkins, ConfigKeys.Connection.Name);
+        var newConnection = ExistingObject(jenkins, ConfigKeys.Connection.Name);
+        foreach (var setting in ProtectedSetting.All)
+        {
+            var oldPointer = ExistingString(oldConnection, setting.Key).Trim();
+            var ownName = oldMode == SecretMode.EnvironmentVariable ? setting.EnvironmentVariable : setting.CredentialTarget;
+            if (string.Equals(oldPointer, ownName, StringComparison.OrdinalIgnoreCase)
+                && newConnection?[setting.Key] is JsonValue cleared
+                && cleared.TryGetValue<string>(out var text) && text.Length == 0)
+            {
+                SecretPurger.PurgeProtected(setting, oldMode.Value, oldPointer, Console.WriteLine);
+            }
+        }
     }
 
     private static JsonObject GetOrCreate(JsonObject parent, string key)

@@ -421,10 +421,19 @@ public static class UpdateSecretCommand
             try
             {
                 ConfigAclHardener.Harden(SecretWriter.ConfigPath(basePath), args.ServiceAccount);
+                // The kept secret's TPM key, likewise: granted only to the account given when it was protected.
+                if (InstalledConfig.ParseSecretMode(
+                        InstalledConfig.TryReadJenkinsSection(basePath)?[ConfigKeys.Secret.ModePath]) == SecretMode.Tpm)
+                {
+                    TpmSecretProtector.GrantExistingKeyAccess(args.ServiceAccount);
+                }
             }
             catch (InvalidOperationException ex)
             {
+                // An EXE CA's console output never reaches the MSI log: record the reason where the installer reads it.
                 Console.Error.WriteLine($"Error: {ex.Message}");
+                EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
+                verifier.Record(ex.Message);
                 return 1;
             }
         }

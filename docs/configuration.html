@@ -633,7 +633,7 @@
     <p><code>Secret:Mode: Tpm</code> encrypts the secret with a non-exportable RSA-2048 key held inside the machine's TPM, via the Microsoft <strong>Platform Crypto Provider</strong>. Unlike DPAPI machine-scope &mdash; whose key is software-derivable by any local admin/SYSTEM &mdash; the TPM private key never leaves the chip, so the ciphertext is bound to this physical machine and cannot be exfiltrated even by a full administrator.</p>
     <ul>
       <li><strong>Protect:</strong> the elevated installer (or <code>update-secret</code>) creates a persistent machine-scoped key (<code>JenkinsAsService-AgentSecret</code>) and RSA-OAEP-SHA256 encrypts the secret into <code>Secret:Value</code>.</li>
-      <li><strong>Resolve:</strong> the service opens the same TPM key and decrypts. Because the key is created by SYSTEM but used by the low-privilege service account, the installer grants that account <em>use</em>-rights on the key &mdash; pass <code>--service-account</code> to <code>update-secret</code> (the MSI does this automatically).</li>
+      <li><strong>Resolve:</strong> the service opens the same TPM key and decrypts. Because the key is created by SYSTEM but used by the low-privilege service account, the installer grants that account <em>use</em>-rights on the key &mdash; pass <code>--service-account</code> to <code>update-secret</code> (the MSI does this automatically). An upgrade that changes the service account adds the new account to the key and keeps the previous one, so a rolled-back upgrade still decrypts; re-run <code>update-secret --mode Tpm --service-account</code> to drop the old grant.</li>
     </ul>
     <div class="callout callout-note">
       <div class="callout-title">Requirements &amp; binding</div>
