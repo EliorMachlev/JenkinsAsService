@@ -103,11 +103,12 @@ public static class SecretWriter
 
             WriteRoot(configPath, existingRoot, jenkins, security);
         }
-        catch when (existingRoot is null)
+        catch when (existingRoot is null && !File.Exists(configPath))
         {
             // A first write that fails after storing values in a pointer store leaves no config naming them, so
             // neither a rollback's purge nor an uninstall would find them. An existing config still names its
-            // stores (the same default names), so they are left to it.
+            // stores (the same default names), so they are left to it - as is a file the write did put in place
+            // before failing (setting its DACL): it names these stores.
             AsIdentity(() =>
             {
                 RemoveUnwrittenStores(jenkins, mode);

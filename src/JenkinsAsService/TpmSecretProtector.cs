@@ -225,20 +225,24 @@ internal static class TpmSecretProtector
         return CngKey.Create(CngAlgorithm.Rsa, KeyName, creationParams);
     }
 
+    // SYSTEM and Administrators full control: the installer (SYSTEM) re-protects and uninstall deletes the key.
+    private static DiscretionaryAcl BaseKeyDacl()
+    {
+        var dacl = new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3);
+        dacl.AddAccess(AccessControlType.Allow, ServiceAcl.LocalSystem, GenericAll, InheritanceFlags.None, PropagationFlags.None);
+        dacl.AddAccess(AccessControlType.Allow, ServiceAcl.Administrators, GenericAll, InheritanceFlags.None, PropagationFlags.None);
+        return dacl;
+    }
+
     // Replaces the key's DACL: SYSTEM + Administrators full control, the service account read/use only.
     private static void GrantKeyAccess(CngKey key, string serviceAccount)
     {
         var account = ResolveAccountSid(serviceAccount);
-        var system = ServiceAcl.LocalSystem;
-        var admins = ServiceAcl.Administrators;
-
-        var dacl = new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3);
-        dacl.AddAccess(AccessControlType.Allow, system, GenericAll, InheritanceFlags.None, PropagationFlags.None);
-        dacl.AddAccess(AccessControlType.Allow, admins, GenericAll, InheritanceFlags.None, PropagationFlags.None);
+        var dacl = BaseKeyDacl();
         dacl.AddAccess(AccessControlType.Allow, account, GenericRead, InheritanceFlags.None, PropagationFlags.None);
 
         var sd = new CommonSecurityDescriptor(
-            isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent, admins, null, null, dacl);
+            isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent, ServiceAcl.Administrators, null, null, dacl);
         var sdBytes = new byte[sd.BinaryLength];
         sd.GetBinaryForm(sdBytes, 0);
 
@@ -274,8 +278,9 @@ internal static class TpmSecretProtector
 
             return true;
         }
-        catch (CryptographicException ex)
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
         {
+            // ArgumentException: a descriptor CommonSecurityDescriptor cannot parse.
             throw new InvalidOperationException(
                 $"Could not grant {serviceAccount} use-rights on the TPM key: {ex.Message}", ex);
         }
@@ -288,9 +293,9 @@ internal static class TpmSecretProtector
         var sd = descriptor is { Length: > 0 }
             ? new CommonSecurityDescriptor(isContainer: false, isDS: false, descriptor, 0)
             : new CommonSecurityDescriptor(isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent,
-                ServiceAcl.Administrators, null, null,
-                new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3));
-        sd.DiscretionaryAcl ??= new DiscretionaryAcl(isContainer: false, isDS: false, capacity: 3);
+                ServiceAcl.Administrators, null, null, BaseKeyDacl());
+        // No DACL at all grants everyone everything: replace it with the installer's base grants.
+        sd.DiscretionaryAcl ??= BaseKeyDacl();
         foreach (var ace in sd.DiscretionaryAcl)
         {
             if (ace is CommonAce { AceQualifier: AceQualifier.AccessAllowed } allowed

@@ -425,7 +425,16 @@ public static class UpdateSecretCommand
                 if (InstalledConfig.ParseSecretMode(
                         InstalledConfig.TryReadJenkinsSection(basePath)?[ConfigKeys.Secret.ModePath]) == SecretMode.Tpm)
                 {
-                    TpmSecretProtector.GrantExistingKeyAccess(args.ServiceAccount);
+                    try
+                    {
+                        TpmSecretProtector.GrantExistingKeyAccess(args.ServiceAccount);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        // Not fatal: with the account unchanged it already has the grant, and failing here would
+                        // roll back an upgrade that worked before. A changed account is told at start what to do.
+                        Console.Error.WriteLine($"Warning: {ex.Message}");
+                    }
                 }
             }
             catch (InvalidOperationException ex)
