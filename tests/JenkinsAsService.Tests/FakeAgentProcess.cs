@@ -54,9 +54,17 @@ internal sealed class FakeAgentProcess : IAgentProcess
         _exit.TrySetResult();
     }
 
+    /// <summary>A kill is requested but the process stays (access denied, a wedged process).</summary>
+    public bool Unkillable { get; init; }
+
     public void Kill()
     {
         Interlocked.Increment(ref KillCount);
+        if (Unkillable)
+        {
+            return;
+        }
+
         HasExited = true;
         _exit.TrySetResult();
     }

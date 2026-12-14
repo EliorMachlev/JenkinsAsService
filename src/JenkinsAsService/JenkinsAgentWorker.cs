@@ -632,7 +632,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames).
+    // A configured input must not be one of the files written and deleted around each launch
+    // (AgentSecretFile.ReservedFileNames: the launch files and agent.pid).
     private void RefuseLaunchFileInputs(string dataDir)
     {
         foreach (var (setting, value) in new[]
@@ -700,7 +701,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // Before anything below writes: the generated debug configuration would otherwise replace the log first.
         if (_remotingLogFile is not null)
         {
-            var inputs = AgentSecretFile.LaunchFileNames
+            var inputs = AgentSecretFile.ReservedFileNames
                 .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
                 .Append((ConfigKeys.Agent.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, agent.LoggingConfig)))
                 .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
@@ -1196,8 +1197,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         if (ReferenceEquals(taken, agent))
         {
-            KillTakenAgent(taken, deliberateStop: true);
             _jarUpdate = null;
+            if (!KillTakenAgent(taken, deliberateStop: true))
+            {
+                // The bring-up would start a second agent beside this one and overwrite its record. Stop instead,
+                // as the start-up guard does; SCM recovery restarts the service, whose guard then tries again.
+                throw new LeftoverAgentException(
+                    $"The agent (PID {agent.Id}) did not exit when stopped for the {AgentJar.FileName} update. Not " +
+                    "starting a second agent beside it: end that process, then start the service again.");
+            }
         }
     }
 
@@ -1411,12 +1419,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
         KillTakenAgent(Interlocked.Exchange(ref _agent, null), deliberateStop);
     }
 
-    /// <summary>Kills and disposes an agent the caller has already taken out of <c>_agent</c>.</summary>
-    private void KillTakenAgent(IAgentProcess? agent, bool deliberateStop)
+    /// <summary>How long a kill waits for the agent to be reported gone before its record is kept.</summary>
+    internal TimeSpan KillConfirmWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Kills and disposes an agent the caller has already taken out of <c>_agent</c>. True when it is confirmed
+    /// gone (or there was none); false when it was still running after <see cref="KillConfirmWait"/>, in which case
+    /// its <c>agent.pid</c> record is kept and the caller must not start another.
+    /// </summary>
+    private bool KillTakenAgent(IAgentProcess? agent, bool deliberateStop)
     {
         if (agent is null)
         {
-            return;
+            return true;
         }
 
         _logger.LogDebug("Killing agent process tree (PID: {Pid})", agent.Id);
@@ -1432,9 +1447,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         // Only once it is gone: Kill never throws, so a tree it could not end would otherwise lose its record, and
-        // a service that then died would start a second agent beside it. A slow exit only leaves a stale record,
-        // which the next start ignores once the process no longer matches.
-        var gone = agent.HasExited;
+        // a service that then died would start a second agent beside it. TerminateProcess returns before the
+        // process is gone, so give it a bounded moment.
+        var gone = agent.HasExited || WaitForExit(agent);
         agent.Dispose();
         if (gone)
         {
@@ -1445,6 +1460,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // before calling this; clearing here stops a deliberate kill (shutdown, session migration) from
         // carrying its lines over and inflating the *next* run's crash report.
         Interlocked.Exchange(ref _severeCount, 0);
+        return gone;
+    }
+
+    private bool WaitForExit(IAgentProcess agent)
+    {
+        try
+        {
+            agent.Exited.Wait(KillConfirmWait);
+        }
+        catch (AggregateException)
+        {
+            // The exit signal faulted: only HasExited can say.
+        }
+
+        return agent.HasExited;
     }
 
     public override void Dispose()

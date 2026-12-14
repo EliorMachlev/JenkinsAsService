@@ -1497,6 +1497,37 @@ public sealed class SupervisionLoopTests : IDisposable
         _exitStatus.Failed.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task An_agent_that_survives_the_jar_update_stop_is_not_relaunched_beside()
+    {
+        var stuck = new FakeAgentProcess
+        {
+            Activity = new AgentTreeActivity(ProcessesStarted: 2, BuildProcessesRunning: 0),
+            OnGracefulExit = GracefulExit.Ignores,
+            Unkillable = true,
+        };
+        _launcher.Enqueue(stuck, new FakeAgentProcess());
+        _downloader.IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var start = new DateTimeOffset(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
+        long minutes = 0;
+        var worker = CreateWorker(maxRetries: 0, stopTimeoutSeconds: 1);
+        worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
+        worker.KillConfirmWait = TimeSpan.FromMilliseconds(50);
+        worker.UseFastTimingForTests(stabilityMs: 20, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => stuck.SampleCount >= 2);
+        Interlocked.Exchange(ref minutes, 31);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any());
+
+        _launcher.StartCount.Should().Be(1, "a second agent must not start while the first may still run");
+        stuck.KillAllCount.Should().BeGreaterThan(0);
+        _exitStatus.Failed.Should().BeTrue("SCM recovery restarts the service, whose start-up guard tries again");
+
+        await StopQuietly(worker);
+    }
+
     [Theory]
     [InlineData(true, false, false)]  // a build process is running
     [InlineData(false, true, false)]  // Agent:AutoUpdateJar off
