@@ -257,6 +257,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         try
         {
+            // A relative folder would resolve against the working folder (System32 for a service): not ours.
+            if (DataPaths.DataDirectoryProblem(_settings.Agent.DataDirectory) is not null)
+            {
+                return;
+            }
+
             var dataDir = DataPaths.ComputeDataDirectory(_settings.Agent.DataDirectory);
             RefuseLaunchFileInputs(dataDir);
             foreach (var name in AgentSecretFile.LaunchFileNames)
@@ -1192,11 +1198,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    /// <summary>
-    /// The exit code of an agent the loop saw exit, or <see cref="UnknownExitCode"/>. A stop that begins once the
-    /// loop has seen the exit disposes the process on another thread, and a disposed process throws rather than
-    /// answering (<see cref="ObjectDisposedException"/> is an <see cref="InvalidOperationException"/>).
-    /// </summary>
     // Whether the agent is still running. A stop that begins after the loop's _stopping check disposes the process
     // on another thread, and HasExited then throws: that counts as exited, and the exit path sees the stop.
     internal static bool StillRunning(IAgentProcess agent)
@@ -1211,6 +1212,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
+    /// <summary>
+    /// The exit code of an agent the loop saw exit, or <see cref="UnknownExitCode"/>. A stop that begins once the
+    /// loop has seen the exit disposes the process on another thread, and a disposed process throws rather than
+    /// answering (<see cref="ObjectDisposedException"/> is an <see cref="InvalidOperationException"/>).
+    /// </summary>
     internal static int ReadExitCode(IAgentProcess agent)
     {
         try

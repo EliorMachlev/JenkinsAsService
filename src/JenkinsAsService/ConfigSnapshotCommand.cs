@@ -75,7 +75,7 @@ internal static class ConfigSnapshotCommand
                     Discard(basePath);
                     return 0;
                 default:
-                    Console.Error.WriteLine($"{Name}: unknown option '{options[0]}'.");
+                    Console.Error.WriteLine(CliOptionParser.Unrecognised(1));
                     return 1;
             }
         }

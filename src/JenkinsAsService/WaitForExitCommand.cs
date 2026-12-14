@@ -18,7 +18,8 @@ internal static class WaitForExitCommand
         Usage: JenkinsAsService wait-for-exit
 
         Waits up to 15 seconds for other running copies of this executable (the service, after it reported
-        stopped) to exit, so the installer can remove the files they hold. Changes nothing. Always exits 0.
+        stopped) to exit, so the installer can remove the files they hold. Changes nothing. Exits 0, or 1 when given an
+        argument (it takes none).
 
         The MSI runs it on uninstall and upgrade; there is no reason to run it by hand.
 
@@ -37,7 +38,7 @@ internal static class WaitForExitCommand
 
     /// <summary>The error for an unexpected argument, or null: the command takes none.</summary>
     internal static string? ParseArguments(string[] args) =>
-        args.Skip(args.Length > 0 && args[0] == Name ? 1 : 0).FirstOrDefault() is { } extra
-            ? $"Unknown argument '{extra}'. Run '{Name} --help' for usage."
+        args.Skip(args.Length > 0 && args[0] == Name ? 1 : 0).Any()
+            ? CliOptionParser.Unrecognised(1)
             : null;
 }

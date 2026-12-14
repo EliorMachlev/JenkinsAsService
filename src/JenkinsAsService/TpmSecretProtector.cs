@@ -294,9 +294,13 @@ internal static class TpmSecretProtector
             ? new CommonSecurityDescriptor(isContainer: false, isDS: false, descriptor, 0)
             : new CommonSecurityDescriptor(isContainer: false, isDS: false, ControlFlags.DiscretionaryAclPresent,
                 ServiceAcl.Administrators, null, null, BaseKeyDacl());
-        // No DACL at all grants everyone everything: replace it with the installer's base grants.
-        sd.DiscretionaryAcl ??= BaseKeyDacl();
-        foreach (var ace in sd.DiscretionaryAcl)
+        // A NULL DACL grants everyone everything, and CommonSecurityDescriptor shows it as an Everyone-full-control
+        // ACL, so it is detected on the raw form: replace it with the installer's base grants.
+        if (descriptor is { Length: > 0 } && new RawSecurityDescriptor(descriptor, 0).DiscretionaryAcl is null)
+        {
+            sd.DiscretionaryAcl = BaseKeyDacl();
+        }
+        foreach (var ace in sd.DiscretionaryAcl!)
         {
             if (ace is CommonAce { AceQualifier: AceQualifier.AccessAllowed } allowed
                 && allowed.SecurityIdentifier == account && (allowed.AccessMask & GenericRead) == GenericRead)

@@ -434,6 +434,10 @@ public static class UpdateSecretCommand
                         // Not fatal: with the account unchanged it already has the grant, and failing here would
                         // roll back an upgrade that worked before. A changed account is told at start what to do.
                         Console.Error.WriteLine($"Warning: {ex.Message}");
+                        // Console output never reaches the MSI log: leave it where the operator will look.
+                        EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
+                        EventLogSourceInstaller.TryWriteError(
+                            $"Upgrade: {ex.Message} If the service account changed, re-run update-secret --mode Tpm --service-account.");
                     }
                 }
             }

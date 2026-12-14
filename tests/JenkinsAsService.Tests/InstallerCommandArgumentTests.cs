@@ -172,7 +172,8 @@ public class InstallerCommandArgumentTests
     {
         WaitForExitCommand.ParseArguments(["wait-for-exit"]).Should().BeNull();
         WaitForExitCommand.ParseArguments([]).Should().BeNull();
-        WaitForExitCommand.ParseArguments(["wait-for-exit", "--config-only"]).Should().Contain("--config-only");
+        WaitForExitCommand.ParseArguments(["wait-for-exit", "--config-only"]).Should().NotBeNull()
+            .And.NotContain("--config-only", "an argument is named by position, never echoed");
     }
 
     [Fact]

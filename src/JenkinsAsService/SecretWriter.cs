@@ -89,6 +89,7 @@ public static class SecretWriter
         string Protect(ProtectedSetting setting, string plain) =>
             AsIdentity(() => ProcessProtected(setting, plain, mode, dpapiScope, serviceAccount))!;
 
+        var configExisted = File.Exists(configPath);
         try
         {
             foreach (var (setting, plain) in toReprotect)
@@ -103,12 +104,13 @@ public static class SecretWriter
 
             WriteRoot(configPath, existingRoot, jenkins, security);
         }
-        catch when (existingRoot is null && !File.Exists(configPath))
+        catch when (existingRoot is null && (configExisted || !File.Exists(configPath)))
         {
             // A first write that fails after storing values in a pointer store leaves no config naming them, so
             // neither a rollback's purge nor an uninstall would find them. An existing config still names its
             // stores (the same default names), so they are left to it - as is a file the write did put in place
-            // before failing (setting its DACL): it names these stores.
+            // before failing (setting its DACL): it names these stores. An empty file there before reads as no
+            // config, and names nothing either.
             AsIdentity(() =>
             {
                 RemoveUnwrittenStores(jenkins, mode);

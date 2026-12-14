@@ -57,6 +57,18 @@ internal static class PurgeCommand
             return 0;
         }
 
+        // Only --config-only: a mistyped option must not fall through to the full purge, which deletes the data folder.
+        // Named by position, never echoed (CliOptionParser): a misplaced secret must not reach the log.
+        var options = args.Skip(args.Length > 0 && args[0] == Name ? 1 : 0).Select(CliCommands.TrimQuoted).ToArray();
+        for (var i = 0; i < options.Length; i++)
+        {
+            if (options[i] != ConfigOnlyOption)
+            {
+                Console.Error.WriteLine(CliOptionParser.Unrecognised(i + 1));
+                return 1;
+            }
+        }
+
         basePath ??= AppContext.BaseDirectory;
 
         // StopServices returns at SERVICE_STOPPED, while the service process can still be shutting down and
@@ -64,7 +76,7 @@ internal static class PurgeCommand
         // reboot (3010) to remove JenkinsAsService.exe; seen on the ARM64 CI runner.
         WaitForOtherInstancesToExit(SiblingExitTimeout, Console.WriteLine);
 
-        var configOnly = args.Contains(ConfigOnlyOption, StringComparer.OrdinalIgnoreCase);
+        var configOnly = options.Length > 0;
 
         // Read everything needed BEFORE anything is deleted. The config is both the map (where the data
         // directory is, which store holds the secret) and one of the things being removed.
