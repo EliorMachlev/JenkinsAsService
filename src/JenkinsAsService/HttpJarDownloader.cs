@@ -47,7 +47,7 @@ public sealed class HttpJarDownloader : IJarDownloader
     /// <summary>Whether the request may be answered from cache, or must return the body.</summary>
     private enum FetchMode
     {
-        /// <summary>Replays the stored validator, so an unchanged jar comes back as a 304.</summary>
+        /// <summary>Checks the stored validator, so an unchanged jar is not downloaded again.</summary>
         Conditional,
 
         /// <summary>Sends no validator: the server's copy is written unconditionally.</summary>
@@ -71,19 +71,19 @@ public sealed class HttpJarDownloader : IJarDownloader
         // look broken — and, once the cache really did break, hid it in a line that had cried wolf for months.
         _logger.LogInformation("Checking {Jar} against {Uri}", JarFilename, jarUri);
 
-        // Freshness pass: conditional GET honoring the stored validator. A 200 streams the new jar and records
+        // Freshness pass: GET checked against the stored validator. A 200 streams the new jar and records
         // its SHA-256, so the hash always matches by construction — no further check needed.
         if (await Fetch(jarUri, paths, FetchMode.Conditional, ct) == FetchOutcome.Downloaded)
         {
             return;
         }
 
-        // Server reports Not-Modified. Confirm the cached jar still matches the hash we recorded when we
+        // Server's jar is unchanged. Confirm the cached jar still matches the hash we recorded when we
         // downloaded it — a mismatch means it was altered or corrupted since, so it must not be launched.
         if (await LocalJarMatchesHash(paths, ct))
         {
             _logger.LogInformation(
-                "{Jar} is up to date (server reports Not Modified) and SHA-256 verified — skipping download",
+                "{Jar} is up to date (unchanged on the server) and SHA-256 verified — skipping download",
                 JarFilename);
             return;
         }
@@ -102,15 +102,56 @@ public sealed class HttpJarDownloader : IJarDownloader
         }
     }
 
-    // One GET. Conditional replays the stored validator (when a jar+sidecar pair exists) so an unchanged
-    // server jar returns 304; Forced always re-fetches. A 200 streams the body atomically, then persists the
-    // new validator and the SHA-256 of what landed on disk.
+    public async Task<bool> IsUpdateAvailable(Uri jenkinsUri, string destinationPath, CancellationToken ct)
+    {
+        var paths = new JarCachePaths(destinationPath);
+        if (CachedValidator(paths, FetchMode.Conditional) is not { } cached)
+        {
+            return false;
+        }
+
+        using var client = _httpFactory.CreateClient(ClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Get, BuildJarUri(jenkinsUri));
+        if (cached.Kind == ValidatorKind.ETag)
+        {
+            request.Headers.TryAddWithoutValidation(cached.ConditionalHeader, cached.Value);
+        }
+
+        // Headers only, as in Fetch: disposing the response abandons the body.
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode == HttpStatusCode.NotModified)
+        {
+            return false;
+        }
+
+        response.EnsureSuccessStatusCode();
+        var unchanged = cached.Kind == ValidatorKind.ETag
+            ? JarCacheValidator.From(response) == cached
+            : ServerJarUnchanged(response, cached, paths);
+        if (!unchanged)
+        {
+            _logger.LogInformation("The controller serves a new {Jar} (cached {Header}: {Value})",
+                JarFilename, cached.Kind, cached.Value);
+        }
+
+        return !unchanged;
+    }
+
+    // One GET. Conditional replays a stored ETag (when a jar+sidecar pair exists) so an unchanged server jar returns
+    // 304, and compares a stored Last-Modified against the response's own headers; Forced always re-fetches. A new
+    // jar streams the body atomically, then persists the new validator and the SHA-256 of what landed on disk.
     private async Task<FetchOutcome> Fetch(Uri jarUri, JarCachePaths paths, FetchMode mode, CancellationToken ct)
     {
         using var client = _httpFactory.CreateClient(ClientName);
         using var request = new HttpRequestMessage(HttpMethod.Get, jarUri);
 
-        AddConditionalHeader(request, paths, mode);
+        var cached = CachedValidator(paths, mode);
+        if (cached is { Kind: ValidatorKind.ETag } etag)
+        {
+            request.Headers.TryAddWithoutValidation(etag.ConditionalHeader, etag.Value);
+            _logger.LogDebug("Conditional GET for {Jar} with {Header}: {Value}",
+                JarFilename, etag.ConditionalHeader, etag.Value);
+        }
 
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
 
@@ -120,6 +161,14 @@ public sealed class HttpJarDownloader : IJarDownloader
         }
 
         response.EnsureSuccessStatusCode();
+
+        // Disposing the response without reading the body abandons the transfer: only the headers were needed.
+        if (cached is { Kind: ValidatorKind.LastModified } modified && ServerJarUnchanged(response, modified, paths))
+        {
+            _logger.LogDebug("{Jar} on the server has the cached Last-Modified ({Value}) and size — not downloading",
+                JarFilename, modified.Value);
+            return FetchOutcome.NotModified;
+        }
 
         var bytesWritten = await StreamToFile(response, paths, BodyIdleTimeout, BodyTotalTimeout, ct);
         SaveValidator(response, paths);
@@ -131,28 +180,59 @@ public sealed class HttpJarDownloader : IJarDownloader
     }
 
     /// <summary>
-    /// Replays the stored validator, if there is one to replay.
+    /// The stored validator, if there is one to use.
     /// <para>
     /// The jar file must exist as well: an orphaned sidecar would earn a 304 and leave the caller without an
     /// <c>agent.jar</c> at all. Finding nothing usable is not an error — it simply means a full GET.
     /// </para>
     /// </summary>
-    private void AddConditionalHeader(HttpRequestMessage request, JarCachePaths paths, FetchMode mode)
+    private JarCacheValidator? CachedValidator(JarCachePaths paths, FetchMode mode)
     {
         if (mode != FetchMode.Conditional || !File.Exists(paths.Jar))
         {
-            return;
+            return null;
         }
 
-        if (JarCacheValidator.Read(paths.Directory) is not { } validator)
+        var validator = JarCacheValidator.Read(paths.Directory);
+        if (validator is null)
         {
             _logger.LogDebug("No usable cache validator for {Jar} — requesting the full jar", JarFilename);
-            return;
         }
 
-        request.Headers.TryAddWithoutValidation(validator.ConditionalHeader, validator.Value);
-        _logger.LogDebug("Conditional GET for {Jar} with {Header}: {Value}",
-            JarFilename, validator.ConditionalHeader, validator.Value);
+        return validator;
+    }
+
+    /// <summary>
+    /// Whether a 200 describes the jar already cached: the same <c>Last-Modified</c>, exactly, and (when the server
+    /// states one) the same length as the file on disk.
+    /// <para>
+    /// A stored <c>Last-Modified</c> is deliberately <em>not</em> replayed as <c>If-Modified-Since</c>. That asks
+    /// "newer than?", and Jenkins (Stapler's <c>serveFile</c>) answers 304 to any jar not newer than the date. A
+    /// controller upgrade whose remoting jar carries an equal or older timestamp (a reproducible build, a downgrade,
+    /// a re-extracted war) then got 304 on every start, and the agent kept launching the old jar until it was deleted
+    /// by hand. Any difference at all — either way — is a new jar.
+    /// </para>
+    /// </summary>
+    private static bool ServerJarUnchanged(HttpResponseMessage response, JarCacheValidator cached, JarCachePaths paths)
+    {
+        if (JarCacheValidator.From(response) != cached)
+        {
+            return false;
+        }
+
+        if (response.Content.Headers.ContentLength is not { } length)
+        {
+            return true;
+        }
+
+        try
+        {
+            return new FileInfo(paths.Jar).Length == length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     // Resolved against the URL as a folder, as AgentCommandLine passes it to the agent: without the trailing slash,

@@ -91,6 +91,12 @@ internal static class UpdateSecretOptions
             ParseOrFail(s, o, v, ParseSocketTimeout, SocketTimeoutExpected) }),
         ("--fail-on-socket-timeout", (s, o, v) => s.Fields = s.Fields with { FailOnSocketTimeout = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
         ("--disable-nio-hub", (s, o, v) => s.Fields = s.Fields with { DisableNioChannelHub = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        // Agent:AutoUpdateJar and its schedule. Explicit aliases, so adding them moved no allocated one.
+        ("--auto-update-jar", (s, o, v) => s.Fields = s.Fields with { AutoUpdateJar = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--jar-check-interval", (s, o, v) => s.Fields = s.Fields with { JarCheckIntervalMinutes =
+            ParseOrFail(s, o, v, ParseJarCheckInterval, JarCheckIntervalExpected) }),
+        ("--jar-update-idle", (s, o, v) => s.Fields = s.Fields with { JarUpdateIdleMinutes =
+            ParseOrFail(s, o, v, ParseJarUpdateIdle, JarUpdateIdleExpected) }),
     ];
 
     internal static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -137,6 +143,9 @@ internal static class UpdateSecretOptions
             ["--basic-auth-user"] = "--bau",
             ["--websocket-headers-file"] = "--whf",
             ["--websocket-headers-env"] = "--whe",
+            ["--auto-update-jar"] = "--auj",
+            ["--jar-check-interval"] = "--jci",
+            ["--jar-update-idle"] = "--jui",
         };
 
     // The installer's hand-off from WriteConfig to WriteNetwork1 (#112). Full name only: it is not an operator
@@ -353,6 +362,12 @@ internal static class UpdateSecretOptions
                                                   {AgentRemotingProperties.DefaultSocketTimeoutMs}, 30 minutes)
           --fa, --fail-on-socket-timeout <bool>   Remoting:FailOnSocketTimeout - end the connection on that timeout
           --dis, --disable-nio-hub <bool>         Remoting:DisableNioChannelHub - one thread per channel instead of NIO
+          --auj, --auto-update-jar <bool>         Agent:AutoUpdateJar - restart a running agent onto a new agent.jar
+                                                  from the controller once no build has run for the idle time
+          --jci, --jar-check-interval <n>         Agent:JarCheckIntervalMinutes - how often to check for one
+                                                  ({AgentJarUpdate.CheckIntervalFormat}, default {AgentJarUpdate.DefaultCheckIntervalMinutes})
+          --jui, --jar-update-idle <n>            Agent:JarUpdateIdleMinutes - minutes with no build process before
+                                                  that restart ({AgentJarUpdate.IdleFormat}, default {AgentJarUpdate.DefaultIdleMinutes})
           --h, --help                            Show this help
         """;
 
@@ -376,6 +391,8 @@ internal static class UpdateSecretOptions
     private static readonly string MemoryLimitExpected =
         AgentJobLimits.MemoryLimitRange(AgentJobLimits.EffectiveMaxMemoryLimitMb);
     private const string CpuRateExpected = AgentJobLimits.CpuRateFormat;
+    private static readonly string JarCheckIntervalExpected = AgentJarUpdate.CheckIntervalFormat;
+    private static readonly string JarUpdateIdleExpected = AgentJarUpdate.IdleFormat;
     private const string SocketTimeoutExpected = AgentRemotingProperties.SocketTimeoutFormat;
 
     // Mutable accumulator used by ParseArgs; returned directly to avoid a 10-parameter constructor.
@@ -701,6 +718,12 @@ internal static class UpdateSecretOptions
 
     internal static int? ParseCpuRate(string? value) =>
         ParseInt(value) is { } n && AgentJobLimits.IsValidCpuRate(n) ? n : null;
+
+    internal static int? ParseJarCheckInterval(string? value) =>
+        ParseInt(value) is { } n && AgentJarUpdate.IsValidCheckInterval(n) ? n : null;
+
+    internal static int? ParseJarUpdateIdle(string? value) =>
+        ParseInt(value) is { } n && AgentJarUpdate.IsValidIdle(n) ? n : null;
 
     internal static int? ParseSocketTimeout(string? value) =>
         ParseInt(value) is { } n && AgentRemotingProperties.IsValidSocketTimeout(n) ? n : null;

@@ -72,6 +72,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IAgentProcess? _agent;
     private int _severeCount;
 
+    // Agent:AutoUpdateJar's schedule for the running agent; null when it is off or no agent has started.
+    private AgentJarUpdate? _jarUpdate;
+
     // Whether the last java.util.logging record was a CONFIG/FINE-family one: the stack trace that follows it then
     // goes to Debug too instead of surfacing at Information once debug is off. Kept per stream (java.util.logging
     // writes to stderr), so a line on stdout never ends a record on stderr; reset at each start. Only
@@ -204,6 +207,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // A crash, kill or power loss skips the delete in StopAsync and leaves the files below on disk -
             // possibly holding a credential from before the operator changed how it is stored. Start clean.
             DeleteLaunchFiles();
+
+            // The same kind of death leaves the agent itself running and connected (its job has no kill-on-close):
+            // stop it before a second one starts under the same name (JENKINS-39231's Runaway Process Killer).
+            if (AgentPidFile.KillLeftover(_dataDir, msg => _logger.LogWarning("{Warning}", msg)) is { } leftover)
+            {
+                _logger.LogWarning(
+                    "Stopped the agent a previous run of this service left running ({Name}, PID {Pid}).",
+                    leftover.Name, leftover.Id);
+            }
 
             // Connect, download and start are all handled inside the supervision loop's bring-up path, so a
             // transient outage at boot (DNS/network not up yet, Jenkins mid-restart) retries with backoff
@@ -437,6 +449,16 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 ? "agent secret"
                 : $"agent secret and the HTTP Basic credentials ({ConfigKeys.Connection.HttpUsernamePath} and its password)";
             _logger.LogWarning($"{ConfigKeys.Connection.UrlPath} uses {{Scheme}} — {{Sent}} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
+            if (_settings.Agent.AutoUpdateJar)
+            {
+                // JENKINS-39237: Jenkins' own Windows services auto-upgrade remoting only over HTTPS, since a jar
+                // fetched over http can be swapped in transit. A start still has to download one; a running agent
+                // is not restarted onto one unprompted.
+                _logger.LogWarning(
+                    "{Setting} is ignored: {Url} uses {Scheme}, and a new agent.jar is only applied to a running agent " +
+                    "over HTTPS. The jar is still refreshed whenever the agent starts.",
+                    ConfigKeys.Agent.AutoUpdateJarPath, ConfigKeys.Connection.UrlPath, uri.Scheme);
+            }
         }
 
         if (ServiceSettingsValidator.JnlpUrlWarning(_settings.Connection) is { } jnlpWarning)
@@ -864,6 +886,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         var agent = _launcher.Start(psi, ParseAgentStdout, _jobLimits, ParseAgentOutput);
+        if (agent.Identity is { } identity)
+        {
+            AgentPidFile.Write(_dataDir, identity, msg => _logger.LogWarning("{Warning}", msg));
+        }
         if (agent.JobLimitError is { } limitError)
         {
             _logger.LogWarning("Agent resource limits: {Reason}", limitError);
@@ -1051,6 +1077,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     _logger.LogInformation("Watchdog: Agent stable for {Seconds}s. Crash counter reset.", _stabilityMs / 1000);
                 }
 
+                // Agent:AutoUpdateJar. On a restart onto the new jar the next pass brings it back up, which downloads it.
+                await RestartForNewJarIfDue(agent, ct);
                 continue;
             }
 
@@ -1103,6 +1131,81 @@ public sealed class JenkinsAgentWorker : BackgroundService
     }
 
     /// <summary>
+    /// <c>Agent:AutoUpdateJar</c>, once per watchdog pass over a stable agent: samples the tree, checks the controller
+    /// for a new <c>agent.jar</c> when the interval is up, and once one is waiting and no build process has run for
+    /// <c>Agent:JarUpdateIdleMinutes</c>, stops the agent as a service stop would and leaves <c>_agent</c> null for the
+    /// bring-up. This is not a crash: nothing is counted, and the transport stays as it is.
+    /// </summary>
+    private async Task RestartForNewJarIfDue(IAgentProcess agent, CancellationToken ct)
+    {
+        if (_jarUpdate is not { } update)
+        {
+            return;
+        }
+
+        update.Observe(agent.SampleActivity(), NowForJarUpdate());
+
+        if (update.CheckDue(NowForJarUpdate()))
+        {
+            var found = false;
+            try
+            {
+                found = await _jarDownloader.IsUpdateAvailable(new Uri(_settings.Connection.Url), _agentDir, ct);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                // A controller that is down right now is checked again next interval; the agent is unaffected.
+                _logger.LogDebug(ex, "Could not check the controller for a new {Jar}", AgentJar.FileName);
+            }
+
+            update.CheckCompleted(NowForJarUpdate(), found);
+            if (found)
+            {
+                _logger.LogInformation(
+                    "A new {Jar} is available. The agent restarts onto it once no build process has run under it for " +
+                    "{Minutes} min ({Setting}).",
+                    AgentJar.FileName, (int)update.IdleWindow.TotalMinutes, ConfigKeys.Agent.JarUpdateIdleMinutesPath);
+            }
+        }
+
+        if (!update.ShouldApply(NowForJarUpdate()) || _stopping)
+        {
+            return;
+        }
+
+        _logger.LogWarning(
+            "Watchdog: restarting the agent onto the new {Jar}: no build process has run under it for {Minutes} min.",
+            AgentJar.FileName, (int)update.IdleFor(NowForJarUpdate())!.Value.TotalMinutes);
+        await StopAgentGracefully(agent, ct);
+
+        // A service stop that began during the wait owns the agent now (its own wait, then its kill): leave it alone.
+        IAgentProcess? taken;
+        lock (_gracefulOwnerLock)
+        {
+            if (_stopping)
+            {
+                return;
+            }
+
+            taken = Interlocked.CompareExchange(ref _agent, null, agent);
+        }
+
+        if (ReferenceEquals(taken, agent))
+        {
+            KillTakenAgent(taken, deliberateStop: true);
+            _jarUpdate = null;
+        }
+    }
+
+    // Agent:AutoUpdateJar, honoured over HTTPS only (JENKINS-39237; see ValidateSettings).
+    private bool LiveJarUpdateEnabled =>
+        _settings.Agent.AutoUpdateJar
+        && Uri.TryCreate(_settings.Connection.Url, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps;
+
+    // Test seam: the clock the Agent:AutoUpdateJar schedule runs on.
+    internal Func<DateTimeOffset> NowForJarUpdate { get; set; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>
     /// Stops the host because the service failed, with a failure exit code so SCM's recovery actions run (see
     /// <see cref="ServiceExitStatus"/>). A stop that was already requested is not marked: SCM would otherwise
     /// restart a service the operator has just stopped.
@@ -1153,6 +1256,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             _hasStartedOnce = true;
+            _jarUpdate = LiveJarUpdateEnabled
+                ? new AgentJarUpdate(TimeSpan.FromMinutes(_settings.Agent.JarCheckIntervalMinutes),
+                    TimeSpan.FromMinutes(_settings.Agent.JarUpdateIdleMinutes), NowForJarUpdate())
+                : null;
             _logger.LogInformation("Jenkins Agent started (Java PID: {Pid}, transport: {Transport})",
                 started.Id, _effectiveMethod);
             return true;
@@ -1321,6 +1428,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         agent.Dispose();
+        AgentPidFile.Delete(_dataDir);
 
         // The SEVERE tally belongs to the run that produced it. The crash path reads and clears it just
         // before calling this; clearing here stops a deliberate kill (shutdown, session migration) from

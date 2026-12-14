@@ -615,6 +615,12 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.JobMemoryLimitMb] = memoryLimit;
         if (fields.CpuRatePercent is { } cpuRate)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.CpuRatePercent] = cpuRate;
+        if (fields.AutoUpdateJar is { } autoUpdateJar)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.AutoUpdateJar] = autoUpdateJar;
+        if (fields.JarCheckIntervalMinutes is { } checkInterval)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.JarCheckIntervalMinutes] = checkInterval;
+        if (fields.JarUpdateIdleMinutes is { } updateIdle)
+            GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.JarUpdateIdleMinutes] = updateIdle;
         if (fields.SocketTimeoutMs is { } socketTimeout)
             GetOrCreate(jenkins, ConfigKeys.Remoting.Name)[ConfigKeys.Remoting.SocketTimeoutMs] = socketTimeout;
         if (fields.FailOnSocketTimeout is { } failOnTimeout)
@@ -1253,6 +1259,9 @@ public sealed record ConfigMergeFields
     public AgentPriority? PriorityClass { get; init; }
     public int? JobMemoryLimitMb { get; init; }
     public int? CpuRatePercent { get; init; }
+    public bool? AutoUpdateJar { get; init; }
+    public int? JarCheckIntervalMinutes { get; init; }
+    public int? JarUpdateIdleMinutes { get; init; }
     public int? SocketTimeoutMs { get; init; }
     public bool? FailOnSocketTimeout { get; init; }
     public bool? DisableNioChannelHub { get; init; }

@@ -237,6 +237,27 @@ internal sealed class AgentJobObject : IDisposable
         }
     }
 
+    /// <summary>
+    /// Every process ever put in the job, including those that have exited: it only grows, so a process that started
+    /// and ended between two reads still shows. Null when it cannot be read or the handle is closed.
+    /// </summary>
+    internal int? TotalProcessCount
+    {
+        get
+        {
+            if (_job.IsClosed)
+            {
+                return null;
+            }
+
+            return NativeMethods.QueryInformationJobObject(_job, NativeMethods.JobObjectBasicAccountingInformationClass,
+                out NativeMethods.JobObjectBasicAccountingInformation info,
+                Marshal.SizeOf<NativeMethods.JobObjectBasicAccountingInformation>(), IntPtr.Zero)
+                ? info.TotalProcesses
+                : null;
+        }
+    }
+
     /// <summary>The IDs of the processes in the job. Empty when it cannot be read or the handle is closed.</summary>
     internal IReadOnlyList<int> ProcessIds()
     {

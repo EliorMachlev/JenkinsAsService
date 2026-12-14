@@ -1466,6 +1466,79 @@ public sealed class SupervisionLoopTests : IDisposable
         return at >= 0 && at + 1 < args.Count && args[at + 1] == value;
     }
 
+    [Fact]
+    public async Task An_idle_agent_is_restarted_onto_a_new_jar_without_counting_a_crash()
+    {
+        var idle = new AgentTreeActivity(ProcessesStarted: 2, BuildProcessesRunning: 0);
+        var first = new FakeAgentProcess { Activity = idle };
+        var second = new FakeAgentProcess { Activity = idle };
+        _launcher.Enqueue(first, second);
+        _downloader.IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var start = new DateTimeOffset(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
+        long minutes = 0;
+        var worker = CreateWorker(maxRetries: 1);
+        worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
+        worker.UseFastTimingForTests(stabilityMs: 20, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await Task.Delay(100, TestContext.Current.CancellationToken); // a few passes: the tree is seen idle from now on
+
+        Interlocked.Exchange(ref minutes, 31);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        first.GracefulExitRequests.Should().Be(1, "the agent is stopped as a service stop would, not killed outright");
+        first.WasDisposed.Should().BeTrue();
+        await _downloader.Received(2).Download(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        _lifetime.DidNotReceive().StopApplication();
+
+        await StopQuietly(worker);
+        _exitStatus.Failed.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]  // a build process is running
+    [InlineData(false, true, false)]  // Agent:AutoUpdateJar off
+    [InlineData(false, false, true)]  // plain http controller (JENKINS-39237)
+    public async Task A_busy_agent_or_a_disabled_update_is_left_running(bool busy, bool disabled, bool http)
+    {
+        var first = new FakeAgentProcess
+        {
+            Activity = new AgentTreeActivity(ProcessesStarted: 3, BuildProcessesRunning: busy ? 1 : 0),
+        };
+        _launcher.Enqueue(first);
+        _downloader.IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var start = new DateTimeOffset(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
+        long minutes = 0;
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Agent.AutoUpdateJar = !disabled;
+            if (http)
+            {
+                s.Connection.Url = "http://jenkins:8080";
+            }
+        });
+        worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
+        worker.UseFastTimingForTests(stabilityMs: 20, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Interlocked.Exchange(ref minutes, 120);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+
+        _launcher.StartCount.Should().Be(1);
+        first.GracefulExitRequests.Should().Be(0);
+        if (disabled || http)
+        {
+            await _downloader.DidNotReceive().IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        }
+
+        await StopQuietly(worker);
+    }
+
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
         string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,
         int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<ServiceSettings>? configure = null,

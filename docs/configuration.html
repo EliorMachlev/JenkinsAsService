@@ -319,6 +319,24 @@
             <td>Hard CPU cap for the same process tree, 1&ndash;100 (percent of the whole machine), the agent itself included. <code>0</code> = none. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
+            <td><code>Agent:AutoUpdateJar</code></td>
+            <td>No</td>
+            <td><code>true</code></td>
+            <td>Picks up a new <code>agent.jar</code> (after a Jenkins upgrade) without a service restart. A running agent asks the controller every <code>Agent:JarCheckIntervalMinutes</code> whether its jar changed (headers only, nothing is downloaded). Once it has, and no build process has run under the agent for <code>Agent:JarUpdateIdleMinutes</code>, the agent is stopped as a service stop would stop it, the new jar is downloaded and the agent started again. Idleness is read from the agent&rsquo;s process tree: Jenkins keeps executor state on the controller, so a build step that runs entirely inside the agent&rsquo;s JVM (a JGit checkout, <code>writeFile</code>) is not seen. Without it the new jar is used at the next service start. Ignored, with a warning, when <code>Connection:Url</code> is plain <code>http</code>: like Jenkins&rsquo; own Windows services (JENKINS-39237), a running agent is only moved onto a new jar fetched over HTTPS.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:JarCheckIntervalMinutes</code></td>
+            <td>No</td>
+            <td><code>15</code></td>
+            <td>How often a running agent checks for a new <code>agent.jar</code>, 1&ndash;10080 minutes.</td>
+          </tr>
+          <tr>
+            <td><code>Agent:JarUpdateIdleMinutes</code></td>
+            <td>No</td>
+            <td><code>30</code></td>
+            <td>How long no build process may have run under the agent before it restarts onto a new <code>agent.jar</code>, 0&ndash;10080 minutes (<code>0</code> = as soon as none is running).</td>
+          </tr>
+          <tr>
             <td><code>Hardening:SanitizeEnvironment</code></td>
             <td>No</td>
             <td><code>true</code></td>
@@ -449,7 +467,10 @@
       "LoggingConfig": "",
       "PriorityClass": "Normal",
       "JobMemoryLimitMb": 0,
-      "CpuRatePercent": 0
+      "CpuRatePercent": 0,
+      "AutoUpdateJar": true,
+      "JarCheckIntervalMinutes": 15,
+      "JarUpdateIdleMinutes": 30
     },
     "Hardening": {
       "SanitizeEnvironment": true,
@@ -954,6 +975,11 @@
                          Remoting:FailOnSocketTimeout
   --disable-nio-hub &lt;bool&gt;
                          Remoting:DisableNioChannelHub
+  --auto-update-jar &lt;bool&gt;
+                         Agent:AutoUpdateJar
+  --jar-check-interval &lt;n&gt;
+                         Agent:JarCheckIntervalMinutes (1-10080)
+  --jar-update-idle &lt;n&gt;  Agent:JarUpdateIdleMinutes (0-10080)
 
   Modes
   --silent               Non-interactive (all values from flags)

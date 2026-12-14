@@ -68,6 +68,7 @@ internal static class ServiceSettingsValidator
         ValidateConnectionOptions(settings.Connection, settings.Agent.UseWindowsTrustStore);
         ValidateAgentLogging(settings.Agent);
         ValidateResourceLimits(settings.Agent);
+        ValidateJarUpdate(settings.Agent);
         ValidateRemotingProperties(settings.Remoting);
 
         if (!ServiceLifecycle.IsValidStopTimeoutSeconds(settings.Service.StopTimeoutSeconds))
@@ -254,6 +255,23 @@ internal static class ServiceSettingsValidator
         {
             throw new InvalidOperationException(
                 $"'{ConfigKeys.Agent.CpuRatePercentPath}' must be {AgentJobLimits.CpuRateFormat}.");
+        }
+    }
+
+    // Agent:JarCheckIntervalMinutes and JarUpdateIdleMinutes: checked even with AutoUpdateJar off, so turning it on
+    // later cannot be what first reveals a bad value.
+    private static void ValidateJarUpdate(AgentSettings agent)
+    {
+        if (!AgentJarUpdate.IsValidCheckInterval(agent.JarCheckIntervalMinutes))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.JarCheckIntervalMinutesPath}' must be {AgentJarUpdate.CheckIntervalFormat}.");
+        }
+
+        if (!AgentJarUpdate.IsValidIdle(agent.JarUpdateIdleMinutes))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Agent.JarUpdateIdleMinutesPath}' must be {AgentJarUpdate.IdleFormat}.");
         }
     }
 

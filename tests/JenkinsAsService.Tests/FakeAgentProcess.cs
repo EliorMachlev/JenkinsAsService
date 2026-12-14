@@ -110,6 +110,11 @@ internal sealed class FakeAgentProcess : IAgentProcess
 
     public IReadOnlyList<string> RunningProcesses() => HasExited ? [] : Survivors;
 
+    /// <summary>What <see cref="SampleActivity"/> reports; null (the default) = cannot be seen.</summary>
+    public AgentTreeActivity? Activity { get; set; }
+
+    public AgentTreeActivity? SampleActivity() => Activity;
+
     /// <summary>Counted as a kill too: callers that only care that the agent was killed still see one.</summary>
     public void KillAll()
     {

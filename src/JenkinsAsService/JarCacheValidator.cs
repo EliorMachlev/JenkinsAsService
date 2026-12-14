@@ -10,7 +10,7 @@ internal enum ValidatorKind
     /// <summary>An <c>ETag</c>, held in the ETag-sidecar and replayed as <c>If-None-Match</c>.</summary>
     ETag,
 
-    /// <summary>A <c>Last-Modified</c> date, held in the Modified-sidecar and replayed as <c>If-Modified-Since</c>.</summary>
+    /// <summary>A <c>Last-Modified</c> date, held in the Modified-sidecar and compared for equality with the response's own (never sent as <c>If-Modified-Since</c>, which Jenkins answers with 304 for any jar not newer than the date).</summary>
     LastModified,
 }
 
@@ -44,7 +44,7 @@ internal readonly record struct JarCacheValidator(ValidatorKind Kind, string Val
     /// </summary>
     internal static ReadOnlySpan<ValidatorKind> AllKinds => [ValidatorKind.ETag, ValidatorKind.LastModified];
 
-    /// <summary>The request header that replays this validator to the server.</summary>
+    /// <summary>The request header that would replay this validator. Only an ETag is replayed: see <see cref="ValidatorKind.LastModified"/>.</summary>
     internal string ConditionalHeader => HeaderFor(Kind);
 
     /// <summary>The sidecar this kind is stored in.</summary>
@@ -80,7 +80,7 @@ internal readonly record struct JarCacheValidator(ValidatorKind Kind, string Val
             : new JarCacheValidator(ValidatorKind.LastModified, FormatHttpDate(lastModified.Value));
     }
 
-    /// <summary>RFC 1123 / HTTP-date, in the invariant culture — the only form If-Modified-Since accepts.</summary>
+    /// <summary>RFC 1123 / HTTP-date, in the invariant culture, so a stored value and a response compare as strings.</summary>
     private static string FormatHttpDate(DateTimeOffset value) =>
         value.ToUniversalTime().ToString("R", CultureInfo.InvariantCulture);
 
