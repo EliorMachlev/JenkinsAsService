@@ -50,7 +50,7 @@ $script:LogDirectoryName = 'msi-logs'
 
 # How long one installer process may run before it is declared hung. A healthy install here takes seconds
 # to a couple of minutes; without a bound a wedged msiexec held the runner until the job was killed
-# (~45 min) and left no log. 1460 is ERROR_TIMEOUT, so the caller sees an ordinary non-zero code.
+# (~45 min) and left no log. A timeout throws; 1460 (ERROR_TIMEOUT) is only named in that message.
 $script:InstallerTimeoutSeconds = 300
 $script:TimeoutExitCode = 1460
 $script:LogDirectory = $null
@@ -210,7 +210,7 @@ function Invoke-InstallerProcess {
     .DESCRIPTION
         Returns the code rather than throwing: one suite asserts on a NON-zero code as its main result, so a
         failure here is data. Callers that do want a failure to be fatal pass the code to
-        Assert-InstallerSucceeded.
+        Assert-InstallerSucceeded. A hang is the exception: it throws, after killing what is left of the install.
     #>
     [CmdletBinding()]
     [OutputType([int])]
@@ -246,8 +246,9 @@ function Invoke-InstallerProcess {
         # The client's tree is not the installer: the server-side msiexec (a child of the msiserver service)
         # and the custom-action processes it started keep running and hold the installer mutex.
         Get-Process JenkinsAsService* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Stop-Service msiserver -Force -ErrorAction SilentlyContinue
         Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        # Not Stop-Service: it waits with no bound, and a service that will not stop would hang the step anyway.
+        & sc.exe stop msiserver | Out-Null
         # Fatal: every later step would wait out the same timeout against a machine left mid-install, and the
         # job's own timeout would then cancel the run before the logs are uploaded. Also not a return code,
         # since suites that EXPECT a refusal treat any non-success code as the answer they wanted.
@@ -317,7 +318,7 @@ function Assert-UninstallClean {
     $logs = @($LogPath) + @(Get-ChildItem -Path (Split-Path $LogPath -Parent) -ErrorAction SilentlyContinue `
             -Filter "$([IO.Path]::GetFileNameWithoutExtension($LogPath))_*.log" | Select-Object -ExpandProperty FullName)
     foreach ($log in $logs | Where-Object { Test-Path $_ }) {
-        Select-String -Path $log -Pattern 'Scheduling reboot operation', 'in use', 'RESTART' -SimpleMatch |
+        Select-String -Path $log -Pattern 'Scheduling reboot operation', 'in use' -SimpleMatch |
             Select-Object -First 20 | ForEach-Object { Write-Host "    $(Split-Path -Leaf $log): $($_.Line)" }
     }
 }

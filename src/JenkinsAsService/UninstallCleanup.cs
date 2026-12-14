@@ -270,13 +270,26 @@ internal static class UninstallCleanup
         // The installer's copy of the config (config-snapshot) holds the same secret; a crash can leave it behind.
         // So does a temp file ConfigFileWriter left when the process died between write and rename
         // (appsettings.json.<guid>.tmp, and the snapshot's); left behind, it also keeps the install folder.
-        var leftovers = Directory.Exists(basePath)
-            ? Directory.EnumerateFiles(basePath, ConfigKeys.FileName + ".*.tmp")
-                .Where(p => p.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                .Select(Path.GetFileName)
-            : [];
+        // Listed up front and guarded: a folder that cannot be listed must not stop the fixed names below.
+        List<string> leftovers = [];
+        try
+        {
+            if (Directory.Exists(basePath))
+            {
+                leftovers = Directory.EnumerateFiles(basePath, ConfigKeys.FileName + ".*.tmp")
+                    .Where(p => p.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                    .Select(Path.GetFileName)
+                    .OfType<string>()
+                    .ToList();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            report($"Could not list {basePath} for leftover config temp files: {ex.Message}");
+        }
+
         foreach (var name in new[] { ConfigKeys.FileName, ConfigSnapshotCommand.SnapshotFileName,
-                     ConfigSnapshotCommand.NoConfigMarkerFileName }.Concat(leftovers.OfType<string>()).ToList())
+                     ConfigSnapshotCommand.NoConfigMarkerFileName }.Concat(leftovers))
         {
             var path = Path.Combine(basePath, name);
             if (File.Exists(path))
