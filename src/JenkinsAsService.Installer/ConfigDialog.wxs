@@ -625,9 +625,10 @@
            title-bar-close target - and opens NoCancelDlg, which says setup cannot be cancelled and only returns.
            Nothing on this page reaches CancelDlg, whose Yes (EndDialog Exit) is what cancels a running
            full-UI install.
-           WixUI_InstallDir still links ProgressDlg itself; the InstallUISequence below suppresses its Show row
-           and shows this one in the same slot. The stock row is virtual, so the build reports that suppression
-           as warning WIX1008 ("is being suppressed"); that warning is this change working, not a fault. -->
+           WixUI_InstallDir still links ProgressDlg itself; the InstallUISequence below overrides its virtual Show
+           row with a never-true condition and shows this one right after it. The row cannot be suppressed: the
+           stock ResumeDlg row is scheduled Before="ProgressDlg", and suppressing its anchor crashes wix.exe
+           ("Found action InstallUISequence/ResumeDlg with a non-existent Before action 'ProgressDlg'"). -->
       <Dialog Id="InstallProgressDlg" Width="370" Height="270" Title="!(loc.ProgressDlg_Title)" Modeless="yes">
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes"
                  Text="!(loc.WixUICancel)">
@@ -668,8 +669,8 @@
       </Dialog>
 
       <InstallUISequence>
-        <Show Dialog="ProgressDlg" Suppress="yes" />
-        <Show Dialog="InstallProgressDlg" Before="ExecuteAction" />
+        <Show Dialog="override ProgressDlg" Before="ExecuteAction" Condition="0" />
+        <Show Dialog="InstallProgressDlg" After="ProgressDlg" />
       </InstallUISequence>
 
       <!-- ─── Wire into WixUI_InstallDir sequence ─── -->

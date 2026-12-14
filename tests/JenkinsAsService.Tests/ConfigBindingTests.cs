@@ -116,7 +116,9 @@ public class ConfigBindingTests
         try
         {
             // Simulate the installer: WriteConfig then the merge CAs.
-            SecretWriter.WriteConfig(tempDir, "secret", SecretMode.Dpapi, "https://jenkins:8443", "agent-x", @"C:\jdk");
+            // The scope comes from the full write: a merge may not relabel a Dpapi secret's scope.
+            SecretWriter.WriteConfig(tempDir, "secret", SecretMode.Dpapi, "https://jenkins:8443", "agent-x", @"C:\jdk",
+                DpapiScope.User);
             SecretWriter.MergeConfig(tempDir, new ConfigMergeFields
             {
                 Method = ConnectionMethod.WebSocket,

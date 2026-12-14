@@ -27,11 +27,15 @@ public class InstallerNoCancelAuthoringTests
     {
         var shows = Dialogs().Descendants(Wix + "InstallUISequence").Elements(Wix + "Show").ToList();
 
-        var stock = shows.Single(s => Attr(s, "Dialog") == "ProgressDlg");
-        Attr(stock, "Suppress").Should().Be("yes");
+        // Overridden, never suppressed: the stock ResumeDlg row is scheduled Before="ProgressDlg", and
+        // suppressing that anchor crashes wix.exe during sequencing.
+        shows.Should().NotContain(s => Attr(s, "Suppress") != null);
+        var stock = shows.Single(s => Attr(s, "Dialog") == "override ProgressDlg");
+        Attr(stock, "Before").Should().Be("ExecuteAction");
+        Attr(stock, "Condition").Should().Be("0");
 
         var own = shows.Single(s => Attr(s, "Dialog") == "InstallProgressDlg");
-        Attr(own, "Before").Should().Be("ExecuteAction");
+        Attr(own, "After").Should().Be("ProgressDlg");
         Attr(own, "Condition").Should().BeNull("the page must show on every install, repair and removal");
     }
 
