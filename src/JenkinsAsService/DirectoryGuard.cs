@@ -136,15 +136,16 @@ internal sealed class DirectoryGuard : IDisposable
     /// refused while another process has the entry open without <c>FILE_SHARE_DELETE</c>, as a by-name delete would
     /// be. Null when it cannot be opened.
     /// </summary>
-    internal static DirectoryGuard? OpenToDelete(string path)
+    internal static DirectoryGuard? OpenToDelete(string path, bool secure = false)
     {
         if (!OperatingSystem.IsWindows())
         {
             return OpenEntry(path);
         }
 
+        // secure: also WRITE_DAC, for a DACL written through the handle (WriteDacl) before the delete.
         return Hold(path, NativeMethods.ReadAttributes | NativeMethods.ReadControl | NativeMethods.WriteAttributes
-            | NativeMethods.Delete);
+            | NativeMethods.Delete | (secure ? NativeMethods.WriteDac : 0));
     }
 
     /// <summary>

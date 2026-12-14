@@ -1,5 +1,8 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+
 namespace JenkinsAsService;
 
 /// <summary>
@@ -265,8 +268,15 @@ internal static class UninstallCleanup
         }
 
         // The installer's copy of the config (config-snapshot) holds the same secret; a crash can leave it behind.
+        // So does a temp file ConfigFileWriter left when the process died between write and rename
+        // (appsettings.json.<guid>.tmp, and the snapshot's); left behind, it also keeps the install folder.
+        var leftovers = Directory.Exists(basePath)
+            ? Directory.EnumerateFiles(basePath, ConfigKeys.FileName + ".*.tmp")
+                .Where(p => p.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                .Select(Path.GetFileName)
+            : [];
         foreach (var name in new[] { ConfigKeys.FileName, ConfigSnapshotCommand.SnapshotFileName,
-                     ConfigSnapshotCommand.NoConfigMarkerFileName })
+                     ConfigSnapshotCommand.NoConfigMarkerFileName }.Concat(leftovers.OfType<string>()).ToList())
         {
             var path = Path.Combine(basePath, name);
             if (File.Exists(path))
@@ -298,9 +308,11 @@ internal static class UninstallCleanup
         // With DELETE, so the root itself is removed through this handle once it is empty. Asking for DELETE is
         // refused while a process has the folder as its working folder (a console left open in it); its contents are
         // still removed then, through a guard without DELETE, and only the folder itself stays.
-        var rootGuard = DirectoryGuard.OpenToDelete(root.FullName);
+        // With WRITE_DAC too where granted, so the restriction below goes through the handle as well.
+        var rootGuard = DirectoryGuard.OpenToDelete(root.FullName, secure: true)
+            ?? DirectoryGuard.OpenToDelete(root.FullName);
         var rootDeletable = rootGuard is not null;
-        rootGuard ??= DirectoryGuard.Open(root.FullName);
+        rootGuard ??= DirectoryGuard.OpenToSecure(root.FullName) ?? DirectoryGuard.Open(root.FullName);
         if (rootGuard is null)
         {
             report($"Could not open data directory '{dataDirectory}' to remove it; it is left in place.");
@@ -326,8 +338,10 @@ internal static class UninstallCleanup
                 return;
             }
 
-            // As SYSTEM, ServiceFolderAcl leaves SYSTEM and Administrators only (the service is stopped by now).
-            if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(root.FullName) is { } aclError)
+            // As SYSTEM this leaves SYSTEM and Administrators only (the service is stopped by now). Through the held
+            // handle, never by name: a held, empty root its owner turns into a junction in place would otherwise
+            // send this SYSTEM DACL write to the junction's target.
+            if (OperatingSystem.IsWindows() && RestrictHeld(rootGuard) is { } aclError)
             {
                 // Still deleted: the walk below never follows a link, this only narrows who can race it.
                 report($"Could not restrict data directory {dataDirectory} before removing it: {aclError}");
@@ -367,6 +381,22 @@ internal static class UninstallCleanup
         }
 
         report($"Could not remove data directory {dataDirectory}: {failures.Count} item(s) could not be removed.");
+    }
+
+    /// <summary>The data folder's DACL reduced to SYSTEM and Administrators, written through the held handle.
+    /// Returns the error message, or null on success.</summary>
+    [SupportedOSPlatform("windows")]
+    private static string? RestrictHeld(DirectoryGuard guard)
+    {
+        try
+        {
+            guard.WriteDacl(ServiceAcl.ProtectedDirectory(ServiceAcl.CurrentUserUnlessPrivileged(), FileSystemRights.Modify));
+            return null;
+        }
+        catch (Exception ex) when (ServiceAcl.IsAclException(ex) || ex is InvalidOperationException)
+        {
+            return ex.Message;
+        }
     }
 
     /// <summary>

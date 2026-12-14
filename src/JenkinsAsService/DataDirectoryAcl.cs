@@ -84,7 +84,8 @@ public static class DataDirectoryAcl
     private static void GrantWindows(string directoryPath, string serviceAccount)
     {
         // Resolved first, so an unresolvable account changes nothing. AccountSid computes an NT SERVICE SID.
-        var security = SecurityFor(AccountSid.Resolve(serviceAccount));
+        var accountSid = AccountSid.Resolve(serviceAccount);
+        var security = SecurityFor(accountSid);
 
         // Normally already created by the DataFolderAcl component; created here so a missing directory is
         // not an install failure for the very thing this action exists to set up. No trailing separator: with one,
@@ -119,7 +120,7 @@ public static class DataDirectoryAcl
 
         using var caller = WindowsIdentity.GetCurrent();
         if (rootGuard.ReadSecurity().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier ownerSid
-            && !IsTrustedOwner(ownerSid, caller.User))
+            && !IsTrustedOwner(ownerSid, caller.User) && ownerSid != accountSid)
         {
             // The caller's own SID is always a valid owner; a group may not be.
             rootGuard.WriteOwner(caller.User!);
@@ -130,7 +131,7 @@ public static class DataDirectoryAcl
 
         // Propagation only rewrites *inherited* entries. What a local user left on a child they pre-created
         // (an owner, explicit ACEs, inheritance switched off) is not touched by it.
-        ResetChildren(directory, rootGuard, AccountSid.Resolve(serviceAccount), caller.User);
+        ResetChildren(directory, rootGuard, accountSid, caller.User);
     }
 
     /// <summary>
@@ -293,9 +294,11 @@ public static class DataDirectoryAcl
         var security = entry.ReadSecurity();
         var changed = false;
 
-        // Owner first: its owner can re-grant itself whatever is stripped below.
+        // Owner first: its owner can re-grant itself whatever is stripped below. What the service account owns (all
+        // it created: workspaces, the jar cache) stays its own; it has Modify anyway, and git refuses a repository
+        // whose owner is not the user running it ("dubious ownership"), so taking it would break every checkout.
         if (security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
-            && !IsTrustedOwner(owner, caller) && caller is not null)
+            && !IsTrustedOwner(owner, caller) && owner != account && caller is not null)
         {
             entry.WriteOwner(caller);
             security = entry.ReadSecurity();

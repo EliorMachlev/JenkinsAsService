@@ -131,8 +131,7 @@ internal static class PurgeCommand
             {
                 try
                 {
-                    if (process.Id == current.Id
-                        || !string.Equals(process.MainModule?.FileName, self, StringComparison.OrdinalIgnoreCase))
+                    if (process.Id == current.Id || !IsSameImage(process, self))
                     {
                         continue;
                     }
@@ -157,6 +156,20 @@ internal static class PurgeCommand
         }
 
         return stillRunning;
+    }
+
+    // A process on its way out can refuse to list its modules (ERROR_PARTIAL_COPY); one of the same name is then
+    // waited for rather than skipped, since an exiting service is exactly what is being waited for.
+    private static bool IsSameImage(System.Diagnostics.Process process, string self)
+    {
+        try
+        {
+            return string.Equals(process.MainModule?.FileName, self, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return true;
+        }
     }
 
     /// <summary>What the purge needs out of the config before it deletes it.</summary>

@@ -189,6 +189,26 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Deletes_config_temp_files_a_crashed_write_left_and_nothing_else()
+    {
+        var install = CreateDirectory("install");
+        var data = CreateDirectory("data", "JenkinsAsServiceData");
+        var leftover = Path.Combine(install, "appsettings.json." + Guid.NewGuid().ToString("N") + ".tmp");
+        var snapshotLeftover = Path.Combine(install,
+            ConfigSnapshotCommand.SnapshotFileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        var unrelated = Path.Combine(install, "notes.tmp");
+        File.WriteAllText(leftover, "s3cret");
+        File.WriteAllText(snapshotLeftover, "s3cret");
+        File.WriteAllText(unrelated, "keep");
+
+        UninstallCleanup.Purge(install, data, _ => { });
+
+        File.Exists(leftover).Should().BeFalse("a half-written config holds the secret too");
+        File.Exists(snapshotLeftover).Should().BeFalse();
+        File.Exists(unrelated).Should().BeTrue("only the config's own temp files are ours");
+    }
+
+    [Fact]
     public void Leaves_a_system_directory_alone_and_says_so()
     {
         var install = CreateDirectory("install");
