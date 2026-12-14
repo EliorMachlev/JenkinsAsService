@@ -136,7 +136,7 @@
           <tr>
             <td><code>JavaPathResolver</code></td>
             <td><code>Resolve(configuredPath, javaHome)</code></td>
-            <td>Returns the full path to <code>java.exe</code>, trying <code>configuredPath</code> &rarr; <code>javaHome</code> &rarr; <code>javaHome\bin</code>. Throws when none contains <code>java.exe</code>.</td>
+            <td>Returns the full path to <code>java.exe</code>, trying <code>configuredPath</code> &rarr; <code>javaHome</code> &rarr; <code>javaHome\bin</code>. Throws when none contains <code>java.exe</code>. <code>FellBackFrom(configuredPath, resolvedExe)</code> tells the worker a set path was passed over for <code>JAVA_HOME</code>, which it logs as a warning.</td>
           </tr>
           <tr>
             <td><code>JavaRuntimeVersion</code></td>

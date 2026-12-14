@@ -66,7 +66,6 @@ internal static class AccountSid
         return (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier));
     }
 
-
     // Windows service SID: S-1-5-80-{five LE uint32 of SHA-1(uppercase service name, UTF-16LE)}.
     // SHA-1 here is mandated by the OS service-SID derivation, not used as a security hash.
     private static SecurityIdentifier ComputeServiceSid(string serviceName)
