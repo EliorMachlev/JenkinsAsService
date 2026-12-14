@@ -126,8 +126,10 @@
          NO Value here, unlike the other defaulted settings: an upgrade or repair that does not pass
          SERVICE_ACCOUNT again must keep the recorded account (InstallLocation.wxs recovers it), and a
          Property-table default would read as "passed". The default comes from the empty-value restore below,
-         which runs after the recovery. A password-based account still needs SERVICE_PASSWORD on every upgrade
-         and repair: the password is never recorded. ─── -->
+         which runs after the recovery. The password is never recorded, and it is needed only when the service
+         is created or changes account: a fresh install, an approved repair that changes the account, and an
+         upgrade from 1.15 or earlier, whose removal still deletes the service. register-service updates an
+         existing registration in place, keeping the password Windows stored for it. ─── -->
     <Property Id="SERVICE_ACCOUNT" Secure="yes" />
     <Property Id="SERVICE_PASSWORD" Secure="yes" Hidden="yes" />
 
@@ -446,7 +448,7 @@
                   ExeCommand='update-secret --silent --merge --max-heap "[JENKINS_MAX_HEAP]" --exit-on-oom "[JENKINS_EXIT_ON_OOM]" --heap-dump-on-oom "[JENKINS_HEAP_DUMP_ON_OOM]"'
                   Execute="deferred" Impersonate="no" />
     <!-- Service start-up settings. Only WRITTEN here, to Jenkins:Service in the config: ConfigureRecovery, which
-         runs after InstallServices on install, upgrade and repair, reads them back and applies them to the SCM,
+         runs after RegisterService on install, upgrade and repair, reads them back and applies them to the SCM,
          checking that every named dependency exists (a missing one fails the install, naming it). The config is
          the source of truth, so an upgrade re-applies what the config holds and a later edit takes effect by
          re-running configure-recovery. -->
@@ -557,7 +559,7 @@
                   ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[JasPreviousServiceAccount]"'
                   Execute="rollback" Impersonate="no" Return="ignore" />
 
-    <!-- A REPAIR given a SERVICE_ACCOUNT other than the installed one. InstallServices reinstalls the service as
+    <!-- A REPAIR given a SERVICE_ACCOUNT other than the installed one. RegisterService moves the service to
          the new account and GrantDataAccess gives it the data folder, but no config is written on a repair, so the
          kept appsettings.json (and a Tpm secret's key) would still name the old account: a service that cannot
          read its own config. RegrantConfig gives both to the new account, and RollbackRegrantConfig back to the
@@ -585,6 +587,64 @@
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='configure-recovery'
                   Execute="deferred" Impersonate="no" />
+
+    <!-- ─── The service registration, in place of ServiceInstall (see Service.wxs). ───
+         RegisterService creates the service or updates it in place on install, upgrade and repair. The account is
+         changed only when it differs from the one the service logs on as, and the password is passed on only when
+         given, so a password-based account keeps the one Windows stored. HideTarget: the command line carries
+         SERVICE_PASSWORD. SnapshotService records the registration before it changes (or that there was none);
+         RollbackRegisterService puts it back, or deletes the service this run created; the commit discards the
+         record. Same shape and the same RollbackDisabled rule as the config snapshot below. -->
+    <CustomAction Id="RollbackRegisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='service-snapshot --restore'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="SnapshotService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='service-snapshot --save'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="RegisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='register-service --account "[SERVICE_ACCOUNT]" --password "[SERVICE_PASSWORD]"'
+                  Execute="deferred" Impersonate="no" HideTarget="yes" />
+    <CustomAction Id="DiscardServiceSnapshot"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='service-snapshot --discard'
+                  Execute="commit" Impersonate="no" Return="ignore" />
+
+    <!-- A real uninstall deletes the service; the old product's removal during an upgrade does not, which is the
+         point of the redesign. If the uninstall then fails, the rollback registers the service again as the
+         account it logged on as (JAS_SERVICE_LOGON) and re-applies the failure actions; a password-based account
+         then needs its password set in services.msc, since Windows never gives one back. Rollback runs in reverse,
+         so RollbackUnregisterService runs before RollbackUnregisterRecovery, and both after RemoveFiles' rollback
+         has put the exe back. -->
+    <CustomAction Id="RollbackUnregisterRecovery"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='configure-recovery'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RollbackUnregisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='register-service --rollback --account "[JAS_SERVICE_LOGON]"'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UnregisterService"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='unregister-service'
+                  Execute="deferred" Impersonate="no" />
+
+    <!-- An upgrade never changes the account: over a version that keeps the service (JasServiceKept,
+         InstallLocation.wxs), a SERVICE_ACCOUNT other than the recorded one is refused before anything is
+         changed. The change belongs to an approved repair of the installed version first (APPROVE_ACCOUNT_CHANGE),
+         which re-grants the config, its key and the data folder. An upgrade from 1.15 or earlier recreates the
+         service anyway, so the account it is given applies there, as before. Under 255 characters (ICE03). -->
+    <SetProperty Id="JasUpgradeChangesAccount" Action="FlagUpgradeAccountChange" Value="1"
+                 After="CostFinalize" Sequence="execute"
+                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND JasServiceKept AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
+    <CustomAction Id="BlockUpgradeAccountChange"
+                  Error="An upgrade does not change the service account ([JasPreviousServiceAccount]). Change it first with a repair of the installed version (SERVICE_ACCOUNT, APPROVE_ACCOUNT_CHANGE=1), then upgrade." />
+    <!-- An approved repair that moves the service to a password-based account must be given the password: the
+         new account has none stored. Refused before anything is changed rather than failing at RegisterService. -->
+    <CustomAction Id="BlockAccountChangeWithoutPassword"
+                  Error="This repair moves the service to [SERVICE_ACCOUNT], which needs a password. Re-run with SERVICE_PASSWORD." />
 
     <!-- Every removal, upgrades included: StopServices returns at SERVICE_STOPPED while the service process can
          still be exiting and holding JenkinsAsService.exe, and RemoveFiles then defers the delete to a reboot
@@ -672,23 +732,35 @@
            component-based and so re-ran whenever their component was (re)installed; the condition reproduces
            that rather than narrowing it, since a repair exists precisely to put back an ACL or a recovery
            setting somebody has cleared. Both are idempotent.
-           BOTH must sit strictly between InstallServices and StartServices, and for the SAME reason, not two:
+           BOTH must sit strictly between RegisterService and StartServices, and for the SAME reason, not two:
            the default identity is the VIRTUAL account NT SERVICE\Jenkins, whose SID does not exist until
-           ServiceInstall creates the service. Grant the ACL before that and LookupAccountName cannot resolve
-           it - 1722 from the custom action, 1603, rollback. (util:PermissionEx scheduled its deferred apply
-           after ServiceInstall for exactly this reason.) They must equally run BEFORE StartServices: the
+           the service is created (RegisterService, formerly ServiceInstall). Grant the ACL before that and
+           LookupAccountName cannot resolve it - 1722 from the custom action, 1603, rollback. (util:PermissionEx
+           scheduled its deferred apply after ServiceInstall for exactly this reason.) They must equally run
+           BEFORE StartServices: the
            service is registered Start="install", so SCM launches it there, into a folder it must already be
            able to write. Test-MsiPlatform.ps1 asserts the window statically, on every package. -->
-      <Custom Action="RollbackGrantDataAccess" After="InstallServices"
+      <!-- The registration first: GrantDataAccess and ConfigureRecovery act on the service, which RegisterService
+           creates, and all of it must be done before StartServices. InstallServices has nothing left to install
+           (no ServiceInstall); it stays the anchor so the window keeps its place. -->
+      <Custom Action="RollbackRegisterService" After="InstallServices" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="SnapshotService" After="RollbackRegisterService" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT RollbackDisabled" />
+      <Custom Action="RegisterService" After="SnapshotService" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="DiscardServiceSnapshot" After="RegisterService" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RollbackGrantDataAccess" After="DiscardServiceSnapshot"
               Condition="NOT REMOVE=&quot;ALL&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
       <Custom Action="GrantDataAccess" After="RollbackGrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="ConfigureRecovery" After="GrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <!-- A repair that changes the account: refused unless approved, before anything is changed; when approved,
            the kept config is re-granted in the same window as GrantDataAccess (the virtual account's SID exists
-           only after InstallServices, and the service starts at StartServices). The rollback row comes first so it
+           only after RegisterService, and the service starts at StartServices). The rollback row comes first so it
            is in the rollback script whenever RegrantConfig may have run. -->
       <Custom Action="BlockUnapprovedAccountChange" After="FlagRepairAccountChange"
               Condition="JasRepairChangesAccount AND NOT APPROVE_ACCOUNT_CHANGE" />
+      <Custom Action="BlockAccountChangeWithoutPassword" After="BlockUnapprovedAccountChange"
+              Condition="JasRepairChangesAccount AND JasAccountNeedsPassword AND NOT SERVICE_PASSWORD" />
+      <Custom Action="BlockUpgradeAccountChange" After="FlagUpgradeAccountChange"
+              Condition="JasUpgradeChangesAccount" />
       <Custom Action="RollbackRegrantConfig" After="ConfigureRecovery" Condition="JasRepairChangesAccount" />
       <Custom Action="RegrantConfig" After="RollbackRegrantConfig" Condition="JasRepairChangesAccount" />
       <!-- Uninstall cleanup. Two parts of the condition, each load-bearing:
@@ -702,6 +774,13 @@
            be removed normally. StopServices has already run by this point, so the service no longer holds
            its log file open. -->
       <Custom Action="WaitForServiceExit" Before="PurgeInstallation" Condition="REMOVE=&quot;ALL&quot;" />
+      <!-- The same two conditions as PurgeInstallation, for the same reason: an upgrade keeps the service. -->
+      <Custom Action="RollbackUnregisterRecovery" After="WaitForServiceExit"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND JAS_SERVICE_LOGON" />
+      <Custom Action="RollbackUnregisterService" After="RollbackUnregisterRecovery"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND JAS_SERVICE_LOGON" />
+      <Custom Action="UnregisterService" After="RollbackUnregisterService"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PurgeInstallation" Before="RemoveFiles"
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>

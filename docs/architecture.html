@@ -94,6 +94,9 @@
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; DataDirectoryAcl.cs, GrantDataAccessCommand.cs,   # data-folder ACL grant, and
 &#x2502;   &#x2502;   &#x2502;   ServiceRecoveryConfigurator.cs,               # the SCM failure actions - both
 &#x2502;   &#x2502;   &#x2502;   ConfigureRecoveryCommand.cs                   # EXE custom actions, not WiX util:
+&#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ServiceRegistration.cs, RegisterServiceCommand.cs, # the SCM registration (EXE CAs, not ServiceInstall):
+&#x2502;   &#x2502;   &#x2502;   UnregisterServiceCommand.cs,                  # updated in place so an upgrade keeps the service
+&#x2502;   &#x2502;   &#x2502;   ServiceSnapshotCommand.cs, ServiceCommandLog.cs # and its stored password; snapshot = rollback undo
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; ServiceExitStatus.cs                          # exit code 1 on a failed self-stop, for SCM recovery
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; CliCommands.cs                                # the verb table (tested by reflection)
 &#x2502;   &#x2502;   &#x251C;&#x2500;&#x2500; CliOptionParser.cs                            # shared help/parse/run prologue and option walk

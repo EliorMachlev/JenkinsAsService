@@ -119,18 +119,21 @@ public class InstallerServiceAccountRecoveryAuthoringTests
         }
     }
 
+    // 1.16 onwards keeps the service across an upgrade (the ServiceRegistration marker), and with it the password
+    // Windows stored, so only an upgrade from 1.15 or earlier, whose removal deletes the service, needs it again.
     [Theory]
-    [InlineData(@"CORP\jenkins-agent", null, true, true)]
-    [InlineData(@"CORP\jenkins-agent", "", true, true)]
-    [InlineData(@"CORP\jenkins-agent", "s3cret", true, false)]
-    [InlineData(@"CORP\jenkins-agent", null, false, false)]
-    [InlineData(@"CORP\jenkins-agent$", null, true, false)]
-    [InlineData(@"NT SERVICE\Jenkins", null, true, false)]
-    [InlineData(@"nt service\Jenkins", null, true, false)]
-    [InlineData(@"NT AUTHORITY\NetworkService", null, true, false)]
-    [InlineData("LocalSystem", null, true, false)]
-    public void An_upgrade_to_a_password_based_account_without_its_password_is_refused_before_anything_is_removed(
-        string recorded, string? password, bool upgrade, bool refused)
+    [InlineData(@"CORP\jenkins-agent", null, true, false, true)]
+    [InlineData(@"CORP\jenkins-agent", "", true, false, true)]
+    [InlineData(@"CORP\jenkins-agent", "s3cret", true, false, false)]
+    [InlineData(@"CORP\jenkins-agent", null, false, false, false)]
+    [InlineData(@"CORP\jenkins-agent", null, true, true, false)]
+    [InlineData(@"CORP\jenkins-agent$", null, true, false, false)]
+    [InlineData(@"NT SERVICE\Jenkins", null, true, false, false)]
+    [InlineData(@"nt service\Jenkins", null, true, false, false)]
+    [InlineData(@"NT AUTHORITY\NetworkService", null, true, false, false)]
+    [InlineData("LocalSystem", null, true, false, false)]
+    public void An_upgrade_from_a_version_that_deletes_the_service_needs_the_password_before_anything_is_removed(
+        string recorded, string? password, bool upgrade, bool kept, bool refused)
     {
         var props = Run(incoming: null, new() { ["JAS_SVCACCOUNT_X64"] = recorded });
         if (password is not null)
@@ -143,16 +146,49 @@ public class InstallerServiceAccountRecoveryAuthoringTests
             props["WIX_UPGRADE_DETECTED"] = "{00000000-0000-0000-0000-000000000000}";
         }
 
-        MsiCondition.Evaluate((string)PasswordFlag().Attribute("Condition")!, props).Should().Be(refused);
+        if (kept)
+        {
+            props["JAS_SVCREG_X64"] = "register-service";
+        }
+
+        foreach (var flag in PasswordFlagChain())
+        {
+            if (MsiCondition.Evaluate((string)flag.Attribute("Condition")!, props))
+            {
+                props[Id(flag)!] = (string)flag.Attribute("Value")!;
+            }
+        }
+
+        props.ContainsKey("JasServicePasswordMissing").Should().Be(refused);
+    }
+
+    [Fact]
+    public void Every_package_marks_and_searches_the_kept_service_in_all_three_keys()
+    {
+        var location = RepoFiles.Installer("InstallLocation.wxs");
+        location.Descendants(Wix + "Component").Single(c => Id(c) == "InstallLocationRegistry")
+            .Element(Wix + "RegistryKey")!.Elements(Wix + "RegistryValue")
+            .Should().ContainSingle(v => (string?)v.Attribute("Name") == "ServiceRegistration");
+
+        foreach (var (arch, _, bitness) in Keys)
+        {
+            var property = location.Descendants(Wix + "Property").Single(p => Id(p) == $"JAS_SVCREG_{arch.ToUpperInvariant()}");
+            ((string?)property.Attribute("Secure")).Should().Be("yes");
+            var registry = property.Element(Wix + "RegistrySearch")!;
+            ((string?)registry.Attribute("Key")).Should().Be($@"SOFTWARE\JenkinsAsService\{arch}");
+            ((string?)registry.Attribute("Name")).Should().Be("ServiceRegistration");
+            ((string?)registry.Attribute("Bitness")).Should().Be(bitness);
+        }
     }
 
     [Fact]
     public void The_missing_password_gate_runs_in_both_sequences_right_after_the_account_is_recovered()
     {
-        var flag = PasswordFlag();
-        ((string?)flag.Attribute("Sequence")).Should().Be("both", "a silent install runs only the execute sequence");
-        ((string?)flag.Attribute("After")).Should().Be(RecoveryRows()[^1].Attribute("Action")!.Value);
+        var chain = PasswordFlagChain();
+        ((string?)chain[0].Attribute("After")).Should().Be(RecoveryRows()[^1].Attribute("Action")!.Value);
+        chain.Should().OnlyContain(f => (string?)f.Attribute("Sequence") == "both", "a silent install runs only the execute sequence");
 
+        var flag = chain[^1];
         var location = RepoFiles.Installer("InstallLocation.wxs");
         foreach (var sequence in new[] { "InstallUISequence", "InstallExecuteSequence" })
         {
@@ -233,9 +269,20 @@ public class InstallerServiceAccountRecoveryAuthoringTests
             .Attribute("After")!.Value.Should().Be("RollbackGrantDataAccess", "in the rollback script before the grant runs");
     }
 
-    private static XElement PasswordFlag() =>
-        RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty")
-            .Single(s => (string?)s.Attribute("Action") == "FlagMissingServicePassword");
+    // FlagAccountNeedsPassword, FlagServiceKept, FlagMissingServicePassword: each After the one before.
+    private static List<XElement> PasswordFlagChain()
+    {
+        var rows = RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty").ToList();
+        var chain = new[] { "FlagAccountNeedsPassword", "FlagServiceKept", "FlagMissingServicePassword" }
+            .Select(a => rows.Single(s => (string?)s.Attribute("Action") == a))
+            .ToList();
+        for (var i = 1; i < chain.Count; i++)
+        {
+            ((string?)chain[i].Attribute("After")).Should().Be((string?)chain[i - 1].Attribute("Action"));
+        }
+
+        return chain;
+    }
 
     // ─── Simulation: AppSearch results, then the recovery rows in chain order, then the empty-value restore ───
 

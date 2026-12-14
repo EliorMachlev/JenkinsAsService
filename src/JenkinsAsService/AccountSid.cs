@@ -13,7 +13,7 @@ namespace JenkinsAsService;
 /// <para>
 /// Virtual service accounts (<c>NT SERVICE\Name</c>) are computed from the name rather than looked up: their
 /// SID is name-derived and the OS cannot translate the name until the service exists, but the installer writes
-/// the config (and creates the TPM key) <em>before</em> InstallServices registers it. A lookup there fails, and
+/// the config (and creates the TPM key) <em>before</em> RegisterService registers it. A lookup there fails, and
 /// the grant it was for silently does not happen. Other identities (gMSA, domain and local accounts) are
 /// translated normally, after the service manager's spellings (<c>LocalSystem</c>, <c>NT AUTHORITY\NetworkService</c>,
 /// <c>.\user</c>) are mapped to names or SIDs the lookup accepts.

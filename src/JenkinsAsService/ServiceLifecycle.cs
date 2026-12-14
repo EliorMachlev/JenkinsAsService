@@ -13,7 +13,8 @@ internal static class ServiceLifecycle
 {
     /// <summary>
     /// The SCM name of the service: what the host registers under and what <c>configure-recovery</c> configures.
-    /// Matches ServiceInstall/@Name and ServiceControl/@Name in Service.wxs (asserted by an authoring test).
+    /// Matches ServiceControl/@Name in Service.wxs, which starts and stops the service register-service creates
+    /// (asserted by an authoring test).
     /// </summary>
     internal const string ServiceName = "Jenkins";
 

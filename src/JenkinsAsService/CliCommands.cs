@@ -25,6 +25,9 @@ internal static class CliCommands
             [ConfigureRecoveryCommand.Name] = args => ConfigureRecoveryCommand.Run(args),
             [ConfigSnapshotCommand.Name] = args => ConfigSnapshotCommand.Run(args),
             [WaitForExitCommand.Name] = WaitForExitCommand.Run,
+            [RegisterServiceCommand.Name] = args => RegisterServiceCommand.Run(args),
+            [UnregisterServiceCommand.Name] = UnregisterServiceCommand.Run,
+            [ServiceSnapshotCommand.Name] = args => ServiceSnapshotCommand.Run(args),
         };
 
     /// <summary>

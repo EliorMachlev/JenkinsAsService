@@ -69,6 +69,10 @@
              account and grant-data-access re-ACL'd the data folder for it - a gMSA or domain account lost its
              access with no error. Recovered below, after the locations. -->
         <RegistryValue Name="ServiceAccount" Type="string" Value="[SERVICE_ACCOUNT]" />
+        <!-- Marks an install whose service is managed by register-service / unregister-service, which an upgrade
+             keeps. 1.15 and earlier wrote none: their ServiceInstall deletes the service when an upgrade removes
+             them, so upgrading from one still needs SERVICE_PASSWORD (FlagMissingServicePassword below). -->
+        <RegistryValue Name="ServiceRegistration" Type="string" Value="register-service" />
       </RegistryKey>
     </Component>
 
@@ -137,6 +141,21 @@
     <Property Id="JAS_SVCACCOUNT_X86" Secure="yes">
       <RegistrySearch Id="SearchServiceAccountX86" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x86"
                       Name="ServiceAccount" Type="raw" Bitness="always32" />
+    </Property>
+
+    <!-- The marker above, read like the account. Any of the three found: the installed version keeps the service
+         across an upgrade (JasServiceKept). -->
+    <Property Id="JAS_SVCREG_X64" Secure="yes">
+      <RegistrySearch Id="SearchServiceRegistrationX64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x64"
+                      Name="ServiceRegistration" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCREG_ARM64" Secure="yes">
+      <RegistrySearch Id="SearchServiceRegistrationArm64" Root="HKLM" Key="SOFTWARE\JenkinsAsService\arm64"
+                      Name="ServiceRegistration" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="JAS_SVCREG_X86" Secure="yes">
+      <RegistrySearch Id="SearchServiceRegistrationX86" Root="HKLM" Key="SOFTWARE\JenkinsAsService\x86"
+                      Name="ServiceRegistration" Type="raw" Bitness="always32" />
     </Property>
 
     <!-- ─── 3. Apply. SetProperty (a type-51 property-setting custom action) rather than SetDirectory, so the
@@ -266,20 +285,31 @@
                  After="RecordPreviousAccountArm64" Sequence="both"
                  Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_X86 AND NOT JasPreviousServiceAccount" />
 
-    <!-- An upgrade that keeps (or is given) a password-based account needs SERVICE_PASSWORD: Windows never
-         records it, and MajorUpgrade removes the old service at InstallInitialize, so finding out at
-         InstallServices would leave no working service and nothing to restore it with. Checked here, after the
-         account is final and long before RemoveExistingProducts. Passwordless identities pass: a virtual account
-         (NT SERVICE\), a built-in one (NT AUTHORITY\, LocalSystem) and a gMSA (ending in $); an empty account
-         gets the virtual default later. A fresh install is not blocked: nothing is removed first.
-         A flag rather than the test inline in the error rows: those are authored once per sequence, and the
-         define that keeps the gate's two rows identical cannot carry the quoted literals this needs. -->
-    <SetProperty Id="JasServicePasswordMissing" Action="FlagMissingServicePassword" Value="1"
+    <!-- Whether SERVICE_ACCOUNT logs on with a password: not a virtual account (NT SERVICE\), a built-in one
+         (NT AUTHORITY\, LocalSystem) or a gMSA (ending in $); an empty account gets the virtual default later.
+         ServiceRegistration.NeedsPassword applies the same test. A flag rather than the test inline in the error
+         rows: those are authored once per sequence, and the define that keeps the gate's two rows identical cannot
+         carry the quoted literals this needs. -->
+    <SetProperty Id="JasAccountNeedsPassword" Action="FlagAccountNeedsPassword" Value="1"
                  After="RecoverServiceAccountFromX86" Sequence="both"
-                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND SERVICE_ACCOUNT AND NOT SERVICE_PASSWORD AND NOT (SERVICE_ACCOUNT ~&lt;&lt; &quot;NT SERVICE\&quot; OR SERVICE_ACCOUNT ~&lt;&lt; &quot;NT AUTHORITY\&quot; OR SERVICE_ACCOUNT ~= &quot;LocalSystem&quot; OR SERVICE_ACCOUNT &gt;&gt; &quot;$&quot;)" />
+                 Condition="SERVICE_ACCOUNT AND NOT (SERVICE_ACCOUNT ~&lt;&lt; &quot;NT SERVICE\&quot; OR SERVICE_ACCOUNT ~&lt;&lt; &quot;NT AUTHORITY\&quot; OR SERVICE_ACCOUNT ~= &quot;LocalSystem&quot; OR SERVICE_ACCOUNT &gt;&gt; &quot;$&quot;)" />
+    <SetProperty Id="JasServiceKept" Action="FlagServiceKept" Value="1"
+                 After="FlagAccountNeedsPassword" Sequence="both"
+                 Condition="JAS_SVCREG_X64 OR JAS_SVCREG_ARM64 OR JAS_SVCREG_X86" />
+
+    <!-- The service is registered in place by register-service (Package.wxs), and an unchanged account keeps the
+         password Windows stored, so an upgrade needs SERVICE_PASSWORD only from 1.15 or earlier (no JasServiceKept):
+         MajorUpgrade removes the old product at InstallInitialize and its ServiceInstall deletes the service, so
+         finding out at RegisterService would leave no working service and nothing to restore it with. Checked here,
+         after the account is final and long before RemoveExistingProducts. A fresh install is not blocked: nothing
+         is removed first, and register-service refuses a password-based account without one, changing nothing.
+         A repair that changes the account is checked in Package.wxs (BlockAccountChangeWithoutPassword). -->
+    <SetProperty Id="JasServicePasswordMissing" Action="FlagMissingServicePassword" Value="1"
+                 After="FlagServiceKept" Sequence="both"
+                 Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND NOT JasServiceKept AND JasAccountNeedsPassword AND NOT SERVICE_PASSWORD" />
     <!-- Under 255 characters (ICE03), like BlockArchMigration. -->
     <CustomAction Id="BlockMissingServicePassword"
-                  Error="[ProductName] runs as [SERVICE_ACCOUNT], whose password Windows does not keep, and the upgrade removes the old service first. Re-run with SERVICE_PASSWORD, or with SERVICE_ACCOUNT set to a virtual or gMSA account." />
+                  Error="[ProductName] runs as [SERVICE_ACCOUNT], whose password Windows does not keep, and upgrading from 1.15 or earlier removes the old service first. Re-run with SERVICE_PASSWORD (needed this once)." />
 
     <!-- The service account gets inheritable Modify on DATAFOLDER (grant-data-access), so a DATAFOLDER that is
          INSTALLFOLDER or a folder above it would let a build replace JenkinsAsService.exe, which the next repair,

@@ -252,7 +252,7 @@ public class DataDirectoryAclTests : IDisposable
             return;
         }
 
-        // GrantDataAccess runs after InstallServices, but a by-hand run may precede the service; either way the
+        // GrantDataAccess runs after RegisterService, but a by-hand run may precede the service; either way the
         // SID is computed from the name, the same SID sc.exe gives the service.
         var account = @"NT SERVICE\JasNoSuchService" + Guid.NewGuid().ToString("N");
 

@@ -17,26 +17,23 @@
             Source="$(var.PublishDir)JenkinsAsService.exe"
             KeyPath="yes" />
 
-      <!-- Least privilege: defaults to the virtual service account 'NT SERVICE\Jenkins'
-           (no password, auto-managed SID). Override SERVICE_ACCOUNT (+ SERVICE_PASSWORD for a
-           password-based or gMSA account) via the UI or msiexec for domain scenarios. -->
-      <ServiceInstall Id="JenkinsServiceInstall"
-                      Name="Jenkins"
-                      DisplayName="Jenkins Agent Service"
-                      Description="Runs a Jenkins inbound (JNLP) agent as a native Windows Service with auto-recovery."
-                      Type="ownProcess"
-                      Start="auto"
-                      ErrorControl="normal"
-                      Account="[SERVICE_ACCOUNT]"
-                      Password="[SERVICE_PASSWORD]" />
+      <!-- No ServiceInstall: the service is registered by the RegisterService custom action (register-service,
+           Package.wxs). ServiceInstall belongs to this component, so a major upgrade, which removes the old product
+           first, deleted the service and created it again - and Windows never gives a password back, so every
+           upgrade of a password-based account needed SERVICE_PASSWORD again. register-service updates the existing
+           registration in place instead. Least privilege still: the account defaults to the virtual service account
+           'NT SERVICE\Jenkins' (no password, auto-managed SID); override SERVICE_ACCOUNT (+ SERVICE_PASSWORD for a
+           password-based account) via the UI or msiexec for domain scenarios. -->
 
       <!-- The SCM failure actions are applied by the ConfigureRecovery custom action, not here: neither
            util:ServiceConfig nor the core ServiceConfigFailureActions element is usable. See the .wixproj. -->
+      <!-- Start and stop only. No Remove: a Remove="uninstall" here would delete the service whenever this
+           component is removed, which includes the old product's removal during a major upgrade. The
+           UnregisterService custom action deletes it on a real uninstall only (Package.wxs). -->
       <ServiceControl Id="JenkinsServiceControl"
                       Name="Jenkins"
                       Start="install"
                       Stop="both"
-                      Remove="uninstall"
                       Wait="yes" />
     </Component>
 

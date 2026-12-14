@@ -96,7 +96,7 @@ public class InstallerRepairAccountChangeAuthoringTests
         Attr(rollback, "Return").Should().Be("ignore");
         Attr(rollback, "ExeCommand").Should().Contain("--grant-config").And.Contain("--service-account \"[JasPreviousServiceAccount]\"");
 
-        Attr(Custom("RollbackRegrantConfig"), "After").Should().Be("ConfigureRecovery", "inside the InstallServices..StartServices window");
+        Attr(Custom("RollbackRegrantConfig"), "After").Should().Be("ConfigureRecovery", "inside the RegisterService..StartServices window");
         Attr(Custom("RegrantConfig"), "After").Should().Be("RollbackRegrantConfig", "the rollback row first");
         Attr(Custom("RegrantConfig"), "Condition").Should().Be("JasRepairChangesAccount");
         Attr(Custom("RollbackRegrantConfig"), "Condition").Should().Be("JasRepairChangesAccount");
