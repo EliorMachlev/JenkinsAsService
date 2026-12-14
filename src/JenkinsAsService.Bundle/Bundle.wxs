@@ -49,11 +49,15 @@
       <!-- The MSI keeps its own configuration wizard (DisplayInternalUI below), so this only needs to be the
            thin shell in front of it: license acknowledgement and progress. SuppressOptionsUI because the one
            option a standard BA would offer - the install folder - is resolved by the MSI itself, which
-           recovers the previous install's location; letting the bundle override it would undo that. -->
+           recovers the previous install's location; letting the bundle override it would undo that.
+           ThemeFile is the stock hyperlink theme minus the progress page's Cancel button: setup cannot be
+           cancelled once it has started (see the header of NoCancelHyperlinkTheme.xml). The stock localization
+           still applies, since the copy uses the same strings. -->
       <bal:WixStandardBootstrapperApplication
           Theme="hyperlinkLicense"
           LicenseUrl="https://github.com/EliorMachlev/JenkinsAsService/blob/main/LICENSE"
           SuppressOptionsUI="yes"
+          ThemeFile="NoCancelHyperlinkTheme.xml"
           LogoFile="..\..\Resources\Logo.ico" />
     </BootstrapperApplication>
 
