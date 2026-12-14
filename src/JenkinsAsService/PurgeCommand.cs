@@ -58,6 +58,12 @@ internal static class PurgeCommand
         }
 
         basePath ??= AppContext.BaseDirectory;
+
+        // StopServices returns at SERVICE_STOPPED, while the service process can still be shutting down and
+        // holding its log and this executable. Deleting under it fails, and the installer then reports a
+        // reboot (3010) to remove JenkinsAsService.exe; seen on the ARM64 CI runner.
+        WaitForOtherInstancesToExit(SiblingExitTimeout, Console.WriteLine);
+
         var configOnly = args.Contains(ConfigOnlyOption, StringComparer.OrdinalIgnoreCase);
 
         // Read everything needed BEFORE anything is deleted. The config is both the map (where the data
@@ -101,6 +107,57 @@ internal static class PurgeCommand
     /// store survived. A script can treat it as "needs attention" without treating it as "purge did nothing".
     /// </summary>
     internal const int SecretPurgeIncompleteExitCode = 2;
+
+    internal static readonly TimeSpan SiblingExitTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Waits, up to <paramref name="timeout"/> in total, for other processes started from this executable (the
+    /// stopped service on its way out) to exit. Returns how many were still running at the end.
+    /// </summary>
+    internal static int WaitForOtherInstancesToExit(TimeSpan timeout, Action<string> log)
+    {
+        var self = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(self))
+        {
+            return 0;
+        }
+
+        var deadline = DateTime.UtcNow + timeout;
+        var stillRunning = 0;
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(self)))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.Id == current.Id
+                        || !string.Equals(process.MainModule?.FileName, self, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var left = deadline - DateTime.UtcNow;
+                    if (left <= TimeSpan.Zero || !process.WaitForExit(left))
+                    {
+                        stillRunning++;
+                    }
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
+                                              or NotSupportedException)
+                {
+                    // Exited meanwhile, or not ours to inspect: nothing to wait for.
+                }
+            }
+        }
+
+        if (stillRunning > 0)
+        {
+            log($"{stillRunning} other {Path.GetFileName(self)} process(es) still running; files they hold may stay behind.");
+        }
+
+        return stillRunning;
+    }
 
     /// <summary>What the purge needs out of the config before it deletes it.</summary>
     // Protected: each ProtectedSetting's stored value (the pointer, under the pointer modes), by key.

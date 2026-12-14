@@ -18,6 +18,20 @@ public class UninstallCleanupTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    // ---- The stopped service may still be exiting when the installer runs purge -------------------------
+
+    [Fact]
+    public void Waiting_for_other_instances_is_bounded_and_never_counts_itself()
+    {
+        var lines = new List<string>();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        var left = PurgeCommand.WaitForOtherInstancesToExit(TimeSpan.FromSeconds(1), lines.Add);
+
+        timer.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+        lines.Should().HaveCount(left == 0 ? 0 : 1, "one line, and only when something is left running");
+    }
+
     // ---- IsSafeToDelete: the guard on a recursive delete that runs as SYSTEM --------------------------
 
     [Theory]
