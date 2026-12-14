@@ -50,6 +50,8 @@ public class InstallerUrlPrecheckAuthoringTests
     /// <summary>Rejected by the install-time check but beyond what the conditions can see. Not caught here.</summary>
     public static TheoryData<string> LeftToTheInstall => new()
     {
+        "https://jenkins.example.com:8443?contact=a@b",   // a query or fragment: the install refuses it
+        "https://jenkins.example.com:8443/jenkins#top",
         "https://user:pass@jenkins.example.com:8443", // credentials: an '@' is legitimate in a path or query
         "https://[::1]",                              // the IPv6 literal's own colons look like a port
         "https://jenkins.example.com/a:1",            // a colon followed by a digit, but in the path
@@ -70,7 +72,6 @@ public class InstallerUrlPrecheckAuthoringTests
         "https://10.0.0.5:8080",
         "https://[::1]:8080",
         "https://jenkins.example.com:8443/job/a@b",
-        "https://jenkins.example.com:8443?contact=a@b",
         "ftp://jenkins.example.com:21",
         @"http:\\jenkins.example.com:8080",
     };

@@ -166,6 +166,11 @@ public class AgentJvmOptionsTests
     [InlineData("UTF 8", false)]
     [InlineData("\"UTF-8\"", false)]
     [InlineData("UTF-8 -Xmx1t", false)]
+    // The launch files are UTF-8 and read in this charset: one that changes plain ASCII misreads them.
+    [InlineData("UTF-16", false)]
+    [InlineData("UTF-32", false)]
+    [InlineData("IBM037", false)]
+    [InlineData("x-no-such-charset", true)]   // unknown to .NET: the JVM's call, as before
     public void Encoding_is_a_java_charset_name(string? value, bool valid)
     {
         AgentJvmOptions.IsValidEncoding(value).Should().Be(valid);

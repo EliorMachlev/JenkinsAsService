@@ -52,12 +52,22 @@ public class ConfigValueTypesTests
     [InlineData("\u0663m")]          // Arabic-Indic three
     [InlineData("PT\u0663M")]
     [InlineData("\uFF15h")]          // fullwidth five
+    [InlineData("1\u017F")]          // long s: matches "s" case-insensitively, then read as days
+    [InlineData("PT90\u017F")]
     public void A_duration_in_non_ASCII_digits_is_refused_without_throwing(string value) =>
         AgentRemotingOptions.IsValidNoReconnectAfter(value).Should().BeFalse();
 
+    [Theory]
+    [InlineData("""{ "Jenkins": { "Hardening": {} }, "Telemetry": {} }""")]
+    [InlineData("""{ "Jenkins": { "Hardening": null }, "Telemetry": null }""")]
+    public void An_empty_or_null_section_is_accepted(string json) =>
+        ConfigValueTypes.Check(Json(json)).Should().BeEmpty();
+
     [Fact]
-    public void An_empty_section_is_accepted() =>
-        ConfigValueTypes.Check(Json("""{ "Jenkins": { "Hardening": {} }, "Telemetry": {} }""")).Should().BeEmpty();
+    public void A_list_where_a_section_belongs_is_refused_by_name() =>
+        ConfigValueTypes.Check(Json("""{ "Jenkins": { "Recovery": [5] } }""")).Should().ContainSingle()
+            .Which.Should().Match<ConfigValueTypes.Problem>(p =>
+                p.Key == "Jenkins:Recovery" && p.Message == "'Recovery' must be a section of settings, not a list.");
 
     [Theory]
     [InlineData("""{ "Jenkins": { "Logging": { "RetainedLogs": [3] } } }""", "Jenkins:Logging:RetainedLogs")]

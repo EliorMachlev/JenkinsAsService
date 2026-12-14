@@ -103,6 +103,12 @@ internal static partial class AgentRemotingOptions
     // valid amount (up to 18 digits of days) overflows every integer type in nanoseconds.
     private static double? DurationSeconds(string text)
     {
+        // Remoting reads ASCII only; IgnoreCase would also let U+017F (long s) stand for "s" and fall to days.
+        if (!System.Text.Ascii.IsValid(text))
+        {
+            return null;
+        }
+
         var simple = SimpleDurationPattern().Match(text);
         if (simple.Success)
         {

@@ -162,6 +162,13 @@ internal static class ServiceSettingsValidator
     /// </summary>
     private static void ValidateConnectionOptions(ConnectionSettings connection, bool useWindowsTrustStore)
     {
+        if (!IsValidAgentName(connection.AgentName))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Connection.AgentNamePath}' must be a Jenkins node name: no control characters and none of " +
+                $"{AgentNameForbidden}. Leave it empty to use the computer name.");
+        }
+
         if (!AgentConnectionOptions.IsValidDirect(connection.Direct))
         {
             throw new InvalidOperationException(
@@ -203,6 +210,15 @@ internal static class ServiceSettingsValidator
             throw new InvalidOperationException(conflict);
         }
     }
+
+    // The characters Jenkins refuses in a node name (Jenkins.checkGoodName). '@' also matters to remoting itself:
+    // a -name argument starting with it is read as a file of arguments.
+    private const string AgentNameForbidden = "?*/\\%!@#$^&|<>[]:;";
+
+    /// <summary>Whether <paramref name="name"/> is empty (the computer name is used) or a name Jenkins accepts.</summary>
+    internal static bool IsValidAgentName(string? name) =>
+        string.IsNullOrWhiteSpace(name)
+        || (name.Trim().AsSpan().IndexOfAny(AgentNameForbidden) < 0 && !name.Any(char.IsControl));
 
     // Agent:RemotingLogFile and Agent:LoggingConfig (#125): file paths, with the agent folders' path rule.
     private static void ValidateAgentLogging(AgentSettings agent)

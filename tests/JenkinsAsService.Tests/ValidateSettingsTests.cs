@@ -267,4 +267,15 @@ public class ValidateSettingsTests
                 .WithMessage($"*{ConfigKeys.Service.StopTimeoutSecondsPath}*0 to 600*");
         }
     }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("build-01", true)]
+    [InlineData("build agent.lab", true)]
+    [InlineData("@node1", false)]
+    [InlineData("a/b", false)]
+    [InlineData("a:b", false)]
+    [InlineData("a\tb", false)]
+    public void AgentName_is_a_name_Jenkins_accepts(string name, bool valid) =>
+        ServiceSettingsValidator.IsValidAgentName(name).Should().Be(valid);
 }

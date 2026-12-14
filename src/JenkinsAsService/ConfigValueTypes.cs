@@ -54,12 +54,21 @@ internal static class ConfigValueTypes
 
     private static void Walk(IConfigurationSection section, Type type, object defaults, List<Problem> problems)
     {
-        // The binder ignores a single value where a section belongs ("Hardening": "off"), keeping every default
-        // without a word. An empty object ({}) reads as a null value, so only a real value is reported.
-        if (section.Value is not null)
+        // The binder ignores a single value or a list where a section belongs ("Hardening": "off" or [1]),
+        // keeping every default without a word. An empty object ({}) reads as null and a JSON null as "", so
+        // only a real value is reported.
+        if (!string.IsNullOrEmpty(section.Value))
         {
             problems.Add(new Problem(section.Path,
                 $"'{DisplayName(section.Path)}' must be a section of settings, not a single value.", ""));
+            return;
+        }
+
+        var children = section.GetChildren().ToList();
+        if (children.Count > 0 && children.All(c => int.TryParse(c.Key, NumberStyles.None, CultureInfo.InvariantCulture, out _)))
+        {
+            problems.Add(new Problem(section.Path,
+                $"'{DisplayName(section.Path)}' must be a section of settings, not a list.", ""));
             return;
         }
 

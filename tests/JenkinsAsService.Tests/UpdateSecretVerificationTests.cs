@@ -60,7 +60,10 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("https://user@jenkins.example.com:8443/x", "HasUserInfo")]
     [InlineData("https://user:p%40ss@jenkins.example.com:8443", "HasUserInfo")]
     [InlineData("https://user@[::1]:8443", "HasUserInfo")]
-    [InlineData("https://jenkins.example.com:8443/p?c=a@b", "None")]   // an @ after the authority is not userinfo
+    [InlineData("https://jenkins.example.com:8443/p/a@b", "None")]   // an @ after the authority is not userinfo
+    // The agent's -url is the value plus "/": a query or fragment would sit before it.
+    [InlineData("https://jenkins.example.com:8443/jenkins?x=1", "HasQueryOrFragment")]
+    [InlineData("https://jenkins.example.com:8443/#a", "HasQueryOrFragment")]
     [InlineData("not-a-url", "NotAbsolute")]
     [InlineData("", "NotAbsolute")]
     public void The_url_rule_is_absolute_with_an_explicit_port(string url, string expected)
