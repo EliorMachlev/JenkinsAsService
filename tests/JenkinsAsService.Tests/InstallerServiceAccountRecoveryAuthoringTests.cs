@@ -170,16 +170,26 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     // ─── Rollback of the data-folder grant ───────────────────────────────────────
 
     [Theory]
-    [InlineData("WIX_UPGRADE_DETECTED", Recorded, @"CORP\other", Recorded)]
-    [InlineData("Installed", Recorded, @"CORP\other", Recorded)]
-    [InlineData("WIX_UPGRADE_DETECTED", null, @"CORP\other", Default)]
-    [InlineData("WIX_UPGRADE_DETECTED", Recorded, Recorded, null)]
-    [InlineData("WIX_UPGRADE_DETECTED", Recorded, @"corp\JENKINS-AGENT$", null)]
-    [InlineData(null, null, @"CORP\other", null)]
+    [InlineData("WIX_UPGRADE_DETECTED", Recorded, null, @"CORP\other", Recorded)]
+    [InlineData("Installed", Recorded, null, @"CORP\other", Recorded)]
+    [InlineData("WIX_UPGRADE_DETECTED", Recorded, @"CORP\logon", @"CORP\other", Recorded)]
+    // 1.15 and earlier record no account: the one the registered service logs on as, never the default.
+    [InlineData("WIX_UPGRADE_DETECTED", null, @"CORP\svc", Default, @"CORP\svc")]
+    [InlineData("WIX_UPGRADE_DETECTED", null, Default, @"CORP\other", Default)]
+    [InlineData("WIX_UPGRADE_DETECTED", null, @"CORP\svc", @"corp\SVC", null)]
+    [InlineData("WIX_UPGRADE_DETECTED", null, null, @"CORP\other", null)]
+    [InlineData("WIX_UPGRADE_DETECTED", Recorded, null, Recorded, null)]
+    [InlineData("WIX_UPGRADE_DETECTED", Recorded, null, @"corp\JENKINS-AGENT$", null)]
+    [InlineData(null, null, @"CORP\svc", @"CORP\other", null)]
     public void A_failed_install_that_changed_the_account_gives_the_data_folder_back_to_the_previous_one(
-        string? state, string? recorded, string account, string? givenBack)
+        string? state, string? recorded, string? serviceLogon, string account, string? givenBack)
     {
         var props = new Dictionary<string, string>(StringComparer.Ordinal) { [Account] = account };
+        if (serviceLogon is not null)
+        {
+            props["JAS_SERVICE_LOGON"] = serviceLogon;
+        }
+
         if (state is not null)
         {
             props[state] = "1";
@@ -194,8 +204,8 @@ public class InstallerServiceAccountRecoveryAuthoringTests
             .Concat(RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty"))
             .Where(r => Id(r) == "JasPreviousServiceAccount")
             .ToList();
-        rows.Should().HaveCount(Keys.Length + 1, "one row per recorded key, then the default");
-        foreach (var row in rows.OrderBy(r => (string)r.Attribute("Action")! == "RecordPreviousAccountDefault"))
+        rows.Should().HaveCount(Keys.Length + 1, "one row per recorded key, then the service's logon account");
+        foreach (var row in rows.OrderBy(r => (string)r.Attribute("Action")! == "RecordPreviousAccountFromService"))
         {
             if (MsiCondition.Evaluate((string)row.Attribute("Condition")!, props))
             {

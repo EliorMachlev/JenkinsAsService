@@ -254,7 +254,7 @@
 
     <!-- The account the installed version runs as, whatever SERVICE_ACCOUNT now says: RollbackGrantDataAccess
          (Package.wxs) gives the data folder back to it when an upgrade, or a repair, that changed the account
-         fails. A version that recorded none ran as the default (RecordPreviousAccountDefault, Package.wxs). -->
+         fails. A version that recorded none: the account its service logs on as (RecordPreviousAccountFromService, Package.wxs). -->
     <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountX64" Value="[JAS_SVCACCOUNT_X64]"
                  Before="CostFinalize" Sequence="execute"
                  Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_X64 AND NOT JasPreviousServiceAccount" />

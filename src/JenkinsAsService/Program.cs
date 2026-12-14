@@ -456,7 +456,7 @@ static void ConfigureTelemetry(HostApplicationBuilder builder)
     }
 
     // Refused by ValidateBoundSettings, which fails the start naming the setting; not built here, where it would throw.
-    if (TelemetrySettings.EndpointProblem(telemetry) is not null)
+    if (TelemetrySettings.Problem(telemetry) is not null)
     {
         return;
     }
@@ -508,7 +508,7 @@ static bool ValidateBoundSettings(IHost host, string basePath)
         // The Telemetry section is a sibling of Jenkins, outside ServiceSettings.
         var telemetry = host.Services.GetRequiredService<IConfiguration>().GetSection(TelemetrySectionName)
             .Get<TelemetrySettings>() ?? new TelemetrySettings();
-        if (TelemetrySettings.EndpointProblem(telemetry) is { } telemetryProblem)
+        if (TelemetrySettings.Problem(telemetry) is { } telemetryProblem)
         {
             throw new InvalidOperationException(telemetryProblem);
         }

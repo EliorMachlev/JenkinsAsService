@@ -9,6 +9,19 @@ public sealed class TelemetrySettings
     public string ServiceName { get; set; } = "JenkinsAsService";
 
     internal const string OtlpEndpointPath = ConfigKeys.TelemetrySection + ":" + nameof(OtlpEndpoint);
+    internal const string ServiceNamePath = ConfigKeys.TelemetrySection + ":" + nameof(ServiceName);
+
+    /// <summary>
+    /// Why the enabled telemetry settings cannot be used, or null: <see cref="EndpointProblem"/>, then a blank
+    /// <see cref="ServiceName"/>, which OpenTelemetry refuses only once the host is running ("terminated
+    /// unexpectedly", the setting unnamed). Not judged while export is skipped (disabled, or no endpoint).
+    /// </summary>
+    internal static string? Problem(TelemetrySettings telemetry) =>
+        EndpointProblem(telemetry)
+        ?? (telemetry.Enabled && !string.IsNullOrWhiteSpace(telemetry.OtlpEndpoint)
+            && string.IsNullOrWhiteSpace(telemetry.ServiceName)
+                ? $"'{ServiceNamePath}' must not be empty when metrics are exported; remove it to use JenkinsAsService."
+                : null);
 
     /// <summary>
     /// Why an enabled <see cref="OtlpEndpoint"/> cannot be used, or null. Checked before the exporter is built: a value

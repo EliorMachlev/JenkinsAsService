@@ -541,11 +541,17 @@
          upgrade that changed the account then fails, the rollback brings the old service back under the old
          account: this gives the folder back to it. Scheduled just before GrantDataAccess, so it is in the
          rollback script whenever GrantDataAccess may have run. Return ignore: a rollback must not stop. -->
-    <!-- An installed version that recorded no account (it predates the value, or was given none) runs as the
-         default: the data folder is given back to that. Here, where the default is defined. -->
-    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountDefault"
-                 Value="$(var.JasDefaultServiceAccount)" After="RecordPreviousAccountX86" Sequence="execute"
-                 Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT JasPreviousServiceAccount" />
+    <!-- An installed version that recorded no account (1.15 and earlier predate the value) may run as any
+         account: the one its registered service logs on as is taken, never the default, which would hand a
+         custom account's folder to NT SERVICE\Jenkins. No service either: no rollback grant, as before.
+         The Services key is not redirected under WOW64, so one search serves all three packages. -->
+    <Property Id="JAS_SERVICE_LOGON" Secure="yes">
+      <RegistrySearch Id="SearchServiceLogon" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\Jenkins"
+                      Name="ObjectName" Type="raw" />
+    </Property>
+    <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountFromService"
+                 Value="[JAS_SERVICE_LOGON]" After="RecordPreviousAccountX86" Sequence="execute"
+                 Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SERVICE_LOGON AND NOT JasPreviousServiceAccount" />
     <CustomAction Id="RollbackGrantDataAccess"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[JasPreviousServiceAccount]"'
