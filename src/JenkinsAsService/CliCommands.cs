@@ -24,6 +24,7 @@ internal static class CliCommands
             [GrantDataAccessCommand.Name] = args => GrantDataAccessCommand.Run(args),
             [ConfigureRecoveryCommand.Name] = args => ConfigureRecoveryCommand.Run(args),
             [ConfigSnapshotCommand.Name] = args => ConfigSnapshotCommand.Run(args),
+            [WaitForExitCommand.Name] = WaitForExitCommand.Run,
         };
 
     /// <summary>

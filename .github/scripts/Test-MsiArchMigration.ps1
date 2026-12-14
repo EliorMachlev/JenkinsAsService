@@ -143,7 +143,9 @@ Assert-That (-not (Test-Path (Join-Path $x86InstallFolder 'JenkinsAsService.exe'
     'the refused x86 install left nothing in the 32-bit Program Files - it never got as far as installing'
 
 Write-Host "`n=== 3. Remove the x64 install ==="
-Invoke-Msiexec -LogPath (Get-MsiLogPath -Name 'arch-x64-uninstall') -Arguments @('/x', $X64BaselineMsi) | Out-Null
+$uninstallLog = Get-MsiLogPath -Name 'arch-x64-uninstall'
+$code = Invoke-Msiexec -LogPath $uninstallLog -Arguments @('/x', $X64BaselineMsi)
+Assert-UninstallClean -ExitCode $code -LogPath $uninstallLog -Activity 'arch-x64-uninstall'
 Assert-That ($null -eq (Get-InstalledPlatform)) 'no architecture key survives the x64 uninstall'
 Assert-That (-not (Test-Path $dataFolder)) 'the data folder is removed by the x64 uninstall'
 
@@ -213,7 +215,9 @@ Assert-That ($null -ne $service -and $service.Status -eq 'Running') 'the service
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 7. Clean up ==="
-Invoke-Msiexec -LogPath (Get-MsiLogPath -Name 'arch-final-uninstall') -Arguments @('/x', $X64TargetMsi) | Out-Null
+$uninstallLog = Get-MsiLogPath -Name 'arch-final-uninstall'
+$code = Invoke-Msiexec -LogPath $uninstallLog -Arguments @('/x', $X64TargetMsi)
+Assert-UninstallClean -ExitCode $code -LogPath $uninstallLog -Activity 'arch-final-uninstall'
 Assert-That ($null -eq (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) 'service is removed'
 Assert-That (-not (Test-Path $dataFolder)) 'the data folder is removed'
 Assert-That ($null -eq (Get-InstalledPlatform)) 'neither architecture key survives the uninstall'

@@ -130,7 +130,7 @@ jobs:
   msi-lifecycle:
     name: MSI Install / Upgrade / Uninstall / Arch Migration
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -241,6 +241,8 @@ jobs:
       # already exists.
       - name: Install, upgrade, uninstall
         shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        timeout-minutes: 12
         run: >-
           .github/scripts/Test-MsiLifecycle.ps1
           -V1Msi (Get-Item msi/v1/*.msi).FullName
@@ -255,6 +257,8 @@ jobs:
       # FORCE_UPGRADE=1. The x64 target is the bundle's package, reused rather than built again.
       - name: Cross-architecture migration policy
         shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        timeout-minutes: 12
         run: >-
           .github/scripts/Test-MsiArchMigration.ps1
           -X64BaselineMsi (Get-Item msi/v1/*.msi).FullName
@@ -270,6 +274,8 @@ jobs:
       # and runs. The positive half is asserted by msi-lifecycle-arm64 below, on real ARM64 silicon.
       - name: Bundle migrates an x86 install to x64
         shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        timeout-minutes: 12
         run: >-
           .github/scripts/Test-Bundle.ps1
           -BaselineMsi (Get-Item msi/x86/*.msi).FullName
@@ -314,7 +320,7 @@ jobs:
   msi-lifecycle-arm64:
     name: ARM64 Install / Upgrade / Migration
     runs-on: windows-11-arm
-    timeout-minutes: 25
+    timeout-minutes: 45
     needs: msi-lifecycle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -332,6 +338,8 @@ jobs:
       # architecture-specific beyond -Platform, which selects the default install folder and the location key.
       - name: Install, upgrade, uninstall (native arm64)
         shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        timeout-minutes: 12
         run: >-
           .github/scripts/Test-MsiLifecycle.ps1
           -V1Msi (Get-Item pkg/msi/arm64-baseline/*.msi).FullName
@@ -347,6 +355,8 @@ jobs:
       # hold no matter what the recovery did.
       - name: Bundle migrates an emulated x64 install to native arm64
         shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        timeout-minutes: 12
         run: >-
           .github/scripts/Test-Bundle.ps1
           -BaselineMsi (Get-Item pkg/msi/v1/*.msi).FullName

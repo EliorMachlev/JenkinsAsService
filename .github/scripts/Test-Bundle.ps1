@@ -219,9 +219,9 @@ Assert-That ($null -ne $cfg -and $cfg.Jenkins.Secret.Value -eq 'bundle-smoke-sec
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 4. Uninstall through the bundle ==="
-$code = Invoke-InstallerProcess -FilePath $BundleExe -Arguments @(
-    '-uninstall', '-quiet', '-norestart', '-log', (Get-MsiLogPath -Name 'bundle-uninstall'))
-Assert-That (Test-InstallerSuccess -ExitCode $code) "the bundle uninstalls cleanly (exit code $code)"
+$uninstallLog = Get-MsiLogPath -Name 'bundle-uninstall'
+$code = Invoke-InstallerProcess -FilePath $BundleExe -Arguments @('-uninstall', '-quiet', '-norestart', '-log', $uninstallLog)
+Assert-UninstallClean -ExitCode $code -LogPath $uninstallLog -Activity 'the bundle uninstall'
 Assert-That ($null -eq (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) "service is removed"
 Assert-That (-not (Test-Path $installFolder)) "the install folder is removed"
 Assert-That (-not (Test-Path $dataFolder)) "the data folder is removed"

@@ -562,6 +562,16 @@
                   ExeCommand='configure-recovery'
                   Execute="deferred" Impersonate="no" />
 
+    <!-- Every removal, upgrades included: StopServices returns at SERVICE_STOPPED while the service process can
+         still be exiting and holding JenkinsAsService.exe, and RemoveFiles then defers the delete to a reboot
+         (3010). PurgeInstallation waits too, but it is skipped when an upgrade removes the old product. Changes
+         nothing; Return="ignore", since a process that outlives the wait only costs that reboot. It runs from the
+         package being removed, so an upgrade benefits from the second upgrade after this one onwards. -->
+    <CustomAction Id="WaitForServiceExit"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='wait-for-exit'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <!-- Uninstall-only CA: delete the runtime data directory and appsettings.json. Windows Installer removes
          only what it installed, and neither of those was installed - the config is written by WriteConfig and
          the data tree is created at runtime - so without this an uninstall left both behind, including a file
@@ -659,6 +669,7 @@
            Before RemoveFiles, so the exe is still on disk to invoke and the emptied install folder can then
            be removed normally. StopServices has already run by this point, so the service no longer holds
            its log file open. -->
+      <Custom Action="WaitForServiceExit" Before="PurgeInstallation" Condition="REMOVE=&quot;ALL&quot;" />
       <Custom Action="PurgeInstallation" Before="RemoveFiles"
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>

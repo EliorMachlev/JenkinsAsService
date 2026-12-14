@@ -42,7 +42,7 @@ public class CliCommandsTests
         // Named literally rather than through the constants: these strings are also authored in
         // Package.wxs, where a rename on this side alone would go unnoticed until an install failed.
         CliCommands.All.Keys.Should().BeEquivalentTo(
-            ["update-secret", "purge", "grant-data-access", "configure-recovery", "config-snapshot"]);
+            ["update-secret", "purge", "grant-data-access", "configure-recovery", "config-snapshot", "wait-for-exit"]);
     }
 
     [Fact]

@@ -168,6 +168,14 @@ public class InstallerCommandArgumentTests
     }
 
     [Fact]
+    public void WaitForExit_takes_no_arguments()
+    {
+        WaitForExitCommand.ParseArguments(["wait-for-exit"]).Should().BeNull();
+        WaitForExitCommand.ParseArguments([]).Should().BeNull();
+        WaitForExitCommand.ParseArguments(["wait-for-exit", "--config-only"]).Should().Contain("--config-only");
+    }
+
+    [Fact]
     public void ConfigureRecovery_rejects_an_unknown_argument()
     {
         ConfigureRecoveryCommand.ParseArguments(["--nope"]).Error.Should().NotBeNull();
@@ -180,6 +188,7 @@ public class InstallerCommandArgumentTests
     [Theory]
     [InlineData(@"grant-data-access --path ""[DATAFOLDER]\"" --account ""[SERVICE_ACCOUNT]""")]
     [InlineData("configure-recovery")]
+    [InlineData("wait-for-exit")]
     public void Authored_custom_action_commands_fit_the_MSI_target_limit(string exeCommand)
     {
         exeCommand.Length.Should().BeLessThan(255);

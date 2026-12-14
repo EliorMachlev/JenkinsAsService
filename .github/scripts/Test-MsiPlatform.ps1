@@ -93,7 +93,11 @@ Assert-That ($collisions.Count -eq 0) `
 # real install, ten minutes into CI.
 foreach ($package in $packages) {
     $sequence = @{}
-    Get-MsiExecuteSequence -Path $package.Path | ForEach-Object { $sequence[$_.Action] = $_.Sequence }
+    $condition = @{}
+    Get-MsiExecuteSequence -Path $package.Path | ForEach-Object {
+        $sequence[$_.Action] = $_.Sequence
+        $condition[$_.Action] = $_.Condition
+    }
 
     foreach ($action in 'GrantDataAccess', 'ConfigureRecovery') {
         Assert-That ($sequence.ContainsKey($action)) "$($package.Name) schedules $action at all"
@@ -115,6 +119,28 @@ foreach ($package in $packages) {
             ("$($package.Name): $rollback ({0}) runs AFTER InstallServices ({1})" -f $sequence[$rollback], $sequence['InstallServices'])
         Assert-That ($sequence[$rollback] -lt $sequence['GrantDataAccess']) `
             ("$($package.Name): $rollback ({0}) runs BEFORE GrantDataAccess ({1}) - a rollback action undoes only what follows it" -f $sequence[$rollback], $sequence['GrantDataAccess'])
+    }
+
+    # The removal side. Both run after StopServices (the wait is for the stopping service's process, and purge
+    # deletes what it writes) and before RemoveFiles (the exe they run from must still be there, and RemoveFiles is
+    # what turns an exe still in use into 3010). Purge must also stay off the old product's removal during a major
+    # upgrade, or the upgrade deletes the config it is about to reconcile; the wait must not.
+    foreach ($action in 'WaitForServiceExit', 'PurgeInstallation') {
+        Assert-That ($sequence.ContainsKey($action)) "$($package.Name) schedules $action at all"
+        if ($sequence.ContainsKey($action)) {
+            Assert-That ($sequence[$action] -gt $sequence['StopServices']) `
+                ("$($package.Name): $action ({0}) runs AFTER StopServices ({1})" -f $sequence[$action], $sequence['StopServices'])
+            Assert-That ($sequence[$action] -lt $sequence['RemoveFiles']) `
+                ("$($package.Name): $action ({0}) runs BEFORE RemoveFiles ({1})" -f $sequence[$action], $sequence['RemoveFiles'])
+        }
+    }
+    if ($sequence.ContainsKey('WaitForServiceExit') -and $sequence.ContainsKey('PurgeInstallation')) {
+        Assert-That ($sequence['WaitForServiceExit'] -lt $sequence['PurgeInstallation']) `
+            "$($package.Name): WaitForServiceExit runs BEFORE PurgeInstallation - purge deletes what the exiting service holds"
+        Assert-That ($condition['WaitForServiceExit'] -notmatch 'UPGRADINGPRODUCTCODE') `
+            "$($package.Name): WaitForServiceExit also runs when an upgrade removes the old product (condition: $($condition['WaitForServiceExit']))"
+        Assert-That ($condition['PurgeInstallation'] -match 'NOT\s+UPGRADINGPRODUCTCODE') `
+            "$($package.Name): PurgeInstallation is skipped when an upgrade removes the old product (condition: $($condition['PurgeInstallation']))"
     }
 }
 
