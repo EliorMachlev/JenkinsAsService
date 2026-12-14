@@ -101,6 +101,7 @@ internal static class UpdateSecretOptions
         ("--upgrade", s => s.Upgrade = true),
         ("--skip-verification-steps", s => s.SkipVerification = true),
         ("--defer-reachability", s => s.DeferReachability = true),
+        (GrantConfigOption, s => s.GrantConfig = true),
     ];
 
     // The one option whose alias is chosen rather than allocated. The shortest free prefix would be --sk:
@@ -141,6 +142,10 @@ internal static class UpdateSecretOptions
     // The installer's hand-off from WriteConfig to WriteNetwork1 (#112). Full name only: it is not an operator
     // option, and an allocated alias would take a prefix from the options an operator does type.
     internal const string DeferReachabilityOption = "--defer-reachability";
+
+    // Installer-only, like --defer-reachability, so it gets no alias either: an alias would be allocated from the
+    // free prefixes and the documented ones must not move.
+    internal const string GrantConfigOption = "--grant-config";
 
     // The options whose value may legitimately read like a help flag: free-form text. For every other value
     // option a help token in the value position is not a value (a URL, a mode, a path is never "--help"), so
@@ -183,7 +188,7 @@ internal static class UpdateSecretOptions
     // are reserved but get no alias - see CliAliases.
     internal static readonly CliAliases Aliases = new(
         ValueOptions.Select(o => o.Name).Concat(FlagOptions.Select(o => o.Name)).Append("--help")
-            .Where(name => !IsSecretOption(name) && name != DeferReachabilityOption),
+            .Where(name => !IsSecretOption(name) && name != DeferReachabilityOption && name != GrantConfigOption),
         ValueOptions.Select(o => o.Name).Where(IsSecretOption).Append(RetiredMitigationsAlias),
         ExplicitAliases);
 
@@ -274,6 +279,9 @@ internal static class UpdateSecretOptions
           --defer-reachability                    Installer use: skip only the URL's TCP check, because a later --merge
                                                   that writes --proxy checks the stored URL through that proxy. Any
                                                   --merge writing --proxy or --proxy-bypass does that check.
+          --grant-config                          Installer use: give appsettings.json (and a Tpm secret's key) to
+                                                  --service-account and write nothing else. A repair that changes the
+                                                  service account runs it.
           --px, --proxy <value>                   Connection:Proxy: host:port or http://host:port (no credentials in it),
                                                   'system' (write empty: the system proxy) or 'direct'. Format-checked
                                                   before it is written; --svs does not skip that.
@@ -404,6 +412,9 @@ internal static class UpdateSecretOptions
         /// controller is reached through and checks the URL through it then (the installer, #112).
         /// </summary>
         public bool DeferReachability;
+
+        /// <summary>--grant-config: re-grant the existing config (and its TPM key) to --service-account only.</summary>
+        public bool GrantConfig;
 
         // The raw inputs of the three protected settings. Each is checked and resolved ONCE, before any write path
         // runs, into its PLAINTEXT member of Fields (ProxyPassword, WebSocketHeaders, HttpPassword).

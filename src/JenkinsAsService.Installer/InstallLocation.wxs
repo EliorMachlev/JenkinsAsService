@@ -254,15 +254,16 @@
 
     <!-- The account the installed version runs as, whatever SERVICE_ACCOUNT now says: RollbackGrantDataAccess
          (Package.wxs) gives the data folder back to it when an upgrade, or a repair, that changed the account
-         fails. A version that recorded none: the account its service logs on as (RecordPreviousAccountFromService, Package.wxs). -->
+         fails. A version that recorded none: the account its service logs on as (RecordPreviousAccountFromService, Package.wxs).
+         In both sequences: BeforeStartDlg warns about, and asks approval for, a repair that changes the account. -->
     <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountX64" Value="[JAS_SVCACCOUNT_X64]"
-                 Before="CostFinalize" Sequence="execute"
+                 Before="CostFinalize" Sequence="both"
                  Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_X64 AND NOT JasPreviousServiceAccount" />
     <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountArm64" Value="[JAS_SVCACCOUNT_ARM64]"
-                 After="RecordPreviousAccountX64" Sequence="execute"
+                 After="RecordPreviousAccountX64" Sequence="both"
                  Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_ARM64 AND NOT JasPreviousServiceAccount" />
     <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountX86" Value="[JAS_SVCACCOUNT_X86]"
-                 After="RecordPreviousAccountArm64" Sequence="execute"
+                 After="RecordPreviousAccountArm64" Sequence="both"
                  Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SVCACCOUNT_X86 AND NOT JasPreviousServiceAccount" />
 
     <!-- An upgrade that keeps (or is given) a password-based account needs SERVICE_PASSWORD: Windows never

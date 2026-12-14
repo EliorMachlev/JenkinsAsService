@@ -550,11 +550,35 @@
                       Name="ObjectName" Type="raw" />
     </Property>
     <SetProperty Id="JasPreviousServiceAccount" Action="RecordPreviousAccountFromService"
-                 Value="[JAS_SERVICE_LOGON]" After="RecordPreviousAccountX86" Sequence="execute"
+                 Value="[JAS_SERVICE_LOGON]" After="RecordPreviousAccountX86" Sequence="both"
                  Condition="(WIX_UPGRADE_DETECTED OR Installed) AND JAS_SERVICE_LOGON AND NOT JasPreviousServiceAccount" />
     <CustomAction Id="RollbackGrantDataAccess"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='grant-data-access --path "[DATAFOLDER]\" --account "[JasPreviousServiceAccount]"'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <!-- A REPAIR given a SERVICE_ACCOUNT other than the installed one. InstallServices reinstalls the service as
+         the new account and GrantDataAccess gives it the data folder, but no config is written on a repair, so the
+         kept appsettings.json (and a Tpm secret's key) would still name the old account: a service that cannot
+         read its own config. RegrantConfig gives both to the new account, and RollbackRegrantConfig back to the
+         old one if the repair fails.
+         The old account loses access, so the change needs the operator's approval: the BeforeStartDlg checkbox,
+         or APPROVE_ACCOUNT_CHANGE=1 on the command line. Without it the repair is refused before anything is
+         changed - a silent repair cannot ask, and must not change the account unasked. -->
+    <Property Id="APPROVE_ACCOUNT_CHANGE" Secure="yes" />
+    <SetProperty Id="JasRepairChangesAccount" Action="FlagRepairAccountChange" Value="1"
+                 After="CostFinalize" Sequence="execute"
+                 Condition="Installed AND NOT (REMOVE ~= &quot;ALL&quot;) AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
+    <!-- Under 255 characters (ICE03), like the other block messages. -->
+    <CustomAction Id="BlockUnapprovedAccountChange"
+                  Error="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT], which loses access to its config and data. Re-run with APPROVE_ACCOUNT_CHANGE=1 to approve, or without SERVICE_ACCOUNT." />
+    <CustomAction Id="RegrantConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --grant-config --service-account "[SERVICE_ACCOUNT]"'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="RollbackRegrantConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent --grant-config --service-account "[JasPreviousServiceAccount]"'
                   Execute="rollback" Impersonate="no" Return="ignore" />
 
     <CustomAction Id="ConfigureRecovery"
@@ -659,6 +683,14 @@
               Condition="NOT REMOVE=&quot;ALL&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
       <Custom Action="GrantDataAccess" After="RollbackGrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="ConfigureRecovery" After="GrantDataAccess" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <!-- A repair that changes the account: refused unless approved, before anything is changed; when approved,
+           the kept config is re-granted in the same window as GrantDataAccess (the virtual account's SID exists
+           only after InstallServices, and the service starts at StartServices). The rollback row comes first so it
+           is in the rollback script whenever RegrantConfig may have run. -->
+      <Custom Action="BlockUnapprovedAccountChange" After="FlagRepairAccountChange"
+              Condition="JasRepairChangesAccount AND NOT APPROVE_ACCOUNT_CHANGE" />
+      <Custom Action="RollbackRegrantConfig" After="ConfigureRecovery" Condition="JasRepairChangesAccount" />
+      <Custom Action="RegrantConfig" After="RollbackRegrantConfig" Condition="JasRepairChangesAccount" />
       <!-- Uninstall cleanup. Two parts of the condition, each load-bearing:
              REMOVE="ALL"             - a full uninstall, not a feature-level or partial removal.
              NOT UPGRADINGPRODUCTCODE - the old product's removal during a MAJOR UPGRADE must not purge.

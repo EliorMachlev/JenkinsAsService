@@ -1134,4 +1134,65 @@ public class UpdateSecretCommandTests : IDisposable
             Console.SetError(originalError);
         }
     }
+
+    [Fact]
+    public void Grant_config_changes_nothing_in_the_file()
+    {
+        const string original = "{\"Jenkins\":{\"Secret\":{\"Value\":\"kept\",\"Mode\":\"Unprotected\"},\"LegacyFlag\":true}}";
+        var configPath = Path.Combine(_tempDir, "appsettings.json");
+        File.WriteAllText(configPath, original);
+        if (OperatingSystem.IsWindows())
+        {
+            return; // the DACL needs an account Windows can resolve
+        }
+
+        var code = RunCommand(["update-secret", "--silent", "--grant-config", "--service-account", @"NT SERVICE\Jenkins"], _tempDir);
+
+        code.Should().Be(0);
+        File.ReadAllText(configPath).Should().Be(original, "only the DACL and the TPM key change, never the content");
+    }
+
+    [Fact]
+    public void Grant_config_without_a_config_is_a_no_op()
+    {
+        var code = RunCommand(["update-secret", "--silent", "--grant-config", "--service-account", @"NT SERVICE\Jenkins"], _tempDir);
+
+        code.Should().Be(0);
+        File.Exists(Path.Combine(_tempDir, "appsettings.json")).Should().BeFalse("nothing is written");
+    }
+
+    [Fact]
+    public void Grant_config_needs_an_account()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{}");
+        var code = 0;
+
+        var stderr = CaptureStderr(() => code = RunCommand(["update-secret", "--silent", "--grant-config"], _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain("--grant-config needs --service-account");
+    }
+
+    [Theory]
+    [InlineData("--merge")]
+    [InlineData("--upgrade")]
+    public void Grant_config_is_not_combined_with_a_write(string other)
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{}");
+        var code = 0;
+
+        var stderr = CaptureStderr(() => code = RunCommand(
+            ["update-secret", "--silent", "--grant-config", other, "--service-account", "x"], _tempDir));
+
+        code.Should().Be(1);
+        stderr.Should().Contain("cannot be combined");
+        File.ReadAllText(Path.Combine(_tempDir, "appsettings.json")).Should().Be("{}");
+    }
+
+    [Fact]
+    public void Grant_config_is_installer_only_and_gets_no_alias()
+    {
+        UpdateSecretOptions.Aliases.All.Should().NotContainKey(UpdateSecretOptions.GrantConfigOption);
+        UpdateSecretOptions.UsageText.Should().Contain(UpdateSecretOptions.GrantConfigOption);
+    }
 }

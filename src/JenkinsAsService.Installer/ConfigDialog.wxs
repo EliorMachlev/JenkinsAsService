@@ -583,6 +583,17 @@
         <Control Id="NextText" Type="Text" X="25" Y="160" Width="320" Height="15" NoPrefix="yes"
                  Text="Click Next to continue, or Back to review your choices." />
 
+        <!-- A repair given a different SERVICE_ACCOUNT (Package.wxs, FlagRepairAccountChange): the old account
+             loses its config and data folder, so Next waits for the operator's approval. The checkbox sets
+             APPROVE_ACCOUNT_CHANGE, the same property a silent repair must be given; without it the execute
+             sequence refuses the repair (BlockUnapprovedAccountChange). -->
+        <Control Id="AccountText" Type="Text" X="25" Y="180" Width="320" Height="28" NoPrefix="yes" Hidden="yes"
+                 ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
+                 Text="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT]. The config and data folder are given to the new account; the old one loses access." />
+        <Control Id="ApproveAccountChange" Type="CheckBox" X="25" Y="212" Width="320" Height="17" Hidden="yes"
+                 Property="APPROVE_ACCOUNT_CHANGE" CheckBoxValue="1" ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
+                 Text="I approve changing the service account" />
+
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
 
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
@@ -590,7 +601,9 @@
           <Publish Event="NewDialog" Value="InstallDirDlg" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
           <Publish Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed" />
         </Control>
-        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next"
+                 DisableCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT) AND NOT APPROVE_ACCOUNT_CHANGE"
+                 EnableCondition="NOT (WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)) OR APPROVE_ACCOUNT_CHANGE">
           <Publish Event="NewDialog" Value="VerifyReadyDlg" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">

@@ -64,6 +64,12 @@ public static class UpdateSecretCommand
             return 1;
         }
 
+        // Installer-only path: a repair that changes the service account re-grants the kept config to it.
+        if (parsed.GrantConfig)
+        {
+            return RunGrantConfig(basePath, parsed, verifier);
+        }
+
         // Focused operation: just persist the data directory and exit. Used by the installer's second
         // custom action — the value can't be appended to the main write command (MSI 255-char CA limit).
         // With --upgrade it is the folder a rebuilt config gets instead (RunUpgrade).
@@ -357,6 +363,55 @@ public static class UpdateSecretCommand
         }
 
         return string.IsNullOrWhiteSpace(section[ConfigKeys.Secret.ValuePath]) ? ConfigState.NoSecret : ConfigState.HasSecret;
+    }
+
+    // ─── Grant-config mode ───────────────────────────────────────────────────
+    // A repair that changes SERVICE_ACCOUNT reinstalls the service as the new account and re-grants the data
+    // folder (grant-data-access), but writes no config: the kept file's DACL, and a Tpm secret's key, still name
+    // the previous account, so the service could not read its own config. This gives both to the new account and
+    // changes nothing else. The installer runs it only after the operator approved the change, and runs it again
+    // with the previous account if the repair rolls back. Unlike an upgrade a TPM grant failure is an error here:
+    // the account is known to change, so the service would start without access to its secret.
+    private static int RunGrantConfig(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    {
+        if (args.Merge || args.Upgrade || args.SetDataDir is not null)
+        {
+            Console.Error.WriteLine($"Error: {UpdateSecretOptions.GrantConfigOption} cannot be combined with --merge, --upgrade or --set-data-dir. Nothing was written.");
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(args.ServiceAccount))
+        {
+            Console.Error.WriteLine($"Error: {UpdateSecretOptions.GrantConfigOption} needs --service-account. Nothing was written.");
+            return 1;
+        }
+
+        var configPath = SecretWriter.ConfigPath(basePath);
+        if (!File.Exists(configPath))
+        {
+            Console.WriteLine("No appsettings.json - nothing to grant.");
+            return 0;
+        }
+
+        EventLogSourceInstaller.Ensure(EventLogSource, EventLogName);
+        try
+        {
+            ConfigAclHardener.Harden(configPath, args.ServiceAccount);
+            if (InstalledConfig.ParseSecretMode(
+                    InstalledConfig.TryReadJenkinsSection(basePath)?[ConfigKeys.Secret.ModePath]) == SecretMode.Tpm)
+            {
+                TpmSecretProtector.GrantExistingKeyAccess(args.ServiceAccount);
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            verifier.Record(ex.Message);
+            return 1;
+        }
+
+        Console.WriteLine($"appsettings.json granted to {args.ServiceAccount}.");
+        return 0;
     }
 
     private static int RunUpgrade(string basePath, ParseState args, UpdateSecretVerifier verifier)
