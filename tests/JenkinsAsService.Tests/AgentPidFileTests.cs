@@ -12,8 +12,9 @@ public sealed class AgentPidFileTests
     private static string PidPath(string dir) => Path.Join(dir, AgentPidFile.FileName);
 
     private sealed class FakeLeftover(AgentProcessIdentity? identity, bool dies = true, Exception? killFails = null,
-        string? name = null) : ILeftoverProcess
+        string? name = null, bool held = true) : ILeftoverProcess
     {
+        public bool Held => held;
         public int Kills { get; private set; }
         public bool Disposed { get; private set; }
         public AgentProcessIdentity? Identity => identity;
@@ -141,6 +142,33 @@ public sealed class AgentPidFileTests
         process.Kills.Should().Be(0);
         process.Disposed.Should().BeTrue();
         File.Exists(PidPath(dir)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void The_agent_confirmed_by_identity_but_not_held_open_is_not_killed_and_refuses_the_start()
+    {
+        using var dir = new TempDirectory();
+        AgentPidFile.Write(dir, Agent, _ => { });
+        var process = new FakeLeftover(Agent, held: false);
+
+        var act = () => AgentPidFile.KillLeftover(dir, _ => { }, _ => process);
+
+        act.Should().Throw<LeftoverAgentException>().WithMessage("*PID 4242*could not be opened to stop it*");
+        process.Kills.Should().Be(0, "a kill by PID, not through a held handle, could hit a process that reused it");
+        File.Exists(PidPath(dir)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_java_process_not_held_open_whose_start_time_differs_drops_the_record()
+    {
+        using var dir = new TempDirectory();
+        AgentPidFile.Write(dir, Agent, _ => { });
+        var process = new FakeLeftover(Agent with { StartTimeUtc = Agent.StartTimeUtc.AddHours(1) }, held: false);
+
+        AgentPidFile.KillLeftover(dir, _ => { }, _ => process).Should().BeNull();
+
+        process.Kills.Should().Be(0);
+        File.Exists(PidPath(dir)).Should().BeFalse("another java.exe took the PID; the agent is gone");
     }
 
     [Theory]
