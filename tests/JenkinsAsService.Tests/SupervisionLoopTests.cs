@@ -1506,12 +1506,14 @@ public sealed class SupervisionLoopTests : IDisposable
             OnGracefulExit = GracefulExit.Ignores,
             Unkillable = true,
         };
+        var stuckId = stuck.Id; // the fake, like Process, has no Id once disposed
         _launcher.Enqueue(stuck, new FakeAgentProcess());
         _downloader.IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
 
         var start = new DateTimeOffset(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
         long minutes = 0;
-        var worker = CreateWorker(maxRetries: 0, stopTimeoutSeconds: 1);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 1);
         worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
         worker.KillConfirmWait = TimeSpan.FromMilliseconds(50);
         worker.UseFastTimingForTests(stabilityMs: 20, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -1524,6 +1526,8 @@ public sealed class SupervisionLoopTests : IDisposable
         _launcher.StartCount.Should().Be(1, "a second agent must not start while the first may still run");
         stuck.KillAllCount.Should().BeGreaterThan(0);
         _exitStatus.Failed.Should().BeTrue("SCM recovery restarts the service, whose start-up guard tries again");
+        logger.Messages.Should().Contain(m => m.Contains($"The agent (PID {stuckId}) did not exit"),
+            "the operator is told which process to end, though the agent was disposed by then");
 
         await StopQuietly(worker);
     }

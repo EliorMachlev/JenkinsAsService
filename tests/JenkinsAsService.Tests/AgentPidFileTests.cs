@@ -11,12 +11,13 @@ public sealed class AgentPidFileTests
 
     private static string PidPath(string dir) => Path.Join(dir, AgentPidFile.FileName);
 
-    private sealed class FakeLeftover(AgentProcessIdentity? identity, bool dies = true, Exception? killFails = null)
-        : ILeftoverProcess
+    private sealed class FakeLeftover(AgentProcessIdentity? identity, bool dies = true, Exception? killFails = null,
+        string? name = null) : ILeftoverProcess
     {
         public int Kills { get; private set; }
         public bool Disposed { get; private set; }
         public AgentProcessIdentity? Identity => identity;
+        public string? Name => name ?? identity?.Name;
         public bool HasExited { get; private set; }
 
         public void KillTree(TimeSpan wait)
@@ -125,6 +126,37 @@ public sealed class AgentPidFileTests
 
         act.Should().Throw<LeftoverAgentException>().WithMessage("*still running*");
         File.Exists(PidPath(dir)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_running_agent_this_account_cannot_open_keeps_the_record_and_refuses_the_start()
+    {
+        using var dir = new TempDirectory();
+        AgentPidFile.Write(dir, Agent, _ => { });
+        var process = new FakeLeftover(identity: null, name: "JAVA");
+
+        var act = () => AgentPidFile.KillLeftover(dir, _ => { }, _ => process);
+
+        act.Should().Throw<LeftoverAgentException>().WithMessage("*PID 4242*could not be opened*");
+        process.Kills.Should().Be(0);
+        process.Disposed.Should().BeTrue();
+        File.Exists(PidPath(dir)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("svchost")] // the PID now belongs to another image
+    [InlineData(null)] // exited while being looked at
+    public void An_unreadable_process_that_is_not_the_agent_drops_the_record(string? name)
+    {
+        using var dir = new TempDirectory();
+        AgentPidFile.Write(dir, Agent, _ => { });
+        var process = new FakeLeftover(identity: null, name: name ?? "");
+
+        AgentPidFile.KillLeftover(dir, _ => { }, _ => name is null ? new FakeLeftover(null) : process)
+            .Should().BeNull();
+
+        process.Kills.Should().Be(0);
+        File.Exists(PidPath(dir)).Should().BeFalse();
     }
 
     [Fact]

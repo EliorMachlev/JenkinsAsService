@@ -14,7 +14,12 @@ internal sealed class FakeAgentProcess : IAgentProcess
 {
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public int Id { get; } = Random.Shared.Next(1000, 9999);
+    private readonly int _id = Random.Shared.Next(1000, 9999);
+
+    // As System.Diagnostics.Process: a disposed one has no process associated, so reading its Id throws.
+    public int Id => WasDisposed
+        ? throw new InvalidOperationException("No process is associated with this object.")
+        : _id;
 
     public bool HasExited { get; private set; }
     private int _exitCode;

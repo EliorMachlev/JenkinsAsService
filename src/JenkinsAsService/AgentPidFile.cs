@@ -67,7 +67,8 @@ internal static class AgentPidFile
 
     /// <summary>
     /// Kills the agent a previous run recorded, when it is still running, and drops the record. Returns what was
-    /// killed (null when nothing was: no record, an unreadable one, or no matching process).
+    /// killed (null when nothing was: no record, an unreadable one, or no matching process). A process running under
+    /// the recorded image name that this account cannot open counts as the agent, not as gone.
     /// <para>
     /// The process is opened once and that handle is both checked and killed, so a PID reused between the check and
     /// the kill cannot cost another process. When the matching agent cannot be stopped, the record is kept and
@@ -102,10 +103,22 @@ internal static class AgentPidFile
 
         using (var process = (open ?? Open)(recorded.Id))
         {
-            if (process is null || process.Identity != recorded)
+            var identity = process?.Identity;
+            if (process is null || (identity is not null && identity != recorded)
+                || (identity is null && !string.Equals(process.Name, recorded.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 Delete(dataDirectory); // gone, or the PID now belongs to something else
                 return null;
+            }
+
+            if (identity is null)
+            {
+                // Running under the recorded image name but not readable by this account: it may well be the agent,
+                // and treating it as gone would start a second one beside it.
+                throw new LeftoverAgentException(
+                    $"The agent a previous run of this service left running ({recorded.Name}, PID {recorded.Id}) " +
+                    "could not be opened to check or stop it. Not starting a second agent beside it: end that " +
+                    "process, then start the service again.");
             }
 
             string? failure = null;
@@ -162,27 +175,52 @@ internal static class AgentPidFile
     }
 
     // Opens the PID and keeps its handle (SafeHandle), so the identity read and the kill act on one process.
-    // A process that cannot be opened is not one this service started (it runs as the service account).
+    // Null only when no process has the PID. One that runs but cannot be opened is returned unopened: its image name
+    // still reads (from the system's process list, no handle needed), and KillLeftover decides on that.
     private static ILeftoverProcess? Open(int id)
     {
-        Process? process = null;
+        Process process;
         try
         {
             process = Process.GetProcessById(id);
-            _ = process.SafeHandle;
-            return new SystemLeftoverProcess(process);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
-                                       or System.ComponentModel.Win32Exception or NotSupportedException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            process?.Dispose();
             return null;
+        }
+
+        try
+        {
+            _ = process.SafeHandle;
+            return new SystemLeftoverProcess(process, opened: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                                       or NotSupportedException)
+        {
+            return new SystemLeftoverProcess(process, opened: false);
         }
     }
 
-    private sealed class SystemLeftoverProcess(Process process) : ILeftoverProcess
+    private sealed class SystemLeftoverProcess(Process process, bool opened) : ILeftoverProcess
     {
-        public AgentProcessIdentity? Identity => IdentityOf(process);
+        public AgentProcessIdentity? Identity => opened ? IdentityOf(process) : null;
+
+        public string? Name
+        {
+            get
+            {
+                try
+                {
+                    return process.ProcessName;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException
+                                               or System.ComponentModel.Win32Exception)
+                {
+                    return null; // exited
+                }
+            }
+        }
+
         public bool HasExited => process.HasExited;
 
         public void KillTree(TimeSpan wait)
@@ -198,7 +236,12 @@ internal static class AgentPidFile
 /// <summary>A process opened by PID and held, for <see cref="AgentPidFile.KillLeftover"/>; a seam for tests.</summary>
 internal interface ILeftoverProcess : IDisposable
 {
+    /// <summary>Null when it cannot be read: exited, or not openable by this account.</summary>
     AgentProcessIdentity? Identity { get; }
+
+    /// <summary>Its image name, readable without opening it; null once it has exited.</summary>
+    string? Name { get; }
+
     bool HasExited { get; }
     void KillTree(TimeSpan wait);
 }

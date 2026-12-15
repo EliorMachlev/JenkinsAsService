@@ -1198,12 +1198,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (ReferenceEquals(taken, agent))
         {
             _jarUpdate = null;
+            var pid = agent.Id; // read now: KillTakenAgent disposes it, and a disposed Process has no Id
             if (!KillTakenAgent(taken, deliberateStop: true))
             {
                 // The bring-up would start a second agent beside this one and overwrite its record. Stop instead,
                 // as the start-up guard does; SCM recovery restarts the service, whose guard then tries again.
                 throw new LeftoverAgentException(
-                    $"The agent (PID {agent.Id}) did not exit when stopped for the {AgentJar.FileName} update. Not " +
+                    $"The agent (PID {pid}) did not exit when stopped for the {AgentJar.FileName} update. Not " +
                     "starting a second agent beside it: end that process, then start the service again.");
             }
         }
