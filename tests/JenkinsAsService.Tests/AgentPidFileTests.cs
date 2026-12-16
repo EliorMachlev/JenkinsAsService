@@ -9,7 +9,7 @@ public sealed class AgentPidFileTests
     private static readonly AgentProcessIdentity Agent =
         new(4242, "java", new DateTime(2026, 12, 14, 8, 0, 0, DateTimeKind.Utc));
 
-    private static string PidPath(string dir) => Path.Join(dir, AgentPidFile.FileName);
+    private static string PidPath(string dir) => AgentPidFile.PathIn(dir);
 
     private sealed class FakeLeftover(AgentProcessIdentity? identity, bool dies = true, Exception? killFails = null,
         string? name = null, bool held = true) : ILeftoverProcess
@@ -95,6 +95,7 @@ public sealed class AgentPidFileTests
     public void A_corrupt_record_is_dropped_without_killing(string text)
     {
         using var dir = new TempDirectory();
+        Directory.CreateDirectory(DataPaths.ServiceFolderPath(dir));
         File.WriteAllText(PidPath(dir), text);
         var process = new FakeLeftover(Agent);
 
@@ -201,5 +202,54 @@ public sealed class AgentPidFileTests
 
         identity.Should().NotBeNull();
         AgentPidFile.Parse(AgentPidFile.Format(identity!.Value)).Should().Be(identity);
+    }
+
+    [Fact]
+    public void The_record_is_written_whole_into_the_service_only_folder()
+    {
+        using var dir = new TempDirectory();
+        var later = Agent with { Id = 5151 };
+        List<string> warnings = [];
+
+        AgentPidFile.Write(dir, Agent, warnings.Add);
+        AgentPidFile.Write(dir, later, warnings.Add);
+
+        warnings.Should().BeEmpty();
+        Path.GetDirectoryName(PidPath(dir)).Should().Be(DataPaths.ServiceFolderPath(dir));
+        File.Exists(Path.Join(dir, AgentPidFile.FileName)).Should().BeFalse("not in the data folder's root");
+        AgentPidFile.Parse(File.ReadAllText(PidPath(dir))).Should().Be(later, "the second write replaces the first");
+        Directory.GetFiles(DataPaths.ServiceFolderPath(dir)).Should().ContainSingle("no temp file is left behind");
+    }
+
+    [Fact]
+    public void A_service_folder_that_is_a_link_is_neither_written_nor_read()
+    {
+        using var dir = new TempDirectory();
+        using var elsewhere = new TempDirectory();
+        File.WriteAllText(Path.Join(elsewhere, AgentPidFile.FileName), AgentPidFile.Format(Agent));
+        try
+        {
+            Directory.CreateSymbolicLink(DataPaths.ServiceFolderPath(dir), elsewhere);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // creating a symbolic link needs Developer Mode or elevation on Windows
+        }
+
+        List<string> warnings = [];
+        var opened = 0;
+
+        AgentPidFile.KillLeftover(dir, warnings.Add, _ =>
+        {
+            opened++;
+            return new FakeLeftover(Agent);
+        }).Should().BeNull();
+        AgentPidFile.Write(dir, Agent with { Id = 5151 }, warnings.Add);
+        AgentPidFile.Delete(dir);
+
+        opened.Should().Be(0, "a planted record must not name a process to kill");
+        warnings.Should().HaveCount(2).And.OnlyContain(w => w.Contains("link", StringComparison.Ordinal));
+        AgentPidFile.Parse(File.ReadAllText(Path.Join(elsewhere, AgentPidFile.FileName))).Should().Be(Agent,
+            "nothing is written or deleted through the link");
     }
 }

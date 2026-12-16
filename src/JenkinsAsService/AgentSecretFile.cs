@@ -45,15 +45,7 @@ internal static class AgentSecretFile
     internal static readonly string[] LaunchFileNames =
         [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName];
 
-    /// <summary>
-    /// The names a configured input may not have in the data folder: the launch files, and
-    /// <see cref="AgentPidFile.FileName"/>, which is written for each launch too and is what start-up kills by.
-    /// Not deleted with the launch files: the start-up guard reads it after they are cleaned up.
-    /// </summary>
-    internal static readonly string[] ReservedFileNames = [.. LaunchFileNames, AgentPidFile.FileName];
-
-    /// <summary>The reserved file (<see cref="ReservedFileNames"/>) <paramref name="path"/> names in
-    /// <paramref name="directory"/>, or null. A configured
+    /// <summary>The launch file <paramref name="path"/> names in <paramref name="directory"/>, or null. A configured
     /// input that is one would be deleted (or overwritten) by the clean-up around each launch.</summary>
     internal static string? LaunchFileAt(string directory, string? path)
     {
@@ -62,7 +54,7 @@ internal static class AgentSecretFile
             return null;
         }
 
-        return ReservedFileNames.FirstOrDefault(name => PathRules.SamePath(path, Path.Join(directory, name)));
+        return LaunchFileNames.FirstOrDefault(name => PathRules.SamePath(path, Path.Join(directory, name)));
     }
 
     /// <summary>

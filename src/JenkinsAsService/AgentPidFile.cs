@@ -16,13 +16,19 @@ public readonly record struct AgentProcessIdentity(int Id, string Name, DateTime
 /// service dies without a stop (a crash, a kill from Task Manager, a failed <c>sc stop</c>), <c>java.exe</c> and
 /// its builds keep running, still connected. The next start would launch a second agent under the same name,
 /// which the controller refuses or which fights the first over the workspace. So every started agent is recorded
-/// in <see cref="FileName"/> in the data folder, the record is dropped when the agent is killed, and a record found
+/// in <see cref="FileName"/> in the data folder's service-only subfolder (<see cref="PathIn"/>), the record is dropped when the agent is killed, and a record found
 /// at start-up names an agent the previous run left behind: its tree is killed before a new one starts.
 /// </para>
 /// <para>
 /// The process is killed only when PID, image name and start time all still match, so a reused PID never costs an
 /// unrelated process. Builds that outlived the dead <c>java.exe</c> are out of reach (their job handle died with
 /// the service), as with WinSW.
+/// </para>
+/// <para>
+/// The subfolder (<see cref="DataPaths.ServiceFolderName"/>) grants SYSTEM and the service account only, and one
+/// that is a link or owned by anyone else is neither written nor read: so no other user, administrators included,
+/// can plant a record that names a process to kill, or point the record at a file of theirs that start-up would
+/// delete. Build steps run as the service account and are not kept out; that is the account's own trust boundary.
 /// </para>
 /// </summary>
 internal static class AgentPidFile
@@ -32,16 +38,33 @@ internal static class AgentPidFile
     /// <summary>How long start-up waits for a killed leftover tree to be gone.</summary>
     internal static readonly TimeSpan KillWait = TimeSpan.FromSeconds(10);
 
-    /// <summary>Records <paramref name="identity"/>. Never throws: a missing record only costs the guard.</summary>
+    /// <summary>Where the record lives: <c>&lt;data&gt;\service\agent.pid</c>.</summary>
+    internal static string PathIn(string dataDirectory) =>
+        Path.Join(DataPaths.ServiceFolderPath(dataDirectory), FileName);
+
+    /// <summary>
+    /// Records <paramref name="identity"/>, through a temp file moved over the record, so a crash mid-write leaves
+    /// the old record or the new one, never a torn one. Never throws: a missing record only costs the guard.
+    /// </summary>
     internal static void Write(string dataDirectory, AgentProcessIdentity identity, Action<string> warn)
     {
-        var path = Path.Join(dataDirectory, FileName);
+        var path = PathIn(dataDirectory);
+        if (PrepareFolder(dataDirectory) is { } problem)
+        {
+            warn($"Could not record the agent's PID: {problem}; if this service dies without stopping, the next " +
+                 "start cannot stop the agent it leaves running.");
+            return;
+        }
+
+        var temp = path + "." + Path.GetRandomFileName() + ".tmp";
         try
         {
-            File.WriteAllText(path, Format(identity));
+            File.WriteAllText(temp, Format(identity));
+            File.Move(temp, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            TryDeleteFile(temp);
             warn($"Could not record the agent's PID in {path} ({ex.Message}); if this service dies without " +
                  "stopping, the next start cannot stop the agent it leaves running.");
         }
@@ -50,18 +73,63 @@ internal static class AgentPidFile
     /// <summary>Drops the record. Never throws.</summary>
     internal static void Delete(string dataDirectory)
     {
-        if (dataDirectory.Length == 0)
+        if (dataDirectory.Length != 0 && DataPaths.UntrustedFolderProblem(DataPaths.ServiceFolderPath(dataDirectory)) is null)
         {
-            return;
+            // Harmless when it fails: a stale record is ignored once its process has gone (start time no longer matches).
+            TryDeleteFile(PathIn(dataDirectory));
+        }
+    }
+
+    // Creates the service-only folder, or re-applies its owner and DACL, so the record sits where nobody but SYSTEM
+    // and this account can create, alias or replace a file. The service needs only to tell its own agent apart, so an
+    // administrator has no entry: a configured file of theirs can never be (or link to) the record. Returns why it
+    // cannot be used, or null.
+    private static string? PrepareFolder(string dataDirectory)
+    {
+        var folder = DataPaths.ServiceFolderPath(dataDirectory);
+        if (DataPaths.UntrustedFolderProblem(folder) is { } untrusted)
+        {
+            return $"the folder {folder} {untrusted}. Delete it so the service re-creates it";
         }
 
         try
         {
-            File.Delete(Path.Join(dataDirectory, FileName));
+            if (!OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(folder);
+                return null;
+            }
+
+            var security = ServiceAcl.ServiceOnlyDirectory(ServiceFolderAcl.CurrentUser());
+            var info = new DirectoryInfo(folder);
+            if (info.Exists)
+            {
+                info.SetAccessControl(security);
+            }
+            else
+            {
+                info.Create(security);
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+                                       or System.Security.SecurityException or InvalidOperationException
+                                       or System.Security.Principal.IdentityNotMappedException)
+        {
+            return $"the folder {folder} could not be created or restricted to the service ({ex.Message})";
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Harmless: a stale record is ignored once its process has gone (start time no longer matches).
+            // Left for the next write or purge.
         }
     }
 
@@ -79,7 +147,15 @@ internal static class AgentPidFile
     internal static AgentProcessIdentity? KillLeftover(string dataDirectory, Action<string> warn,
         Func<int, ILeftoverProcess?>? open = null)
     {
-        var path = Path.Join(dataDirectory, FileName);
+        var path = PathIn(dataDirectory);
+        if (DataPaths.UntrustedFolderProblem(DataPaths.ServiceFolderPath(dataDirectory)) is { } untrusted)
+        {
+            // Not read: whoever can write there could name any process this account may kill.
+            warn($"Not reading {path}: the folder {untrusted}. An agent left running by a previous run is not " +
+                 "stopped. Delete the folder so the service re-creates it.");
+            return null;
+        }
+
         string text;
         try
         {

@@ -69,6 +69,27 @@ internal static class ServiceAcl
     }
 
     /// <summary>
+    /// The one exception to the shape above: a protected folder DACL with SYSTEM and <paramref name="serviceIdentity"/>
+    /// FullControl and no Administrators entry, owned by <paramref name="serviceIdentity"/> (SYSTEM for a LocalSystem
+    /// service, which would otherwise make Administrators the owner). For the service's own records
+    /// (<see cref="DataPaths.ServiceFolderName"/>), which an administrator has no reason to edit: one who must,
+    /// takes ownership first. Null <paramref name="serviceIdentity"/> (SYSTEM itself) leaves SYSTEM alone.
+    /// </summary>
+    internal static DirectorySecurity ServiceOnlyDirectory(SecurityIdentifier? serviceIdentity)
+    {
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.SetOwner(serviceIdentity ?? LocalSystem);
+        security.AddAccessRule(Allow(LocalSystem, FileSystemRights.FullControl, InheritedByChildren));
+        if (serviceIdentity is not null && !serviceIdentity.IsWellKnown(WellKnownSidType.LocalSystemSid))
+        {
+            security.AddAccessRule(Allow(serviceIdentity, FileSystemRights.FullControl, InheritedByChildren));
+        }
+
+        return security;
+    }
+
+    /// <summary>
     /// What resolving an account or reading or writing an ACL raises when it cannot be done
     /// (<see cref="UnauthorizedAccessException"/> covers <see cref="PrivilegeNotHeldException"/>).
     /// </summary>

@@ -70,30 +70,7 @@ internal static class HeapDumpDirectory
     /// example created by a local user before the service first ran) lets that owner re-grant itself access to
     /// whatever lands in it, whatever DACL the service sets.
     /// </summary>
-    internal static string? TrustProblem(string directory)
-    {
-        var info = new DirectoryInfo(directory);
-        try
-        {
-            if (!info.Exists)
-            {
-                return null;
-            }
-
-            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            {
-                return "is a link (junction or symbolic link)";
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            return $"cannot be inspected ({ex.Message})";
-        }
-
-        return OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(info)
-            ? "is not owned by SYSTEM, Administrators or the service account"
-            : null;
-    }
+    internal static string? TrustProblem(string directory) => DataPaths.UntrustedFolderProblem(directory);
 
     /// <summary>
     /// Deletes every dump left in the folder (heap dumps hold the agent's memory, secret included) without

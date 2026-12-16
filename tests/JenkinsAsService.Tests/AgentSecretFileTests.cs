@@ -195,10 +195,6 @@ public class AgentSecretFileTests : IDisposable
         AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "sub", AgentSecretFile.FileName)).Should().BeNull();
         AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, "logging.properties")).Should().BeNull();
         AgentSecretFile.LaunchFileAt(_tempDir, null).Should().BeNull();
-        AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, AgentPidFile.FileName))
-            .Should().Be(AgentPidFile.FileName, "start-up kills by it, so no configured file may be it");
-        AgentSecretFile.LaunchFileNames.Should().NotContain(AgentPidFile.FileName,
-            "the launch files are deleted before the start-up guard reads agent.pid");
         AgentSecretFile.LaunchFileAt(_tempDir, _tempDir + "\\" + AgentSecretFile.FileName)
             .Should().Be(AgentSecretFile.FileName, "either separator names the same file");
         AgentSecretFile.LaunchFileAt(_tempDir + "/", _tempDir + "/" + AgentSecretFile.FileName)

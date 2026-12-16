@@ -360,7 +360,18 @@ internal static class UninstallCleanup
                 report($"Could not restrict data directory {dataDirectory} before removing it: {aclError}");
             }
 
-            DeleteTree(root, rootGuard.FinalPath, failures);
+            // With backup/restore enabled where the token holds them: the service-only folder (DataPaths.
+            // ServiceFolderName) grants Administrators nothing, so an administrator's purge could not otherwise
+            // remove it. Every entry is still held and checked before it is deleted (DirectoryGuard).
+            if (OperatingSystem.IsWindows())
+            {
+                SecurityPrivileges.Run(() => DeleteTree(root, rootGuard.FinalPath, failures));
+            }
+            else
+            {
+                DeleteTree(root, rootGuard.FinalPath, failures);
+            }
+
             if (failures.Count == 0 && OperatingSystem.IsWindows())
             {
                 if (!rootDeletable)

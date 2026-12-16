@@ -1127,6 +1127,41 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Theory]
+    [InlineData(ConfigKeys.Agent.LoggingConfigPath, AgentPidFile.FileName)]
+    [InlineData(ConfigKeys.Connection.CaCertificatePath, "ca.pem")]
+    public async Task An_input_inside_the_service_only_folder_stops_the_service(string setting, string name)
+    {
+        // agent.pid lives there and start-up deletes it; nothing an operator configures belongs among it.
+        var relative = Path.Join(DataPaths.ServiceFolderName, name);
+        var path = Path.Join(_dataDir, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        TestCertificates.WritePem(path);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            if (setting == ConfigKeys.Agent.LoggingConfigPath)
+            {
+                s.Agent.LoggingConfig = relative;
+            }
+            else
+            {
+                s.Connection.CaCertificate = relative;
+            }
+        });
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        _exitStatus.Failed.Should().BeTrue("a non-transient failure stops the service with a failure exit code");
+        File.Exists(path).Should().BeTrue();
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(setting, StringComparison.Ordinal)
+            && e.Message.Contains("keeps to itself", StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
     [Fact]
     public async Task Debug_mode_never_overwrites_a_ca_certificate_at_the_generated_config_path()
     {
@@ -1241,6 +1276,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [InlineData("agent_002.clef", "service's own log")]
     [InlineData("agent/logs/remoting.log", "agent.jar cache folder")]
     [InlineData("heapdumps/remoting.log", "heap-dump folder")]
+    [InlineData("service/remoting.log", "service's own folder")]
     [InlineData("work/remoting/jarCache/remoting.log", "remoting's jar cache")]
     public async Task A_remoting_log_among_files_the_service_manages_is_refused(string log, string named)
     {

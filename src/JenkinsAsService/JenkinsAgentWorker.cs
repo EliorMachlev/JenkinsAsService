@@ -632,28 +632,37 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    // A configured input must not be one of the files written and deleted around each launch
-    // (AgentSecretFile.ReservedFileNames: the launch files and agent.pid).
+    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames),
+    // nor inside the service-only folder (agent.pid, which start-up reads and deletes; only the service writes there).
     private void RefuseLaunchFileInputs(string dataDir)
     {
+        var serviceFolder = PathRules.Normalize(DataPaths.ServiceFolderPath(dataDir));
         foreach (var (setting, value) in new[]
                  {
                      (ConfigKeys.Agent.LoggingConfigPath, _settings.Agent.LoggingConfig),
                      (ConfigKeys.Connection.CaCertificatePath, _settings.Connection.CaCertificate),
                  })
         {
-            if (AgentSecretFile.LaunchFileAt(dataDir, AgentDirectories.Resolve(dataDir, value)) is { } name)
+            var path = AgentDirectories.Resolve(dataDir, value);
+            if (AgentSecretFile.LaunchFileAt(dataDir, path) is { } name)
             {
                 throw new InvalidOperationException(
                     $"'{setting}' names {name}, a file the service writes for each agent launch and deletes; " +
                     "choose another file.");
+            }
+
+            if (path is not null && PathRules.IsStrictlyInside(PathRules.Normalize(path), serviceFolder))
+            {
+                throw new InvalidOperationException(
+                    $"'{setting}' is inside {serviceFolder}, the folder the service keeps to itself; choose a file " +
+                    "in another folder.");
             }
         }
     }
 
     // The folders the remoting log may not be in (FolderClash): the agent.jar cache, remoting's jar cache wherever
     // it is (configured, overridden in Agent:CustomArguments, or remoting's default under the internal folder) and
-    // the heap-dump folder.
+    // the heap-dump folder and the service-only folder.
     private IEnumerable<(string Name, string? Folder)> RemotingLogFolderClashes()
     {
         var jarCacheOverride = _folders.JarCacheOverride();
@@ -667,6 +676,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     ? Path.Join(_folders.EffectiveInternalDirectory(), AgentRemotingOptions.DefaultJarCacheFolderName)
                     : null),
             ("the heap-dump folder", DataPaths.HeapDumpFolderPath(_dataDir)),
+            ("the service's own folder", DataPaths.ServiceFolderPath(_dataDir)),
         ];
     }
 
@@ -701,7 +711,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // Before anything below writes: the generated debug configuration would otherwise replace the log first.
         if (_remotingLogFile is not null)
         {
-            var inputs = AgentSecretFile.ReservedFileNames
+            var inputs = AgentSecretFile.LaunchFileNames
                 .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
                 .Append((ConfigKeys.Agent.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, agent.LoggingConfig)))
                 .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
