@@ -70,7 +70,7 @@ internal static class HeapDumpDirectory
     /// example created by a local user before the service first ran) lets that owner re-grant itself access to
     /// whatever lands in it, whatever DACL the service sets.
     /// </summary>
-    internal static string? TrustProblem(string directory) => DataPaths.UntrustedFolderProblem(directory);
+    internal static string? TrustProblem(string directory) => DataPaths.FolderTrustProblem(directory);
 
     /// <summary>
     /// Deletes every dump left in the folder (heap dumps hold the agent's memory, secret included) without

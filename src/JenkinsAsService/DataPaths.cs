@@ -116,7 +116,7 @@ internal static class DataPaths
     /// before the service first ran) lets that owner re-grant itself access to whatever lands in it, whatever DACL the
     /// service sets.
     /// </summary>
-    internal static string? UntrustedFolderProblem(string directory)
+    internal static string? FolderTrustProblem(string directory)
     {
         var info = new DirectoryInfo(directory);
         try

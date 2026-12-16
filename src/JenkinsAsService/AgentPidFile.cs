@@ -73,7 +73,7 @@ internal static class AgentPidFile
     /// <summary>Drops the record. Never throws.</summary>
     internal static void Delete(string dataDirectory)
     {
-        if (dataDirectory.Length != 0 && DataPaths.UntrustedFolderProblem(DataPaths.ServiceFolderPath(dataDirectory)) is null)
+        if (dataDirectory.Length != 0 && DataPaths.FolderTrustProblem(DataPaths.ServiceFolderPath(dataDirectory)) is null)
         {
             // Harmless when it fails: a stale record is ignored once its process has gone (start time no longer matches).
             TryDeleteFile(PathIn(dataDirectory));
@@ -87,9 +87,9 @@ internal static class AgentPidFile
     private static string? PrepareFolder(string dataDirectory)
     {
         var folder = DataPaths.ServiceFolderPath(dataDirectory);
-        if (DataPaths.UntrustedFolderProblem(folder) is { } untrusted)
+        if (DataPaths.FolderTrustProblem(folder) is { } problem)
         {
-            return $"the folder {folder} {untrusted}. Delete it so the service re-creates it";
+            return $"the folder {folder} {problem}. Delete it so the service re-creates it";
         }
 
         try
@@ -148,10 +148,10 @@ internal static class AgentPidFile
         Func<int, ILeftoverProcess?>? open = null)
     {
         var path = PathIn(dataDirectory);
-        if (DataPaths.UntrustedFolderProblem(DataPaths.ServiceFolderPath(dataDirectory)) is { } untrusted)
+        if (DataPaths.FolderTrustProblem(DataPaths.ServiceFolderPath(dataDirectory)) is { } problem)
         {
             // Not read: whoever can write there could name any process this account may kill.
-            warn($"Not reading {path}: the folder {untrusted}. An agent left running by a previous run is not " +
+            warn($"Not reading {path}: the folder {problem}. An agent left running by a previous run is not " +
                  "stopped. Delete the folder so the service re-creates it.");
             return null;
         }
