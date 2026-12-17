@@ -45,13 +45,15 @@ function Invoke-WizardCheck {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $session = $null
     try {
-        $installer.GetType().InvokeMember('UILevel', 'SetProperty', $null, $installer, @(2)) # msiUILevelNone
-        $installer.GetType().InvokeMember('EnableLog', 'InvokeMethod', $null, $installer, @('voicewarmupx', $Log))
+        [void]$installer.GetType().InvokeMember('UILevel', 'SetProperty', $null, $installer, @(2)) # msiUILevelNone
+        [void]$installer.GetType().InvokeMember('EnableLog', 'InvokeMethod', $null, $installer, @('voicewarmupx', [string]$Log))
         # 1 = msiOpenPackageFlagsIgnoreMachineState: a session for reading and running actions, no install.
-        $session = $installer.GetType().InvokeMember('OpenPackage', 'InvokeMethod', $null, $installer, @($Path, 1))
+        $session = $installer.GetType().InvokeMember('OpenPackage', 'InvokeMethod', $null, $installer, @([string]$Path, 1))
         foreach ($name in $Properties.Keys) {
-            $session.GetType().InvokeMember('Property', 'SetProperty', $null, $session, @($name, $Properties[$name]))
+            # [string]: Join-Path's result is a PSObject-wrapped string, which COM refuses (DISP_E_TYPEMISMATCH).
+            [void]$session.GetType().InvokeMember('Property', 'SetProperty', $null, $session, @([string]$name, [string]$Properties[$name]))
         }
+        # [void] above: a COM setter returns null, which PowerShell would emit into this function's output.
         $status = $session.GetType().InvokeMember('DoAction', 'InvokeMethod', $null, $session, @($action))
         $problem = [string]$session.GetType().InvokeMember('Property', 'GetProperty', $null, $session, @('JAS_CHECK_PROBLEM'))
         return [pscustomobject]@{ Status = $status; Problem = $problem }
