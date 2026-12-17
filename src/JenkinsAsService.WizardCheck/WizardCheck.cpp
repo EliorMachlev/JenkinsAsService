@@ -6,8 +6,11 @@
 //   1. JENKINS_JAVA_PATH, when set, must hold java.exe (the folder that CONTAINS it, no JAVA_HOME fallback), as in
 //      UpdateSecretVerifier.VerifyJavaPath.
 //   2. The host and port of JENKINS_URL must answer a TCP connect, 5 s for the name lookup and 5 s per address, as
-//      in TcpConnectivityChecker. Skipped when JENKINS_PROXY is set: the install then checks the route through the
-//      proxy (WriteNetwork1), and a controller reached only that way need not accept a direct connection.
+//      in TcpConnectivityChecker. Skipped when a proxy may carry the URL: JENKINS_PROXY set (the install checks the
+//      route through it in WriteNetwork1), or, with JENKINS_PROXY empty, a system proxy - what the install's probe
+//      then routes through (HttpClient.DefaultProxy: the proxy environment variables, else the Windows proxy
+//      settings). A controller reached only through a proxy need not accept a direct connection, and skipping can
+//      only miss a problem, never invent one; WriteConfig still checks.
 //
 // What this is NOT: a URL format check. The format rule lives in ControllerUrl, the page's condition rows stop the
 // common mistakes before this runs, and WriteConfig stays the authority. A URL this code cannot take apart is left
@@ -38,7 +41,9 @@
 #include <msi.h>
 #include <msiquery.h>
 #include <urlmon.h>
+#include <winhttp.h>
 
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -125,10 +130,47 @@ std::wstring ErrorText(DWORD code)
     return result;
 }
 
-// Check 1. Empty when java.exe is there; else the reason, with the JDK-root hint the verifier gives.
-std::wstring CheckJavaPath(const std::wstring& javaPath)
+// UpdateSecretOptions.SanitizePathArgument, so the page checks the folder the install will: surrounding white space
+// and trailing quotes off, then one trailing separator unless that is the root's own.
+std::wstring SanitizePath(const std::wstring& value)
 {
-    if (IsBlank(javaPath) || FileExists(Join(javaPath, L"java.exe")))
+    auto trim = [](std::wstring text) {
+        size_t first = 0;
+        while (first < text.size() && iswspace(text[first]))
+        {
+            ++first;
+        }
+
+        size_t last = text.size();
+        while (last > first && iswspace(text[last - 1]))
+        {
+            --last;
+        }
+
+        return text.substr(first, last - first);
+    };
+
+    std::wstring path = trim(value);
+    while (!path.empty() && path.back() == L'"')
+    {
+        path.pop_back();
+    }
+
+    path = trim(path);
+    bool root = path.size() == 1 || (path.size() == 3 && path[1] == L':');
+    if (!path.empty() && (path.back() == L'\\' || path.back() == L'/') && !root)
+    {
+        path.pop_back();
+    }
+
+    return path;
+}
+
+// Check 1. Empty when java.exe is there; else the reason, with the JDK-root hint the verifier gives.
+std::wstring CheckJavaPath(const std::wstring& value)
+{
+    std::wstring javaPath = SanitizePath(value);
+    if (javaPath.empty() || FileExists(Join(javaPath, L"java.exe")))
     {
         return {};
     }
@@ -142,6 +184,7 @@ std::wstring CheckJavaPath(const std::wstring& javaPath)
 
 struct Endpoint
 {
+    std::wstring Scheme;
     std::wstring Host;
     std::wstring Port;
 };
@@ -159,11 +202,14 @@ bool ParseEndpoint(const std::wstring& url, Endpoint& endpoint)
 
     // S_OK only: both getters answer S_FALSE when the URL has no such part.
     bool ok = false;
+    BSTR scheme = nullptr;
     BSTR host = nullptr;
     DWORD port = 0;
-    if (uri->GetHost(&host) == S_OK && host != nullptr && SysStringLen(host) != 0
+    if (uri->GetSchemeName(&scheme) == S_OK && scheme != nullptr
+        && uri->GetHost(&host) == S_OK && host != nullptr && SysStringLen(host) != 0
         && uri->GetPort(&port) == S_OK && port != 0 && port <= 65535)
     {
+        endpoint.Scheme.assign(scheme, SysStringLen(scheme));
         endpoint.Host.assign(host, SysStringLen(host));
         if (endpoint.Host.size() > 2 && endpoint.Host.front() == L'[' && endpoint.Host.back() == L']')
         {
@@ -174,6 +220,7 @@ bool ParseEndpoint(const std::wstring& url, Endpoint& endpoint)
         ok = true;
     }
 
+    SysFreeString(scheme);
     SysFreeString(host);
     uri->Release();
     return ok;
@@ -269,6 +316,89 @@ int Connect(const ADDRINFOEXW& address)
     return rc;
 }
 
+bool IsSet(const wchar_t* text)
+{
+    return text != nullptr && !IsBlank(text);
+}
+
+void FreeAll(std::initializer_list<LPWSTR> texts)
+{
+    for (LPWSTR text : texts)
+    {
+        if (text != nullptr)
+        {
+            GlobalFree(text);
+        }
+    }
+}
+
+// Why a proxy may carry the URL when JENKINS_PROXY is empty, or empty when the route is direct. It mirrors
+// HttpClient.DefaultProxy on Windows, which the install's probe uses for that case: the proxy environment variables
+// first, then the user's Windows proxy settings (else the WinHTTP machine setting). It decides "may" without the
+// bypass and NO_PROXY rules: a URL wrongly taken as proxied is only left to the install, never reported.
+std::wstring SystemProxy(const Endpoint& endpoint)
+{
+    for (const wchar_t* name : {L"HTTP_PROXY", L"HTTPS_PROXY", L"ALL_PROXY"})
+    {
+        // Non-zero for any non-empty value: a longer one returns the size it needs. Names are case-insensitive.
+        wchar_t value[2] = {};
+        if (GetEnvironmentVariableW(name, value, 2) != 0)
+        {
+            return std::wstring(L"the environment variable ") + name + L" is set";
+        }
+    }
+
+    WINHTTP_CURRENT_USER_IE_PROXY_CONFIG user = {};
+    if (!WinHttpGetIEProxyConfigForCurrentUser(&user))
+    {
+        WINHTTP_PROXY_INFO machine = {};
+        bool named = WinHttpGetDefaultProxyConfiguration(&machine)
+            && machine.dwAccessType == WINHTTP_ACCESS_TYPE_NAMED_PROXY && IsSet(machine.lpszProxy);
+        FreeAll({machine.lpszProxy, machine.lpszProxyBypass});
+        return named ? L"a WinHTTP proxy is configured" : L"";
+    }
+
+    std::wstring reason;
+    if (IsSet(user.lpszProxy))
+    {
+        reason = L"a Windows proxy server is configured";
+    }
+    else if (IsSet(user.lpszAutoConfigUrl))
+    {
+        reason = L"a Windows proxy setup script is configured";
+    }
+    else if (user.fAutoDetect)
+    {
+        // Ask auto-detection (WPAD) itself: it is on by default and usually finds nothing, which is a direct route.
+        HINTERNET session = WinHttpOpen(L"JasWizardCheck", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
+                                        WINHTTP_NO_PROXY_BYPASS, 0);
+        if (session != nullptr)
+        {
+            const int limit = static_cast<int>(TimeoutMs);
+            WinHttpSetTimeouts(session, limit, limit, limit, limit);
+            WINHTTP_AUTOPROXY_OPTIONS options = {};
+            options.dwFlags = WINHTTP_AUTOPROXY_AUTO_DETECT;
+            options.dwAutoDetectFlags = WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A;
+            options.fAutoLogonIfChallenged = TRUE;
+            bool v6 = endpoint.Host.find(L':') != std::wstring::npos;
+            std::wstring url = endpoint.Scheme + L"://" + (v6 ? L"[" + endpoint.Host + L"]" : endpoint.Host) + L":"
+                + endpoint.Port + L"/";
+            WINHTTP_PROXY_INFO found = {};
+            if (WinHttpGetProxyForUrl(session, url.c_str(), &options, &found)
+                && found.dwAccessType == WINHTTP_ACCESS_TYPE_NAMED_PROXY && IsSet(found.lpszProxy))
+            {
+                reason = L"automatic proxy detection found a proxy";
+            }
+
+            FreeAll({found.lpszProxy, found.lpszProxyBypass});
+            WinHttpCloseHandle(session);
+        }
+    }
+
+    FreeAll({user.lpszAutoConfigUrl, user.lpszProxy, user.lpszProxyBypass});
+    return reason;
+}
+
 // Check 2. Empty when an address answers, or when the URL cannot be taken apart; else the reason.
 std::wstring CheckReachable(MSIHANDLE session, const std::wstring& url)
 {
@@ -276,6 +406,13 @@ std::wstring CheckReachable(MSIHANDLE session, const std::wstring& url)
     if (IsBlank(url) || !ParseEndpoint(url, endpoint))
     {
         Log(session, L"the URL was not checked for reachability (no host and port to connect to); the install checks it");
+        return {};
+    }
+
+    std::wstring proxy = SystemProxy(endpoint);
+    if (!proxy.empty())
+    {
+        Log(session, proxy + L" and may carry the URL; the install checks the controller through it");
         return {};
     }
 

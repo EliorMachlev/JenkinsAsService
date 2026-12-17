@@ -14,6 +14,8 @@
       2. a released loopback port -> "cannot reach Jenkins"
       3. a folder without java.exe -> "java.exe was not found"
       4. a released port with JENKINS_PROXY set -> no problem (the install checks the route through the proxy)
+      5. a java.exe folder typed with spaces, a trailing quote and backslash -> no problem (trimmed as the install does)
+      6. a released port with HTTPS_PROXY set -> no problem (a system proxy may carry the URL)
 
     A DLL runs only on silicon that can execute it: on an x64 runner the x64 and x86 packages, on windows-11-arm
     all three (x64 and x86 under emulation). Pass only packages this host can run.
@@ -113,6 +115,21 @@ try {
                 Check = { param($r) $r.Problem -eq '' -and $r.Log -match 'JasWizardCheck: JENKINS_PROXY is set' }
                 Want  = 'no problem: the install checks through the proxy'
             }
+            @{
+                # What a typed path can carry and update-secret's SanitizePathArgument removes: the page must agree.
+                Label = 'java.exe present, path padded with spaces, a trailing quote and backslash'
+                Set   = @{ JENKINS_URL = "http://127.0.0.1:$open/"; JENKINS_JAVA_PATH = "  $withJava\`"  " }
+                Check = { param($r) $r.Problem -eq '' }
+                Want  = 'no problem: the path is trimmed as the install trims it'
+            }
+            @{
+                # JENKINS_PROXY empty means the system proxy, which the install's probe routes through.
+                Label = 'unreachable URL with HTTPS_PROXY set'
+                Set   = @{ JENKINS_URL = "http://127.0.0.1:$closed/" }
+                Env   = @{ HTTPS_PROXY = 'http://127.0.0.1:3128' }
+                Check = { param($r) $r.Problem -eq '' -and $r.Log -match 'HTTPS_PROXY is set and may carry the URL' }
+                Want  = 'no problem: a system proxy may carry the URL'
+            }
         )
 
         $index = 0
@@ -121,6 +138,8 @@ try {
             $log = Join-Path $work ("{0}-{1}.log" -f [guid]::NewGuid().ToString('N'), $index)
             $properties = $base.Clone()
             foreach ($key in $case.Set.Keys) { $properties[$key] = $case.Set[$key] }
+            $envNames = if ($case.ContainsKey('Env')) { @($case.Env.Keys) } else { @() }
+            foreach ($key in $envNames) { [Environment]::SetEnvironmentVariable($key, $case.Env[$key], 'Process') }
             try {
                 $result = Invoke-WizardCheck -Path $path -Properties $properties -Log $log
                 $text = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
@@ -141,6 +160,9 @@ try {
             }
             catch {
                 Assert-That $false "${name}: $($case.Label) -> the action ran ($($_.Exception.Message))"
+            }
+            finally {
+                foreach ($key in $envNames) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
             }
         }
     }
