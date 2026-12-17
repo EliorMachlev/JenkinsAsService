@@ -92,25 +92,25 @@ try {
             @{
                 Label = 'reachable URL, java.exe present'
                 Set   = @{ JENKINS_URL = "http://127.0.0.1:$open/"; JENKINS_JAVA_PATH = $withJava }
-                Check = { param($r, $log) $r.Problem -eq '' -and $log -match 'JasWizardCheck: Jenkins answered at' }
+                Check = { param($r) $r.Problem -eq '' -and $r.Log -match 'JasWizardCheck: Jenkins answered at' }
                 Want  = 'no problem, and the log shows the check ran'
             }
             @{
                 Label = 'unreachable URL'
                 Set   = @{ JENKINS_URL = "http://127.0.0.1:$closed/" }
-                Check = { param($r, $log) $r.Problem -like "Jenkins URL: cannot reach Jenkins at '127.0.0.1' on port $closed*" }
+                Check = { param($r) $r.Problem -like "Jenkins URL: cannot reach Jenkins at '127.0.0.1' on port $closed*" }
                 Want  = 'cannot reach Jenkins'
             }
             @{
                 Label = 'java.exe missing'
                 Set   = @{ JENKINS_URL = "http://127.0.0.1:$open/"; JENKINS_JAVA_PATH = $withoutJava }
-                Check = { param($r, $log) $r.Problem -like 'Java Path: java.exe was not found*' -and $r.Problem -notlike '*Jenkins URL*' }
+                Check = { param($r) $r.Problem -like 'Java Path: java.exe was not found*' -and $r.Problem -notlike '*Jenkins URL*' }
                 Want  = 'java.exe was not found, and nothing about the URL'
             }
             @{
                 Label = 'unreachable URL behind a proxy'
                 Set   = @{ JENKINS_URL = "http://127.0.0.1:$closed/"; JENKINS_PROXY = 'http://127.0.0.1:3128' }
-                Check = { param($r, $log) $r.Problem -eq '' -and $log -match 'JasWizardCheck: JENKINS_PROXY is set' }
+                Check = { param($r) $r.Problem -eq '' -and $r.Log -match 'JasWizardCheck: JENKINS_PROXY is set' }
                 Want  = 'no problem: the install checks through the proxy'
             }
         )
@@ -127,7 +127,8 @@ try {
                 # 1 = msiDoActionStatusSuccess. Anything else means the DLL never ran, and every case below would read an
                 # empty JAS_CHECK_PROBLEM - which two of them would wrongly accept.
                 Assert-That ($result.Status -eq 1) "${name}: $($case.Label) -> DoAction ran the action (status: $($result.Status))"
-                $passed = [bool](& $case.Check $result $text)
+                $result | Add-Member -NotePropertyName Log -NotePropertyValue $text
+                $passed = [bool](& $case.Check $result)
                 Assert-That $passed "${name}: $($case.Label) -> $($case.Want) (got: '$($result.Problem)')"
                 if (-not $passed) {
                     # msiDoActionStatus: 0 no action, 1 success, 2 user exit, 3 failure, 4 suspend, 5 finished.
