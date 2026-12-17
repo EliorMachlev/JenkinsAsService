@@ -56,7 +56,11 @@ function Invoke-WizardCheck {
         # [void] above: a COM setter returns null, which PowerShell would emit into this function's output.
         $status = $session.GetType().InvokeMember('DoAction', 'InvokeMethod', $null, $session, @($action))
         $problem = [string]$session.GetType().InvokeMember('Property', 'GetProperty', $null, $session, @('JAS_CHECK_PROBLEM'))
-        return [pscustomobject]@{ Status = $status; Problem = $problem }
+        # Read back what was set, so a failure shows whether the inputs reached the session at all.
+        $seen = ($Properties.Keys | Sort-Object | ForEach-Object {
+                '{0}={1}' -f $_, [string]$session.GetType().InvokeMember('Property', 'GetProperty', $null, $session, @([string]$_))
+            }) -join '; '
+        return [pscustomobject]@{ Status = $status; Problem = $problem; Seen = $seen }
     }
     finally {
         if ($null -ne $session) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($session) }
@@ -118,8 +122,16 @@ try {
             try {
                 $result = Invoke-WizardCheck -Path $path -Properties $properties -Log $log
                 $text = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
-                Assert-That ([bool](& $case.Check $result $text)) `
-                    "${name}: $($case.Label) -> $($case.Want) (got: '$($result.Problem)')"
+                $passed = [bool](& $case.Check $result $text)
+                Assert-That $passed "${name}: $($case.Label) -> $($case.Want) (got: '$($result.Problem)')"
+                if (-not $passed) {
+                    # msiDoActionStatus: 0 no action, 1 success, 2 user exit, 3 failure, 4 suspend, 5 finished.
+                    Write-Host "    DoAction status: $($result.Status); session saw: $($result.Seen)"
+                    $text -split "`r?`n" |
+                        Where-Object { $_ -match 'JasWizardCheck|JasCheckWizardInputs|CustomAction|Error \d|Note: 1: |DoAction' } |
+                        Select-Object -Last 25 | ForEach-Object { Write-Host "    | $_" }
+                    if (-not $text) { Write-Host '    (no MSI log was written)' }
+                }
             }
             catch {
                 Assert-That $false "${name}: $($case.Label) -> the action ran ($($_.Exception.Message))"
