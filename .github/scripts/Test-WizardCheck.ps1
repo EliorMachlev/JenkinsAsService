@@ -8,7 +8,7 @@
     presses Next - and a native DLL custom action that fails to load is, by design (Return="ignore"), silent. So
     nothing else would notice a DLL that does not load, exports the wrong name, or never sets JAS_CHECK_PROBLEM.
 
-    This opens each package as an installer session WITHOUT installing it (OpenPackage, ignoring machine state),
+    This opens each package as an installer session WITHOUT installing it (OpenPackage; no install is started),
     sets the config page's properties, runs the action the Next button runs with DoAction, and reads the result:
       1. a loopback port that answers and a folder holding java.exe -> no problem (and the MSI log shows it ran)
       2. a released loopback port -> "cannot reach Jenkins"
@@ -47,8 +47,10 @@ function Invoke-WizardCheck {
     try {
         [void]$installer.GetType().InvokeMember('UILevel', 'SetProperty', $null, $installer, @(2)) # msiUILevelNone
         [void]$installer.GetType().InvokeMember('EnableLog', 'InvokeMethod', $null, $installer, @('voicewarmupx', [string]$Log))
-        # 1 = msiOpenPackageFlagsIgnoreMachineState: a session for reading and running actions, no install.
-        $session = $installer.GetType().InvokeMember('OpenPackage', 'InvokeMethod', $null, $installer, @([string]$Path, 1))
+        # Flags 0, NOT 1 (msiOpenPackageFlagsIgnoreMachineState): that flag opens a restricted engine, which refuses
+        # every custom action ("not permitted in a restricted engine", DoAction status 0). A session opened this way
+        # runs only what DoAction is asked to; nothing is installed.
+        $session = $installer.GetType().InvokeMember('OpenPackage', 'InvokeMethod', $null, $installer, @([string]$Path, 0))
         foreach ($name in $Properties.Keys) {
             # [string]: Join-Path's result is a PSObject-wrapped string, which COM refuses (DISP_E_TYPEMISMATCH).
             [void]$session.GetType().InvokeMember('Property', 'SetProperty', $null, $session, @([string]$name, [string]$Properties[$name]))
@@ -122,6 +124,9 @@ try {
             try {
                 $result = Invoke-WizardCheck -Path $path -Properties $properties -Log $log
                 $text = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
+                # 1 = msiDoActionStatusSuccess. Anything else means the DLL never ran, and every case below would read an
+                # empty JAS_CHECK_PROBLEM - which two of them would wrongly accept.
+                Assert-That ($result.Status -eq 1) "${name}: $($case.Label) -> DoAction ran the action (status: $($result.Status))"
                 $passed = [bool](& $case.Check $result $text)
                 Assert-That $passed "${name}: $($case.Label) -> $($case.Want) (got: '$($result.Problem)')"
                 if (-not $passed) {
