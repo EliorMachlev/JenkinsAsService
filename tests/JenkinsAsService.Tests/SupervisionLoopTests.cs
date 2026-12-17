@@ -1127,6 +1127,41 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Theory]
+    [InlineData(ConfigKeys.Agent.LoggingConfigPath, AgentPidFile.FileName)]
+    [InlineData(ConfigKeys.Connection.CaCertificatePath, "ca.pem")]
+    public async Task An_input_inside_the_service_only_folder_stops_the_service(string setting, string name)
+    {
+        // agent.pid lives there and start-up deletes it; nothing an operator configures belongs among it.
+        var relative = Path.Join(DataPaths.ServiceFolderName, name);
+        var path = Path.Join(_dataDir, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        TestCertificates.WritePem(path);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            if (setting == ConfigKeys.Agent.LoggingConfigPath)
+            {
+                s.Agent.LoggingConfig = relative;
+            }
+            else
+            {
+                s.Connection.CaCertificate = relative;
+            }
+        });
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
+
+        _launcher.StartCount.Should().Be(0);
+        _exitStatus.Failed.Should().BeTrue("a non-transient failure stops the service with a failure exit code");
+        File.Exists(path).Should().BeTrue();
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(setting, StringComparison.Ordinal)
+            && e.Message.Contains("keeps to itself", StringComparison.Ordinal));
+
+        await StopQuietly(worker);
+    }
+
     [Fact]
     public async Task Debug_mode_never_overwrites_a_ca_certificate_at_the_generated_config_path()
     {
@@ -1241,6 +1276,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [InlineData("agent_002.clef", "service's own log")]
     [InlineData("agent/logs/remoting.log", "agent.jar cache folder")]
     [InlineData("heapdumps/remoting.log", "heap-dump folder")]
+    [InlineData("service/remoting.log", "service's own folder")]
     [InlineData("work/remoting/jarCache/remoting.log", "remoting's jar cache")]
     public async Task A_remoting_log_among_files_the_service_manages_is_refused(string log, string named)
     {
@@ -1464,6 +1500,126 @@ public sealed class SupervisionLoopTests : IDisposable
     {
         var at = args.IndexOf(option);
         return at >= 0 && at + 1 < args.Count && args[at + 1] == value;
+    }
+
+    [Fact]
+    public async Task An_idle_agent_is_restarted_onto_a_new_jar_without_counting_a_crash()
+    {
+        var idle = new AgentTreeActivity(ProcessesStarted: 2, BuildProcessesRunning: 0);
+        var first = new FakeAgentProcess { Activity = idle };
+        var second = new FakeAgentProcess { Activity = idle };
+        _launcher.Enqueue(first, second);
+        _downloader.IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var start = new DateTimeOffset(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
+        long minutes = 0;
+        var worker = CreateWorker(maxRetries: 1);
+        worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
+        worker.UseFastTimingForTests(stabilityMs: 20, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await WaitUntil(() => first.SampleCount >= 2); // the tree has been seen idle at minute 0
+
+        Interlocked.Exchange(ref minutes, 31);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        first.GracefulExitRequests.Should().Be(1, "the agent is stopped as a service stop would, not killed outright");
+        first.WasDisposed.Should().BeTrue();
+        await _downloader.Received(2).Download(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        _lifetime.DidNotReceive().StopApplication();
+
+        await StopQuietly(worker);
+        _exitStatus.Failed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_agent_that_survives_the_jar_update_stop_is_not_relaunched_beside()
+    {
+        var stuck = new FakeAgentProcess
+        {
+            Activity = new AgentTreeActivity(ProcessesStarted: 2, BuildProcessesRunning: 0),
+            OnGracefulExit = GracefulExit.Ignores,
+            Unkillable = true,
+        };
+        var stuckId = stuck.Id; // the fake, like Process, has no Id once disposed
+        _launcher.Enqueue(stuck, new FakeAgentProcess());
+        _downloader.IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var start = new DateTimeOffset(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
+        long minutes = 0;
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 1);
+        worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
+        worker.KillConfirmWait = TimeSpan.FromMilliseconds(50);
+        worker.UseFastTimingForTests(stabilityMs: 20, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => stuck.SampleCount >= 2);
+        Interlocked.Exchange(ref minutes, 31);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any());
+
+        _launcher.StartCount.Should().Be(1, "a second agent must not start while the first may still run");
+        stuck.KillAllCount.Should().BeGreaterThan(0);
+        _exitStatus.Failed.Should().BeTrue("SCM recovery restarts the service, whose start-up guard tries again");
+        logger.Messages.Should().Contain(m => m.Contains($"The agent (PID {stuckId}) did not exit"),
+            "the operator is told which process to end, though the agent was disposed by then");
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]  // a build process is running
+    [InlineData(false, true, false)]  // Agent:AutoUpdateJar off
+    [InlineData(false, false, true)]  // plain http controller (JENKINS-39237)
+    public async Task A_busy_agent_or_a_disabled_update_is_left_running(bool busy, bool disabled, bool http)
+    {
+        var first = new FakeAgentProcess
+        {
+            Activity = new AgentTreeActivity(ProcessesStarted: 3, BuildProcessesRunning: busy ? 1 : 0),
+        };
+        _launcher.Enqueue(first);
+        _downloader.IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var start = new DateTimeOffset(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
+        long minutes = 0;
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Agent.AutoUpdateJar = !disabled;
+            if (http)
+            {
+                s.Connection.Url = "http://jenkins:8080";
+            }
+        });
+        worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
+        worker.UseFastTimingForTests(stabilityMs: 20, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        if (!disabled && !http)
+        {
+            await WaitUntil(() => first.SampleCount >= 2);
+        }
+
+        var seen = first.SampleCount;
+        Interlocked.Exchange(ref minutes, 120);
+        if (!disabled && !http)
+        {
+            await WaitUntil(() => first.SampleCount >= seen + 2); // judged busy at minute 120, more than once
+        }
+        else
+        {
+            await Task.Delay(200, TestContext.Current.CancellationToken); // nothing to wait for: proving a negative
+        }
+
+        _launcher.StartCount.Should().Be(1);
+        first.GracefulExitRequests.Should().Be(0);
+        if (disabled || http)
+        {
+            await _downloader.DidNotReceive().IsUpdateAvailable(Arg.Any<Uri>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        }
+
+        await StopQuietly(worker);
     }
 
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,

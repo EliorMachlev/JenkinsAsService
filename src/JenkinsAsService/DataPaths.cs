@@ -102,6 +102,45 @@ internal static class DataPaths
     /// <summary>The heap-dump subfolder, without creating it.</summary>
     internal static string HeapDumpFolderPath(string dataDirectory) => Path.Combine(dataDirectory, HeapDumpFolderName);
 
+    /// <summary>Subfolder for what only the service itself may read or write (<see cref="AgentPidFile"/>): SYSTEM
+    /// and the service account, no one else (<see cref="ServiceAcl.ServiceOnlyDirectory"/>).</summary>
+    internal const string ServiceFolderName = "service";
+
+    /// <summary>The service-only subfolder, without creating it.</summary>
+    internal static string ServiceFolderPath(string dataDirectory) => Path.Join(dataDirectory, ServiceFolderName);
+
+    /// <summary>
+    /// Why an existing folder the service keeps to itself (heap dumps, <see cref="ServiceFolderName"/>) cannot be
+    /// used, or <see langword="null"/> when it can (or does not exist). A link would send what is written there (and
+    /// any clean-up) wherever it points; a folder owned by another principal (for example created by a local user
+    /// before the service first ran) lets that owner re-grant itself access to whatever lands in it, whatever DACL the
+    /// service sets.
+    /// </summary>
+    internal static string? FolderTrustProblem(string directory)
+    {
+        var info = new DirectoryInfo(directory);
+        try
+        {
+            if (!info.Exists)
+            {
+                return null;
+            }
+
+            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return "is a link (junction or symbolic link)";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return $"cannot be inspected ({ex.Message})";
+        }
+
+        return OperatingSystem.IsWindows() && !ServiceFolderAcl.IsOwnedByService(info)
+            ? "is not owned by SYSTEM, Administrators or the service account"
+            : null;
+    }
+
     /// <summary>
     /// Returns <paramref name="dir"/>, creating it best-effort: a failure is swallowed, and the file operation that
     /// needs the folder reports it.

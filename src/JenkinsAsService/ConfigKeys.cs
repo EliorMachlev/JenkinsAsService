@@ -96,6 +96,9 @@ internal static class ConfigKeys
         internal const string PriorityClass = "PriorityClass";
         internal const string JobMemoryLimitMb = "JobMemoryLimitMb";
         internal const string CpuRatePercent = "CpuRatePercent";
+        internal const string AutoUpdateJar = "AutoUpdateJar";
+        internal const string JarCheckIntervalMinutes = "JarCheckIntervalMinutes";
+        internal const string JarUpdateIdleMinutes = "JarUpdateIdleMinutes";
 
         internal const string JavaPathPath = Name + ":" + JavaPath;
         internal const string CustomArgumentsPath = Name + ":" + CustomArguments;
@@ -119,6 +122,9 @@ internal static class ConfigKeys
         internal const string PriorityClassPath = Name + ":" + PriorityClass;
         internal const string JobMemoryLimitMbPath = Name + ":" + JobMemoryLimitMb;
         internal const string CpuRatePercentPath = Name + ":" + CpuRatePercent;
+        internal const string AutoUpdateJarPath = Name + ":" + AutoUpdateJar;
+        internal const string JarCheckIntervalMinutesPath = Name + ":" + JarCheckIntervalMinutes;
+        internal const string JarUpdateIdleMinutesPath = Name + ":" + JarUpdateIdleMinutes;
     }
 
     /// <summary>Remoting's own tuning knobs: JVM system properties of <c>agent.jar</c>, not command-line options.</summary>

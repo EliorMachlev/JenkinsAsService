@@ -249,13 +249,16 @@ The watchdog is event-driven — it awaits the process exit signal, not a pollin
 
 **Bring-up (no live agent)** — used for both first launch and recovery, so a transient outage at boot doesn't fault the service:
 
+Before the first bring-up, an agent a previous run left behind is stopped (the counterpart of WinSW's Runaway Process Killer, JENKINS-39231): every started `java.exe` is recorded in `service\agent.pid` in the data folder (PID, image name, start time; the `service` folder grants only SYSTEM and the service account, and one that is a link or owned by anyone else is ignored), the record is dropped when the agent is killed, and a record whose process still matches all three at start-up means the service died without stopping it, so its tree is killed before a second agent connects under the same name. If it cannot be stopped, the service stops with a message naming the PID rather than start a second agent beside it.
+
 1. Wait with exponential backoff (10s, 20s, 40s, ... capped at 300s)
 2. Test TCP connectivity — an **unreachable** controller is retried indefinitely and never counts toward `MaxRetries`
-3. Refresh `agent.jar` via conditional GET — `If-None-Match` from the ETag-sidecar, or `If-Modified-Since` from the Modified-sidecar when the controller offers no ETag; on a 304 the cached jar is SHA-256-verified (re-downloaded if it fails), then start a new agent process
+3. Refresh `agent.jar` via conditional GET — `If-None-Match` from the ETag-sidecar, or, when the controller offers no ETag, a plain GET whose `Last-Modified` and length are compared for equality with the Modified-sidecar and the cached jar (never `If-Modified-Since`: Jenkins answers 304 to any jar not newer than the date, so a controller upgrade with an older-dated jar was never picked up); when unchanged the cached jar is SHA-256-verified (re-downloaded if it fails), then start a new agent process
 
 **Live agent** — awaits the exit signal or a 60s stability timer:
 
 1. On 60s of stability, reset the crash counter
+   - With `Agent:AutoUpdateJar` (default on): every `Agent:JarCheckIntervalMinutes` (15) ask the controller whether it now serves a different `agent.jar` (headers only). Once it does and no build process has run under the agent for `Agent:JarUpdateIdleMinutes` (30), stop the agent gracefully and go to bring-up, which downloads the new jar. Not a crash; nothing is counted. Builds that run only inside the agent's JVM (e.g. a JGit checkout) start no process and are not seen, which the idle window makes unlikely to matter. HTTPS controllers only (as Jenkins' own services, JENKINS-39237): over `http` a jar can be swapped in transit, so the setting is ignored with a warning and the jar is refreshed at the next start
 2. On a **crash** (real exit before stability): log the exit code + SEVERE count, kill, and in `Auto` transport mode toggle WebSocket ↔ direct-TCP for the next attempt
 3. Count the crash; if consecutive crashes exceed `Recovery:MaxRetries`, call `StopApplication()` so the service stops (rather than leaving a dead agent behind a `RUNNING` service), reporting exit code 1 so SCM treats the stop as a failure
 4. Otherwise go back to bring-up, after the same backoff by consecutive crashes (`Watchdog: waiting Ns before restarting the agent...`), so an agent that dies on start is not relaunched in a tight loop; an agent that had been stable is restarted at once

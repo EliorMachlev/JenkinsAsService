@@ -219,7 +219,7 @@ public class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_replays_last_modified_as_if_modified_since_and_skips_on_304()
+    public async Task Download_reuses_the_cached_jar_when_last_modified_and_size_are_unchanged()
     {
         File.WriteAllText(ModifiedPath, LastModified);
         File.WriteAllText(JarPath, "CACHEDJAR");
@@ -233,14 +233,145 @@ public class HttpJarDownloaderTests : IDisposable
             sentIfModifiedSince = req.Headers.TryGetValues("If-Modified-Since", out var vals)
                 ? string.Join(",", vals)
                 : null;
-            return new HttpResponseMessage(HttpStatusCode.NotModified);
+            return JarResponseWithLastModified("CACHEDJAR");
         });
 
         await CreateDownloader(handler).Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
 
-        sentIfModifiedSince.Should().Be(LastModified);
-        requests.Should().Be(1, "a 304 against a verified cached jar must not trigger a second, unconditional GET");
+        sentIfModifiedSince.Should().BeNull("Jenkins answers If-Modified-Since with 304 for any jar not newer than the date");
+        requests.Should().Be(1, "an unchanged, verified cached jar must not trigger a second, unconditional GET");
         File.ReadAllText(JarPath).Should().Be("CACHEDJAR", "the cached jar must be reused, not re-downloaded");
+        File.ReadAllText(ModifiedPath).Should().Be(LastModified);
+    }
+
+    // The regression: a controller upgrade whose agent.jar carries an older (or equal) Last-Modified than the cached
+    // one. With If-Modified-Since, Jenkins answered 304 and the old jar was launched until deleted by hand.
+    [Theory]
+    [InlineData("Fri, 01 Aug 2025 00:00:00 GMT", "NEWJAR")]  // older date
+    [InlineData("Sun, 09 Aug 2026 00:00:00 GMT", "NEWJAR")]  // newer date
+    [InlineData(LastModified, "NEWJAR-BIGGER")]              // same date, different size
+    public async Task Download_replaces_the_cached_jar_when_the_server_jar_differs_in_either_direction(
+        string serverLastModified, string serverJar)
+    {
+        File.WriteAllText(ModifiedPath, LastModified);
+        File.WriteAllText(JarPath, "OLDJAR");
+        File.WriteAllText(HashPath, Sha256Hex("OLDJAR"));
+
+        var serverDate = DateTimeOffset.Parse(serverLastModified, CultureInfo.InvariantCulture);
+
+        // Answers as Jenkins (Stapler serveFile) does: 304 whenever the jar is not newer than If-Modified-Since.
+        var handler = new FakeHandler(req =>
+        {
+            if (req.Headers.IfModifiedSince is { } since && serverDate < since.AddSeconds(1))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotModified);
+            }
+
+            var resp = JarResponseWithLastModified(serverJar);
+            resp.Content.Headers.LastModified = serverDate;
+            return resp;
+        });
+
+        await CreateDownloader(handler).Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        File.ReadAllText(JarPath).Should().Be(serverJar);
+        File.ReadAllText(ModifiedPath).Should().Be(serverLastModified);
+        File.ReadAllText(HashPath).Should().Be(Sha256Hex(serverJar));
+    }
+
+    // Agent:AutoUpdateJar's check: the same comparison as a start, and never the body.
+    [Theory]
+    [InlineData(LastModified, "OLDJAR", false)]
+    [InlineData("Fri, 01 Aug 2025 00:00:00 GMT", "OLDJAR", true)]
+    [InlineData(LastModified, "NEWJAR-BIGGER", true)]
+    public async Task IsUpdateAvailable_compares_last_modified_and_size_without_downloading(
+        string serverLastModified, string serverJar, bool expected)
+    {
+        File.WriteAllText(ModifiedPath, LastModified);
+        File.WriteAllText(JarPath, "OLDJAR");
+        File.WriteAllText(HashPath, Sha256Hex("OLDJAR"));
+
+        string? sentIfModifiedSince = null;
+        var handler = new FakeHandler(req =>
+        {
+            sentIfModifiedSince = req.Headers.IfModifiedSince?.ToString("R");
+            var resp = JarResponseWithLastModified(serverJar);
+            resp.Content.Headers.LastModified = DateTimeOffset.Parse(serverLastModified, CultureInfo.InvariantCulture);
+            return resp;
+        });
+
+        var available = await CreateDownloader(handler).IsUpdateAvailable(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        available.Should().Be(expected);
+        sentIfModifiedSince.Should().BeNull();
+        File.ReadAllText(JarPath).Should().Be("OLDJAR", "a check never replaces the jar the running agent uses");
+        File.ReadAllText(ModifiedPath).Should().Be(LastModified);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task IsUpdateAvailable_replays_the_etag(bool serverHasSameJar, bool expected)
+    {
+        File.WriteAllText(ETagPath, ETagV1);
+        File.WriteAllText(JarPath, "OLDJAR");
+
+        string? sentIfNoneMatch = null;
+        var handler = new FakeHandler(req =>
+        {
+            sentIfNoneMatch = req.Headers.IfNoneMatch.ToString();
+            if (serverHasSameJar)
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotModified);
+            }
+
+            var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("NEWJAR") };
+            resp.Headers.ETag = new EntityTagHeaderValue("\"v2\"");
+            return resp;
+        });
+
+        var available = await CreateDownloader(handler).IsUpdateAvailable(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        available.Should().Be(expected);
+        sentIfNoneMatch.Should().Be(ETagV1);
+        File.ReadAllText(JarPath).Should().Be("OLDJAR");
+    }
+
+    [Fact]
+    public async Task IsUpdateAvailable_is_false_without_a_cached_jar_and_sends_nothing()
+    {
+        File.WriteAllText(ModifiedPath, LastModified);
+        var requests = 0;
+        var handler = new FakeHandler(_ =>
+        {
+            requests++;
+            return JarResponseWithLastModified("JAR");
+        });
+
+        var available = await CreateDownloader(handler).IsUpdateAvailable(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        available.Should().BeFalse();
+        requests.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Download_redownloads_when_last_modified_matches_but_the_cached_jar_fails_its_hash()
+    {
+        File.WriteAllText(ModifiedPath, LastModified);
+        File.WriteAllText(JarPath, "TAMPERED");
+        File.WriteAllText(HashPath, Sha256Hex("ORIGINAL"));
+
+        var requests = 0;
+        var handler = new FakeHandler(_ =>
+        {
+            requests++;
+            return JarResponseWithLastModified("ORIGINAL");
+        });
+
+        await CreateDownloader(handler).Download(new Uri(JenkinsUrl), _tempDir, CancellationToken.None);
+
+        requests.Should().Be(2, "same length and date, but the hash check forces an unconditional fetch");
+        File.ReadAllText(JarPath).Should().Be("ORIGINAL");
     }
 
     [Fact]

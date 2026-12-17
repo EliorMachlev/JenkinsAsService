@@ -338,6 +338,23 @@ public sealed class AgentSettings
     /// (1-100). 0 (default) = no cap.
     /// </summary>
     public int CpuRatePercent { get; set; }
+
+    /// <summary>
+    /// Whether a running agent picks up a new <c>agent.jar</c> from the controller (after a Jenkins upgrade) without a
+    /// service restart: the controller is checked every <see cref="JarCheckIntervalMinutes"/>, and once a new jar is
+    /// there and no build process has run under the agent for <see cref="JarUpdateIdleMinutes"/>, the agent is
+    /// stopped, the jar downloaded and the agent started again. Default true.
+    /// </summary>
+    public bool AutoUpdateJar { get; set; } = true;
+
+    /// <summary>How often a running agent checks the controller for a new <c>agent.jar</c>, in minutes. Default 15.</summary>
+    public int JarCheckIntervalMinutes { get; set; } = AgentJarUpdate.DefaultCheckIntervalMinutes;
+
+    /// <summary>
+    /// How long no build process may have run under the agent before it is restarted onto a new <c>agent.jar</c>, in
+    /// minutes. 0 = as soon as none is running. Default 30.
+    /// </summary>
+    public int JarUpdateIdleMinutes { get; set; } = AgentJarUpdate.DefaultIdleMinutes;
 }
 
 /// <summary>Process-hardening toggles for the spawned agent (<c>Jenkins:Hardening</c>).</summary>

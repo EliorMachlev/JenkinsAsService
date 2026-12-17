@@ -21,7 +21,7 @@ internal static class AgentJar
     internal const string ETagSidecarFileName = FileName + ".etag";
 
     /// <summary>
-    /// Modified-sidecar: the cached jar's <c>Last-Modified</c> date, replayed as <c>If-Modified-Since</c>.
+    /// Modified-sidecar: the cached jar's <c>Last-Modified</c> date, compared for equality with the server's.
     /// Used when the controller offers no ETag. See <see cref="JarCacheValidator"/>.
     /// </summary>
     internal const string ModifiedSidecarFileName = FileName + ".modified";

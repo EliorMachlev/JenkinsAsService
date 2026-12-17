@@ -57,6 +57,16 @@ public interface IAgentProcess : IDisposable
     IReadOnlyList<string> RunningProcesses();
 
     /// <summary>
+    /// What the agent's tree is doing (<c>Agent:AutoUpdateJar</c>), or null when it cannot be seen (no job object,
+    /// or the process is gone). Never throws.
+    /// </summary>
+    AgentTreeActivity? SampleActivity() => null;
+
+    /// <summary>PID, image name and start time, recorded so the next start can stop an agent this service left
+    /// running when it died (<see cref="AgentPidFile"/>); null when unknown (fakes, an exited process).</summary>
+    AgentProcessIdentity? Identity => null;
+
+    /// <summary>
     /// <see cref="Kill"/>, plus every process the agent started that has outlived it. Used by a deliberate stop;
     /// the crash path keeps <see cref="Kill"/>, so a build step that survives an agent crash still survives it.
     /// </summary>
@@ -228,6 +238,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         public Task Exited => _exitTcs.Task;
         public string? JobLimitError { get; private set; }
         public long? PeakJobMemoryUsed => _job?.PeakJobMemoryUsed;
+        public AgentProcessIdentity? Identity => AgentPidFile.IdentityOf(_process);
 
         public void Kill() => KillQuietly(() =>
         {
@@ -334,6 +345,51 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or Win32Exception or NotSupportedException)
             {
                 return [];
+            }
+        }
+
+        public AgentTreeActivity? SampleActivity()
+        {
+            if (_disposed || _job is not { } job)
+            {
+                return null;
+            }
+
+            try
+            {
+                // Read the counter first: a process that starts between the two reads then shows in the list, and
+                // is still counted as new by the next sample.
+                if (job.TotalProcessCount is not { } started || _process.HasExited)
+                {
+                    return null;
+                }
+
+                var agentPid = _process.Id;
+                var builds = job.ProcessIds().Count(id => id != agentPid && !IsConsoleHost(id));
+
+                // A step that started and ended during the listing is in neither the old count nor the list: a
+                // changed count means the sample is not one consistent moment, so report it as unknown (= busy).
+                return job.TotalProcessCount == started ? new AgentTreeActivity(started, builds) : null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or Win32Exception or NotSupportedException)
+            {
+                return null;
+            }
+        }
+
+        // java.exe's own hidden console (CreateNoWindow) has a conhost.exe that may sit in the job for the agent's
+        // whole life; it is not a build. A build step's console gets a new one, which the started-count still sees.
+        private static bool IsConsoleHost(int id)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(id);
+                return string.Equals(process.ProcessName, "conhost", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
+            {
+                // Exited in the meantime: not running, so not a build either.
+                return true;
             }
         }
 

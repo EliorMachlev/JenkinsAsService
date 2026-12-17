@@ -14,7 +14,12 @@ internal sealed class FakeAgentProcess : IAgentProcess
 {
     private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public int Id { get; } = Random.Shared.Next(1000, 9999);
+    private readonly int _id = Random.Shared.Next(1000, 9999);
+
+    // As System.Diagnostics.Process: a disposed one has no process associated, so reading its Id throws.
+    public int Id => WasDisposed
+        ? throw new InvalidOperationException("No process is associated with this object.")
+        : _id;
 
     public bool HasExited { get; private set; }
     private int _exitCode;
@@ -54,9 +59,17 @@ internal sealed class FakeAgentProcess : IAgentProcess
         _exit.TrySetResult();
     }
 
+    /// <summary>A kill is requested but the process stays (access denied, a wedged process).</summary>
+    public bool Unkillable { get; init; }
+
     public void Kill()
     {
         Interlocked.Increment(ref KillCount);
+        if (Unkillable)
+        {
+            return;
+        }
+
         HasExited = true;
         _exit.TrySetResult();
     }
@@ -109,6 +122,20 @@ internal sealed class FakeAgentProcess : IAgentProcess
     }
 
     public IReadOnlyList<string> RunningProcesses() => HasExited ? [] : Survivors;
+
+    /// <summary>What <see cref="SampleActivity"/> reports; null (the default) = cannot be seen.</summary>
+    public AgentTreeActivity? Activity { get; set; }
+
+    public AgentTreeActivity? SampleActivity()
+    {
+        Interlocked.Increment(ref _samples);
+        return Activity;
+    }
+
+    private int _samples;
+
+    /// <summary>How many times the worker sampled the tree; lets a test wait for an observation, not a delay.</summary>
+    public int SampleCount => Volatile.Read(ref _samples);
 
     /// <summary>Counted as a kill too: callers that only care that the agent was killed still see one.</summary>
     public void KillAll()
