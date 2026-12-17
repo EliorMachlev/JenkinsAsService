@@ -282,5 +282,66 @@ function Get-MsiCustomAction {
     finally { Close-MsiDatabase -Msi $msi }
 }
 
+function Get-MsiSequenceAction {
+    <#
+    .SYNOPSIS
+        The action names scheduled in every sequence table the package has, as Table/Action pairs.
+    .DESCRIPTION
+        For asserting that an action is in NO sequence: the wizard's native check (issue #141) is safe across an
+        x64 -> arm64 migration only while nothing but a dialog ControlEvent runs it. Reads all six standard
+        sequence tables, skipping those the package does not carry (querying a missing table throws).
+    .OUTPUTS
+        Objects with Table and Action.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $tables = 'InstallExecuteSequence', 'InstallUISequence', 'AdminExecuteSequence', 'AdminUISequence',
+        'AdvtExecuteSequence', 'AdvtUISequence'
+    $msi = Get-MsiDatabase -Path $Path
+    try {
+        $present = @(Invoke-MsiQuery -Database $msi.Database -FieldCount 1 -Sql 'SELECT Name FROM _Tables' |
+                ForEach-Object { $_[0] })
+        # The table names are the constants above, never caller input.
+        foreach ($table in $tables | Where-Object { $_ -in $present }) {
+            Invoke-MsiQuery -Database $msi.Database -FieldCount 1 -Sql "SELECT Action FROM $table" |
+                ForEach-Object { [pscustomobject]@{ Table = $table; Action = $_[0] } }
+        }
+    }
+    finally { Close-MsiDatabase -Msi $msi }
+}
+
+function Export-MsiBinary {
+    <#
+    .SYNOPSIS
+        Writes one Binary-table stream to a file under Destination and returns the file's path.
+    .DESCRIPTION
+        Database.Export writes the table's .idt plus each stream as a file in a subfolder named after the table,
+        which is the dependable way to get raw stream bytes through late-bound COM (Record.ReadStream hands them
+        back as a string). Used to read the PE machine of a DLL the package embeds.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Destination
+    )
+
+    $null = New-Item -ItemType Directory -Path $Destination -Force
+    $msi = Get-MsiDatabase -Path $Path
+    try {
+        $msi.Database.GetType().InvokeMember(
+            'Export', 'InvokeMethod', $null, $msi.Database, @('Binary', (Resolve-Path $Destination).ProviderPath, 'Binary.idt')) | Out-Null
+    }
+    finally { Close-MsiDatabase -Msi $msi }
+
+    $file = Get-ChildItem -LiteralPath $Destination -Recurse -File |
+        Where-Object { $_.BaseName -eq $Name -and $_.Extension -ne '.idt' } | Select-Object -First 1
+    if (-not $file) { throw "The package has no Binary stream named '$Name'." }
+    return $file.FullName
+}
+
 Export-ModuleMember -Function Get-MsiProperty, Get-MsiArchitecture, Get-MsiControlEvent, `
-    Get-MsiExecuteSequence, Get-MsiCustomAction
+    Get-MsiExecuteSequence, Get-MsiCustomAction, Get-MsiSequenceAction, Export-MsiBinary

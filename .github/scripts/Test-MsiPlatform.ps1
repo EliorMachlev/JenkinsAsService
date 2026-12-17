@@ -240,4 +240,40 @@ foreach ($package in $packages) {
     }
 }
 
+# The wizard's check before the config page's Next (issue #141) is a native DLL, one per architecture. Two things
+# keep it from repeating the failure that removed the WiX Util extension (an x64 -> arm64 migration dying 1603
+# because the two products' native custom actions shared one execute-time server): it is in NO sequence table,
+# only behind the Next button's DoAction, and it is an immediate DLL action with Return="ignore", so a DLL that
+# cannot load costs the wizard its check, never the install. And the DLL embedded must be the package's own
+# architecture: the copy-instead-of-build defect above has a per-DLL twin. Test-WizardCheck.ps1 runs it.
+$wizardCheck = 'JasCheckWizardInputs'
+foreach ($package in $packages) {
+    $scheduled = @(Get-MsiSequenceAction -Path $package.Path | Where-Object Action -EQ $wizardCheck |
+            ForEach-Object Table)
+    Assert-That ($scheduled.Count -eq 0) `
+        "$($package.Name): $wizardCheck is in no sequence table$(if ($scheduled) { " (found in: $($scheduled -join ', '))" })"
+
+    $action = Get-MsiCustomAction -Path $package.Path | Where-Object Action -EQ $wizardCheck
+    # 1 = DLL from the Binary table; +64 = msidbCustomActionTypeContinue (Return="ignore"); no in-script bits.
+    Assert-That ($null -ne $action -and [int]$action.Type -eq 65) `
+        "$($package.Name): $wizardCheck is an immediate Binary-table DLL action that ignores its result (type: $(if ($action) { $action.Type }))"
+
+    $runs = @(Get-MsiControlEvent -Path $package.Path |
+            Where-Object { $_.Event -eq 'DoAction' -and $_.Argument -eq $wizardCheck })
+    Assert-That ($runs.Count -eq 1 -and $runs[0].Dialog -eq 'JenkinsConfigDlg' -and $runs[0].Control -eq 'Next') `
+        "$($package.Name): $wizardCheck runs only from JenkinsConfigDlg's Next button"
+
+    $exported = Join-Path ([IO.Path]::GetTempPath()) ("jas-binary-{0}" -f [guid]::NewGuid().ToString('N'))
+    try {
+        $dll = Export-MsiBinary -Path $package.Path -Name 'JasWizardCheck' -Destination $exported
+        $machine = Get-PeMachine -Path $dll
+        Assert-That ($machine -eq $package.Architecture) `
+            "$($package.Name): the embedded wizard check DLL is $($package.Architecture) - it is '$machine'"
+    }
+    catch {
+        Assert-That $false "$($package.Name): the wizard check DLL can be read out of the package ($($_.Exception.Message))"
+    }
+    finally { Remove-Item -LiteralPath $exported -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 Complete-AssertionReport -Subject 'MSI architecture'

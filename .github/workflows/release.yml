@@ -141,6 +141,14 @@ jobs:
           -X86Msi (Get-Item msi/x86/*.msi).FullName
           -Arm64Msi (Get-Item msi/arm64/*.msi).FullName
 
+      # The wizard's check-before-Next DLL, run out of the packages this x64 host can execute (the arm64 one runs
+      # in msi-lifecycle-arm64). Nothing else exercises it: /quiet installs never press Next.
+      - name: Run the wizard check out of the x64 and x86 MSIs
+        shell: pwsh
+        run: >-
+          .github/scripts/Test-WizardCheck.ps1
+          -Msi (Get-Item msi/x64/*.msi).FullName, (Get-Item msi/x86/*.msi).FullName
+
       # The single self-selecting installer, built from the three packages just verified above. Built BEFORE
       # the rename, because the bundle project takes the paths the build-msi action produced.
       - name: Build bundle

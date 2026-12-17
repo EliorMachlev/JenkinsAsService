@@ -22,6 +22,9 @@ public class InstallerUrlPrecheckAuthoringTests
 {
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
     private const string ProblemProperty = "JAS_URL_PROBLEM";
+    private const string CheckAction = "JasCheckWizardInputs";
+    private const string CheckProblemProperty = "JAS_CHECK_PROBLEM";
+    private const string GoodUrl = "https://jenkins.example.com:8443";
 
     /// <summary>The commonest mistakes, which the wizard must catch before the operator leaves the page.</summary>
     public static TheoryData<string> CaughtMissingPort => new()
@@ -197,6 +200,96 @@ public class InstallerUrlPrecheckAuthoringTests
         text.Should().Contain($"[{ProblemProperty}]").And.Contain(ControllerUrl.Example);
     }
 
+    // ─── The check behind Next (issue #141) ───
+
+    [Fact]
+    public void The_check_runs_once_the_page_is_complete_and_the_url_passed_its_format_rows()
+    {
+        Click(GoodUrl, "s", null, () => null).CheckRan.Should().BeTrue();
+        Click("https://jenkins.example.com", "s", null, () => null).CheckRan.Should().BeFalse("the format rows stop it first");
+        Click(GoodUrl, "", null, () => null).CheckRan.Should().BeFalse("the required-field dialog comes first");
+        Click("", "s", null, () => null).CheckRan.Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_check_does_not_run_when_verification_is_already_skipped()
+    {
+        Click(GoodUrl, "s", new() { ["JENKINS_SKIP_VERIFICATION"] = "1" }, () => "found")
+            .Should().Match<(string Dialog, Dictionary<string, string> Props, bool CheckRan)>(
+                r => !r.CheckRan && r.Dialog == "SecurityOptionsDlg");
+    }
+
+    [Fact]
+    public void A_finding_leads_to_the_check_page_with_the_reason()
+    {
+        var (dialog, props, _) = Click(GoodUrl, "s", null, () => "Jenkins URL: cannot reach Jenkins");
+
+        dialog.Should().Be("WizardCheckDlg");
+        props[CheckProblemProperty].Should().Be("Jenkins URL: cannot reach Jenkins");
+    }
+
+    [Fact]
+    public void Nothing_found_or_a_dll_that_failed_to_run_goes_on_to_the_next_page()
+    {
+        // Return="ignore": a DLL that cannot load sets nothing, and the install-time check stays the authority.
+        Click(GoodUrl, "s", null, () => null).Dialog.Should().Be("SecurityOptionsDlg");
+    }
+
+    [Fact]
+    public void A_finding_from_an_earlier_click_does_not_block_a_corrected_page()
+    {
+        Click(GoodUrl, "s", new() { [CheckProblemProperty] = "stale" }, () => null).Dialog.Should().Be("SecurityOptionsDlg");
+        Click("https://jenkins.example.com", "s", new() { [CheckProblemProperty] = "stale" }, () => null)
+            .Dialog.Should().Be("UrlFormatDlg", "the format dialog wins over a stale finding");
+    }
+
+    [Fact]
+    public void The_check_page_shows_the_reason_and_offers_Back_and_Skip()
+    {
+        var dialog = Dialog("WizardCheckDlg");
+        var controls = dialog.Elements(Wix + "Control").ToList();
+
+        controls.Where(c => (string?)c.Attribute("Type") == "PushButton").Select(c => (string?)c.Attribute("Id"))
+            .Should().Equal("Back", "Skip", "Cancel");
+        controls.Should().Contain(c => (string?)c.Attribute("Text") == $"[{CheckProblemProperty}]");
+
+        Publishes(dialog, "Back").Should().ContainSingle()
+            .Which.Should().Match<XElement>(p => (string?)p.Attribute("Event") == "NewDialog" && (string?)p.Attribute("Value") == "JenkinsConfigDlg");
+    }
+
+    [Fact]
+    public void Skip_ticks_the_Advanced_Options_box_and_moves_on()
+    {
+        // The install-time check would fail the install on the same finding, so Skip must reach WriteConfig as
+        // the skip flag; it sets exactly what the Advanced Options box sets, which then shows ticked.
+        var box = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Control")
+            .Single(c => (string?)c.Attribute("Id") == "SkipVerificationCheck");
+        var skip = Publishes(Dialog("WizardCheckDlg"), "Skip");
+
+        skip.Should().HaveCount(2);
+        skip[0].Attribute("Property")!.Value.Should().Be((string)box.Attribute("Property")!);
+        skip[0].Attribute("Value")!.Value.Should().Be((string)box.Attribute("CheckBoxValue")!);
+        ((string?)skip[1].Attribute("Event")).Should().Be("NewDialog");
+        ((string?)skip[1].Attribute("Value")).Should().Be("SecurityOptionsDlg");
+    }
+
+    [Fact]
+    public void The_check_is_an_immediate_action_that_ignores_its_result_and_is_in_no_sequence()
+    {
+        // The x64 -> arm64 migration died once on native custom actions of two architectures sharing the execute
+        // server (the WiX Util extension). Run only from a ControlEvent, this one stays in the UI's client.
+        var action = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "CustomAction")
+            .Single(c => (string?)c.Attribute("Id") == CheckAction);
+        ((string?)action.Attribute("Execute")).Should().Be("immediate");
+        ((string?)action.Attribute("Return")).Should().Be("ignore");
+
+        foreach (var file in new[] { "ConfigDialog.wxs", "Package.wxs", "InstallLocation.wxs", "Service.wxs", "Folders.wxs" })
+        {
+            RepoFiles.Installer(file).Descendants(Wix + "Custom")
+                .Should().NotContain(c => (string?)c.Attribute("Action") == CheckAction, file);
+        }
+    }
+
     // ─── Simulation ───
 
     private static (string? Dialog, string? Problem) Outcome(string? dialog, string? problem) => (dialog, problem);
@@ -211,11 +304,23 @@ public class InstallerUrlPrecheckAuthoringTests
     private static (string? Dialog, string? Problem) PressNext(
         string url, string secret = "s", Dictionary<string, string>? initial = null)
     {
+        var (dialog, props, _) = Click(url, secret, initial, check: null);
+        return (dialog, props.GetValueOrDefault(ProblemProperty));
+    }
+
+    /// <summary>
+    /// The full click. A DoAction row runs <paramref name="check"/> in place of the native custom action: it returns
+    /// what the DLL would put in JAS_CHECK_PROBLEM, null for nothing found (and for a DLL that failed to run).
+    /// </summary>
+    private static (string Dialog, Dictionary<string, string> Props, bool CheckRan) Click(
+        string url, string secret, Dictionary<string, string>? initial, Func<string?>? check)
+    {
         var props = new Dictionary<string, string>(initial ?? [], StringComparer.Ordinal)
         {
             ["JENKINS_URL"] = url,
             ["JENKINS_SECRET"] = secret,
         };
+        var checkRan = false;
 
         var rows = Dialog("JenkinsConfigDlg").Elements(Wix + "Control").Single(c => (string?)c.Attribute("Id") == "Next")
             .Elements(Wix + "Publish")
@@ -246,13 +351,29 @@ public class InstallerUrlPrecheckAuthoringTests
             }
 
             var ev = (string?)row.Attribute("Event");
+            if (ev == "DoAction")
+            {
+                ((string?)row.Attribute("Value")).Should().Be(CheckAction, "the only action the page runs");
+                checkRan = true;
+                if (check?.Invoke() is { } finding)
+                {
+                    props[CheckProblemProperty] = finding;
+                }
+
+                continue;
+            }
+
             ev.Should().BeOneOf(["SpawnDialog", "NewDialog"], "the simulation models nothing else");
             dialogs.Add((string)row.Attribute("Value")!);
         }
 
         dialogs.Should().ContainSingle($"one click must lead to exactly one dialog (URL '{url}')");
-        return (dialogs[0], props.GetValueOrDefault(ProblemProperty));
+        return (dialogs[0], props, checkRan);
     }
+
+    private static List<XElement> Publishes(XElement dialog, string control) =>
+        dialog.Elements(Wix + "Control").Single(c => (string?)c.Attribute("Id") == control).Elements(Wix + "Publish")
+            .OrderBy(p => int.Parse((string?)p.Attribute("Order") ?? "0", CultureInfo.InvariantCulture)).ToList();
 
     private static XElement Dialog(string id) =>
         RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => (string?)d.Attribute("Id") == id);}
