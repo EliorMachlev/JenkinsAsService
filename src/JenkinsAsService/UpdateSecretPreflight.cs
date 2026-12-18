@@ -183,13 +183,17 @@ internal static class UpdateSecretPreflight
     internal static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
         bool fullWrite)
     {
-        var judgesProxy = args.Fields.Proxy is not null || args.Fields.ProxyUsername is not null || args.Fields.ProxyPassword is not null;
-        var judgesTunnel = args.Fields.Tunnel is not null || args.Fields.Method is not null;
+        // Switching to Inbound (#113) brings back every inbound rule an Ssh config was not held to, so all of them are
+        // judged against the stored values; a merge must also find a URL and a secret (a full write requires both anyway).
+        var activatesInbound = args.Fields.ConnectionMode == ConnectionMode.Inbound;
+        var judgesProxy = activatesInbound || args.Fields.Proxy is not null || args.Fields.ProxyUsername is not null
+                          || args.Fields.ProxyPassword is not null;
+        var judgesTunnel = activatesInbound || args.Fields.Tunnel is not null || args.Fields.Method is not null;
         var judgesConnection = judgesTunnel || args.Fields.CaCertificate is not null || args.Fields.Direct is not null
                                || args.Fields.InstanceIdentity is not null || args.Fields.JnlpUrl is not null
                                || args.Fields.WebSocketHeaders is not null || args.Fields.HttpUsername is not null
                                || args.Fields.HttpPassword is not null || args.Fields.UseWindowsTrustStore is not null;
-        var judgesArguments = args.Fields.CustomArguments is not null;
+        var judgesArguments = activatesInbound || args.Fields.CustomArguments is not null;
         if (!judgesProxy && !judgesConnection && !judgesArguments)
         {
             return true;
@@ -198,7 +202,8 @@ internal static class UpdateSecretPreflight
         var settings = SecretWriter.PreviewSettings(basePath, args.Fields, fullWrite);
         var connection = settings.Connection;
         var problem =
-            (judgesProxy
+            (activatesInbound && !fullWrite ? InboundRequirementProblem(settings) : null)
+            ?? (judgesProxy
                 ? ProxyCredentialRules.CheckSettings(connection.Proxy, connection.ProxyUsername,
                     !string.IsNullOrWhiteSpace(connection.ProxyPassword))
                 : null)
@@ -223,4 +228,11 @@ internal static class UpdateSecretPreflight
         verifier.Record(problem);
         return false;
     }
+
+    // The two settings Inbound requires and Ssh does not: an Ssh install may have neither.
+    private static string? InboundRequirementProblem(ServiceSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.Connection.Url) || string.IsNullOrWhiteSpace(settings.Secret.Value)
+            ? $"'{ConfigKeys.Connection.ModePath}' = Inbound needs '{ConfigKeys.Connection.UrlPath}' and " +
+              $"'{ConfigKeys.Secret.ValuePath}'. Switch with a full write that gives --url and a secret, not --merge."
+            : null;
 }

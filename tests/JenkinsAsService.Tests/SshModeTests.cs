@@ -154,6 +154,18 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
+    public void With_no_java_path_configured_java_through_JAVA_HOME_is_fine()
+    {
+        // With no JDK named, the controller's SSH session finds Java through the machine JAVA_HOME it also sees.
+        var (worker, logger, _) = Worker(new FakeProbe(SshServerState.Running), "", javaHome: JavaFolder());
+
+        worker.CheckOnce();
+
+        logger.Messages.Should().Contain(m => m.Contains("Java found"))
+            .And.NotContain(m => m.Contains(ConfigKeys.Agent.JavaPathPath));
+    }
+
+    [Fact]
     public async Task A_refused_configuration_only_stops()
     {
         var status = new ServiceExitStatus();
@@ -227,6 +239,51 @@ public sealed class SshModeTests : IDisposable
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
         settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
         settings.Connection.Url.Should().Be("https://jenkins:8443", "a merge changes only what it is given");
+    }
+
+    [Fact]
+    public void A_merge_back_to_inbound_is_refused_when_the_stored_settings_conflict()
+    {
+        // Ssh mode ignored the tunnel/WebSocket pair; Inbound would refuse it at start.
+        const string config =
+            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443","Method":"WebSocket","Tunnel":"relay:50000"},"Secret":{"Value":"s"}}}""";
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
+
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound"], _tempDir,
+            TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1);
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
+    }
+
+    [Fact]
+    public void A_merge_back_to_inbound_needs_a_stored_url_and_secret()
+    {
+        const string config = """{"Jenkins":{"Connection":{"Mode":"Ssh"}}}""";
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
+
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound"], _tempDir,
+            TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1);
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config);
+    }
+
+    [Fact]
+    public void A_merge_back_to_inbound_with_compatible_settings_is_written()
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443","Method":"Https","Tunnel":"relay:50000"},"Secret":{"Value":"s"}}}""");
+
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound"], _tempDir,
+            TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0);
+        TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Connection.Mode
+            .Should().Be(ConnectionMode.Inbound);
     }
 
     [Fact]

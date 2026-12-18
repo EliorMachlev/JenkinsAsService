@@ -19,7 +19,8 @@ internal static class ServiceSettingsValidator
         if (settings.Connection.Mode == ConnectionMode.Ssh)
         {
             // The controller starts the agent over SSH: nothing here reads the URL, the secret or the inbound
-            // agent's settings, so a stale value left in them from an Inbound install must not stop the service.
+            // agent's settings, so a stale value left in them from an Inbound install must not stop the service. A value
+            // of the wrong type is still refused before this (ConfigValueTypes): that is a broken file in either mode.
             // The data folder still holds the service's logs.
             if (DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is { } sshDataDirectoryProblem)
             {

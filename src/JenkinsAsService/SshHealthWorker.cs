@@ -122,8 +122,9 @@ internal sealed class SshHealthWorker : BackgroundService
         _javaChecked = true;
     }
 
-    // Null when java.exe is found, else what is wrong. A path that only resolved through JAVA_HOME is a problem too:
-    // the controller's session does not see the service's JAVA_HOME fallback, it sees this setting.
+    // Null when java.exe is found, else what is wrong. A configured path that only resolved through JAVA_HOME is a
+    // problem too: it names the JDK the controller's node is set to use. With no path configured, JAVA_HOME is the
+    // answer: it is a machine variable, and the controller's SSH session finds Java through it as well.
     private string? JavaProblem()
     {
         try
