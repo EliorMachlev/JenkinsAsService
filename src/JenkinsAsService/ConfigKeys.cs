@@ -22,6 +22,7 @@ internal static class ConfigKeys
     internal static class Connection
     {
         internal const string Name = "Connection";
+        internal const string Mode = "Mode";
         internal const string Url = "Url";
         internal const string Method = "Method";
         internal const string AgentName = "AgentName";
@@ -39,6 +40,7 @@ internal static class ConfigKeys
         internal const string HttpUsername = "HttpUsername";
         internal const string HttpPassword = "HttpPassword";
 
+        internal const string ModePath = Name + ":" + Mode;
         internal const string UrlPath = Name + ":" + Url;
         internal const string MethodPath = Name + ":" + Method;
         internal const string AgentNamePath = Name + ":" + AgentName;

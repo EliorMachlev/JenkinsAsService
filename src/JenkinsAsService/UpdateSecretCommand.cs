@@ -362,6 +362,13 @@ public static class UpdateSecretCommand
             return ConfigState.Unreadable;
         }
 
+        // An Ssh-mode config (#113) has no secret by design: it is configured, and kept like one that has a secret.
+        if (EnumNames.TryParse<ConnectionMode>(section[ConfigKeys.Connection.ModePath], out var mode)
+            && mode == ConnectionMode.Ssh)
+        {
+            return ConfigState.HasSecret;
+        }
+
         return string.IsNullOrWhiteSpace(section[ConfigKeys.Secret.ValuePath]) ? ConfigState.NoSecret : ConfigState.HasSecret;
     }
 

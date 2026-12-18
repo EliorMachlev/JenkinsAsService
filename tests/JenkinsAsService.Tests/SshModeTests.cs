@@ -1,0 +1,290 @@
+// Copyright (c) 2024 All rights reserved
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+
+namespace JenkinsAsService.Tests;
+
+/// <summary><c>Connection:Mode = Ssh</c> (issue #113), phase 1: settings, validation, the health worker, update-secret.</summary>
+public sealed class SshModeTests : IDisposable
+{
+    private readonly TempDirectory _tempDir = new("JAS_Ssh_");
+
+    public void Dispose() => _tempDir.Dispose();
+
+    // ─── Setting ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Inbound_is_the_default_mode()
+    {
+        new ServiceSettings().Connection.Mode.Should().Be(ConnectionMode.Inbound);
+    }
+
+    [Fact]
+    public void The_mode_binds_by_name()
+    {
+        TestSettings.Bind("""{"Jenkins":{"Connection":{"Mode":"ssh"}}}""").Connection.Mode.Should().Be(ConnectionMode.Ssh);
+    }
+
+    [Fact]
+    public void The_shipped_config_names_the_default_mode()
+    {
+        var shipped = Path.Join(AppContext.BaseDirectory, ConfigKeys.FileName);
+        using var doc = JsonDocument.Parse(File.ReadAllText(shipped));
+
+        doc.RootElement.GetProperty("Jenkins").GetProperty("Connection").GetProperty("Mode").GetString()
+            .Should().Be(nameof(ConnectionMode.Inbound));
+    }
+
+    // ─── Validation ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Ssh_mode_needs_no_url_or_secret()
+    {
+        var settings = new ServiceSettings { Connection = new() { Mode = ConnectionMode.Ssh } };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Ssh_mode_ignores_stale_inbound_settings()
+    {
+        // Left over from an Inbound install: a URL without a port, a bad thumbprint and a bad heap size.
+        var settings = new ServiceSettings
+        {
+            Connection = new() { Mode = ConnectionMode.Ssh, Url = "https://jenkins", ControllerCertThumbprint = "zz" },
+            Agent = new() { MaxHeap = "lots" },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Ssh_mode_still_checks_what_the_service_reads()
+    {
+        var relativeDataDir = new ServiceSettings
+        {
+            Connection = new() { Mode = ConnectionMode.Ssh },
+            Agent = new() { DataDirectory = "relative\\data" },
+        };
+        var badRetention = new ServiceSettings
+        {
+            Connection = new() { Mode = ConnectionMode.Ssh },
+            Logging = new() { RetainedLogs = -1 },
+        };
+
+        ((Action)(() => ServiceSettingsValidator.Validate(relativeDataDir))).Should().Throw<InvalidOperationException>();
+        ((Action)(() => ServiceSettingsValidator.Validate(badRetention))).Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{ConfigKeys.Logging.RetainedLogsPath}*");
+    }
+
+    [Fact]
+    public void Inbound_mode_still_needs_the_url()
+    {
+        var act = () => ServiceSettingsValidator.Validate(new ServiceSettings());
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Connection.UrlPath}*mandatory*");
+    }
+
+    // ─── Health worker ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void A_healthy_machine_is_logged_once()
+    {
+        var java = JavaFolder();
+        var (worker, logger, _) = Worker(new FakeProbe(SshServerState.Running), java);
+
+        worker.CheckOnce();
+        worker.CheckOnce();
+
+        logger.Messages.Should().ContainSingle(m => m.Contains("is running"));
+        logger.Messages.Should().ContainSingle(m => m.Contains("Java found"));
+    }
+
+    [Fact]
+    public void Each_sshd_change_is_logged_when_it_happens()
+    {
+        var probe = new FakeProbe(SshServerState.Running);
+        var (worker, logger, _) = Worker(probe, JavaFolder());
+
+        worker.CheckOnce();
+        probe.State = SshServerState.NotRunning;
+        worker.CheckOnce();
+        worker.CheckOnce();
+        probe.State = SshServerState.NotInstalled;
+        worker.CheckOnce();
+
+        logger.Messages.Where(m => m.Contains("OpenSSH")).Should().HaveCount(3);
+        logger.Messages.Should().ContainSingle(m => m.Contains("is not running"));
+        logger.Messages.Should().ContainSingle(m => m.Contains("OpenSSH.Server"));
+    }
+
+    [Fact]
+    public void Missing_java_is_reported_and_its_return_too()
+    {
+        var java = Path.Join(_tempDir, "jdk", "bin");
+        Directory.CreateDirectory(java);
+        var (worker, logger, _) = Worker(new FakeProbe(SshServerState.Running), java);
+
+        worker.CheckOnce();
+        worker.CheckOnce();
+        File.WriteAllText(Path.Join(java, "java.exe"), "");
+        worker.CheckOnce();
+
+        logger.Messages.Should().ContainSingle(m => m.Contains("Cannot find java.exe"));
+        logger.Messages.Should().ContainSingle(m => m.Contains("Java found"));
+    }
+
+    [Fact]
+    public void Java_found_only_through_JAVA_HOME_is_a_problem()
+    {
+        var configured = Path.Join(_tempDir, "empty");
+        Directory.CreateDirectory(configured);
+        var (worker, logger, _) = Worker(new FakeProbe(SshServerState.Running), configured, javaHome: JavaFolder());
+
+        worker.CheckOnce();
+
+        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Agent.JavaPathPath) && m.Contains("JAVA_HOME"));
+    }
+
+    [Fact]
+    public async Task A_refused_configuration_only_stops()
+    {
+        var status = new ServiceExitStatus();
+        status.MarkFailed();
+        var (worker, logger, lifetime) = Worker(new FakeProbe(SshServerState.Running), JavaFolder(), status: status);
+
+        await worker.StartAsync(CancellationToken.None);
+        await worker.ExecuteTask!;
+
+        lifetime.Received(1).StopApplication();
+        logger.Messages.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_loop_checks_until_stopped()
+    {
+        var probe = new FakeProbe(SshServerState.Running);
+        var (worker, _, lifetime) = Worker(probe, JavaFolder(), interval: TimeSpan.FromMilliseconds(10));
+
+        await worker.StartAsync(CancellationToken.None);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (probe.Calls < 3 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        await worker.StopAsync(CancellationToken.None);
+
+        probe.Calls.Should().BeGreaterThanOrEqualTo(3);
+        lifetime.DidNotReceive().StopApplication();
+    }
+
+    // ─── update-secret ───────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("--connection-mode")]
+    [InlineData("--cm")]
+    public void The_option_parses_into_the_merge_fields(string option)
+    {
+        var state = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", option, "Ssh"]);
+
+        state.Should().NotBeNull();
+        state!.Fields.ConnectionMode.Should().Be(ConnectionMode.Ssh);
+        state.Mode.Should().BeNull("--connection-mode is not the secret's --mode");
+    }
+
+    [Fact]
+    public void An_unknown_mode_is_refused()
+    {
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--connection-mode", "Telnet"])
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public void The_option_is_in_the_usage_text()
+    {
+        UpdateSecretOptions.UsageText.Should().Contain("--cm, --connection-mode");
+    }
+
+    [Fact]
+    public void A_merge_switches_an_install_to_ssh_mode()
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Inbound","Url":"https://jenkins:8443"},"Secret":{"Value":"s"}}}""");
+
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--connection-mode", "Ssh"], _tempDir,
+            TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0);
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Connection.Url.Should().Be("https://jenkins:8443", "a merge changes only what it is given");
+    }
+
+    [Fact]
+    public void An_upgrade_keeps_an_ssh_config_that_has_no_secret()
+    {
+        // Without the mode, no secret means "repair-write from the arguments", which needs a URL and a secret.
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Agent":{"JavaPath":"C:\\jdk\\bin"}}}""");
+
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--upgrade", "--secret", "", "--url", "", "--mode", "Dpapi"], _tempDir,
+            TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0);
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Agent.JavaPath.Should().Be("C:\\jdk\\bin");
+        settings.Secret.Value.Should().BeEmpty();
+    }
+
+    // ─── Helpers ─────────────────────────────────────────────────────────────
+
+    private string JavaFolder()
+    {
+        var bin = Path.Join(_tempDir, "jdk-" + Guid.NewGuid().ToString("N")[..6], "bin");
+        Directory.CreateDirectory(bin);
+        File.WriteAllText(Path.Join(bin, "java.exe"), "");
+        return bin;
+    }
+
+    private static (SshHealthWorker Worker, CapturingLogger<SshHealthWorker> Logger, IHostApplicationLifetime Lifetime) Worker(
+        ISshServerProbe probe, string javaPath, string? javaHome = null, ServiceExitStatus? status = null,
+        TimeSpan? interval = null)
+    {
+        var logger = new CapturingLogger<SshHealthWorker>();
+        var lifetime = Substitute.For<IHostApplicationLifetime>();
+        var settings = Options.Create(new ServiceSettings
+        {
+            Connection = new() { Mode = ConnectionMode.Ssh },
+            Agent = new() { JavaPath = javaPath },
+        });
+        var worker = new SshHealthWorker(logger, settings, probe, lifetime, status ?? new ServiceExitStatus(),
+            interval ?? TimeSpan.FromHours(1), () => javaHome);
+        return (worker, logger, lifetime);
+    }
+
+    private sealed class FakeProbe(SshServerState state) : ISshServerProbe
+    {
+        private int _calls;
+
+        public SshServerState State { get; set; } = state;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public SshServerState Probe()
+        {
+            Interlocked.Increment(ref _calls);
+            return State;
+        }
+    }
+}
