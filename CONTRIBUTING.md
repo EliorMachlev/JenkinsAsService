@@ -44,7 +44,9 @@ dotnet publish src/JenkinsAsService `
     -p:EnableCompressionInSingleFile=true `
     -p:PublishReadyToRun=true
 
-# Optional: build MSI installer (after publishing — it's excluded from the solution build)
+# Optional: build MSI installer (after publishing — it's excluded from the solution build).
+# First the wizard's check DLL (C++, needs Visual Studio's MSBuild with the C++ workload; Win32 / x64 / ARM64):
+msbuild src/JenkinsAsService.WizardCheck -p:Configuration=Release -p:Platform=x64
 dotnet build src/JenkinsAsService.Installer -c Release `
     -p:RestoreLockedMode=true -p:PublishDir=../../publish/x64/ -p:Version=1.0.0
 ```
@@ -55,6 +57,7 @@ dotnet build src/JenkinsAsService.Installer -c Release `
 |---|---|
 | `src/JenkinsAsService/` | The Windows Service (worker, settings, secret protection, HTTP client) |
 | `src/JenkinsAsService.Installer/` | WiX v5 MSI installer (dialogs, service registration, custom actions) |
+| `src/JenkinsAsService.WizardCheck/` | Native DLL behind the wizard's config-page Next: URL reachability and `java.exe` check |
 | `tests/JenkinsAsService.Tests/` | xUnit tests with NSubstitute and FluentAssertions |
 | `.github/workflows/` | CI/CD pipelines (build, release, security scans) |
 | `misc/badges/` | Self-hosted SVG badges for the README |

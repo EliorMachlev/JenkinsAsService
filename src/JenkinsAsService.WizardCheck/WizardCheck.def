@@ -1,0 +1,5 @@
+; Undecorated export: on x86 a __stdcall function is otherwise exported as _CheckWizardInputs@4, and the
+; CustomAction's DllEntry names it as written here.
+LIBRARY JasWizardCheck
+EXPORTS
+    CheckWizardInputs

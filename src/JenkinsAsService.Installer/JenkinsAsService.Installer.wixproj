@@ -20,14 +20,30 @@
     <SuppressIces Condition="'$(InstallerPlatform)' == 'x86'">ICE80</SuppressIces>
   </PropertyGroup>
 
+  <!-- The wizard's check-before-Next DLL (issue #141), built for this package's architecture by Visual Studio's
+       MSBuild before this project (the .NET SDK has no C++ targets, so it cannot be a ProjectReference here). The
+       C++ platform names differ from InstallerPlatform only for x86. Override with -p:WizardCheckDll=...
+       Declared before DefineConstants, which reads it at evaluation time. -->
+  <PropertyGroup>
+    <WizardCheckPlatform>$(InstallerPlatform)</WizardCheckPlatform>
+    <WizardCheckPlatform Condition="'$(InstallerPlatform)' == 'x86'">Win32</WizardCheckPlatform>
+    <WizardCheckPlatform Condition="'$(InstallerPlatform)' == 'arm64'">ARM64</WizardCheckPlatform>
+    <WizardCheckDll Condition="'$(WizardCheckDll)' == ''">$(MSBuildThisFileDirectory)..\JenkinsAsService.WizardCheck\bin\$(WizardCheckPlatform)\Release\JasWizardCheck.dll</WizardCheckDll>
+  </PropertyGroup>
+
   <PropertyGroup>
     <Version Condition="'$(Version)' == ''">1.0.0</Version>
     <!-- InstallerPlatform is NOT listed here: the WiX SDK already declares it as a preprocessor variable, and
          re-declaring it is a hard error (WIX0288). InstallLocation.wxs consumes $(var.InstallerPlatform) to
          record which architecture installed the product - x64 and x86 share an UpgradeCode, so that recorded
          value is the only thing that distinguishes a same-arch upgrade from a cross-arch migration. -->
-    <DefineConstants>PublishDir=$(PublishDir);Version=$(Version)</DefineConstants>
+    <DefineConstants>PublishDir=$(PublishDir);Version=$(Version);WizardCheckDll=$(WizardCheckDll)</DefineConstants>
   </PropertyGroup>
+
+  <Target Name="RequireWizardCheckDll" BeforeTargets="Build;CoreCompile">
+    <Error Condition="!Exists('$(WizardCheckDll)')"
+           Text="The wizard check DLL for $(InstallerPlatform) is missing ($(WizardCheckDll)). Build it first: msbuild src/JenkinsAsService.WizardCheck -p:Configuration=Release -p:Platform=$(WizardCheckPlatform)" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />

@@ -124,6 +124,14 @@ jobs:
           -X86Msi (Get-Item msi/x86/*.msi).FullName
           -Arm64Msi (Get-Item msi/arm64/*.msi).FullName
 
+      # The wizard's check-before-Next DLL, run out of the packages this x64 host can execute (the arm64 one runs
+      # in msi-lifecycle-arm64). Nothing else exercises it: /quiet installs never press Next.
+      - name: Run the wizard check out of the x64 and x86 MSIs
+        shell: pwsh
+        run: >-
+          .github/scripts/Test-WizardCheck.ps1
+          -Msi (Get-Item msi/x64/*.msi).FullName, (Get-Item msi/x86/*.msi).FullName
+
   # Installs the MSI for real. The reconcile logic is unit-tested, but custom-action SEQUENCING under
   # WIX_UPGRADE_DETECTED only happens during an actual in-place upgrade — previously a manual-verify step,
   # which is why the upgrade path stayed on the "not verified" list release after release.
@@ -345,6 +353,15 @@ jobs:
           -V1Msi (Get-Item pkg/msi/arm64-baseline/*.msi).FullName
           -V2Msi (Get-Item pkg/msi/bundle-arm64/*.msi).FullName
           -Platform arm64
+
+      # The wizard's check-before-Next DLL on real ARM64: the native arm64 build, and the x64 one an emulated
+      # install's wizard runs. The x64 runner cannot load the arm64 DLL, so this is the only place it runs.
+      - name: Run the wizard check out of the arm64 and x64 MSIs
+        shell: pwsh
+        timeout-minutes: 5
+        run: >-
+          .github/scripts/Test-WizardCheck.ps1
+          -Msi (Get-Item pkg/msi/bundle-arm64/*.msi).FullName, (Get-Item pkg/msi/v1/*.msi).FullName
 
       # THE test this job exists for. Every ARM64 machine that installed this product before there was an
       # arm64 package received the x64 one and has been running it emulated, so x64 -> arm64 is the migration

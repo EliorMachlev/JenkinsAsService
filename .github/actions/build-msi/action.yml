@@ -24,6 +24,28 @@ inputs:
 runs:
   using: composite
   steps:
+    # The wizard's check-before-Next DLL (issue #141) is native C++, which the .NET SDK cannot build, so Visual
+    # Studio's MSBuild builds it here for the package's architecture before the MSI embeds it. Rebuilding for a
+    # second version of the same architecture is an up-to-date no-op, which is right: the DLL has no version input.
+    - name: Build wizard check DLL ${{ inputs.platform }}
+      shell: pwsh
+      env:
+        MSI_PLATFORM: ${{ inputs.platform }}
+      run: |
+        $platform = switch ($env:MSI_PLATFORM) {
+          'x64' { 'x64' }
+          'x86' { 'Win32' }
+          'arm64' { 'ARM64' }
+          default { throw "Unknown platform '$env:MSI_PLATFORM'." }
+        }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' |
+          Select-Object -First 1
+        if (-not $msbuild) { throw 'Visual Studio MSBuild was not found.' }
+        & $msbuild src/JenkinsAsService.WizardCheck/JenkinsAsService.WizardCheck.vcxproj -nologo -verbosity:minimal `
+          -p:Configuration=Release "-p:Platform=$platform"
+        if ($LASTEXITCODE -ne 0) { throw "The wizard check DLL failed to build for $platform (exit $LASTEXITCODE)." }
+
     - name: Build MSI ${{ inputs.platform }} ${{ inputs.version }}
       shell: pwsh
       # Inputs reach the script through env, never as ${{ }} expressions inside run (see the publish action:
