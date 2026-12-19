@@ -371,6 +371,31 @@ public sealed class SshModeTests : IDisposable
             TestVerifiers.AlwaysReachable()).Should().Be(expected);
     }
 
+    [Fact]
+    public void A_full_write_to_inbound_judges_the_agent_name_it_writes()
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Ssh","AgentName":"bad/name"}}}""");
+
+        UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--cm", "Inbound", "--url", "https://jenkins:8443", "--secret", "s",
+             "--mode", "Unprotected", "--agent-name", "good-name"], _tempDir,
+            TestVerifiers.AlwaysReachable()).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void A_merge_to_inbound_judges_the_agent_name_it_writes(bool replaces, int expected)
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443","AgentName":"bad/name"},"Secret":{"Value":"s"}}}""");
+        string[] args = [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound"];
+
+        UpdateSecretCommand.Run(replaces ? [.. args, "--agent-name", "good-name"] : args, _tempDir,
+            TestVerifiers.AlwaysReachable()).Should().Be(expected);
+    }
+
     private (int Code, string Stderr) RunInteractive(string input)
     {
         var (originalIn, originalOut, originalError) = (Console.In, Console.Out, Console.Error);

@@ -202,8 +202,16 @@ internal static class UpdateSecretPreflight
             return true;
         }
 
-        // A merge writes --url too (it is parsed outside Fields), so the preview must see it.
-        var fields = fullWrite || string.IsNullOrWhiteSpace(args.Url) ? args.Fields : args.Fields with { Url = args.Url };
+        // A merge writes --url, --agent-name and --java-path too (parsed outside Fields), so the preview must see them:
+        // the same fields RunMerge hands to MergeConfig.
+        var fields = fullWrite
+            ? args.Fields
+            : args.Fields with
+            {
+                Url = string.IsNullOrWhiteSpace(args.Url) ? args.Fields.Url : args.Url,
+                AgentName = string.IsNullOrWhiteSpace(args.AgentName) ? args.Fields.AgentName : args.AgentName,
+                JavaPath = args.JavaPath ?? args.Fields.JavaPath
+            };
         var settings = SecretWriter.PreviewSettings(basePath, fields, fullWrite);
         var connection = settings.Connection;
         var problem =
@@ -238,7 +246,7 @@ internal static class UpdateSecretPreflight
 
     // A switch to Inbound must leave a config the service starts with: Ssh start skipped every inbound rule, so any
     // stored value (Agent:MaxHeap, Encoding, the certificate thumbprint, ...) may be one Inbound start refuses. The
-    // whole start-up validation runs on the preview. A full write supplies the URL, secret and --thumbprint itself
+    // whole start-up validation runs on the preview. A full write supplies the URL, secret, --thumbprint and --agent-name itself
     // (parsed outside Fields), so they stand in for the preview's here.
     private static string? InboundStartProblem(ServiceSettings settings, ParseState args, bool fullWrite, string? url)
     {
@@ -262,6 +270,11 @@ internal static class UpdateSecretPreflight
             if (args.Thumbprint is not null)
             {
                 settings.Connection.ControllerCertThumbprint = args.Thumbprint;
+            }
+
+            if (args.AgentName is not null)
+            {
+                settings.Connection.AgentName = args.AgentName;
             }
         }
 
