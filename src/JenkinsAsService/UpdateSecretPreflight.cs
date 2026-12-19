@@ -180,8 +180,11 @@ internal static class UpdateSecretPreflight
     /// against the trust store (<see cref="ServiceSettingsValidator.CaCertificateTrustConflict"/>).</description></item>
     /// </list>
     /// </summary>
+    /// <param name="url">For an interactive full write: the URL the operator entered, which <paramref name="args"/>
+    /// does not hold. A full write switching to Inbound with no URL yet skips the start-up validation (the caller
+    /// reports the missing URL, or prompts for it and calls again with it).</param>
     internal static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
-        bool fullWrite)
+        bool fullWrite, string? url = null)
     {
         // Switching to Inbound (#113) brings back every inbound rule an Ssh config was not held to, so all of them are
         // judged against the stored values; a merge must also find a URL and a secret (a full write requires both anyway).
@@ -204,7 +207,7 @@ internal static class UpdateSecretPreflight
         var settings = SecretWriter.PreviewSettings(basePath, fields, fullWrite);
         var connection = settings.Connection;
         var problem =
-            (activatesInbound ? InboundStartProblem(settings, args, fullWrite) : null)
+            (activatesInbound ? InboundStartProblem(settings, args, fullWrite, url ?? args.Url) : null)
             ?? (judgesProxy
                 ? ProxyCredentialRules.CheckSettings(connection.Proxy, connection.ProxyUsername,
                     !string.IsNullOrWhiteSpace(connection.ProxyPassword))
@@ -235,9 +238,9 @@ internal static class UpdateSecretPreflight
 
     // A switch to Inbound must leave a config the service starts with: Ssh start skipped every inbound rule, so any
     // stored value (Agent:MaxHeap, Encoding, the certificate thumbprint, ...) may be one Inbound start refuses. The
-    // whole start-up validation runs on the preview. A full write supplies the URL and secret itself (parsed outside
-    // Fields, checked by its own verification), so they stand in for the preview's here.
-    private static string? InboundStartProblem(ServiceSettings settings, ParseState args, bool fullWrite)
+    // whole start-up validation runs on the preview. A full write supplies the URL, secret and --thumbprint itself
+    // (parsed outside Fields), so they stand in for the preview's here.
+    private static string? InboundStartProblem(ServiceSettings settings, ParseState args, bool fullWrite, string? url)
     {
         if (!fullWrite && InboundRequirementProblem(settings) is { } missing)
         {
@@ -247,14 +250,18 @@ internal static class UpdateSecretPreflight
         settings.Connection.Mode = ConnectionMode.Inbound;
         if (fullWrite)
         {
-            if (string.IsNullOrWhiteSpace(settings.Connection.Url) && !string.IsNullOrWhiteSpace(args.Url))
+            // Not known yet: --silent reports the missing --url itself; the interactive prompt calls again with it.
+            if (string.IsNullOrWhiteSpace(url))
             {
-                settings.Connection.Url = args.Url;
+                return null;
             }
 
-            if (string.IsNullOrWhiteSpace(settings.Secret.Value))
+            // What the write itself will store, which the preview (built without the write parameters) lacks.
+            settings.Connection.Url = url;
+            settings.Secret.Value = "supplied";
+            if (args.Thumbprint is not null)
             {
-                settings.Secret.Value = "supplied";
+                settings.Connection.ControllerCertThumbprint = args.Thumbprint;
             }
         }
 

@@ -332,6 +332,70 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
+    public void An_interactive_switch_to_inbound_prompts_for_the_url_before_judging()
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), """{"Jenkins":{"Connection":{"Mode":"Ssh"}}}""");
+
+        var (code, _) = RunInteractive("https://jenkins:8443\n\n");
+
+        code.Should().Be(0);
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.Connection.Mode.Should().Be(ConnectionMode.Inbound);
+        settings.Connection.Url.Should().Be("https://jenkins:8443");
+    }
+
+    [Fact]
+    public void An_interactive_switch_to_inbound_still_refuses_a_stored_value()
+    {
+        const string config = """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Agent":{"MaxHeap":"lots"}}}""";
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
+
+        var (code, stderr) = RunInteractive("https://jenkins:8443\n\n");
+
+        code.Should().Be(1);
+        stderr.Should().Contain("MaxHeap");
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void A_full_write_to_inbound_judges_the_thumbprint_it_writes(bool replaces, int expected)
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Ssh","ControllerCertThumbprint":"xyz"}}}""");
+        string[] args = [UpdateSecretCommand.Name, "--silent", "--cm", "Inbound", "--url", "https://jenkins:8443",
+            "--secret", "s", "--mode", "Unprotected"];
+
+        UpdateSecretCommand.Run(replaces ? [.. args, "--thumbprint", ""] : args, _tempDir,
+            TestVerifiers.AlwaysReachable()).Should().Be(expected);
+    }
+
+    private (int Code, string Stderr) RunInteractive(string input)
+    {
+        var (originalIn, originalOut, originalError) = (Console.In, Console.Out, Console.Error);
+        using var stdin = new StringReader(input);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        Console.SetIn(stdin);
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+        try
+        {
+            var code = UpdateSecretCommand.Run(
+                [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected", "--agent-name", "a"],
+                _tempDir, TestVerifiers.AlwaysReachable(), stdin);
+            return (code, stderr.ToString());
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+    }
+
+    [Fact]
     public void A_merge_that_stays_in_ssh_mode_ignores_stored_inbound_values()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),

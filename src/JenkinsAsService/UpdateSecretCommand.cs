@@ -584,6 +584,14 @@ public static class UpdateSecretCommand
 
         (server, javaPath) = (verified.Url, verified.JavaPath);
 
+        // A switch to Inbound is judged as the service will start it, which needs the URL just entered (#113).
+        // Still before the secret prompt.
+        if (args.Fields.ConnectionMode == ConnectionMode.Inbound
+            && !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true, url: server))
+        {
+            return 1;
+        }
+
         var secret = InteractiveConfigPrompts.PromptSecret(
             ResolveSecretInput(args.SecretArg, args.SecretFile, args.SecretEnv));
         if (secret is null)
