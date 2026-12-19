@@ -12,10 +12,10 @@ public class JavaRuntimeInfoTests
     private static JavaRuntimeInfo Read(string? release, bool javac = true, JavaSource source = JavaSource.JavaHomeBin) =>
         JavaRuntimeInfo.Read(Exe, source,
             // A real release file always names JAVA_VERSION; one without it is not trusted (see ReadReleaseFile).
-            p => p == Path.Join(Home, "release") && release is not null
+            p => p == Path.Join(Path.GetFullPath(Home), "release") && release is not null
                 ? (release.Contains("JAVA_VERSION=", StringComparison.Ordinal) ? release : "JAVA_VERSION=\"21\"\n" + release)
                 : null,
-            p => javac && p == Path.Join(Bin, "javac.exe"));
+            p => javac && p == Path.Join(Path.GetFullPath(Bin), "javac.exe"));
 
     [Theory]
     [InlineData("IMPLEMENTOR=\"Amazon.com Inc.\"", "Amazon Corretto (OpenJDK)")]
@@ -32,6 +32,9 @@ public class JavaRuntimeInfoTests
     [InlineData("IMPLEMENTOR=\"Oracle Corporation\"\nGRAALVM_VERSION=\"23.0\"", "GraalVM")]
     [InlineData("IMPLEMENTOR=\"N/A\"\nIMPLEMENTOR_VERSION=\"Corretto-21.0.5.11.1\"", "Amazon Corretto (OpenJDK)")]
     [InlineData("IMPLEMENTOR=\"Acme Java\"", "Acme Java")]
+    [InlineData("IMPLEMENTOR=\"ASAP Java\"", "ASAP Java")]
+    [InlineData("IMPLEMENTOR=\"Microsoftish\"", "Microsoftish")]
+    [InlineData("IMPLEMENTOR=\"N/A\"\nIMPLEMENTOR_VERSION=\"SapMachine\"", "SapMachine (OpenJDK)")]
     [InlineData("JAVA_VERSION=\"21\"", "Unknown distribution")]
     [InlineData("IMPLEMENTOR=\"\"", "Unknown distribution")]
     public void Distribution_is_named_from_the_release_file(string release, string expected) =>
@@ -62,6 +65,20 @@ public class JavaRuntimeInfoTests
     [Fact]
     public void A_relative_path_is_logged_in_full() =>
         Read(null).ExePath.Should().Be(Path.GetFullPath(Exe)).And.Match(p => Path.IsPathRooted(p));
+
+    [Fact]
+    public void A_relative_path_finds_its_release_file()
+    {
+        // Agent:JavaPath = "bin": the resolver returns bin/java.exe, whose release file is in the working directory.
+        var exe = Path.Join("bin", "java.exe");
+        var release = Path.Join(Path.GetFullPath("bin"), "..", "release");
+        var info = JavaRuntimeInfo.Read(exe, JavaSource.JavaPath,
+            p => Path.GetFullPath(p) == Path.GetFullPath(release) ? "JAVA_VERSION=\"17.0.2\"\nIMPLEMENTOR=\"Eclipse Adoptium\"" : null,
+            _ => false);
+
+        info.Major.Should().Be(17);
+        info.Distribution.Should().Be("Eclipse Temurin (OpenJDK)");
+    }
 
     [Fact]
     public void Version_falls_back_to_JAVA_VERSION() =>

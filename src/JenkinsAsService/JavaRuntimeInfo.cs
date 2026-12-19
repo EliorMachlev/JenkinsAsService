@@ -47,7 +47,9 @@ internal sealed record JavaRuntimeInfo(
     internal static JavaRuntimeInfo Read(string exePath, JavaSource source, Func<string, string?>? readFile = null,
         Func<string, bool>? fileExists = null)
     {
-        var release = JavaRuntimeVersion.ReadReleaseFile(exePath, readFile) is { } content
+        // Normalised first: a relative Agent:JavaPath ("bin") has no parent folder to find the release file in.
+        var fullPath = FullPath(exePath);
+        var release = JavaRuntimeVersion.ReadReleaseFile(fullPath, readFile) is { } content
             ? ParseProperties(content)
             : new Dictionary<string, string>(StringComparer.Ordinal);
         release.TryGetValue("JAVA_RUNTIME_VERSION", out var runtimeVersion);
@@ -55,9 +57,9 @@ internal sealed record JavaRuntimeInfo(
         release.TryGetValue("IMPLEMENTOR", out var implementor);
         release.TryGetValue("IMPLEMENTOR_VERSION", out var implementorVersion);
 
-        var bin = Path.GetDirectoryName(exePath);
+        var bin = Path.GetDirectoryName(fullPath);
         var isJdk = !string.IsNullOrEmpty(bin) && (fileExists ?? File.Exists)(Path.Join(bin, "javac.exe"));
-        return new JavaRuntimeInfo(FullPath(exePath), source, runtimeVersion ?? javaVersion,
+        return new JavaRuntimeInfo(fullPath, source, runtimeVersion ?? javaVersion,
             JavaRuntimeVersion.ParseMajor(javaVersion), implementor, implementorVersion,
             NameDistribution(implementor, implementorVersion, release), isJdk);
     }
@@ -75,9 +77,15 @@ internal sealed record JavaRuntimeInfo(
         }
 
         var vendor = implementor ?? "";
-        bool Has(string text) =>
-            vendor.Contains(text, StringComparison.OrdinalIgnoreCase)
-            || (implementorVersion?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false);
+        // Whole words only, so "ASAP Java" is not SapMachine; a digit or punctuation next to the name still counts
+        // ("Corretto-21.0.5", "Amazon.com").
+        bool Has(string text)
+        {
+            var word = new System.Text.RegularExpressions.Regex($@"(?<!\p{{L}}){System.Text.RegularExpressions.Regex.Escape(text)}(?!\p{{L}})",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(1));
+            return word.IsMatch(vendor) || (implementorVersion is not null && word.IsMatch(implementorVersion));
+        }
 
         return true switch
         {
@@ -88,7 +96,7 @@ internal sealed record JavaRuntimeInfo(
             _ when Has("Azul") || Has("Zulu") => "Azul Zulu (OpenJDK)",
             _ when Has("BellSoft") || Has("Liberica") => "BellSoft Liberica (OpenJDK)",
             _ when Has("Red Hat") => "Red Hat build of OpenJDK",
-            _ when Has("SAP") => "SapMachine (OpenJDK)",
+            _ when Has("SAP") || Has("SapMachine") => "SapMachine (OpenJDK)",
             _ when Has("IBM") || Has("Semeru") => "IBM Semeru (OpenJDK, OpenJ9)",
             _ when Has("JetBrains") => "JetBrains Runtime (OpenJDK)",
             // Oracle ships both: its commercial JDK marks itself BUILD_TYPE="commercial"; the jdk.java.net builds do not.

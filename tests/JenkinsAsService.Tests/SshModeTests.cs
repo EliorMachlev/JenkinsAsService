@@ -8,6 +8,7 @@ using NSubstitute;
 namespace JenkinsAsService.Tests;
 
 /// <summary><c>Connection:Mode = Ssh</c> (issue #113), phase 1: settings, validation, the health worker, update-secret.</summary>
+[Collection(ConsoleCollection.Name)]
 public sealed class SshModeTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Ssh_");
@@ -297,6 +298,47 @@ public sealed class SshModeTests : IDisposable
         code.Should().Be(1);
         stderr.ToString().Should().Contain("JvmArguments");
         File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
+    }
+
+    [Theory]
+    [InlineData("", "\"MaxHeap\":\"lots\"", "MaxHeap")]
+    [InlineData("", "\"Encoding\":\"no such charset!\"", "Encoding")]
+    [InlineData(",\"ControllerCertThumbprint\":\"xyz\"", "", "ControllerCertThumbprint")]
+    public void A_merge_back_to_inbound_runs_the_whole_start_up_validation(string connection, string agent, string setting)
+    {
+        // Ssh start skipped these; the merge supplies the missing URL, so only the stored value can refuse it.
+        var config = "{\"Jenkins\":{\"Connection\":{\"Mode\":\"Ssh\"" + connection + "},\"Secret\":{\"Value\":\"s\"},\"Agent\":{"
+                     + agent + "}}}";
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
+
+        var original = Console.Error;
+        using var stderr = new StringWriter();
+        Console.SetError(stderr);
+        int code;
+        try
+        {
+            code = UpdateSecretCommand.Run(
+                [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound", "--url", "https://jenkins:8443"],
+                _tempDir, TestVerifiers.AlwaysReachable());
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain(setting);
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
+    }
+
+    [Fact]
+    public void A_merge_that_stays_in_ssh_mode_ignores_stored_inbound_values()
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Agent":{"MaxHeap":"lots"}}}""");
+
+        UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Ssh"], _tempDir,
+            TestVerifiers.AlwaysReachable()).Should().Be(0);
     }
 
     [Fact]

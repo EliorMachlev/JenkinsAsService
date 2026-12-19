@@ -204,7 +204,7 @@ internal static class UpdateSecretPreflight
         var settings = SecretWriter.PreviewSettings(basePath, fields, fullWrite);
         var connection = settings.Connection;
         var problem =
-            (activatesInbound && !fullWrite ? InboundRequirementProblem(settings) : null)
+            (activatesInbound ? InboundStartProblem(settings, args, fullWrite) : null)
             ?? (judgesProxy
                 ? ProxyCredentialRules.CheckSettings(connection.Proxy, connection.ProxyUsername,
                     !string.IsNullOrWhiteSpace(connection.ProxyPassword))
@@ -231,6 +231,42 @@ internal static class UpdateSecretPreflight
         Console.Error.WriteLine($"Error: {problem} Nothing was written.");
         verifier.Record(problem);
         return false;
+    }
+
+    // A switch to Inbound must leave a config the service starts with: Ssh start skipped every inbound rule, so any
+    // stored value (Agent:MaxHeap, Encoding, the certificate thumbprint, ...) may be one Inbound start refuses. The
+    // whole start-up validation runs on the preview. A full write supplies the URL and secret itself (parsed outside
+    // Fields, checked by its own verification), so they stand in for the preview's here.
+    private static string? InboundStartProblem(ServiceSettings settings, ParseState args, bool fullWrite)
+    {
+        if (!fullWrite && InboundRequirementProblem(settings) is { } missing)
+        {
+            return missing;
+        }
+
+        settings.Connection.Mode = ConnectionMode.Inbound;
+        if (fullWrite)
+        {
+            if (string.IsNullOrWhiteSpace(settings.Connection.Url) && !string.IsNullOrWhiteSpace(args.Url))
+            {
+                settings.Connection.Url = args.Url;
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.Secret.Value))
+            {
+                settings.Secret.Value = "supplied";
+            }
+        }
+
+        try
+        {
+            ServiceSettingsValidator.Validate(settings);
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
     }
 
     // The two settings Inbound requires and Ssh does not: an Ssh install may have neither.
