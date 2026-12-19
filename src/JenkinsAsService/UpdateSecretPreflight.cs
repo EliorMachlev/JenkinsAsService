@@ -136,8 +136,11 @@ internal static class UpdateSecretPreflight
     /// read at all (not JSON, not an object; <see cref="SecretWriter.ConfigReadProblem"/>) is refused here first,
     /// before a --secret-file is consumed: the write used to replace it whole, stored secret and settings included.
     /// </summary>
+    /// <param name="agentName">For an interactive full write: the agent name the operator entered, which
+    /// <paramref name="args"/> holds only when <c>--agent-name</c> was given. Null = <c>args.AgentName</c>.</param>
+    /// <param name="javaPath">The same for the Java path.</param>
     internal static bool CheckTypesBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
-        bool fullWrite)
+        bool fullWrite, string? agentName = null, string? javaPath = null)
     {
         if (SecretWriter.ConfigReadProblem(basePath) is { } readProblem)
         {
@@ -147,7 +150,12 @@ internal static class UpdateSecretPreflight
             return false;
         }
 
-        var problems = SecretWriter.PreviewTypeProblems(basePath, args.Fields, fullWrite);
+        // A value this run replaces (--agent-name, --java-path, --thumbprint, a merge's --url) is judged as replaced:
+        // refusing a stored mistyped one would block the very run that repairs it.
+        var problems = fullWrite
+            ? SecretWriter.PreviewTypeProblems(basePath, args.Fields, fullWrite: true,
+                new SecretWriter.FullWriteValues(agentName ?? args.AgentName, javaPath ?? args.JavaPath, args.Thumbprint))
+            : SecretWriter.PreviewTypeProblems(basePath, MergeWriteFields(args), fullWrite: false);
         if (problems.Count == 0)
         {
             return true;
@@ -204,16 +212,7 @@ internal static class UpdateSecretPreflight
             return true;
         }
 
-        // A merge writes --url, --agent-name and --java-path too (parsed outside Fields), so the preview must see them:
-        // the same fields RunMerge hands to MergeConfig.
-        var fields = fullWrite
-            ? args.Fields
-            : args.Fields with
-            {
-                Url = string.IsNullOrWhiteSpace(args.Url) ? args.Fields.Url : args.Url,
-                AgentName = string.IsNullOrWhiteSpace(args.AgentName) ? args.Fields.AgentName : args.AgentName,
-                JavaPath = args.JavaPath ?? args.Fields.JavaPath
-            };
+        var fields = fullWrite ? args.Fields : MergeWriteFields(args);
         var settings = SecretWriter.PreviewSettings(basePath, fields, fullWrite);
         var connection = settings.Connection;
         var problem =
@@ -245,6 +244,15 @@ internal static class UpdateSecretPreflight
         verifier.Record(problem);
         return false;
     }
+
+    // A merge writes --url, --agent-name and --java-path too (parsed outside Fields), so a preview must see them:
+    // the same fields RunMerge hands to MergeConfig.
+    private static ConfigMergeFields MergeWriteFields(ParseState args) => args.Fields with
+    {
+        Url = string.IsNullOrWhiteSpace(args.Url) ? args.Fields.Url : args.Url,
+        AgentName = string.IsNullOrWhiteSpace(args.AgentName) ? args.Fields.AgentName : args.AgentName,
+        JavaPath = args.JavaPath ?? args.Fields.JavaPath
+    };
 
     // A switch to Inbound must leave a config the service starts with: Ssh start skipped every inbound rule, so any
     // stored value (Agent:MaxHeap, Encoding, the certificate thumbprint, ...) may be one Inbound start refuses. The

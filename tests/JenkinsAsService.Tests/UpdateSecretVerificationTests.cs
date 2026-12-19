@@ -652,6 +652,86 @@ public sealed class UpdateSecretVerificationTests : IDisposable
             .GetValue<int>().Should().Be(5);
     }
 
+    // A stored mistyped value the run itself replaces is judged as replaced, or the run that repairs it is refused.
+    [Theory]
+    [InlineData("Connection", "AgentName", "--merge", "--agent-name", "good-name")]
+    [InlineData("Connection", "Url", "--merge", "--url", "https://j:8443")]
+    [InlineData("Agent", "JavaPath", "--merge", "--java-path", "C:\\Java\\bin", "--svs")]
+    [InlineData("Connection", "AgentName", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
+        "--agent-name", "good-name")]
+    [InlineData("Agent", "JavaPath", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
+        "--java-path", "C:\\Java\\bin", "--svs")]
+    [InlineData("Connection", "ControllerCertThumbprint", "--secret", "s", "--url", "https://j:8443", "--mode",
+        "Unprotected", "--thumbprint", "")]
+    public void A_write_that_supplies_a_mistyped_write_parameter_replaces_it(string section, string key,
+        params string[] args)
+    {
+        File.WriteAllText(ConfigPath, MistypedWriteParameter(section, key));
+
+        var (code, _, stderr) = Run(["--silent", .. args], TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0, stderr);
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath))!["Jenkins"]![section]![key]!
+            .GetValueKind().Should().Be(System.Text.Json.JsonValueKind.String);
+    }
+
+    [Theory]
+    [InlineData("--merge", "--debug", "1")]
+    [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected")]
+    public void A_write_that_keeps_a_mistyped_write_parameter_is_refused(params string[] args)
+    {
+        var config = MistypedWriteParameter("Connection", "AgentName");
+        File.WriteAllText(ConfigPath, config);
+
+        var (code, _, stderr) = Run(["--silent", .. args], TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1);
+        stderr.Should().Contain("Connection:AgentName");
+        File.ReadAllText(ConfigPath).Should().Be(config, "nothing is written");
+    }
+
+    // The prompt replaces a mistyped stored agent name either way: an answer with itself, a blank one with the
+    // computer-name default the prompt offers (a mistyped value reads as no value, so that is the default shown).
+    [Theory]
+    [InlineData("good-name", "good-name")]
+    [InlineData("", "")]
+    public void An_interactive_write_judges_the_prompted_agent_name_over_a_mistyped_one(string answer, string written)
+    {
+        File.WriteAllText(ConfigPath, MistypedWriteParameter("Connection", "AgentName"));
+        var originalIn = Console.In;
+        using var stdin = new StringReader($"https://j:8443\n{answer}\n\n");
+        Console.SetIn(stdin);
+        try
+        {
+            var (code, stdout, stderr) =
+                Run(["--secret", "s", "--mode", "Unprotected"], TestVerifiers.AlwaysReachable(), stdin);
+
+            code.Should().Be(0, stderr);
+            stdout.Should().Contain("Agent name (default: hostname)");
+            TestSettings.Bind(File.ReadAllText(ConfigPath)).Connection.AgentName.Should().Be(written);
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+        }
+    }
+
+    private static string MistypedWriteParameter(string section, string key)
+    {
+        var jenkins = new System.Text.Json.Nodes.JsonObject
+        {
+            ["Connection"] = new System.Text.Json.Nodes.JsonObject { ["Url"] = "https://j:8443" },
+            ["Secret"] = new System.Text.Json.Nodes.JsonObject { ["Value"] = "live", ["Mode"] = "Unprotected" },
+        };
+        if (jenkins[section] is not System.Text.Json.Nodes.JsonObject target)
+        {
+            jenkins[section] = target = new System.Text.Json.Nodes.JsonObject();
+        }
+
+        target[key] = new System.Text.Json.Nodes.JsonArray("bad");
+        return new System.Text.Json.Nodes.JsonObject { ["Jenkins"] = jenkins }.ToJsonString();
+    }
+
     [Fact]
     public void Set_data_dir_verifies_nothing()
     {

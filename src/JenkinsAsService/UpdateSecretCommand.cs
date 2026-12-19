@@ -540,10 +540,16 @@ public static class UpdateSecretCommand
 
     // ─── Interactive mode ─────────────────────────────────────────────────────
 
+    // Stands in, in the type check before the prompts, for a value a prompt will supply: any string is well typed.
+    private const string PromptedValue = "(prompted)";
+
     private static int RunInteractive(string basePath, ParseState args, UpdateSecretVerifier verifier, TextReader input)
     {
         // Before any prompt: a proxy-credential combination the service would refuse is not worth typing a secret for.
-        if (!CheckTypesBeforeWrite(basePath, args, verifier, fullWrite: true)
+        // The agent name and Java path are prompted for, so a stored mistyped one is judged after the prompts, once it
+        // is known whether the operator replaced it.
+        if (!CheckTypesBeforeWrite(basePath, args, verifier, fullWrite: true,
+                agentName: args.AgentName ?? PromptedValue, javaPath: args.JavaPath ?? PromptedValue)
             || !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
         {
             return 1;
@@ -584,11 +590,13 @@ public static class UpdateSecretCommand
 
         (server, javaPath) = (verified.Url, verified.JavaPath);
 
+        // The prompted agent name and Java path, as the write will store them (a blank answer keeps the stored one).
         // A switch to Inbound is judged as the service will start it, which needs the URL and agent name just entered
         // (#113): a prompted replacement for an agent name Ssh never judged must stand in for the stored one.
         // Still before the secret prompt.
-        if (args.Fields.ConnectionMode == ConnectionMode.Inbound
-            && !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true, url: server, agentName: agentName))
+        if (!CheckTypesBeforeWrite(basePath, args, verifier, fullWrite: true, agentName, javaPath)
+            || (args.Fields.ConnectionMode == ConnectionMode.Inbound
+                && !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true, url: server, agentName: agentName)))
         {
             return 1;
         }
