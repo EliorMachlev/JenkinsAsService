@@ -199,7 +199,9 @@ internal static class UpdateSecretPreflight
             return true;
         }
 
-        var settings = SecretWriter.PreviewSettings(basePath, args.Fields, fullWrite);
+        // A merge writes --url too (it is parsed outside Fields), so the preview must see it.
+        var fields = fullWrite || string.IsNullOrWhiteSpace(args.Url) ? args.Fields : args.Fields with { Url = args.Url };
+        var settings = SecretWriter.PreviewSettings(basePath, fields, fullWrite);
         var connection = settings.Connection;
         var problem =
             (activatesInbound && !fullWrite ? InboundRequirementProblem(settings) : null)
@@ -214,9 +216,11 @@ internal static class UpdateSecretPreflight
                       settings.Agent.UseWindowsTrustStore)
                 : null)
             // The service refuses an unclosed quote or a malformed -workDir at start: not written in the first place.
-            // Only the value written is judged (update-secret never writes Agent:JvmArguments).
+            // Only the value written is judged (update-secret never writes Agent:JvmArguments), except on a switch to
+            // Inbound: Ssh start never judged the stored JvmArguments, so Inbound start would be the first to refuse them.
             ?? (judgesArguments
-                ? ServiceSettingsValidator.ArgumentsProblem(jvmArguments: null, settings.Agent.CustomArguments)
+                ? ServiceSettingsValidator.ArgumentsProblem(
+                    activatesInbound ? settings.Agent.JvmArguments : null, settings.Agent.CustomArguments)
                 : null);
         if (problem is null)
         {

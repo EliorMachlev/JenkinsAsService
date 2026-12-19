@@ -57,7 +57,7 @@ internal sealed record JavaRuntimeInfo(
 
         var bin = Path.GetDirectoryName(exePath);
         var isJdk = !string.IsNullOrEmpty(bin) && (fileExists ?? File.Exists)(Path.Join(bin, "javac.exe"));
-        return new JavaRuntimeInfo(exePath, source, runtimeVersion ?? javaVersion,
+        return new JavaRuntimeInfo(FullPath(exePath), source, runtimeVersion ?? javaVersion,
             JavaRuntimeVersion.ParseMajor(javaVersion), implementor, implementorVersion,
             NameDistribution(implementor, implementorVersion, release), isJdk);
     }
@@ -99,6 +99,20 @@ internal sealed record JavaRuntimeInfo(
             _ when vendor.Length > 0 => vendor,
             _ => "Unknown distribution",
         };
+    }
+
+    // The log promises the full path; a relative Agent:JavaPath resolves against the working directory, as Process does.
+    private static string FullPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+                                       or System.Security.SecurityException)
+        {
+            return path;
+        }
     }
 
     /// <summary>A <c>release</c> file's <c>KEY="value"</c> lines; the first of a repeated key wins.</summary>

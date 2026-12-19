@@ -46,7 +46,7 @@ public class JavaRuntimeInfoTests
         info.Version.Should().Be("21.0.5+11-LTS");
         info.IsJdk.Should().BeTrue();
         info.Describe().Should().Be(
-            $@"Amazon Corretto (OpenJDK) 21.0.5+11-LTS JDK at '{Exe}', found through JAVA_HOME\bin");
+            $@"Amazon Corretto (OpenJDK) 21.0.5+11-LTS JDK at '{Path.GetFullPath(Exe)}', found through JAVA_HOME\bin");
     }
 
     [Fact]
@@ -56,8 +56,12 @@ public class JavaRuntimeInfoTests
 
         info.Major.Should().BeNull();
         info.Describe().Should().Be(
-            $"Unknown distribution (version unknown) JRE at '{Exe}', found through {ConfigKeys.Agent.JavaPathPath}");
+            $"Unknown distribution (version unknown) JRE at '{Path.GetFullPath(Exe)}', found through {ConfigKeys.Agent.JavaPathPath}");
     }
+
+    [Fact]
+    public void A_relative_path_is_logged_in_full() =>
+        Read(null).ExePath.Should().Be(Path.GetFullPath(Exe)).And.Match(p => Path.IsPathRooted(p));
 
     [Fact]
     public void Version_falls_back_to_JAVA_VERSION() =>

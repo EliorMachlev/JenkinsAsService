@@ -272,6 +272,50 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
+    public void A_merge_back_to_inbound_judges_the_stored_jvm_arguments()
+    {
+        // Ssh start never judged Agent:JvmArguments; Inbound start refuses an unclosed quote.
+        const string config =
+            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443"},"Secret":{"Value":"s"},"Agent":{"JvmArguments":"-Dx=\"open"}}}""";
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
+
+        var original = Console.Error;
+        using var stderr = new StringWriter();
+        Console.SetError(stderr);
+        int code;
+        try
+        {
+            code = UpdateSecretCommand.Run(
+                [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound"], _tempDir,
+                TestVerifiers.AlwaysReachable());
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        code.Should().Be(1);
+        stderr.ToString().Should().Contain("JvmArguments");
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
+    }
+
+    [Fact]
+    public void A_merge_back_to_inbound_accepts_the_url_it_supplies()
+    {
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Secret":{"Value":"s"}}}""");
+
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound", "--url", "https://jenkins:8443"],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0);
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.Connection.Mode.Should().Be(ConnectionMode.Inbound);
+        settings.Connection.Url.Should().Be("https://jenkins:8443");
+    }
+
+    [Fact]
     public void A_merge_back_to_inbound_with_compatible_settings_is_written()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
