@@ -104,39 +104,42 @@ internal sealed class SshHealthWorker : BackgroundService
             _lastSshd = sshd;
         }
 
-        var java = JavaProblem();
-        if (!_javaChecked || !string.Equals(java, _lastJava, StringComparison.Ordinal))
+        var (problem, java) = CheckJava();
+        var state = problem ?? java!.Describe();
+        if (!_javaChecked || !string.Equals(state, _lastJava, StringComparison.Ordinal))
         {
-            if (java is null)
+            if (problem is null)
             {
-                _logger.LogInformation("Java found for SSH-launched agents.");
+                _logger.LogInformation("Java for SSH-launched agents: {Java}", state);
             }
             else
             {
                 _logger.LogWarning("{Problem} The controller's SSH launch will fail unless its node configuration " +
-                                   "names a JDK on this machine.", java);
+                                   "names a JDK on this machine.", problem);
             }
         }
 
-        _lastJava = java;
+        _lastJava = state;
         _javaChecked = true;
     }
 
-    // Null when java.exe is found, else what is wrong. A configured path that only resolved through JAVA_HOME is a
-    // problem too: it names the JDK the controller's node is set to use. With no path configured, JAVA_HOME is the
-    // answer: it is a machine variable, and the controller's SSH session finds Java through it as well.
-    private string? JavaProblem()
+    // (null, info) when java.exe is found, else what is wrong. A configured path that only resolved through JAVA_HOME
+    // is a problem too: it names the JDK the controller's node is set to use. With no path configured, JAVA_HOME is
+    // the answer: it is a machine variable, and the controller's SSH session finds Java through it as well.
+    private (string? Problem, JavaRuntimeInfo? Java) CheckJava()
     {
         try
         {
-            var exe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, _javaHome());
+            var javaHome = _javaHome();
+            var exe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, javaHome);
+            var info = JavaRuntimeInfo.Read(exe, JavaPathResolver.SourceOf(_settings.Agent.JavaPath, javaHome, exe));
             return JavaPathResolver.FellBackFrom(_settings.Agent.JavaPath, exe)
-                ? $"{ConfigKeys.Agent.JavaPathPath} has no java.exe (one was found through JAVA_HOME)."
-                : null;
+                ? ($"{ConfigKeys.Agent.JavaPathPath} has no java.exe (found {info.Describe()}).", info)
+                : (null, info);
         }
         catch (InvalidOperationException ex)
         {
-            return ex.Message;
+            return (ex.Message, null);
         }
     }
 

@@ -807,8 +807,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     private void ResolveJavaPath()
     {
-        _javaExe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, Environment.GetEnvironmentVariable("JAVA_HOME"));
-        _logger.LogDebug("Resolved Java at: '{Path}'", Path.GetDirectoryName(_javaExe));
+        var javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+        _javaExe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, javaHome);
+        var java = JavaRuntimeInfo.Read(_javaExe, JavaPathResolver.SourceOf(_settings.Agent.JavaPath, javaHome, _javaExe));
+        _logger.LogInformation("Java: {Java}", java.Describe());
         if (JavaPathResolver.FellBackFrom(_settings.Agent.JavaPath, _javaExe))
         {
             // Kept for installs whose JavaPath is the JDK root (it worked only through this fallback), but a
@@ -820,11 +822,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         // Decides which encoding options the JVM is given; unknown is safe (it gets all of them, see AgentJvmOptions).
         _javaMajor = JavaRuntimeVersion.Detect(_javaExe);
-        if (_javaMajor is { } major)
-        {
-            _logger.LogInformation("Java runtime: major version {Major}", major);
-        }
-        else
+        if (_javaMajor is null)
         {
             _logger.LogInformation("Java runtime version could not be detected (no readable 'release' file); " +
                                    "version-specific JVM options fall back to the set every JVM accepts");

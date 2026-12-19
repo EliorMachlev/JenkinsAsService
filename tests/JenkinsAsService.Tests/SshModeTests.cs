@@ -104,7 +104,7 @@ public sealed class SshModeTests : IDisposable
         worker.CheckOnce();
 
         logger.Messages.Should().ContainSingle(m => m.Contains("is running"));
-        logger.Messages.Should().ContainSingle(m => m.Contains("Java found"));
+        logger.Messages.Should().ContainSingle(m => m.Contains("Java for SSH-launched agents"));
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public sealed class SshModeTests : IDisposable
         worker.CheckOnce();
 
         logger.Messages.Should().ContainSingle(m => m.Contains("Cannot find java.exe"));
-        logger.Messages.Should().ContainSingle(m => m.Contains("Java found"));
+        logger.Messages.Should().ContainSingle(m => m.Contains("Java for SSH-launched agents"));
     }
 
     [Fact]
@@ -161,7 +161,7 @@ public sealed class SshModeTests : IDisposable
 
         worker.CheckOnce();
 
-        logger.Messages.Should().Contain(m => m.Contains("Java found"))
+        logger.Messages.Should().Contain(m => m.Contains("Java for SSH-launched agents"))
             .And.NotContain(m => m.Contains(ConfigKeys.Agent.JavaPathPath));
     }
 
