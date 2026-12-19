@@ -396,7 +396,30 @@ public sealed class SshModeTests : IDisposable
             TestVerifiers.AlwaysReachable()).Should().Be(expected);
     }
 
-    private (int Code, string Stderr) RunInteractive(string input)
+    [Theory]
+    [InlineData("good-name\n", 0)]
+    [InlineData("\n", 1)]
+    public void An_interactive_switch_to_inbound_judges_the_prompted_agent_name(string agentNameInput, int expected)
+    {
+        const string config = """{"Jenkins":{"Connection":{"Mode":"Ssh","AgentName":"bad/name"}}}""";
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
+
+        var (code, stderr) = RunInteractive($"https://jenkins:8443\n{agentNameInput}\n", promptsAgentName: true);
+
+        code.Should().Be(expected, stderr);
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        if (expected == 0)
+        {
+            settings.Connection.AgentName.Should().Be("good-name");
+        }
+        else
+        {
+            stderr.Should().Contain(ConfigKeys.Connection.AgentNamePath, "the kept invalid name is refused");
+            File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
+        }
+    }
+
+    private (int Code, string Stderr) RunInteractive(string input, bool promptsAgentName = false)
     {
         var (originalIn, originalOut, originalError) = (Console.In, Console.Out, Console.Error);
         using var stdin = new StringReader(input);
@@ -408,7 +431,9 @@ public sealed class SshModeTests : IDisposable
         try
         {
             var code = UpdateSecretCommand.Run(
-                [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected", "--agent-name", "a"],
+                promptsAgentName
+                    ? [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected"]
+                    : [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected", "--agent-name", "a"],
                 _tempDir, TestVerifiers.AlwaysReachable(), stdin);
             return (code, stderr.ToString());
         }

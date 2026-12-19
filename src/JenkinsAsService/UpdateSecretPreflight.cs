@@ -183,8 +183,10 @@ internal static class UpdateSecretPreflight
     /// <param name="url">For an interactive full write: the URL the operator entered, which <paramref name="args"/>
     /// does not hold. A full write switching to Inbound with no URL yet skips the start-up validation (the caller
     /// reports the missing URL, or prompts for it and calls again with it).</param>
+    /// <param name="agentName">For an interactive full write: the agent name the operator entered (or kept), which
+    /// <paramref name="args"/> holds only when <c>--agent-name</c> was given. Null = <c>args.AgentName</c>.</param>
     internal static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
-        bool fullWrite, string? url = null)
+        bool fullWrite, string? url = null, string? agentName = null)
     {
         // Switching to Inbound (#113) brings back every inbound rule an Ssh config was not held to, so all of them are
         // judged against the stored values; a merge must also find a URL and a secret (a full write requires both anyway).
@@ -215,7 +217,7 @@ internal static class UpdateSecretPreflight
         var settings = SecretWriter.PreviewSettings(basePath, fields, fullWrite);
         var connection = settings.Connection;
         var problem =
-            (activatesInbound ? InboundStartProblem(settings, args, fullWrite, url ?? args.Url) : null)
+            (activatesInbound ? InboundStartProblem(settings, args, fullWrite, url ?? args.Url, agentName ?? args.AgentName) : null)
             ?? (judgesProxy
                 ? ProxyCredentialRules.CheckSettings(connection.Proxy, connection.ProxyUsername,
                     !string.IsNullOrWhiteSpace(connection.ProxyPassword))
@@ -247,8 +249,10 @@ internal static class UpdateSecretPreflight
     // A switch to Inbound must leave a config the service starts with: Ssh start skipped every inbound rule, so any
     // stored value (Agent:MaxHeap, Encoding, the certificate thumbprint, ...) may be one Inbound start refuses. The
     // whole start-up validation runs on the preview. A full write supplies the URL, secret, --thumbprint and --agent-name itself
-    // (parsed outside Fields), so they stand in for the preview's here.
-    private static string? InboundStartProblem(ServiceSettings settings, ParseState args, bool fullWrite, string? url)
+    // (parsed outside Fields), so they stand in for the preview's here; the interactive flow passes the prompted URL and
+    // agent name, which args lacks.
+    private static string? InboundStartProblem(ServiceSettings settings, ParseState args, bool fullWrite, string? url,
+        string? agentName)
     {
         if (!fullWrite && InboundRequirementProblem(settings) is { } missing)
         {
@@ -272,9 +276,9 @@ internal static class UpdateSecretPreflight
                 settings.Connection.ControllerCertThumbprint = args.Thumbprint;
             }
 
-            if (args.AgentName is not null)
+            if (agentName is not null)
             {
-                settings.Connection.AgentName = args.AgentName;
+                settings.Connection.AgentName = agentName;
             }
         }
 

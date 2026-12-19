@@ -584,10 +584,11 @@ public static class UpdateSecretCommand
 
         (server, javaPath) = (verified.Url, verified.JavaPath);
 
-        // A switch to Inbound is judged as the service will start it, which needs the URL just entered (#113).
+        // A switch to Inbound is judged as the service will start it, which needs the URL and agent name just entered
+        // (#113): a prompted replacement for an agent name Ssh never judged must stand in for the stored one.
         // Still before the secret prompt.
         if (args.Fields.ConnectionMode == ConnectionMode.Inbound
-            && !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true, url: server))
+            && !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true, url: server, agentName: agentName))
         {
             return 1;
         }
