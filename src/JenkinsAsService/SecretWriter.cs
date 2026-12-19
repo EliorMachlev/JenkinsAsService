@@ -491,6 +491,8 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.AgentName] = agentName;
         if (fields.JavaPath is { } javaPath)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.JavaPath] = javaPath;
+        if (fields.ConnectionMode is { } connectionMode)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Mode] = connectionMode.ToString();
         if (fields.Method is { } method)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Method] = method.ToString();
         if (fields.DpapiScope is { } scope)
@@ -1185,6 +1187,8 @@ public sealed record ConfigMergeFields
     public string? AgentName { get; init; }
     public string? JavaPath { get; init; }
 
+    /// <summary><c>Connection:Mode</c> (#113). Not <c>Secret:Mode</c>, which a full write takes as its own argument.</summary>
+    public ConnectionMode? ConnectionMode { get; init; }
     public ConnectionMethod? Method { get; init; }
     public DpapiScope? DpapiScope { get; init; }
     public bool? ViaFile { get; init; }

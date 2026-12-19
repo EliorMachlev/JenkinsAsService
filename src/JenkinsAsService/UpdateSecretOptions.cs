@@ -97,6 +97,8 @@ internal static class UpdateSecretOptions
             ParseOrFail(s, o, v, ParseJarCheckInterval, JarCheckIntervalExpected) }),
         ("--jar-update-idle", (s, o, v) => s.Fields = s.Fields with { JarUpdateIdleMinutes =
             ParseOrFail(s, o, v, ParseJarUpdateIdle, JarUpdateIdleExpected) }),
+        // Connection:Mode (#113). --mode is Secret:Mode, so this one carries its section in its name.
+        ("--connection-mode", (s, o, v) => s.Fields = s.Fields with { ConnectionMode = ParseOrFail(s, o, v, ParseConnectionMode) }),
     ];
 
     internal static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -146,6 +148,7 @@ internal static class UpdateSecretOptions
             ["--auto-update-jar"] = "--auj",
             ["--jar-check-interval"] = "--jci",
             ["--jar-update-idle"] = "--jui",
+            ["--connection-mode"] = "--cm",
         };
 
     // The installer's hand-off from WriteConfig to WriteNetwork1 (#112). Full name only: it is not an operator
@@ -243,6 +246,9 @@ internal static class UpdateSecretOptions
                                                   Without --merge, the optional fields below are applied by the full
                                                   write too (silent or interactive). --set-data-dir, and --upgrade when
                                                   it preserves an existing secret, change nothing else.
+          --cm, --connection-mode <value>         Connection:Mode - Inbound (this service runs agent.jar) or Ssh
+                                                  (the controller starts the agent over SSH; the service only
+                                                  monitors sshd and Java). Use with --merge to switch an install.
           --me, --method <value>                  Connection transport: Auto, WebSocket, Https
           --v, --via-file <bool>                  Pass secret to agent via file (true/false)
           --c, --custom-args <value>              Extra java.exe arguments
@@ -689,6 +695,9 @@ internal static class UpdateSecretOptions
 
     internal static AgentPriority? ParsePriority(string? value) =>
         ParseEnumOption<AgentPriority>(value, "priority-class", AgentJobLimits.PriorityNames);
+
+    internal static ConnectionMode? ParseConnectionMode(string? value) =>
+        ParseEnumOption<ConnectionMode>(value, "connection-mode", "Inbound, Ssh");
 
     internal static ConnectionMethod? ParseMethod(string? value) =>
         ParseEnumOption<ConnectionMethod>(value, "method", "Auto, WebSocket, Https");

@@ -144,6 +144,11 @@
             <td>The runtime's major version from its <code>release</code> file (<code>1.8.0_392</code> &rarr; 8, <code>21.0.2</code> &rarr; 21), or <code>null</code> when it cannot be read. Never throws; <code>readFile</code> is the test seam.</td>
           </tr>
           <tr>
+            <td><code>JavaRuntimeInfo</code></td>
+            <td><code>Read(exePath, source, readFile?, fileExists?)</code>, <code>Describe()</code>; <code>JavaPathResolver.SourceOf(configuredPath, javaHome, resolvedExe)</code></td>
+            <td>What both workers log about Java at start (and the SSH health check on change): how it was found (<code>Agent:JavaPath</code>, <code>JAVA_HOME</code> or <code>JAVA_HOME\bin</code>), the full <code>java.exe</code> path, the version, JDK or JRE (<code>javac.exe</code> beside it), and the distribution named from the <code>release</code> file's <code>IMPLEMENTOR</code> / <code>IMPLEMENTOR_VERSION</code> (Amazon Corretto, Eclipse Temurin, Microsoft, Azul Zulu, Oracle OpenJDK or Oracle JDK, &hellip;). Never throws; unknown fields read as unknown.</td>
+          </tr>
+          <tr>
             <td><code>AgentJvmOptions</code></td>
             <td><code>Build(agent, javaMajor, heapDumpDir, userJvmArgs, tempDir?, homeDir?, remoting?)</code>, <code>IsValidMaxHeap</code>, <code>IsValidEncoding</code></td>
             <td>The JVM options behind <code>Agent:MaxHeap</code> / <code>ExitOnOutOfMemory</code> / <code>HeapDumpOnOutOfMemory</code> / <code>Encoding</code>, <code>java.io.tmpdir</code> / <code>user.home</code> from <code>Agent:TempDirectory</code> / <code>HomeDirectory</code>, the <code>Jenkins:Remoting</code> properties, the encoding properties per JDK, and the conflicts with <code>Agent:JvmArguments</code> (same key: the user's value wins). Pure.</td>

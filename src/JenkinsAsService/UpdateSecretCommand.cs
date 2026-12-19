@@ -362,6 +362,13 @@ public static class UpdateSecretCommand
             return ConfigState.Unreadable;
         }
 
+        // An Ssh-mode config (#113) has no secret by design: it is configured, and kept like one that has a secret.
+        if (EnumNames.TryParse<ConnectionMode>(section[ConfigKeys.Connection.ModePath], out var mode)
+            && mode == ConnectionMode.Ssh)
+        {
+            return ConfigState.HasSecret;
+        }
+
         return string.IsNullOrWhiteSpace(section[ConfigKeys.Secret.ValuePath]) ? ConfigState.NoSecret : ConfigState.HasSecret;
     }
 
@@ -576,6 +583,14 @@ public static class UpdateSecretCommand
         }
 
         (server, javaPath) = (verified.Url, verified.JavaPath);
+
+        // A switch to Inbound is judged as the service will start it, which needs the URL just entered (#113).
+        // Still before the secret prompt.
+        if (args.Fields.ConnectionMode == ConnectionMode.Inbound
+            && !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true, url: server))
+        {
+            return 1;
+        }
 
         var secret = InteractiveConfigPrompts.PromptSecret(
             ResolveSecretInput(args.SecretArg, args.SecretFile, args.SecretEnv));

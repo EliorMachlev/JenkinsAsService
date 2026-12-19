@@ -9,12 +9,28 @@ namespace JenkinsAsService;
 /// native JVM settings (<c>Agent:MaxHeap</c>, <c>Agent:Encoding</c>) and the native remoting settings
 /// (<c>Agent:InternalDir</c>, <c>Agent:NoReconnectAfter</c>, the agent folders, <c>Connection:Tunnel</c>), the
 /// connection endpoint and trust settings (<see cref="AgentConnectionOptions"/>), the remoting log files, the
-/// agent's resource limits and <c>Jenkins:Remoting</c>.
+/// agent's resource limits and <c>Jenkins:Remoting</c>. In <c>Connection:Mode = Ssh</c> only what that mode reads
+/// is checked: the data folder, the stop timeout, <c>Recovery:MaxRetries</c> and <c>Logging:RetainedLogs</c>.
 /// </summary>
 internal static class ServiceSettingsValidator
 {
     internal static void Validate(ServiceSettings settings)
     {
+        if (settings.Connection.Mode == ConnectionMode.Ssh)
+        {
+            // The controller starts the agent over SSH: nothing here reads the URL, the secret or the inbound
+            // agent's settings, so a stale value left in them from an Inbound install must not stop the service. A value
+            // of the wrong type is still refused before this (ConfigValueTypes): that is a broken file in either mode.
+            // The data folder still holds the service's logs.
+            if (DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is { } sshDataDirectoryProblem)
+            {
+                throw new InvalidOperationException(sshDataDirectoryProblem);
+            }
+
+            ValidateServiceSettings(settings);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(settings.Connection.Url))
         {
             throw new InvalidOperationException($"'{ConfigKeys.Connection.UrlPath}' is a mandatory field.");
@@ -70,7 +86,12 @@ internal static class ServiceSettingsValidator
         ValidateResourceLimits(settings.Agent);
         ValidateJarUpdate(settings.Agent);
         ValidateRemotingProperties(settings.Remoting);
+        ValidateServiceSettings(settings);
+    }
 
+    // What both modes read besides the data folder: the service's stop timeout, recovery and log retention.
+    private static void ValidateServiceSettings(ServiceSettings settings)
+    {
         if (!ServiceLifecycle.IsValidStopTimeoutSeconds(settings.Service.StopTimeoutSeconds))
         {
             throw new InvalidOperationException(ServiceLifecycle.StopTimeoutProblem);

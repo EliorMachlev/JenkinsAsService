@@ -180,25 +180,35 @@ internal static class UpdateSecretPreflight
     /// against the trust store (<see cref="ServiceSettingsValidator.CaCertificateTrustConflict"/>).</description></item>
     /// </list>
     /// </summary>
+    /// <param name="url">For an interactive full write: the URL the operator entered, which <paramref name="args"/>
+    /// does not hold. A full write switching to Inbound with no URL yet skips the start-up validation (the caller
+    /// reports the missing URL, or prompts for it and calls again with it).</param>
     internal static bool CheckCombinationsBeforeWrite(string basePath, ParseState args, UpdateSecretVerifier verifier,
-        bool fullWrite)
+        bool fullWrite, string? url = null)
     {
-        var judgesProxy = args.Fields.Proxy is not null || args.Fields.ProxyUsername is not null || args.Fields.ProxyPassword is not null;
-        var judgesTunnel = args.Fields.Tunnel is not null || args.Fields.Method is not null;
+        // Switching to Inbound (#113) brings back every inbound rule an Ssh config was not held to, so all of them are
+        // judged against the stored values; a merge must also find a URL and a secret (a full write requires both anyway).
+        var activatesInbound = args.Fields.ConnectionMode == ConnectionMode.Inbound;
+        var judgesProxy = activatesInbound || args.Fields.Proxy is not null || args.Fields.ProxyUsername is not null
+                          || args.Fields.ProxyPassword is not null;
+        var judgesTunnel = activatesInbound || args.Fields.Tunnel is not null || args.Fields.Method is not null;
         var judgesConnection = judgesTunnel || args.Fields.CaCertificate is not null || args.Fields.Direct is not null
                                || args.Fields.InstanceIdentity is not null || args.Fields.JnlpUrl is not null
                                || args.Fields.WebSocketHeaders is not null || args.Fields.HttpUsername is not null
                                || args.Fields.HttpPassword is not null || args.Fields.UseWindowsTrustStore is not null;
-        var judgesArguments = args.Fields.CustomArguments is not null;
+        var judgesArguments = activatesInbound || args.Fields.CustomArguments is not null;
         if (!judgesProxy && !judgesConnection && !judgesArguments)
         {
             return true;
         }
 
-        var settings = SecretWriter.PreviewSettings(basePath, args.Fields, fullWrite);
+        // A merge writes --url too (it is parsed outside Fields), so the preview must see it.
+        var fields = fullWrite || string.IsNullOrWhiteSpace(args.Url) ? args.Fields : args.Fields with { Url = args.Url };
+        var settings = SecretWriter.PreviewSettings(basePath, fields, fullWrite);
         var connection = settings.Connection;
         var problem =
-            (judgesProxy
+            (activatesInbound ? InboundStartProblem(settings, args, fullWrite, url ?? args.Url) : null)
+            ?? (judgesProxy
                 ? ProxyCredentialRules.CheckSettings(connection.Proxy, connection.ProxyUsername,
                     !string.IsNullOrWhiteSpace(connection.ProxyPassword))
                 : null)
@@ -209,9 +219,11 @@ internal static class UpdateSecretPreflight
                       settings.Agent.UseWindowsTrustStore)
                 : null)
             // The service refuses an unclosed quote or a malformed -workDir at start: not written in the first place.
-            // Only the value written is judged (update-secret never writes Agent:JvmArguments).
+            // Only the value written is judged (update-secret never writes Agent:JvmArguments), except on a switch to
+            // Inbound: Ssh start never judged the stored JvmArguments, so Inbound start would be the first to refuse them.
             ?? (judgesArguments
-                ? ServiceSettingsValidator.ArgumentsProblem(jvmArguments: null, settings.Agent.CustomArguments)
+                ? ServiceSettingsValidator.ArgumentsProblem(
+                    activatesInbound ? settings.Agent.JvmArguments : null, settings.Agent.CustomArguments)
                 : null);
         if (problem is null)
         {
@@ -223,4 +235,51 @@ internal static class UpdateSecretPreflight
         verifier.Record(problem);
         return false;
     }
+
+    // A switch to Inbound must leave a config the service starts with: Ssh start skipped every inbound rule, so any
+    // stored value (Agent:MaxHeap, Encoding, the certificate thumbprint, ...) may be one Inbound start refuses. The
+    // whole start-up validation runs on the preview. A full write supplies the URL, secret and --thumbprint itself
+    // (parsed outside Fields), so they stand in for the preview's here.
+    private static string? InboundStartProblem(ServiceSettings settings, ParseState args, bool fullWrite, string? url)
+    {
+        if (!fullWrite && InboundRequirementProblem(settings) is { } missing)
+        {
+            return missing;
+        }
+
+        settings.Connection.Mode = ConnectionMode.Inbound;
+        if (fullWrite)
+        {
+            // Not known yet: --silent reports the missing --url itself; the interactive prompt calls again with it.
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                return null;
+            }
+
+            // What the write itself will store, which the preview (built without the write parameters) lacks.
+            settings.Connection.Url = url;
+            settings.Secret.Value = "supplied";
+            if (args.Thumbprint is not null)
+            {
+                settings.Connection.ControllerCertThumbprint = args.Thumbprint;
+            }
+        }
+
+        try
+        {
+            ServiceSettingsValidator.Validate(settings);
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    // The two settings Inbound requires and Ssh does not: an Ssh install may have neither.
+    private static string? InboundRequirementProblem(ServiceSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.Connection.Url) || string.IsNullOrWhiteSpace(settings.Secret.Value)
+            ? $"'{ConfigKeys.Connection.ModePath}' = Inbound needs '{ConfigKeys.Connection.UrlPath}' and " +
+              $"'{ConfigKeys.Secret.ValuePath}'. Switch with a full write that gives --url and a secret, not --merge."
+            : null;
 }
