@@ -1,0 +1,230 @@
+// Copyright (c) 2024 All rights reserved
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// The <c>setup-ssh</c> CLI command (#113): prepares this machine for an agent the controller starts over SSH
+/// (<c>Connection:Mode = Ssh</c>). The MSI runs it as an EXE custom action on an Ssh-mode install; an operator re-runs it
+/// to change the key, the account or the shell. It does not touch appsettings.json: <c>update-secret --merge --cm Ssh</c>
+/// does that.
+/// </summary>
+internal static class SetupSshCommand
+{
+    internal const string Name = "setup-ssh";
+
+    private const string UsageText = """
+        Usage: JenkinsAsService setup-ssh (--key <public key> | --key-file <path>) [--account <account>]
+                                          [--shell <shell>] [--firewall true|false]
+
+        Sets this machine up for a Jenkins agent the controller starts over SSH (Connection:Mode = Ssh):
+
+          1. Installs the OpenSSH Server Windows capability if it is missing, sets the sshd service to
+             start automatically and starts it.
+          2. Uses <account>, or creates it when it is a local account that does not exist (random
+             password, never shown; the account logs on with the controller's key only).
+          3. Writes the controller's public key(s) to %ProgramData%\ssh\jenkinsasservice_authorized_keys,
+             readable by the account, writable by SYSTEM and Administrators only.
+          4. Adds an agent-only block to %ProgramData%\ssh\sshd_config: for <account>, public-key logon
+             from that file only, no password, no forwarding. Nothing else in the file changes. The
+             result is checked with sshd -t before it replaces the file, and sshd is restarted.
+          5. Opens the sshd port (sshd_config's Port, default 22) in Windows Firewall.
+          6. Sets the OpenSSH default shell (HKLM\SOFTWARE\OpenSSH\DefaultShell; every SSH user).
+
+        Re-running is safe: the block, the keys file and the firewall rule are replaced, not added to.
+        remove-ssh undoes steps 3 to 5.
+
+        Options:
+          --key <public key>      The controller's public key: one line of its .pub file
+          --key-file, --kf <path> A file of public keys, one per line (# comments allowed)
+          --account <account>     user, .\user or DOMAIN\user (default: jenkins, a local user).
+                                  A domain account must exist; only a local one is created.
+          --shell <shell>         cmd, powershell, pwsh, or the full path to an .exe. cmd is OpenSSH's
+                                  default and what the SSH Build Agents plugin's launch command expects.
+                                  Blank or keep: leave the current default shell.
+          --firewall true|false   Open the sshd port in Windows Firewall (default: true; blank: false;
+                                  1/yes/on and 0/no/off are accepted too)
+          --help                  Show this help
+        """;
+
+    /// <summary>Short aliases for this command's options.</summary>
+    internal static readonly CliAliases Aliases = new(["--key", "--key-file", "--account", "--shell", "--firewall"],
+        explicitAliases: new Dictionary<string, string>(StringComparer.Ordinal) { ["--key-file"] = "--kf" });
+
+    /// <summary>Runs the command against the real machine. Returns a process exit code.</summary>
+    internal static int Run(string[] args) => Run(args, new WindowsSshHost(), File.ReadAllText, File.Exists);
+
+    internal static int Run(string[] args, ISshHost host, Func<string, string> readFile, Func<string, bool> fileExists) =>
+        CliOptionParser.RunParsed(args, UsageText, a => ParseAndRecord(a, readFile, fileExists),
+            parsed => parsed.Error, parsed => Execute(parsed.Options!, host),
+            arg => Aliases.Resolve(arg) is "--key" or "--key-file" or "--account" or "--shell" or "--firewall");
+
+    // A refused option fails the custom action too, and its stderr never reaches the MSI log either.
+    private static (SshSetupOptions? Options, string? Error) ParseAndRecord(string[] args, Func<string, string> readFile,
+        Func<string, bool> fileExists)
+    {
+        var parsed = Parse(args, readFile, fileExists, Environment.MachineName);
+        if (parsed.Error is { } error)
+        {
+            EventLogSourceInstaller.TryWriteError($"{Name}: {error}");
+        }
+
+        return parsed;
+    }
+
+    private static int Execute(SshSetupOptions options, ISshHost host)
+    {
+        var transcript = new List<string>();
+        void Log(string line)
+        {
+            Console.WriteLine(line);
+            transcript.Add(line);
+        }
+
+        bool ok;
+        try
+        {
+            ok = SshSetup.Apply(options, host, Log);
+        }
+        catch (SystemException ex) // IO, access, service manager and Win32 failures; the transcript names the step
+        {
+            Log($"Error: {ex.Message}");
+            ok = false;
+        }
+
+        if (!ok)
+        {
+            // An EXE custom action's console output never reaches the MSI log.
+            EventLogSourceInstaller.TryWriteError($"{Name} failed.{Environment.NewLine}{string.Join(Environment.NewLine, transcript)}");
+        }
+
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The options, or an error naming the option. The key is never echoed. <paramref name="systemRoot"/> and
+    /// <paramref name="programFiles"/> default to this machine's (64-bit) folders.
+    /// </summary>
+    internal static (SshSetupOptions? Options, string? Error) Parse(string[] args, Func<string, string> readFile,
+        Func<string, bool> fileExists, string machineName, string? systemRoot = null, string? programFiles = null)
+    {
+        var (values, error) = CliOptionParser.ParseValues(args, Name, Aliases,
+            "--key", "--key-file", "--account", "--shell", "--firewall");
+        if (values is null)
+        {
+            return (null, error);
+        }
+
+        string? Value(string option) =>
+            values.TryGetValue(option, out var given) && CliCommands.TrimQuoted(given) is { Length: > 0 } v ? v : null;
+
+        var account = SshAgentAccount.Parse(Value("--account"), machineName, out var accountError);
+        if (account is null)
+        {
+            return (null, $"Error: {accountError}");
+        }
+
+        var key = Value("--key");
+        var keyFile = UpdateSecretOptions.SanitizePathArgument(Value("--key-file"));
+        if ((key is null) == (keyFile is null))
+        {
+            return (null, "Error: give the controller's public key with exactly one of --key and --key-file.");
+        }
+
+        string keyText;
+        if (keyFile is not null)
+        {
+            try
+            {
+                keyText = readFile(keyFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return (null, $"Error: --key-file '{keyFile}' could not be read: {ex.Message}");
+            }
+        }
+        else
+        {
+            keyText = key!;
+        }
+
+        var keys = SshPublicKey.Normalize(keyText, out var keyError);
+        if (keys is null)
+        {
+            return (null, $"Error: {(keyFile is null ? "--key" : $"--key-file '{keyFile}'")}: {keyError}");
+        }
+
+        SshShell? shell = null;
+        // "keep" is the installer's way to leave the default shell alone: its JENKINS_SSH_SHELL defaults to cmd, and an
+        // empty one is restored to that default.
+        if (Value("--shell") is { } shellName && !shellName.Equals("keep", StringComparison.OrdinalIgnoreCase))
+        {
+            shell = SshShell.Resolve(shellName,
+                systemRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                programFiles ?? Environment.GetEnvironmentVariable("ProgramW6432")
+                    ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                fileExists, out var shellError);
+            if (shell is null)
+            {
+                return (null, $"Error: {shellError}");
+            }
+        }
+
+        var firewall = true;
+        if (values.TryGetValue("--firewall", out var firewallText))
+        {
+            switch (CliCommands.TrimQuoted(firewallText).ToLowerInvariant())
+            {
+                case "1" or "true" or "yes" or "on":
+                    break;
+                case "" or "0" or "false" or "no" or "off":
+                    firewall = false;
+                    break;
+                default:
+                    return (null, "Error: --firewall must be true or false.");
+            }
+        }
+
+        return (new SshSetupOptions(account, keys, shell, firewall), null);
+    }
+}
+
+/// <summary>
+/// The <c>remove-ssh</c> CLI command (#113): undoes <c>setup-ssh</c>'s changes to sshd (the agent block, the keys file,
+/// the firewall rule). The MSI runs it on uninstall; it is a no-op on a machine <c>setup-ssh</c> never touched.
+/// </summary>
+internal static class RemoveSshCommand
+{
+    internal const string Name = "remove-ssh";
+
+    private const string UsageText = """
+        Usage: JenkinsAsService remove-ssh
+
+        Removes what setup-ssh added for the SSH agent: the JenkinsAsService block in
+        %ProgramData%\ssh\sshd_config (checked with sshd -t, then sshd is restarted), the
+        keys file %ProgramData%\ssh\jenkinsasservice_authorized_keys and the Windows Firewall rule
+        "JenkinsAsService SSH agent". The agent account, the OpenSSH Server capability and the
+        default shell are left as they are. Nothing happens where setup-ssh never ran.
+
+        Options:
+          --help                  Show this help
+        """;
+
+    internal static int Run(string[] args) => Run(args, new WindowsSshHost());
+
+    internal static int Run(string[] args, ISshHost host) =>
+        CliOptionParser.RunParsed(args, UsageText,
+            a => a.Skip(1).Any() ? CliOptionParser.Unrecognised(1) : null,
+            error => error, _ =>
+            {
+                try
+                {
+                    return SshSetup.Remove(host, Console.WriteLine) ? 0 : 1;
+                }
+                catch (SystemException ex)
+                {
+                    Console.Error.WriteLine($"Error: {ex.Message}");
+                    EventLogSourceInstaller.TryWriteError($"{Name} failed: {ex.Message}");
+                    return 1;
+                }
+            });
+}

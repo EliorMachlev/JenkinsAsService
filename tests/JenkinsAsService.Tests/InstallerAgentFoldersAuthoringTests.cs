@@ -185,11 +185,12 @@ public class InstallerAgentFoldersAuthoringTests
         var pageBack = PageControls().Single(c => Id(c) == "Back").Elements(Wix + "Publish").Single();
         ((string?)pageBack.Attribute("Value")).Should().Be("NetworkOptionsDlg");
 
-        // The confirm page is reached through BeforeStartDlg, whose Back returns here on a fresh install only.
+        // The confirm page is reached through BeforeStartDlg, whose Back returns here on a fresh Inbound install only.
         var back = ui.Descendants(Wix + "Dialog").Single(d => Id(d) == "BeforeStartDlg")
             .Elements(Wix + "Control").Single(c => Id(c) == "Back").Elements(Wix + "Publish")
             .Single(p => (string?)p.Attribute("Value") == Page);
-        ((string?)back.Attribute("Condition")).Should().Be("NOT Installed AND NOT WIX_UPGRADE_DETECTED");
+        ((string?)back.Attribute("Condition")).Should().Be(
+            "NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT (JENKINS_CONNECTION_MODE ~= \"Ssh\")");
     }
 
     [Fact]

@@ -28,6 +28,8 @@ internal static class CliCommands
             [RegisterServiceCommand.Name] = args => RegisterServiceCommand.Run(args),
             [UnregisterServiceCommand.Name] = UnregisterServiceCommand.Run,
             [ServiceSnapshotCommand.Name] = args => ServiceSnapshotCommand.Run(args),
+            [SetupSshCommand.Name] = SetupSshCommand.Run,
+            [RemoveSshCommand.Name] = RemoveSshCommand.Run,
         };
 
     /// <summary>

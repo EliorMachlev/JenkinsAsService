@@ -1,0 +1,316 @@
+// Copyright (c) 2024 All rights reserved
+
+namespace JenkinsAsService;
+
+/// <summary>What <see cref="SshSetup.Apply"/> sets up (#113, Connection:Mode = Ssh).</summary>
+/// <param name="Account">The account the controller logs on as.</param>
+/// <param name="AuthorizedKeys">The controller's public key(s), normalized by <see cref="SshPublicKey.Normalize"/>.</param>
+/// <param name="Shell">The OpenSSH default shell to set, or null to leave it as it is.</param>
+/// <param name="Firewall">Whether to open the sshd port in Windows Firewall.</param>
+internal sealed record SshSetupOptions(SshAgentAccount Account, string AuthorizedKeys, SshShell? Shell, bool Firewall);
+
+/// <summary>
+/// Sets up this machine as an SSH agent (#113): the OpenSSH Server capability and its <c>sshd</c> service, the agent
+/// account, the controller's key, the agent-only <c>Match</c> block in <c>sshd_config</c>, the firewall and the default
+/// shell. Every step is idempotent, so the installer and an operator can re-run it to change the key, the account or
+/// the shell. The machine-facing work goes through <see cref="ISshHost"/>, so the order and the failure handling are
+/// tested off Windows.
+/// </summary>
+internal static class SshSetup
+{
+    /// <summary>The Windows Firewall rule this setup owns (created, replaced and removed by name).</summary>
+    internal const string FirewallRuleName = "JenkinsAsService SSH agent";
+
+    /// <summary>The proposed <c>sshd_config</c>, next to it, validated with <c>sshd -t</c> before it replaces it.</summary>
+    internal const string CandidateSuffix = ".jenkinsasservice.new";
+
+    /// <summary>The <c>sshd_config</c> as it was before the last change.</summary>
+    internal const string BackupSuffix = ".jenkinsasservice.bak";
+
+    internal const string SshdConfigFileName = "sshd_config";
+
+    /// <summary>Runs every step. False (with the reason logged) at the first that fails; later steps do not run.</summary>
+    internal static bool Apply(SshSetupOptions options, ISshHost host, Action<string> log)
+    {
+        if (!EnsureServer(host, log) || !EnsureAccount(options.Account, host, log))
+        {
+            return false;
+        }
+
+        var keysPath = Path.Join(host.ConfigDirectory, SshdConfigEditor.AuthorizedKeysFileName);
+        host.WriteAuthorizedKeys(keysPath, options.AuthorizedKeys, options.Account);
+        var keyCount = options.AuthorizedKeys.Count(c => c == '\n');
+        log($"Wrote {keyCount} public key(s) to {keysPath} (readable by {options.Account.QualifiedName}, "
+            + "writable by SYSTEM and Administrators only).");
+
+        var configPath = Path.Join(host.ConfigDirectory, SshdConfigFileName);
+        var config = host.ReadText(configPath);
+        if (config is null)
+        {
+            log($"Error: {configPath} does not exist, although sshd has started; sshd creates it on its first start. "
+                + "Start the sshd service once by hand and run setup-ssh again.");
+            return false;
+        }
+
+        var updated = SshdConfigEditor.Apply(config, options.Account.MatchPattern);
+        if (updated != config)
+        {
+            if (!ReplaceConfig(host, configPath, updated, log))
+            {
+                return false;
+            }
+
+            log($"Updated {configPath}: public-key-only logon for {options.Account.MatchPattern}, forwarding off.");
+        }
+        else
+        {
+            log($"{configPath} already has the agent block for {options.Account.MatchPattern}.");
+        }
+
+        var port = SshdConfigEditor.ConfiguredPort(updated);
+        if (options.Firewall)
+        {
+            host.SetFirewallRule(FirewallRuleName, port);
+            log($"Windows Firewall: inbound TCP {port} allowed (rule '{FirewallRuleName}').");
+        }
+
+        ApplyShell(options.Shell, host, log);
+        log($"SSH agent ready: the controller logs on as {options.Account.QualifiedName} on port {port} with its private key.");
+        return true;
+    }
+
+    /// <summary>
+    /// Undoes <see cref="Apply"/>'s changes to sshd: the <c>Match</c> block, the keys file and the firewall rule. The
+    /// account, the OpenSSH capability and the default shell stay: an account can own files and other users may rely
+    /// on the other two. False only when <c>sshd_config</c> could not be put back.
+    /// </summary>
+    internal static bool Remove(ISshHost host, Action<string> log)
+    {
+        var ok = true;
+        var configPath = Path.Join(host.ConfigDirectory, SshdConfigFileName);
+        if (host.ReadText(configPath) is { } config)
+        {
+            var updated = SshdConfigEditor.Remove(config, out var removed);
+            if (removed)
+            {
+                ok = ReplaceConfig(host, configPath, updated, log);
+                if (ok)
+                {
+                    log($"Removed the JenkinsAsService agent block from {configPath}.");
+                }
+            }
+        }
+
+        var keysPath = Path.Join(host.ConfigDirectory, SshdConfigEditor.AuthorizedKeysFileName);
+        if (host.DeleteFile(keysPath))
+        {
+            log($"Deleted {keysPath}.");
+        }
+
+        if (host.RemoveFirewallRule(FirewallRuleName))
+        {
+            log($"Removed the Windows Firewall rule '{FirewallRuleName}'.");
+        }
+
+        return ok;
+    }
+
+    private static bool EnsureServer(ISshHost host, Action<string> log)
+    {
+        if (host.ServerState() == SshServerState.NotInstalled)
+        {
+            log("Installing the OpenSSH Server Windows capability (this can take several minutes)...");
+            if (host.InstallServer() is { } installError)
+            {
+                log($"Error: the OpenSSH Server capability could not be installed: {installError} Install it by hand "
+                    + "(Settings > System > Optional features, or Add-WindowsCapability -Online -Name "
+                    + "OpenSSH.Server~~~~0.0.1.0) and run setup-ssh again.");
+                return false;
+            }
+
+            log("OpenSSH Server installed.");
+        }
+
+        // Started now so that a first start creates sshd_config and the host keys before the block is written.
+        if (host.StartServer() is { } startError)
+        {
+            log($"Error: the sshd service could not be set to start automatically and started: {startError}");
+            return false;
+        }
+
+        log("sshd service: automatic start, running.");
+        return true;
+    }
+
+    private static bool EnsureAccount(SshAgentAccount account, ISshHost host, Action<string> log)
+    {
+        if (host.AccountExists(account))
+        {
+            log($"Agent account {account.QualifiedName} exists.");
+            return true;
+        }
+
+        if (!account.IsLocal)
+        {
+            log($"Error: the account {account.QualifiedName} was not found. A domain account must exist already; "
+                + "only a local account is created.");
+            return false;
+        }
+
+        if (host.CreateLocalUser(account.User) is { } error)
+        {
+            log($"Error: the local user {account.User} could not be created: {error}");
+            return false;
+        }
+
+        // The password is random and never shown: sshd logs a key-authenticated user on without one (S4U).
+        log($"Created the local user {account.User} (member of Users, random password that is not stored; "
+            + "it logs on with the controller's key only).");
+        return true;
+    }
+
+    /// <summary>Validates <paramref name="text"/> with <c>sshd -t</c> next to the live file, swaps it in and restarts sshd.</summary>
+    private static bool ReplaceConfig(ISshHost host, string configPath, string text, Action<string> log)
+    {
+        var candidate = configPath + CandidateSuffix;
+        host.WriteText(candidate, text);
+        if (host.ValidateConfig(candidate) is { } problem)
+        {
+            host.DeleteFile(candidate);
+            log($"Error: sshd -t rejected the updated {configPath}, so it was left unchanged: {problem}");
+            return false;
+        }
+
+        host.ReplaceFile(candidate, configPath, configPath + BackupSuffix);
+        if (host.RestartServer() is { } restartError)
+        {
+            log($"Error: {configPath} was updated (the previous one is {configPath}{BackupSuffix}), but sshd could not "
+                + $"be restarted to load it: {restartError}");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void ApplyShell(SshShell? shell, ISshHost host, Action<string> log)
+    {
+        var current = host.DefaultShell;
+        if (shell is null)
+        {
+            log($"OpenSSH default shell left as it is: {current ?? "cmd.exe (OpenSSH's default)"}.");
+            return;
+        }
+
+        // cmd is OpenSSH's own default, so an unset value already means cmd: nothing is written for it.
+        if (current is null && shell.IsCmd)
+        {
+            log("OpenSSH default shell: cmd.exe (OpenSSH's default; nothing written).");
+            return;
+        }
+
+        if (string.Equals(current, shell.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            log($"OpenSSH default shell already {shell.Path}.");
+            return;
+        }
+
+        host.DefaultShell = shell.Path;
+        log(current is null
+            ? $"OpenSSH default shell set to {shell.Path} (applies to every SSH user of this machine)."
+            : $"OpenSSH default shell changed from {current} to {shell.Path} (applies to every SSH user of this machine).");
+    }
+}
+
+/// <summary>
+/// The OpenSSH default shell (<c>HKLM\SOFTWARE\OpenSSH\DefaultShell</c>): <c>cmd</c>, <c>powershell</c> (Windows
+/// PowerShell), <c>pwsh</c> (PowerShell 7) or a full path to an .exe. cmd is the installer's default: the SSH Build
+/// Agents plugin's launch command (<c>cd "dir" &amp;&amp; java ...</c>) is written for it, and Windows PowerShell 5.1 has no
+/// <c>&amp;&amp;</c>.
+/// </summary>
+internal sealed record SshShell(string Path, bool IsCmd)
+{
+    internal const string Names = "cmd, powershell, pwsh, or the full path to an .exe";
+
+    /// <summary>
+    /// The shell <paramref name="value"/> names, or null with the reason in <paramref name="error"/>. Paths are built
+    /// from <paramref name="systemRoot"/> and <paramref name="programFiles"/> as sshd (a 64-bit process) sees them.
+    /// </summary>
+    internal static SshShell? Resolve(string value, string systemRoot, string programFiles, Func<string, bool> fileExists,
+        out string? error)
+    {
+        error = null;
+        var name = value.Trim().Trim('"').Trim();
+        var path = name.ToLowerInvariant() switch
+        {
+            "cmd" or "cmd.exe" => System.IO.Path.Join(systemRoot, "System32", "cmd.exe"),
+            "powershell" or "powershell.exe" => System.IO.Path.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+            "pwsh" or "pwsh.exe" => System.IO.Path.Join(programFiles, "PowerShell", "7", "pwsh.exe"),
+            _ => name,
+        };
+
+        if (!System.IO.Path.IsPathFullyQualified(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"--shell '{name}': expected {Names}.";
+            return null;
+        }
+
+        if (!fileExists(path))
+        {
+            error = $"--shell '{name}': {path} does not exist.";
+            return null;
+        }
+
+        var isCmd = string.Equals(path, System.IO.Path.Join(systemRoot, "System32", "cmd.exe"), StringComparison.OrdinalIgnoreCase);
+        return new SshShell(path, isCmd);
+    }
+}
+
+/// <summary>The machine-facing half of <see cref="SshSetup"/>; a seam so it is testable off Windows.</summary>
+internal interface ISshHost
+{
+    /// <summary><c>%ProgramData%\ssh</c>: sshd_config, host keys, and the installer's keys file.</summary>
+    string ConfigDirectory { get; }
+
+    SshServerState ServerState();
+
+    /// <summary>Adds the OpenSSH Server capability. Null on success, else the reason.</summary>
+    string? InstallServer();
+
+    /// <summary>Sets <c>sshd</c> to start automatically and starts it. Null on success, else the reason.</summary>
+    string? StartServer();
+
+    /// <summary>Restarts <c>sshd</c> so it reads its config again. Null on success, else the reason.</summary>
+    string? RestartServer();
+
+    bool AccountExists(SshAgentAccount account);
+
+    /// <summary>Creates a local user with a random password that never expires. Null on success, else the reason.</summary>
+    string? CreateLocalUser(string user);
+
+    /// <summary>The file's text, or null when it does not exist.</summary>
+    string? ReadText(string path);
+
+    /// <summary>Writes UTF-8 without a byte-order mark (sshd reads it as plain ASCII).</summary>
+    void WriteText(string path, string text);
+
+    /// <summary>Writes the keys file with a DACL sshd accepts: SYSTEM and Administrators full, <paramref name="reader"/> read.</summary>
+    void WriteAuthorizedKeys(string path, string text, SshAgentAccount reader);
+
+    /// <summary>True when the file existed and was deleted.</summary>
+    bool DeleteFile(string path);
+
+    /// <summary>Replaces <paramref name="destination"/> with <paramref name="source"/>, keeping its DACL and a backup.</summary>
+    void ReplaceFile(string source, string destination, string backup);
+
+    /// <summary><c>sshd -t -f <paramref name="configPath"/></c>: null when valid, else sshd's message.</summary>
+    string? ValidateConfig(string configPath);
+
+    /// <summary>Creates or replaces the inbound TCP allow rule <paramref name="name"/> for <paramref name="port"/>.</summary>
+    void SetFirewallRule(string name, int port);
+
+    /// <summary>True when the rule existed and was removed.</summary>
+    bool RemoveFirewallRule(string name);
+
+    /// <summary><c>HKLM\SOFTWARE\OpenSSH\DefaultShell</c>, null when unset.</summary>
+    string? DefaultShell { get; set; }
+}

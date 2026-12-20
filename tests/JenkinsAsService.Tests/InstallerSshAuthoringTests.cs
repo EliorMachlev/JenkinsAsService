@@ -1,0 +1,156 @@
+// Copyright (c) 2024 All rights reserved
+using System.Buffers.Binary;
+using System.Text;
+using System.Xml.Linq;
+using FluentAssertions;
+
+namespace JenkinsAsService.Tests;
+
+/// <summary>
+/// The Ssh-mode install (#113, phase 2) as the MSI authors it: the fresh-install config actions run in their
+/// sequence against one config with the properties expanded as an Ssh install leaves them, and SetupSsh's command line
+/// parses into the options the wizard collected.
+/// </summary>
+[Collection(ConsoleCollection.Name)]
+public sealed class InstallerSshAuthoringTests : IDisposable
+{
+    private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
+    private readonly TempDirectory _tempDir = new("JAS_SshMsi_");
+
+    public void Dispose() => _tempDir.Dispose();
+
+    private static XDocument Package() => RepoFiles.Installer("Package.wxs");
+    private static string? Id(XElement e) => (string?)e.Attribute("Id");
+
+    private static string Command(string action) =>
+        (string)Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == action).Attribute("ExeCommand")!;
+
+    private static string[] Expand(string action, IReadOnlyDictionary<string, string> values) =>
+        InstallerVerificationAuthoringTests.Split(
+            InstallerVerificationAuthoringTests.Format(Command(action), p => values.GetValueOrDefault(p, "")));
+
+    private static readonly string Key = KeyLine();
+
+    private static string KeyLine()
+    {
+        var name = Encoding.ASCII.GetBytes("ssh-ed25519");
+        var blob = new byte[4 + name.Length + 32];
+        BinaryPrimitives.WriteUInt32BigEndian(blob, (uint)name.Length);
+        name.CopyTo(blob, 4);
+        return $"ssh-ed25519 {Convert.ToBase64String(blob)} jenkins@controller";
+    }
+
+    /// <summary>The fresh-install rows that write the config, in sequence order (SetDataDir aside: it moves the tree).</summary>
+    private static List<string> FreshConfigActions()
+    {
+        var rows = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom")
+            .ToDictionary(r => (string)r.Attribute("Action")!, r => (string?)r.Attribute("After"));
+        var order = new List<string> { "WriteConfig" };
+        while (rows.FirstOrDefault(r => r.Value == order[^1]).Key is { } next)
+        {
+            order.Add(next);
+        }
+
+        return order.Where(a => Command(a).StartsWith("update-secret", StringComparison.Ordinal) && a != "SetDataDir")
+            .ToList();
+    }
+
+    [Fact]
+    public void Ssh_mode_writes_its_config_in_place_of_WriteConfig()
+    {
+        var rows = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom")
+            .ToDictionary(r => (string)r.Attribute("Action")!, r => (string)r.Attribute("Condition")!);
+
+        rows["WriteConfig"].Should().EndWith("AND NOT (JENKINS_CONNECTION_MODE ~= \"Ssh\")");
+        rows["WriteSshConfig"].Should().EndWith("AND JENKINS_CONNECTION_MODE ~= \"Ssh\"");
+        rows["SetupSsh"].Should().Be(rows["WriteSshConfig"]);
+        rows["RollbackSetupSsh"].Should().Be(rows["WriteSshConfig"]);
+        rows["RemoveSsh"].Should().Contain("REMOVE=\"ALL\"").And.Contain("NOT UPGRADINGPRODUCTCODE");
+    }
+
+    [Fact]
+    public void The_rollback_is_scheduled_before_the_action_it_undoes()
+    {
+        var rows = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom");
+        ((string?)rows.Single(r => (string?)r.Attribute("Action") == "SetupSsh").Attribute("After"))
+            .Should().Be("RollbackSetupSsh");
+        var rollback = Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == "RollbackSetupSsh");
+        ((string?)rollback.Attribute("Execute")).Should().Be("rollback");
+    }
+
+    [Theory]
+    [InlineData("", "", "")]
+    [InlineData("", "--svs", "--svs")]
+    [InlineData("http://proxy.corp:3128", "--defer-reachability", "")]
+    [InlineData("http://proxy.corp:3128", "--svs", "--svs")]
+    public void A_fresh_ssh_install_runs_every_config_action(string proxy, string skip, string skipNetwork)
+    {
+        // The skip slots as SetJasSkipVerificationArg / SetJasDeferReachabilityArg / JasSkipNetworkVerificationArg fill them.
+        var values = new Dictionary<string, string>
+        {
+            ["JENKINS_CONNECTION_MODE"] = "Ssh",
+            ["JENKINS_PROXY"] = proxy,
+            ["JasSkipVerificationArg"] = skip,
+            ["JasSkipNetworkVerificationArg"] = skipNetwork,
+        };
+
+        var actions = FreshConfigActions();
+        actions.Should().Contain("WriteSshConfig").And.Contain("WriteNetwork1");
+        foreach (var action in actions.Where(a => a != "WriteConfig"))
+        {
+            UpdateSecretCommand.Run(Expand(action, values), _tempDir, TestVerifiers.AlwaysReachable())
+                .Should().Be(0, $"{action} must accept the Ssh config");
+        }
+
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Connection.Url.Should().BeEmpty();
+        settings.Connection.Proxy.Should().Be(proxy);
+        var act = () => ServiceSettingsValidator.Validate(settings);
+        act.Should().NotThrow("the service starts on what the install wrote");
+    }
+
+    [Theory]
+    [InlineData("", "jenkins", "1", true)]
+    [InlineData(@"CORP\svc-jenkins", "svc-jenkins", "0", false)]
+    public void SetupSsh_parses_what_the_wizard_collected(string account, string user, string firewall, bool open)
+    {
+        var values = new Dictionary<string, string>
+        {
+            ["JENKINS_SSH_KEY"] = Key,
+            ["JENKINS_SSH_ACCOUNT"] = account,
+            ["JENKINS_SSH_SHELL"] = "cmd",
+            ["JENKINS_SSH_FIREWALL"] = firewall,
+        };
+        var windows = Path.Join(Path.GetTempPath(), "Windows");
+
+        var (options, error) = SetupSshCommand.Parse(Expand("SetupSsh", values),
+            _ => throw new FileNotFoundException("no key file was given"), _ => true, "BUILD01", windows,
+            Path.Join(Path.GetTempPath(), "Program Files"));
+
+        error.Should().BeNull();
+        options!.Account.User.Should().Be(user);
+        options.AuthorizedKeys.Should().Be(Key + "\n");
+        options.Shell!.IsCmd.Should().BeTrue();
+        options.Firewall.Should().Be(open);
+    }
+
+    [Fact]
+    public void SetupSsh_reads_a_key_file_when_no_key_is_given()
+    {
+        var values = new Dictionary<string, string>
+        {
+            ["JENKINS_SSH_KEY_FILE"] = @"C:\keys\controller.pub",
+            ["JENKINS_SSH_SHELL"] = "keep",
+            ["JENKINS_SSH_FIREWALL"] = "1",
+        };
+
+        var (options, error) = SetupSshCommand.Parse(Expand("SetupSsh", values),
+            path => path == @"C:\keys\controller.pub" ? Key : throw new FileNotFoundException(path), _ => true, "BUILD01",
+            Path.Join(Path.GetTempPath(), "Windows"), Path.Join(Path.GetTempPath(), "Program Files"));
+
+        error.Should().BeNull();
+        options!.AuthorizedKeys.Should().Be(Key + "\n");
+        options.Shell.Should().BeNull("keep leaves the default shell alone");
+    }
+}

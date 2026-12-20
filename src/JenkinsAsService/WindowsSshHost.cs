@@ -1,0 +1,313 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text;
+using Microsoft.Win32;
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// The production <see cref="ISshHost"/>: DISM, the service manager, NetUserAdd, <c>sshd -t</c>, netsh and the
+/// registry. Runs elevated (the installer's custom action runs as SYSTEM). Not covered by the xUnit suite, which drives
+/// <see cref="SshSetup"/> through a fake; checked by hand on a real install.
+/// </summary>
+internal sealed class WindowsSshHost : ISshHost
+{
+    private const string CapabilityName = "OpenSSH.Server~~~~0.0.1.0";
+    private const string OpenSshRegistryKey = @"SOFTWARE\OpenSSH";
+    private const string DefaultShellValue = "DefaultShell";
+    private static readonly TimeSpan ServiceTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan CapabilityTimeout = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan ToolTimeout = TimeSpan.FromMinutes(2);
+
+    // NetUserAdd: USER_PRIV_USER, UF_SCRIPT (required) | UF_PASSWD_CANT_CHANGE | UF_DONT_EXPIRE_PASSWD.
+    private const uint UserPrivilegeUser = 1;
+    private const uint UserFlags = 0x0001 | 0x0040 | 0x10000;
+    private const int NerrUserExists = 2224;
+    private const int ErrorMemberInAlias = 1378;
+
+    public string ConfigDirectory { get; } =
+        Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ssh");
+
+    public SshServerState ServerState() => new WindowsSshServerProbe().Probe();
+
+    public string? InstallServer()
+    {
+        // 3010: installed, a restart is pending. sshd runs without it.
+        var (exit, output) = RunTool(SystemTool("dism.exe"),
+            $"/Online /Add-Capability /CapabilityName:{CapabilityName} /NoRestart", CapabilityTimeout);
+        return exit is 0 or 3010 ? null : $"DISM exited with {exit}. {LastLines(output)}";
+    }
+
+    public string? StartServer()
+    {
+        var (exit, output) = RunTool(SystemTool("sc.exe"), $"config {WindowsSshServerProbe.ServiceName} start= auto", ToolTimeout);
+        if (exit != 0)
+        {
+            return $"sc config exited with {exit}. {LastLines(output)}";
+        }
+
+        return ServiceAction(service =>
+        {
+            if (service.Status is not (ServiceControllerStatus.Running or ServiceControllerStatus.StartPending))
+            {
+                service.Start();
+            }
+
+            service.WaitForStatus(ServiceControllerStatus.Running, ServiceTimeout);
+        });
+    }
+
+    public string? RestartServer() => ServiceAction(service =>
+    {
+        if (service.Status != ServiceControllerStatus.Stopped)
+        {
+            service.Stop();
+            service.WaitForStatus(ServiceControllerStatus.Stopped, ServiceTimeout);
+        }
+
+        service.Start();
+        service.WaitForStatus(ServiceControllerStatus.Running, ServiceTimeout);
+    });
+
+    public bool AccountExists(SshAgentAccount account)
+    {
+        try
+        {
+            _ = AccountSid.Resolve(account.LookupName);
+            return true;
+        }
+        catch (IdentityNotMappedException)
+        {
+            return false;
+        }
+    }
+
+    public string? CreateLocalUser(string user)
+    {
+        var info = new UserInfo1
+        {
+            Name = user,
+            Password = RandomPassword(),
+            Privilege = UserPrivilegeUser,
+            Comment = "Jenkins SSH agent (JenkinsAsService); logs on with the controller's key only",
+            Flags = UserFlags,
+        };
+        var status = NativeMethods.NetUserAdd(null, 1, ref info, out _);
+        if (status == NerrUserExists)
+        {
+            return null; // created meanwhile; AccountExists asked first
+        }
+
+        if (status != 0)
+        {
+            return $"NetUserAdd failed with {status} ({new Win32Exception(status).Message}).";
+        }
+
+        // Users membership: a workstation adds it on its own, a server does not; sshd needs it on neither, but
+        // without it the account cannot read most of the machine and builds fail in confusing ways.
+        var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var groupName = ((NTAccount)usersSid.Translate(typeof(NTAccount))).Value.Split('\\')[^1];
+        var userSid = AccountSid.Resolve(".\\" + user);
+        var sidBytes = new byte[userSid.BinaryLength];
+        userSid.GetBinaryForm(sidBytes, 0);
+        var handle = GCHandle.Alloc(sidBytes, GCHandleType.Pinned);
+        try
+        {
+            var member = new LocalGroupMembersInfo0 { Sid = handle.AddrOfPinnedObject() };
+            var added = NativeMethods.NetLocalGroupAddMembers(null, groupName, 0, ref member, 1);
+            return added is 0 or ErrorMemberInAlias
+                ? null
+                : $"the user was created, but adding it to {groupName} failed with {added} ({new Win32Exception(added).Message}).";
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    public string? ReadText(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
+
+    public void WriteText(string path, string text) => File.WriteAllText(path, text, new UTF8Encoding(false));
+
+    public void WriteAuthorizedKeys(string path, string text, SshAgentAccount reader)
+    {
+        // sshd refuses a keys file that anyone but SYSTEM, Administrators or the user can write, or that another
+        // account owns. Written beside it, given its DACL and owner, then moved over the old one.
+        var temp = path + SshSetup.CandidateSuffix;
+        WriteText(temp, text);
+        var security = ServiceAcl.ProtectedFile(AccountSid.Resolve(reader.LookupName), FileSystemRights.Read);
+        security.SetOwner(ServiceAcl.Administrators);
+        new FileInfo(temp).SetAccessControl(security);
+        File.Move(temp, path, overwrite: true);
+    }
+
+    public bool DeleteFile(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        File.Delete(path);
+        return true;
+    }
+
+    public void ReplaceFile(string source, string destination, string backup) =>
+        File.Replace(source, destination, backup, ignoreMetadataErrors: false);
+
+    public string? ValidateConfig(string configPath)
+    {
+        var (exit, output) = RunTool(SystemTool(Path.Join("OpenSSH", "sshd.exe")), $"-t -f \"{configPath}\"", ToolTimeout);
+        return exit == 0 ? null : $"exit code {exit}. {LastLines(output)}";
+    }
+
+    public void SetFirewallRule(string name, int port)
+    {
+        RemoveFirewallRule(name);
+        var (exit, output) = RunTool(SystemTool("netsh.exe"),
+            $"advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=TCP localport={port} profile=any",
+            ToolTimeout);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"netsh could not add the firewall rule (exit code {exit}). {LastLines(output)}");
+        }
+    }
+
+    public bool RemoveFirewallRule(string name) =>
+        RunTool(SystemTool("netsh.exe"), $"advfirewall firewall delete rule name=\"{name}\"", ToolTimeout).ExitCode == 0;
+
+    public string? DefaultShell
+    {
+        get
+        {
+            // The 64-bit view: sshd is native, and the x86 build must not read the WOW6432Node copy.
+            using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var key = hive.OpenSubKey(OpenSshRegistryKey);
+            return key?.GetValue(DefaultShellValue) is string { Length: > 0 } value ? value : null;
+        }
+        set
+        {
+            using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var key = hive.CreateSubKey(OpenSshRegistryKey);
+            if (value is null)
+            {
+                key.DeleteValue(DefaultShellValue, throwOnMissingValue: false);
+            }
+            else
+            {
+                key.SetValue(DefaultShellValue, value, RegistryValueKind.String);
+            }
+        }
+    }
+
+    /// <summary>A tool in System32 as a 64-bit process sees it: an x86 build on 64-bit Windows goes through Sysnative.</summary>
+    private static string SystemTool(string relativePath)
+    {
+        var system = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess ? "Sysnative" : "System32";
+        return Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.Windows), system, relativePath);
+    }
+
+    private static string? ServiceAction(Action<ServiceController> action)
+    {
+        try
+        {
+            using var service = new ServiceController(WindowsSshServerProbe.ServiceName);
+            action(service);
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ServiceProcess.TimeoutException or Win32Exception)
+        {
+            return ex.InnerException is { } inner ? $"{ex.Message} {inner.Message}" : ex.Message;
+        }
+    }
+
+    private static (int ExitCode, string Output) RunTool(string fileName, string arguments, TimeSpan timeout)
+    {
+        var start = new ProcessStartInfo(fileName, arguments)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        try
+        {
+            using var process = Process.Start(start)!;
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(timeout))
+            {
+                process.Kill(entireProcessTree: true);
+                return (-1, $"{Path.GetFileName(fileName)} did not finish within {timeout.TotalMinutes:0} minute(s).");
+            }
+
+            return (process.ExitCode, (stdout.Result + "\n" + stderr.Result).Trim());
+        }
+        catch (Win32Exception ex)
+        {
+            return (-1, $"{fileName} could not be started: {ex.Message}");
+        }
+    }
+
+    private static string LastLines(string output) =>
+        string.Join(" ", output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).TakeLast(5));
+
+    /// <summary>
+    /// 32 characters with every character class, so any local password policy accepts it. Never shown or stored:
+    /// sshd logs a key-authenticated user on without it, and an administrator can reset it.
+    /// </summary>
+    private static string RandomPassword()
+    {
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!#$%()*+-.:;=?@[]^_{}~";
+        var chars = new List<char>
+        {
+            RandomNumberGenerator.GetItems<char>(upper, 1)[0],
+            RandomNumberGenerator.GetItems<char>(lower, 1)[0],
+            RandomNumberGenerator.GetItems<char>(digits, 1)[0],
+            RandomNumberGenerator.GetItems<char>(symbols, 1)[0],
+        };
+        chars.AddRange(RandomNumberGenerator.GetItems<char>(upper + lower + digits + symbols, 28));
+        var shuffled = chars.ToArray();
+        RandomNumberGenerator.Shuffle<char>(shuffled);
+        return new string(shuffled);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct UserInfo1
+    {
+        public string Name;
+        public string Password;
+        public uint PasswordAge;
+        public uint Privilege;
+        public string? HomeDir;
+        public string? Comment;
+        public uint Flags;
+        public string? ScriptPath;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LocalGroupMembersInfo0
+    {
+        public IntPtr Sid;
+    }
+
+    private static class NativeMethods
+    {
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        internal static extern int NetUserAdd(string? serverName, int level, ref UserInfo1 buffer, out int parmError);
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        internal static extern int NetLocalGroupAddMembers(string? serverName, string groupName, int level,
+            ref LocalGroupMembersInfo0 buffer, int totalEntries);
+    }
+}

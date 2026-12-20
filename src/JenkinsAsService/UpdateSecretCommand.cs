@@ -207,16 +207,31 @@ public static class UpdateSecretCommand
             return 1;
         }
 
+        // An Ssh agent (#113) needs neither: the controller starts it over OpenSSH, so the installer writes an Ssh
+        // config with a blank URL and secret.
+        var ssh = args.Fields.ConnectionMode == ConnectionMode.Ssh;
+
         // Also before it: a run missing its URL or mode fails without consuming a --secret-file.
-        if (string.IsNullOrWhiteSpace(args.Url))
+        if (!ssh && string.IsNullOrWhiteSpace(args.Url))
         {
             Console.Error.WriteLine("Error: --url is required in --silent mode.");
             return 1;
         }
 
-        if (args.Mode is null)
+        if (!ssh && args.Mode is null)
         {
             Console.Error.WriteLine("Error: --mode is required in --silent mode.");
+            return 1;
+        }
+
+        if (ssh && (args.SecretArg is null || CliCommands.TrimQuoted(args.SecretArg).Length == 0) && args.SecretFile is null && args.SecretEnv is null)
+        {
+            return WriteSshConfig(basePath, args, verifier);
+        }
+
+        if (args.Mode is null)
+        {
+            Console.Error.WriteLine("Error: --mode is required with a secret in --silent mode.");
             return 1;
         }
 
@@ -267,6 +282,26 @@ public static class UpdateSecretCommand
         }
 
         return ReportConfigWritten(basePath, args.Mode.Value);
+    }
+
+    // A silent Ssh write with no secret: an empty Unprotected value, since there is nothing to protect, and the
+    // stores of the other modes are never touched. --url is kept when given (for a later switch to Inbound).
+    private static int WriteSshConfig(string basePath, ParseState args, UpdateSecretVerifier verifier)
+    {
+        try
+        {
+            SecretWriter.WriteConfig(basePath, string.Empty, SecretMode.Unprotected, args.Url ?? string.Empty,
+                args.AgentName, args.JavaPath, DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields);
+        }
+        catch (Exception ex) when (IsRefusedWrite(ex))
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            verifier.Record(ex.Message);
+            return 1;
+        }
+
+        Console.WriteLine($"Configuration written to {Path.Combine(basePath, ConfigFileName)} (connection mode: Ssh)");
+        return 0;
     }
 
     // The username and password were checked by RunSilent, before the secret was resolved.

@@ -250,7 +250,8 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
     </div>
 
     <h3 id="msi-dialog-flow">MSI Dialog Flow</h3>
-    <p><code>LicenseAgreementDlg</code> &rarr; <code>InstallDirDlg</code> &rarr; <code>JenkinsConfigDlg</code> &rarr; <code>SecurityOptionsDlg</code> &rarr; <code>AdvancedOptionsDlg</code> &rarr; <code>NetworkOptionsDlg</code> &rarr; <code>AgentFoldersDlg</code> &rarr; <code>VerifyReadyDlg</code></p>
+    <p><code>LicenseAgreementDlg</code> &rarr; <code>InstallDirDlg</code> &rarr; <code>ConnectionModeDlg</code> &rarr; <code>JenkinsConfigDlg</code> &rarr; <code>SecurityOptionsDlg</code> &rarr; <code>AdvancedOptionsDlg</code> &rarr; <code>NetworkOptionsDlg</code> &rarr; <code>AgentFoldersDlg</code> &rarr; <code>VerifyReadyDlg</code></p>
+    <p>Choosing <em>SSH</em> on <code>ConnectionModeDlg</code> goes to <code>SshAgentDlg</code> (controller key, agent account, default shell, Java path, firewall) and from there straight on; the inbound pages do not apply. See <a href="#ssh-mode">SSH mode</a>.</p>
     <p><code>RequiredFieldDlg</code> interrupts the flow when a mandatory field (URL, secret) is left empty. The Advanced Options page covers transport, certificate pin, <code>Secret:ViaFile</code>, environment sanitization, logging and recovery &mdash; applied after the main config write by deferred <code>update-secret --merge</code> custom actions (split only to stay under the MSI 255-character command-line limit), which run before the service starts.</p>
 
     <h3 id="msi-structure">MSI Structure</h3>
@@ -398,6 +399,42 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td>&mdash; (verify)</td>
             <td><code>1</code> skips the reachability check of <code>JENKINS_URL</code> and the <code>java.exe</code> check of <code>JENKINS_JAVA_PATH</code>; the URL's format (absolute, explicit port, no credentials) is still enforced. By default a malformed or unreachable URL, or a Java path without <code>java.exe</code>, <strong>fails the install</strong>; see <a href="configuration.html#input-verification">Input verification</a></td>
           </tr>
+          <tr>
+            <td><code>JENKINS_CONNECTION_MODE</code></td>
+            <td>No</td>
+            <td><code>Inbound</code></td>
+            <td><code>Inbound</code> runs <code>agent.jar</code> from the service; <code>Ssh</code> lets the controller start the agent over OpenSSH, so <code>JENKINS_URL</code> and <code>JENKINS_SECRET</code> are not needed and the install sets up OpenSSH Server instead. Fresh installs only: an upgrade keeps the mode in its config. See <a href="#ssh-mode">SSH mode</a></td>
+          </tr>
+          <tr>
+            <td><code>JENKINS_SSH_KEY</code></td>
+            <td>Ssh: one of the two</td>
+            <td>&mdash;</td>
+            <td>The controller's public key: one line of its <code>.pub</code> file (<code>ssh-ed25519</code>, <code>ssh-rsa</code>, <code>ecdsa-sha2-*</code> or an <code>sk-</code> type)</td>
+          </tr>
+          <tr>
+            <td><code>JENKINS_SSH_KEY_FILE</code></td>
+            <td>Ssh: one of the two</td>
+            <td>&mdash;</td>
+            <td>A file of public keys, one per line (blank lines and <code>#</code> comments are skipped), for a controller with several keys. Give exactly one of this and <code>JENKINS_SSH_KEY</code></td>
+          </tr>
+          <tr>
+            <td><code>JENKINS_SSH_ACCOUNT</code></td>
+            <td>No</td>
+            <td><code>jenkins</code></td>
+            <td>The account the controller logs on as: <code>user</code> or <code>.\user</code> (a local user, created with a random password it never uses, since only key logon is allowed) or <code>DOMAIN\user</code> (must already exist)</td>
+          </tr>
+          <tr>
+            <td><code>JENKINS_SSH_SHELL</code></td>
+            <td>No</td>
+            <td><code>cmd</code></td>
+            <td>OpenSSH's default shell: <code>cmd</code>, <code>powershell</code>, <code>pwsh</code>, the full path of an <code>.exe</code>, or <code>keep</code> to leave the current one. The node's launch prefix on the controller must match it</td>
+          </tr>
+          <tr>
+            <td><code>JENKINS_SSH_FIREWALL</code></td>
+            <td>No</td>
+            <td><code>1</code></td>
+            <td><code>1</code> opens the <code>sshd</code> port in Windows Firewall (rule <em>JenkinsAsService SSH agent</em>); <code>0</code>, <code>false</code>, <code>no</code> or <code>off</code> does not</td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -519,6 +556,23 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
       <div class="callout-title">Keeping the secret out of the MSI log</div>
       <p>The install-time secret travels on a deferred custom-action command line &mdash; an accepted MSI trade-off, mitigated by <code>Hidden="yes"</code>, by <code>HideTarget="yes"</code> on every custom action that carries the secret or a password (so a verbose <code>/l*v</code> log does not record those command lines), and by running as SYSTEM without impersonation. A failed <code>WriteConfig</code> is therefore diagnosed from the Application event log, not the MSI log. A scripted install that would rather not put the secret on any command line can install without <code>JENKINS_SECRET</code> and then call <code>update-secret --secret-file</code> or <code>--secret-env</code> directly.</p>
     </div>
+
+    <h3 id="ssh-mode">SSH mode</h3>
+    <p>With <code>JENKINS_CONNECTION_MODE=Ssh</code> (or <em>SSH</em> on the wizard's Connection Mode page), the controller starts the agent over OpenSSH (SSH Build Agents plugin) and the service only checks that <code>sshd</code> runs and <code>java.exe</code> is found. See <a href="configuration.html#connection-mode">Connection Mode</a> for what this mode gives up. No URL or secret is asked for, and the inbound-only pages are skipped. The install then runs <code>setup-ssh</code> as SYSTEM, which:</p>
+    <ol>
+      <li>Adds the <code>OpenSSH.Server</code> Windows capability if it is missing, sets <code>sshd</code> to start automatically and starts it.</li>
+      <li>Creates the local agent account (default <code>jenkins</code>) if it does not exist. A domain account must already exist.</li>
+      <li>Writes the controller's key(s) to <code>%ProgramData%\ssh\jenkinsasservice_authorized_keys</code>, readable by SYSTEM, Administrators and the agent account only, apart from your own <code>authorized_keys</code> files.</li>
+      <li>Adds an agent-only block to <code>%ProgramData%\ssh\sshd_config</code>, between <code># BEGIN JenkinsAsService agent</code> and <code># END JenkinsAsService agent</code> markers, before the first <code>Match</code>: <code>Match User</code> the agent account, that keys file, public-key logon only, no password, and no agent, TCP, X11 or tunnel forwarding. Other users keep the rules they had. The new file is checked with <code>sshd -t</code> before it replaces the old one, and <code>sshd</code> is restarted.</li>
+      <li>Opens the <code>sshd</code> port in Windows Firewall (rule <em>JenkinsAsService SSH agent</em>) unless <code>JENKINS_SSH_FIREWALL=0</code>.</li>
+      <li>Sets OpenSSH's default shell (<code>HKLM\SOFTWARE\OpenSSH\DefaultShell</code>) to <code>JENKINS_SSH_SHELL</code> unless it is <code>keep</code>.</li>
+    </ol>
+    <p>Any failure fails the install and rolls it back, including the <code>sshd_config</code> block, the keys file and the firewall rule. Uninstall runs <code>remove-ssh</code>, which removes those three and restarts <code>sshd</code>. It leaves the OpenSSH Server capability, the default shell and a created account, since other things may use them. An upgrade does not touch the SSH setup. Key rotation is yours: to replace the controller's key, re-run <code>JenkinsAsService.exe setup-ssh --key "&lt;new .pub line&gt;" --shell keep</code> (or <code>--key-file</code>) as an administrator from the install folder, with the same <code>--account</code> and <code>--firewall</code> as the install. It rewrites the keys file and leaves an unchanged block alone; sshd reads the keys file on each logon, so no restart is needed.</p>
+<pre><code>msiexec /i JenkinsAsService-x64.msi /qn ^
+    JENKINS_CONNECTION_MODE=Ssh ^
+    JENKINS_SSH_KEY="ssh-ed25519 AAAA... jenkins@controller" ^
+    JENKINS_JAVA_PATH="C:\Program Files\Eclipse Adoptium\jdk-21\bin"</code></pre>
+    <p>On the controller, set the node's <em>Credentials</em> to the matching private key and user, and its <em>JavaPath</em> to the same <code>java.exe</code>. A launch prefix must suit the default shell, for example <code>cmd /c</code> syntax with <code>cmd</code>.</p>
 
     <h3 id="portable-archive">Portable (Archive)</h3>
     <p>For environments where MSI installation isn't possible, download the <code>.7z</code> archive from <a href="https://github.com/EliorMachlev/JenkinsAsService/releases">Releases</a>:</p>
