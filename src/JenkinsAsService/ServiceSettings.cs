@@ -22,6 +22,13 @@ public sealed class ServiceSettings
 /// <summary>Controller connection and identity (<c>Jenkins:Connection</c>).</summary>
 public sealed class ConnectionSettings
 {
+    /// <summary>
+    /// Who starts the agent: <c>Inbound</c> (default — this service runs <c>agent.jar</c>) or <c>Ssh</c> (the
+    /// controller connects over SSH and starts it; the service only monitors <c>sshd</c> and Java). In <c>Ssh</c>
+    /// mode <c>Url</c>, the secret and the inbound connection settings are neither required nor used.
+    /// </summary>
+    public ConnectionMode Mode { get; set; } = ConnectionMode.Inbound;
+
     /// <summary>Full Jenkins URL including port. Example: https://jenkins.example.com:8443</summary>
     public string Url { get; set; } = "";
 

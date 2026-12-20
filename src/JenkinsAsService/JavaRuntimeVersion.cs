@@ -34,6 +34,20 @@ internal static class JavaRuntimeVersion
             return null;
         }
 
+        return ReadReleaseFile(javaExe, readFile) is { } content ? ParseReleaseFile(content) : null;
+    }
+
+    /// <summary>
+    /// The text of the <c>release</c> file that describes <paramref name="javaExe"/>'s runtime (the first, of
+    /// <c>&lt;home&gt;\release</c> and a JDK 8's <c>&lt;jdk&gt;\release</c>, that names a <c>JAVA_VERSION</c>), or null.
+    /// </summary>
+    internal static string? ReadReleaseFile(string? javaExe, Func<string, string?>? readFile = null)
+    {
+        if (string.IsNullOrWhiteSpace(javaExe))
+        {
+            return null;
+        }
+
         readFile ??= TryReadReleaseFile;
 
         var home = Path.GetDirectoryName(Path.GetDirectoryName(javaExe));
@@ -51,9 +65,9 @@ internal static class JavaRuntimeVersion
             }
 
             var content = readFile(Path.Join(root, ReleaseFileName));
-            if (content is not null && ParseReleaseFile(content) is { } major)
+            if (content is not null && ParseReleaseFile(content) is not null)
             {
-                return major;
+                return content;
             }
         }
 

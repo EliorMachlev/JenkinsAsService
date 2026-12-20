@@ -217,6 +217,13 @@ static IHost BuildHost(string[] args, string basePath, IEnumerable<KeyValuePair<
     ConfigureServiceLifetime(builder, builder.Configuration.GetSection(ConfigSectionName));
     builder.Services.Configure<ServiceSettings>(builder.Configuration.GetSection(ConfigSectionName));
 
+    if (ConfiguredMode(builder.Configuration.GetSection(ConfigSectionName)) == ConnectionMode.Ssh)
+    {
+        // The controller starts the agent over SSH (#113): no jar download, no secrets, no agent to supervise.
+        RegisterSshModeServices(builder);
+        return builder.Build();
+    }
+
     // One resolver for the jar client and the worker, so each protected password is unprotected once.
     var secretResolver = new CachingSecretResolver();
     ConfigureJarDownloadClient(builder, builder.Configuration.GetSection(ConfigSectionName), secretResolver);
@@ -440,6 +447,31 @@ static void RegisterCoreServices(HostApplicationBuilder builder, ISecretResolver
     builder.Services.AddSingleton<ServiceExitStatus>();
     builder.Services.AddHostedService<LogLevelController>();
     builder.Services.AddHostedService<JenkinsAgentWorker>();
+
+    builder.Logging.ClearProviders();
+    builder.Services.AddSerilog();
+}
+
+// Connection:Mode as bound. A value that is no member was replaced by its default (ConfigValueTypes overrides) and
+// fails the start in validation, so Inbound here only decides which worker reports that failure.
+static ConnectionMode ConfiguredMode(IConfigurationSection jenkinsConfig)
+{
+    try
+    {
+        return jenkinsConfig.GetValue<ConnectionMode?>(ConfigKeys.Connection.ModePath) ?? ConnectionMode.Inbound;
+    }
+    catch (InvalidOperationException)
+    {
+        return ConnectionMode.Inbound;
+    }
+}
+
+static void RegisterSshModeServices(HostApplicationBuilder builder)
+{
+    builder.Services.AddSingleton<ISshServerProbe, WindowsSshServerProbe>();
+    builder.Services.AddSingleton<ServiceExitStatus>();
+    builder.Services.AddHostedService<LogLevelController>();
+    builder.Services.AddHostedService<SshHealthWorker>();
 
     builder.Logging.ClearProviders();
     builder.Services.AddSerilog();

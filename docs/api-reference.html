@@ -121,7 +121,7 @@
           <tr>
             <td><code>ServiceSettingsValidator</code></td>
             <td><code>Validate(ServiceSettings)</code></td>
-            <td>Throws <code>InvalidOperationException</code> with an operator-facing message when <code>Connection:Url</code> or <code>Secret:Value</code> is empty, the URL is not absolute, or the URL carries no explicit port. The port check inspects the <em>authority of the original string</em> (skipping any IPv6 <code>[...]</code> literal), not <code>Uri.IsDefaultPort</code>, so an explicitly written <code>:443</code> is accepted while an omitted port is rejected. Called from the <code>Program.cs</code> pre-flight and again in the worker. The URL rule itself is <code>ControllerUrl</code>, shared with <code>update-secret</code>'s verification.</td>
+            <td>Throws <code>InvalidOperationException</code> with an operator-facing message when <code>Connection:Url</code> or <code>Secret:Value</code> is empty, the URL is not absolute, or the URL carries no explicit port. The port check inspects the <em>authority of the original string</em> (skipping any IPv6 <code>[...]</code> literal), not <code>Uri.IsDefaultPort</code>, so an explicitly written <code>:443</code> is accepted while an omitted port is rejected. Called from the <code>Program.cs</code> pre-flight and again in the worker. The URL rule itself is <code>ControllerUrl</code>, shared with <code>update-secret</code>'s verification. In <code>Connection:Mode = Ssh</code> it checks only the data folder, the stop timeout, <code>Recovery:MaxRetries</code> and <code>Logging:RetainedLogs</code>. That exemption covers these startup rules only: <code>ConfigValueTypes</code> runs before it in both modes and still refuses a value of the wrong type in any setting, active or not.</td>
           </tr>
           <tr>
             <td><code>ControllerUrl</code></td>
@@ -142,6 +142,11 @@
             <td><code>JavaRuntimeVersion</code></td>
             <td><code>Detect(javaExe, readFile?)</code>, <code>ParseMajor(version)</code></td>
             <td>The runtime's major version from its <code>release</code> file (<code>1.8.0_392</code> &rarr; 8, <code>21.0.2</code> &rarr; 21), or <code>null</code> when it cannot be read. Never throws; <code>readFile</code> is the test seam.</td>
+          </tr>
+          <tr>
+            <td><code>JavaRuntimeInfo</code></td>
+            <td><code>Read(exePath, source, readFile?, fileExists?)</code>, <code>Describe()</code>; <code>JavaPathResolver.SourceOf(configuredPath, javaHome, resolvedExe)</code></td>
+            <td>What both workers log about Java at start (and the SSH health check on change): how it was found (<code>Agent:JavaPath</code>, <code>JAVA_HOME</code> or <code>JAVA_HOME\bin</code>), the full <code>java.exe</code> path, the version, JDK or JRE (<code>javac.exe</code> beside it), and the distribution named from the <code>release</code> file's <code>IMPLEMENTOR</code> / <code>IMPLEMENTOR_VERSION</code> (Amazon Corretto, Eclipse Temurin, Microsoft, Azul Zulu, Oracle OpenJDK or Oracle JDK, &hellip;). Never throws; unknown fields read as unknown.</td>
           </tr>
           <tr>
             <td><code>AgentJvmOptions</code></td>

@@ -40,6 +40,20 @@ internal static class JavaPathResolver
             $"Cannot find java.exe. Set '{ConfigKeys.Agent.JavaPathPath}' in appsettings.json or the JAVA_HOME environment variable.");
     }
 
+    /// <summary>Which of <see cref="Resolve"/>'s candidates <paramref name="resolvedExe"/> came from.</summary>
+    internal static JavaSource SourceOf(string? configuredPath, string? javaHome, string resolvedExe)
+    {
+        bool Is(string folder) =>
+            string.Equals(Path.Combine(folder, JavaExeFilename), resolvedExe, StringComparison.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(configuredPath) && Is(configuredPath))
+        {
+            return JavaSource.JavaPath;
+        }
+
+        return !string.IsNullOrWhiteSpace(javaHome) && Is(javaHome) ? JavaSource.JavaHome : JavaSource.JavaHomeBin;
+    }
+
     /// <summary>True when a Java path was configured but <paramref name="resolvedExe"/> came from <c>JAVA_HOME</c>.</summary>
     internal static bool FellBackFrom(string? configuredPath, string resolvedExe)
     {

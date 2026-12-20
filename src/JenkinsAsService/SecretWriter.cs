@@ -205,6 +205,10 @@ public static class SecretWriter
 
     // WriteConfig takes these from its own parameters (the scope the secret was protected with, the server, the
     // agent name, the Java path), so the optional fields never override them.
+    /// <summary>The values a full write takes as <see cref="WriteConfig"/> parameters that replace a stored value
+    /// (null = keep it), for a preview to see what the write stores.</summary>
+    internal readonly record struct FullWriteValues(string? AgentName, string? JavaPath, string? ControllerCertThumbprint);
+
     private static ConfigMergeFields WithoutWriteParameters(ConfigMergeFields fields) =>
         fields with { DpapiScope = null, Url = null, AgentName = null, JavaPath = null };
 
@@ -275,15 +279,17 @@ public static class SecretWriter
     /// <paramref name="fields"/> would leave it: in its <c>Jenkins</c> section as previewed by
     /// <see cref="PreviewSettings"/>, and in its <c>Telemetry</c> section, which writes keep as it is. A write keeps a
     /// mistyped value rather than replacing it with a default, so this is how such a value is refused before
-    /// anything is written. One that this write replaces is not reported.
+    /// anything is written. One that this write replaces is not reported: for a full write that includes the values
+    /// <see cref="WriteConfig"/> takes as parameters (<paramref name="write"/>), for a merge the caller puts its
+    /// <c>--url</c>/<c>--agent-name</c>/<c>--java-path</c> in <paramref name="fields"/>.
     /// </summary>
     internal static IReadOnlyList<ConfigValueTypes.Problem> PreviewTypeProblems(string basePath, ConfigMergeFields fields,
-        bool fullWrite)
+        bool fullWrite, FullWriteValues write = default)
     {
         var existingRoot = PreviewExistingRoot(basePath);
         var root = new JsonObject
         {
-            [ConfigSectionName] = PreviewJenkins(existingRoot, fields, fullWrite),
+            [ConfigSectionName] = PreviewJenkins(existingRoot, fields, fullWrite, write),
             [ConfigKeys.TelemetrySection] = existingRoot?[ConfigKeys.TelemetrySection]?.DeepClone(),
         };
         var configuration = new ConfigurationBuilder()
@@ -307,12 +313,13 @@ public static class SecretWriter
     }
 
     // The Jenkins section a full write or a merge of `fields` would leave, in memory.
-    private static JsonObject PreviewJenkins(JsonObject? existingRoot, ConfigMergeFields fields, bool fullWrite)
+    private static JsonObject PreviewJenkins(JsonObject? existingRoot, ConfigMergeFields fields, bool fullWrite,
+        FullWriteValues write = default)
     {
         var existing = existingRoot?[ConfigSectionName] as JsonObject;
         var jenkins = fullWrite
-            ? BuildJenkinsSection(configSecret: "", SecretMode.Unprotected, server: "", agentName: null,
-                javaPath: null, DpapiScope.Machine, controllerCertThumbprint: null, existing)
+            ? BuildJenkinsSection(configSecret: "", SecretMode.Unprotected, server: "", write.AgentName,
+                write.JavaPath, DpapiScope.Machine, write.ControllerCertThumbprint, existing)
             : (JsonObject?)existing?.DeepClone() ?? new JsonObject();
         ApplyFields(jenkins, fullWrite ? WithoutWriteParameters(fields) : fields, (_, _) => PreviewPlaceholder);
         return jenkins;
@@ -491,6 +498,8 @@ public static class SecretWriter
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.AgentName] = agentName;
         if (fields.JavaPath is { } javaPath)
             GetOrCreate(jenkins, ConfigKeys.Agent.Name)[ConfigKeys.Agent.JavaPath] = javaPath;
+        if (fields.ConnectionMode is { } connectionMode)
+            GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Mode] = connectionMode.ToString();
         if (fields.Method is { } method)
             GetOrCreate(jenkins, ConfigKeys.Connection.Name)[ConfigKeys.Connection.Method] = method.ToString();
         if (fields.DpapiScope is { } scope)
@@ -1185,6 +1194,8 @@ public sealed record ConfigMergeFields
     public string? AgentName { get; init; }
     public string? JavaPath { get; init; }
 
+    /// <summary><c>Connection:Mode</c> (#113). Not <c>Secret:Mode</c>, which a full write takes as its own argument.</summary>
+    public ConnectionMode? ConnectionMode { get; init; }
     public ConnectionMethod? Method { get; init; }
     public DpapiScope? DpapiScope { get; init; }
     public bool? ViaFile { get; init; }
