@@ -92,7 +92,8 @@ public sealed class SshSetupTests
 
     // ─── SshdConfigEditor ────────────────────────────────────────────────────
 
-    private const string StockConfig = """
+    // LF whatever the checkout's line endings (a CRLF checkout on Windows would make the editor keep CRLF).
+    private static readonly string StockConfig = """
         # This is the sshd server system-wide configuration file.
         #Port 22
         AuthorizedKeysFile	.ssh/authorized_keys
@@ -101,7 +102,7 @@ public sealed class SshSetupTests
         Match Group administrators
                AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
 
-        """;
+        """.ReplaceLineEndings("\n");
 
     [Fact]
     public void The_block_goes_before_the_first_Match_so_its_keys_file_wins()
