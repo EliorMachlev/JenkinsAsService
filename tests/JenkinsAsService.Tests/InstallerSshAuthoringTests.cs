@@ -153,4 +153,38 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         options!.AuthorizedKeys.Should().Be(Key + "\n");
         options.Shell.Should().BeNull("keep leaves the default shell alone");
     }
+
+    [Theory]
+    [InlineData("1", @"C:\jdk\bin", true, @"C:\jdk\bin")]
+    [InlineData("", @"C:\jdk\bin\", false, @"C:\jdk\bin")]
+    [InlineData("0", "", false, null)]
+    public void SetupSsh_takes_the_skip_switch_and_the_java_path(string skip, string javaPath, bool skipped, string? expected)
+    {
+        var values = new Dictionary<string, string>
+        {
+            ["JENKINS_SSH_KEY"] = Key,
+            ["JENKINS_SSH_SHELL"] = "keep",
+            ["JENKINS_SSH_FIREWALL"] = "1",
+            ["JENKINS_SKIP_VERIFICATION"] = skip,
+            ["JENKINS_JAVA_PATH"] = javaPath,
+        };
+
+        var (options, error) = SetupSshCommand.Parse(Expand("SetupSsh", values),
+            _ => throw new FileNotFoundException("no key file was given"), _ => true, "BUILD01",
+            Path.Join(Path.GetTempPath(), "Windows"), Path.Join(Path.GetTempPath(), "Program Files"));
+
+        error.Should().BeNull();
+        options!.SkipVerification.Should().Be(skipped);
+        options.JavaPath.Should().Be(expected, "a trailing backslash eats only the closing quote of the LAST argument");
+    }
+
+    [Fact]
+    public void SetupSsh_fits_the_target_limit_with_the_java_path_last()
+    {
+        var command = (string)Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == "SetupSsh")
+            .Attribute("ExeCommand")!;
+
+        command.Length.Should().BeLessThan(256, "CustomAction.Target holds 255 characters (ICE03)");
+        command.Should().EndWith("--java-path \"[JENKINS_JAVA_PATH]\"");
+    }
 }

@@ -7,7 +7,10 @@ namespace JenkinsAsService;
 /// <param name="AuthorizedKeys">The controller's public key(s), normalized by <see cref="SshPublicKey.Normalize"/>.</param>
 /// <param name="Shell">The OpenSSH default shell to set, or null to leave it as it is.</param>
 /// <param name="Firewall">Whether to open the sshd port in Windows Firewall.</param>
-internal sealed record SshSetupOptions(SshAgentAccount Account, string AuthorizedKeys, SshShell? Shell, bool Firewall);
+/// <param name="JavaPath">The folder holding <c>java.exe</c>, or null to look in the machine JAVA_HOME and Path.</param>
+/// <param name="SkipVerification">Skip <see cref="SshSetupVerifier"/>'s port and <c>java.exe</c> checks.</param>
+internal sealed record SshSetupOptions(SshAgentAccount Account, string AuthorizedKeys, SshShell? Shell, bool Firewall,
+    string? JavaPath = null, bool SkipVerification = false);
 
 /// <summary>
 /// Sets up this machine as an SSH agent (#113): the OpenSSH Server capability and its <c>sshd</c> service, the agent
@@ -75,6 +78,11 @@ internal static class SshSetup
         }
 
         ApplyShell(options.Shell, host, log);
+        if (!SshSetupVerifier.Verify(options, host, configPath, keysPath, port, log))
+        {
+            return false;
+        }
+
         log($"SSH agent ready: the controller logs on as {options.Account.QualifiedName} on port {port} with its private key.");
         return true;
     }
@@ -313,4 +321,24 @@ internal interface ISshHost
 
     /// <summary><c>HKLM\SOFTWARE\OpenSSH\DefaultShell</c>, null when unset.</summary>
     string? DefaultShell { get; set; }
+
+    /// <summary>True when the firewall rule <paramref name="name"/> exists.</summary>
+    bool FirewallRuleExists(string name);
+
+    /// <summary>
+    /// <c>sshd -T -f <paramref name="configPath"/> -C user=<paramref name="user"/>,...</c>: the settings that apply to a
+    /// logon as that user, or null with sshd's message in <paramref name="error"/>.
+    /// </summary>
+    string? EffectiveConfig(string configPath, string user, out string? error);
+
+    /// <summary>
+    /// Connects to <paramref name="address"/>:<paramref name="port"/>, retrying for up to <paramref name="wait"/>, and
+    /// returns the server's <c>SSH-</c> identification line, or null with the reason in <paramref name="error"/>.
+    /// </summary>
+    string? ReadBanner(string address, int port, TimeSpan wait, out string? error);
+
+    bool FileExists(string path);
+
+    /// <summary>A machine-level environment variable, as a new logon session gets it; null when unset.</summary>
+    string? MachineVariable(string name);
 }

@@ -2,6 +2,7 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -179,6 +180,66 @@ internal sealed class WindowsSshHost : ISshHost
             throw new InvalidOperationException($"netsh could not add the firewall rule (exit code {exit}). {LastLines(output)}");
         }
     }
+
+    // netsh's exit code, not its output: the output's field names are localized.
+    public bool FirewallRuleExists(string name) =>
+        RunTool(SystemTool("netsh.exe"), $"advfirewall firewall show rule name=\"{name}\"", ToolTimeout).ExitCode == 0;
+
+    public string? EffectiveConfig(string configPath, string user, out string? error)
+    {
+        var (exit, output) = RunTool(SystemTool(Path.Join("OpenSSH", "sshd.exe")),
+            $"-T -f \"{configPath}\" -C \"user={user},host=localhost,addr=127.0.0.1\"", ToolTimeout);
+        error = exit == 0 ? null : $"exit code {exit}. {LastLines(output)}";
+        return exit == 0 ? output : null;
+    }
+
+    public string? ReadBanner(string address, int port, TimeSpan wait, out string? error)
+    {
+        var deadline = DateTime.UtcNow + wait;
+        error = "no answer";
+        while (true)
+        {
+            try
+            {
+                using var client = new TcpClient(address.Contains(':', StringComparison.Ordinal)
+                    ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork);
+                client.ReceiveTimeout = 5000;
+                if (!client.ConnectAsync(address, port).Wait(TimeSpan.FromSeconds(5)))
+                {
+                    throw new SocketException((int)SocketError.TimedOut);
+                }
+
+                using var reader = new StreamReader(client.GetStream(), Encoding.ASCII);
+                // RFC 4253 4.2: lines before the identification line are allowed; it starts with "SSH-".
+                for (var i = 0; i < 20 && reader.ReadLine() is { } line; i++)
+                {
+                    if (line.StartsWith("SSH-", StringComparison.Ordinal))
+                    {
+                        error = null;
+                        return line.Length > 255 ? line[..255] : line;
+                    }
+                }
+
+                error = "the server on the port did not identify itself as SSH";
+            }
+            catch (Exception ex) when (ex is SocketException or IOException or AggregateException)
+            {
+                error = (ex as AggregateException)?.InnerException?.Message ?? ex.Message;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return null;
+            }
+
+            Thread.Sleep(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    public bool FileExists(string path) => File.Exists(path);
+
+    public string? MachineVariable(string name) =>
+        Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine) is { Length: > 0 } value ? value : null;
 
     public bool RemoveFirewallRule(string name) =>
         RunTool(SystemTool("netsh.exe"), $"advfirewall firewall delete rule name=\"{name}\"", ToolTimeout).ExitCode == 0;

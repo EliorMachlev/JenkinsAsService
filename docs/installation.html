@@ -397,7 +397,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td><code>JENKINS_SKIP_VERIFICATION</code></td>
             <td>No</td>
             <td>&mdash; (verify)</td>
-            <td><code>1</code> skips the reachability check of <code>JENKINS_URL</code> and the <code>java.exe</code> check of <code>JENKINS_JAVA_PATH</code>; the URL's format (absolute, explicit port, no credentials) is still enforced. By default a malformed or unreachable URL, or a Java path without <code>java.exe</code>, <strong>fails the install</strong>; see <a href="configuration.html#input-verification">Input verification</a></td>
+            <td><code>1</code> skips the reachability check of <code>JENKINS_URL</code> and the <code>java.exe</code> check of <code>JENKINS_JAVA_PATH</code>; the URL's format (absolute, explicit port, no credentials) is still enforced. By default a malformed or unreachable URL, or a Java path without <code>java.exe</code>, <strong>fails the install</strong>; see <a href="configuration.html#input-verification">Input verification</a>. In SSH mode it skips the <code>sshd</code> port probe and the <code>java.exe</code> check instead; the checks of the SSH setup's own changes always run (see <a href="#ssh-mode">SSH mode</a>)</td>
           </tr>
           <tr>
             <td><code>JENKINS_CONNECTION_MODE</code></td>
@@ -409,7 +409,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td><code>JENKINS_SSH_KEY</code></td>
             <td>Ssh: one of the two</td>
             <td>&mdash;</td>
-            <td>The controller's public key: one line of its <code>.pub</code> file (<code>ssh-ed25519</code>, <code>ssh-rsa</code>, <code>ecdsa-sha2-*</code> or an <code>sk-</code> type)</td>
+            <td>The controller's public key: one line of its <code>.pub</code> file (<code>ssh-ed25519</code>, <code>ssh-rsa</code>, <code>ecdsa-sha2-*</code> or an <code>sk-</code> type). Handled like a secret: hidden from the MSI log and not stored by the <code>.exe</code> bundle</td>
           </tr>
           <tr>
             <td><code>JENKINS_SSH_KEY_FILE</code></td>
@@ -567,6 +567,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
       <li>Opens the <code>sshd</code> port in Windows Firewall (rule <em>JenkinsAsService SSH agent</em>) unless <code>JENKINS_SSH_FIREWALL=0</code>.</li>
       <li>Sets OpenSSH's default shell (<code>HKLM\SOFTWARE\OpenSSH\DefaultShell</code>) to <code>JENKINS_SSH_SHELL</code> unless it is <code>keep</code>.</li>
     </ol>
+    <p>It then checks the result, as an Inbound install checks its URL: <code>sshd</code> is running; the keys file holds exactly the keys written; the firewall rule exists (when asked for); <code>sshd -T</code>'s effective config for the agent account takes its keys from that file, with public-key logon only and no password; <code>sshd</code> answers with its <code>SSH-</code> banner on the address and port it listens on (up to 15&nbsp;s after the restart); and <code>java.exe</code> is found. A <code>JENKINS_JAVA_PATH</code> without <code>java.exe</code> fails; with none, <code>java.exe</code> is looked for in the machine <code>JAVA_HOME</code> and <code>Path</code>, and not finding it is only a warning, since the node's <em>JavaPath</em> can name it. <code>JENKINS_SKIP_VERIFICATION=1</code> skips the port and <code>java.exe</code> checks; the others check the setup's own writes and always run.</p>
     <p>Any failure fails the install and rolls it back, including the <code>sshd_config</code> block, the keys file and the firewall rule. Uninstall runs <code>remove-ssh</code>, which removes those three and restarts <code>sshd</code>. It leaves the OpenSSH Server capability, the default shell and a created account, since other things may use them. An upgrade does not touch the SSH setup. Key rotation is yours: to replace the controller's key, re-run <code>JenkinsAsService.exe setup-ssh --key "&lt;new .pub line&gt;" --shell keep</code> (or <code>--key-file</code>) as an administrator from the install folder, with the same <code>--account</code> and <code>--firewall</code> as the install. It rewrites the keys file and leaves an unchanged block alone; sshd reads the keys file on each logon, so no restart is needed.</p>
 <pre><code>msiexec /i JenkinsAsService-x64.msi /qn ^
     JENKINS_CONNECTION_MODE=Ssh ^

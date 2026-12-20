@@ -15,6 +15,7 @@ internal static class SetupSshCommand
     private const string UsageText = """
         Usage: JenkinsAsService setup-ssh (--key <public key> | --key-file <path>) [--account <account>]
                                           [--shell <shell>] [--firewall true|false]
+                                          [--java-path <folder>] [--skip-verification true|false]
 
         Sets this machine up for a Jenkins agent the controller starts over SSH (Connection:Mode = Ssh):
 
@@ -30,6 +31,10 @@ internal static class SetupSshCommand
           5. Opens the sshd port (sshd_config's Port, default 22) in Windows Firewall.
           6. Sets the OpenSSH default shell (HKLM\SOFTWARE\OpenSSH\DefaultShell; every SSH user).
 
+        Then it checks the result: sshd is running, the keys file holds the keys, the firewall rule
+        exists, sshd's effective config for <account> (sshd -T) uses that file with public-key logon
+        only, sshd answers on its port, and java.exe is found. A failure exits 1.
+
         Re-running is safe: the block, the keys file and the firewall rule are replaced, not added to.
         remove-ssh undoes steps 3 to 5.
 
@@ -43,11 +48,17 @@ internal static class SetupSshCommand
                                   Blank or keep: leave the current default shell.
           --firewall true|false   Open the sshd port in Windows Firewall (default: true; blank: false;
                                   1/yes/on and 0/no/off are accepted too)
+          --java-path <folder>    The folder holding java.exe (a JDK's bin), which must contain it.
+                                  Blank: look in the machine JAVA_HOME and Path; not found is a warning,
+                                  since the controller's node configuration can name the Java.
+          --skip-verification true|false
+                                  Skip the sshd port and java.exe checks (default: false). The checks
+                                  of setup-ssh's own changes always run.
           --help                  Show this help
         """;
 
     /// <summary>Short aliases for this command's options.</summary>
-    internal static readonly CliAliases Aliases = new(["--key", "--key-file", "--account", "--shell", "--firewall"],
+    internal static readonly CliAliases Aliases = new(["--key", "--key-file", "--account", "--shell", "--firewall", "--java-path", "--skip-verification"],
         explicitAliases: new Dictionary<string, string>(StringComparer.Ordinal) { ["--key-file"] = "--kf" });
 
     /// <summary>Runs the command against the real machine. Returns a process exit code.</summary>
@@ -56,7 +67,8 @@ internal static class SetupSshCommand
     internal static int Run(string[] args, ISshHost host, Func<string, string> readFile, Func<string, bool> fileExists) =>
         CliOptionParser.RunParsed(args, UsageText, a => ParseAndRecord(a, readFile, fileExists),
             parsed => parsed.Error, parsed => Execute(parsed.Options!, host),
-            arg => Aliases.Resolve(arg) is "--key" or "--key-file" or "--account" or "--shell" or "--firewall");
+            arg => Aliases.Resolve(arg) is "--key" or "--key-file" or "--account" or "--shell" or "--firewall" or "--java-path"
+                or "--skip-verification");
 
     // A refused option fails the custom action too, and its stderr never reaches the MSI log either.
     private static (SshSetupOptions? Options, string? Error) ParseAndRecord(string[] args, Func<string, string> readFile,
@@ -108,7 +120,7 @@ internal static class SetupSshCommand
         Func<string, bool> fileExists, string machineName, string? systemRoot = null, string? programFiles = null)
     {
         var (values, error) = CliOptionParser.ParseValues(args, Name, Aliases,
-            "--key", "--key-file", "--account", "--shell", "--firewall");
+            "--key", "--key-file", "--account", "--shell", "--firewall", "--java-path", "--skip-verification");
         if (values is null)
         {
             return (null, error);
@@ -172,20 +184,36 @@ internal static class SetupSshCommand
         var firewall = true;
         if (values.TryGetValue("--firewall", out var firewallText))
         {
-            switch (CliCommands.TrimQuoted(firewallText).ToLowerInvariant())
+            if (Switch(firewallText) is not { } firewallOn)
             {
-                case "1" or "true" or "yes" or "on":
-                    break;
-                case "" or "0" or "false" or "no" or "off":
-                    firewall = false;
-                    break;
-                default:
-                    return (null, "Error: --firewall must be true or false.");
+                return (null, "Error: --firewall must be true or false.");
             }
+
+            firewall = firewallOn;
         }
 
-        return (new SshSetupOptions(account, keys, shell, firewall), null);
+        var skip = false;
+        if (values.TryGetValue("--skip-verification", out var skipText))
+        {
+            if (Switch(skipText) is not { } skipOn)
+            {
+                return (null, "Error: --skip-verification must be true or false.");
+            }
+
+            skip = skipOn;
+        }
+
+        var javaPath = UpdateSecretOptions.SanitizePathArgument(Value("--java-path"));
+        return (new SshSetupOptions(account, keys, shell, firewall, javaPath, skip), null);
     }
+
+    /// <summary>1/true/yes/on, or blank/0/false/no/off (blank is off: an empty installer property); null otherwise.</summary>
+    private static bool? Switch(string text) => CliCommands.TrimQuoted(text).ToLowerInvariant() switch
+    {
+        "1" or "true" or "yes" or "on" => true,
+        "" or "0" or "false" or "no" or "off" => false,
+        _ => null,
+    };
 }
 
 /// <summary>

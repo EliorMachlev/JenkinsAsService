@@ -54,7 +54,7 @@
            JENKINS_SSH_SHELL                       cmd (default), powershell, pwsh, an .exe path, or keep.
            JENKINS_SSH_FIREWALL                    1 (default) opens the sshd port; 0 / false / no / off does not. -->
     <Property Id="JENKINS_CONNECTION_MODE" Value="$(var.JasDefaultConnectionMode)" Secure="yes" />
-    <Property Id="JENKINS_SSH_KEY" Secure="yes" />
+    <Property Id="JENKINS_SSH_KEY" Secure="yes" Hidden="yes" />
     <Property Id="JENKINS_SSH_KEY_FILE" Secure="yes" />
     <Property Id="JENKINS_SSH_ACCOUNT" Secure="yes" />
     <Property Id="JENKINS_SSH_SHELL" Value="$(var.JasDefaultSshShell)" Secure="yes" />
@@ -577,13 +577,18 @@
     <!-- The machine side of an Ssh-mode install (#113): the OpenSSH Server capability, the agent account, the
          controller's key, the agent-only sshd_config block, the firewall rule and the default shell. See
          SetupSshCommand for what each step does. Return is the default (check): an Ssh agent the controller cannot
-         reach is not an install. Every value is quoted; an empty one is treated as not given. HideTarget like the
-         secret-bearing actions: a public key is not a secret, but the account and the key file are nobody else's
-         business in a verbose log either. RollbackSetupSsh undoes the sshd_config block, the keys file and the firewall
-         rule; it leaves the capability and a created account, as remove-ssh on uninstall does. -->
+         reach is not an install: setup-ssh ends by checking the result (SshSetupVerifier: sshd running, the keys file,
+         the firewall rule, sshd -T's effective config for the account, sshd's banner on its port, java.exe), and
+         JENKINS_SKIP_VERIFICATION=1 skips the port and java.exe checks as it skips WriteConfig's. Every value is quoted;
+         an empty one is treated as not given. The Java path goes LAST, as in WriteConfig: a trailing backslash can only
+         eat its closing quote. 249 of the 255 characters CustomAction.Target holds (ICE03), hence the short kf alias of key-file.
+         HideTarget, and JENKINS_SSH_KEY is Hidden and forwarded by the bundle as a secret: a public key is not secret,
+         but it is handled as one so it appears in no log, and the account and the key file are nobody else's business
+         in a verbose log either. RollbackSetupSsh undoes the sshd_config block, the keys file and the firewall rule; it
+         leaves the capability and a created account, as remove-ssh on uninstall does. -->
     <CustomAction Id="SetupSsh"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='setup-ssh --key "[JENKINS_SSH_KEY]" --account "[JENKINS_SSH_ACCOUNT]" --shell "[JENKINS_SSH_SHELL]" --firewall "[JENKINS_SSH_FIREWALL]" --key-file "[JENKINS_SSH_KEY_FILE]"'
+                  ExeCommand='setup-ssh --key "[JENKINS_SSH_KEY]" --account "[JENKINS_SSH_ACCOUNT]" --shell "[JENKINS_SSH_SHELL]" --firewall "[JENKINS_SSH_FIREWALL]" --kf "[JENKINS_SSH_KEY_FILE]" --skip-verification "[JENKINS_SKIP_VERIFICATION]" --java-path "[JENKINS_JAVA_PATH]"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
     <CustomAction Id="RollbackSetupSsh"
                   FileRef="JenkinsAsService.exe"

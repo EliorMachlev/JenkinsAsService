@@ -47,6 +47,18 @@ public class InstallerBundleForwardingAuthoringTests
     }
 
     [Fact]
+    public void Every_hidden_property_and_only_those_is_forwarded_as_a_secret()
+    {
+        // A Hidden property forwarded as a plain setting would be written to the bundle log and its registry-backed
+        // variable store; JENKINS_SSH_KEY (#113) is a public key, but is handled as a secret like the rest.
+        var hidden = All("Property").Where(p => (string?)p.Attribute("Hidden") == "yes").Select(p => Id(p)!).ToHashSet();
+
+        Forwarded("JasForwardedSecrets").Should().BeEquivalentTo(hidden);
+        Forwarded("JasForwardedSettings").Should().NotIntersectWith(hidden);
+        hidden.Should().Contain("JENKINS_SSH_KEY");
+    }
+
+    [Fact]
     public void Every_forwarded_name_is_an_installer_property_or_folder()
     {
         var known = All("Property").Concat(All("Directory")).Select(Id).ToHashSet();

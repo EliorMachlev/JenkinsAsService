@@ -1,0 +1,240 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Net;
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// The install-time checks of an Ssh-mode setup (#113), the counterpart of <c>update-secret</c>'s URL verification for
+/// an Inbound one: what the controller needs from this machine, read back from it after <see cref="SshSetup.Apply"/>.
+/// <list type="bullet">
+/// <item>Always: <c>sshd</c> is running, the keys file holds exactly the keys written, the firewall rule exists when one
+/// was asked for, and sshd's effective config for the agent account (<c>sshd -T -C user=...</c>) takes its keys from that
+/// file with public-key logon only. These check this setup's own writes and need no network.</item>
+/// <item>Unless skipped (<c>--skip-verification</c>, the installer's <c>JENKINS_SKIP_VERIFICATION=1</c>): sshd answers
+/// with its <c>SSH-</c> banner on the address and port it listens on, and <c>java.exe</c> is found.</item>
+/// </list>
+/// A failure fails <c>setup-ssh</c>, and so the install, which rolls the setup back.
+/// </summary>
+internal static class SshSetupVerifier
+{
+    /// <summary>How long sshd, just restarted, has to answer on its port.</summary>
+    internal static readonly TimeSpan BannerWait = TimeSpan.FromSeconds(15);
+
+    private const string SkipHint = " To install anyway, set JENKINS_SKIP_VERIFICATION=1 (setup-ssh --skip-verification true).";
+
+    /// <summary>Runs every check, logging each failure. True when all passed.</summary>
+    internal static bool Verify(SshSetupOptions options, ISshHost host, string configPath, string keysPath, int configuredPort,
+        Action<string> log)
+    {
+        var ok = true;
+        void Fail(string message)
+        {
+            log($"Error: {message}");
+            ok = false;
+        }
+
+        if (host.ServerState() != SshServerState.Running)
+        {
+            Fail("the sshd service is not running after setup.");
+        }
+
+        if (!string.Equals(host.ReadText(keysPath), options.AuthorizedKeys, StringComparison.Ordinal))
+        {
+            Fail($"{keysPath} does not hold the key(s) just written.");
+        }
+
+        if (options.Firewall && !host.FirewallRuleExists(SshSetup.FirewallRuleName))
+        {
+            Fail($"the Windows Firewall rule '{SshSetup.FirewallRuleName}' is missing after it was added.");
+        }
+
+        var effective = host.EffectiveConfig(configPath, options.Account.MatchPattern, out var effectiveError);
+        if (effective is null)
+        {
+            Fail($"sshd -T could not show the effective config for {options.Account.MatchPattern}: {effectiveError}");
+        }
+        else
+        {
+            foreach (var problem in EffectiveConfigProblems(SshEffectiveConfig.Parse(effective), host.ConfigDirectory, keysPath))
+            {
+                Fail($"sshd's effective config for {options.Account.MatchPattern} {problem}");
+            }
+        }
+
+        if (options.SkipVerification)
+        {
+            log("Verification skipped (--skip-verification): the sshd port and java.exe were not checked.");
+            return ok;
+        }
+
+        var (address, port) = effective is null
+            ? (IPAddress.Loopback.ToString(), configuredPort)
+            : SshEffectiveConfig.Parse(effective).ProbeTarget(configuredPort);
+        if (host.ReadBanner(address, port, BannerWait, out var bannerError) is { } banner)
+        {
+            log($"sshd answers on {Endpoint(address, port)}: {banner}");
+        }
+        else
+        {
+            Fail($"sshd does not answer on {Endpoint(address, port)}: {bannerError}.{SkipHint}");
+        }
+
+        if (!VerifyJava(options.JavaPath, host, log))
+        {
+            Fail($"--java-path '{options.JavaPath}' does not contain java.exe (it must be the folder holding it, a JDK's bin).{SkipHint}");
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// Why the effective settings would not give the controller the logon this setup intends, empty when they do. The
+    /// keys file may come back as written (<c>__PROGRAMDATA__/ssh/...</c>) or expanded; either must name
+    /// <paramref name="keysPath"/>.
+    /// </summary>
+    internal static IEnumerable<string> EffectiveConfigProblems(SshEffectiveConfig config, string configDirectory, string keysPath)
+    {
+        var keysFile = config.Value("authorizedkeysfile");
+        if (keysFile is null || !NamesKeysFile(keysFile, configDirectory, keysPath))
+        {
+            yield return $"takes its keys from '{keysFile ?? "(nothing)"}', not {keysPath}: an earlier line in sshd_config wins for it.";
+        }
+
+        if (!string.Equals(config.Value("pubkeyauthentication"), "yes", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return "does not allow public-key logon (PubkeyAuthentication).";
+        }
+
+        if (!string.Equals(config.Value("passwordauthentication"), "no", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return "still allows password logon (PasswordAuthentication).";
+        }
+
+        if (!string.Equals(config.Value("authenticationmethods"), "publickey", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return $"has AuthenticationMethods '{config.Value("authenticationmethods") ?? "(none)"}', not publickey.";
+        }
+    }
+
+    private static bool NamesKeysFile(string value, string configDirectory, string keysPath)
+    {
+        if (string.Equals(value, SshdConfigEditor.AuthorizedKeysConfigPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var programData = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(configDirectory)) ?? string.Empty;
+        static string Normal(string path) => path.Replace('\\', '/').TrimEnd('/');
+        var expanded = value.Replace("__PROGRAMDATA__", Normal(programData), StringComparison.OrdinalIgnoreCase);
+        return string.Equals(Normal(expanded), Normal(keysPath), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A given Java folder must hold <c>java.exe</c> (false). A blank one is looked for in the machine JAVA_HOME and Path,
+    /// which a new SSH session sees; not finding it is a warning only, since the controller's node configuration can
+    /// name the Java to launch.
+    /// </summary>
+    private static bool VerifyJava(string? javaPath, ISshHost host, Action<string> log)
+    {
+        if (javaPath is not null)
+        {
+            var java = Path.Join(javaPath, "java.exe");
+            if (!host.FileExists(java))
+            {
+                return false;
+            }
+
+            log($"java.exe found: {java}.");
+            return true;
+        }
+
+        var candidates = new List<string>();
+        if (host.MachineVariable("JAVA_HOME") is { Length: > 0 } javaHome)
+        {
+            candidates.Add(Path.Join(javaHome.Trim().Trim('"'), "bin", "java.exe"));
+        }
+
+        candidates.AddRange((host.MachineVariable("Path") ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(folder => Path.Join(folder.Trim('"'), "java.exe")));
+
+        if (candidates.FirstOrDefault(host.FileExists) is { } found)
+        {
+            log($"java.exe found for SSH sessions: {found}.");
+        }
+        else
+        {
+            log("Warning: no java.exe in the machine JAVA_HOME or Path, so the controller's launch command must name the "
+                + "Java to run (the node's JavaPath setting), or install a JDK.");
+        }
+
+        return true;
+    }
+
+    private static string Endpoint(string address, int port) =>
+        address.Contains(':', StringComparison.Ordinal) ? $"[{address}]:{port}" : $"{address}:{port}";
+}
+
+/// <summary>The output of <c>sshd -T</c>: one lower-case keyword and its value per line; some keywords repeat.</summary>
+internal sealed class SshEffectiveConfig
+{
+    private readonly ILookup<string, string> _values;
+
+    private SshEffectiveConfig(ILookup<string, string> values) => _values = values;
+
+    internal static SshEffectiveConfig Parse(string output) =>
+        new(output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => line.Split(' ', 2, StringSplitOptions.TrimEntries))
+            .Where(parts => parts.Length == 2)
+            .ToLookup(parts => parts[0].ToLowerInvariant(), parts => parts[1], StringComparer.Ordinal));
+
+    /// <summary>The keyword's first value, or null.</summary>
+    internal string? Value(string keyword) => _values[keyword].FirstOrDefault();
+
+    /// <summary>
+    /// Where to look for sshd's banner: its first <c>listenaddress</c>, with a wildcard (<c>0.0.0.0</c>, <c>[::]</c>)
+    /// replaced by the matching loopback address; else loopback and its first <c>port</c>, else
+    /// <paramref name="fallbackPort"/>.
+    /// </summary>
+    internal (string Address, int Port) ProbeTarget(int fallbackPort)
+    {
+        var port = int.TryParse(Value("port"), out var p) && p is > 0 and <= 65535 ? p : fallbackPort;
+        var listen = Value("listenaddress");
+        if (listen is null)
+        {
+            return (IPAddress.Loopback.ToString(), port);
+        }
+
+        string host;
+        var separator = listen.LastIndexOf(':');
+        if (listen.StartsWith('['))
+        {
+            var close = listen.IndexOf(']', StringComparison.Ordinal);
+            host = close > 0 ? listen[1..close] : listen.Trim('[', ']');
+            separator = close > 0 && close + 1 < listen.Length && listen[close + 1] == ':' ? close + 1 : -1;
+        }
+        else
+        {
+            host = separator > 0 && listen.IndexOf(':') == separator ? listen[..separator] : listen;
+            separator = host.Length < listen.Length ? separator : -1;
+        }
+
+        if (separator > 0 && int.TryParse(listen[(separator + 1)..], out var listenPort) && listenPort is > 0 and <= 65535)
+        {
+            port = listenPort;
+        }
+
+        if (!IPAddress.TryParse(host, out var ip))
+        {
+            return (host, port);
+        }
+
+        if (ip.Equals(IPAddress.Any))
+        {
+            return (IPAddress.Loopback.ToString(), port);
+        }
+
+        return ip.Equals(IPAddress.IPv6Any) ? (IPAddress.IPv6Loopback.ToString(), port) : (ip.ToString(), port);
+    }
+}

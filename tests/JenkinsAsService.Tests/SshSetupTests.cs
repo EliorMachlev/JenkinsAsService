@@ -494,6 +494,148 @@ public sealed class SshSetupTests
     }
 
     /// <summary>An in-memory machine: files, accounts, firewall rules and a call log.</summary>
+    // ─── SshSetupVerifier ────────────────────────────────────────────────────
+
+    private static SshSetupOptions Verified(string? javaPath = null, bool skip = false, bool firewall = true) =>
+        Options(firewall: firewall) with { JavaPath = javaPath, SkipVerification = skip };
+
+    [Fact]
+    public void A_setup_is_checked_read_back_and_probed_on_loopback()
+    {
+        var host = new FakeSshHost();
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeTrue(string.Join("\n", log));
+
+        host.Probes.Should().Equal(("::1", 22));
+        log.Should().Contain(l => l.StartsWith("sshd answers on [::1]:22: SSH-2.0-", StringComparison.Ordinal));
+        log.Should().Contain(l => l.StartsWith("Warning: no java.exe", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sshd_not_answering_fails_the_setup_and_names_the_escape()
+    {
+        var host = new FakeSshHost { BannerError = "connection refused" };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("does not answer on [::1]:22: connection refused", StringComparison.Ordinal)
+            && l.Contains("JENKINS_SKIP_VERIFICATION=1", StringComparison.Ordinal));
+        log.Should().NotContain(l => l.StartsWith("SSH agent ready", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Skipping_verification_skips_only_the_port_and_java_checks()
+    {
+        var host = new FakeSshHost { BannerError = "refused", Effective = "authorizedkeysfile .ssh/authorized_keys\n" };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(javaPath: @"C:\nowhere", skip: true), host, log.Add).Should().BeFalse();
+
+        host.Probes.Should().BeEmpty();
+        log.Should().Contain(l => l.Contains("takes its keys from '.ssh/authorized_keys'", StringComparison.Ordinal));
+        log.Should().Contain(l => l.StartsWith("Verification skipped", StringComparison.Ordinal));
+        log.Should().NotContain(l => l.Contains("java.exe'", StringComparison.Ordinal) || l.Contains("--java-path", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_java_path_without_java_exe_fails_and_one_with_it_passes()
+    {
+        var log = new List<string>();
+        SshSetup.Apply(Verified(javaPath: @"C:\jdk\bin"), new FakeSshHost(), log.Add).Should().BeFalse();
+        log.Should().Contain(l => l.Contains(@"--java-path 'C:\jdk\bin' does not contain java.exe", StringComparison.Ordinal));
+
+        var host = new FakeSshHost();
+        host.ExistingFiles.Add(Path.Join(@"C:\jdk\bin", "java.exe"));
+        SshSetup.Apply(Verified(javaPath: @"C:\jdk\bin"), host, _ => { }).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_blank_java_path_finds_the_machine_java_home()
+    {
+        var host = new FakeSshHost();
+        host.MachineVariables["JAVA_HOME"] = @"C:\jdk";
+        var java = Path.Join(@"C:\jdk", "bin", "java.exe");
+        host.ExistingFiles.Add(java);
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeTrue();
+
+        log.Should().Contain($"java.exe found for SSH sessions: {java}.");
+    }
+
+    [Fact]
+    public void A_missing_firewall_rule_or_changed_keys_file_fails_the_setup()
+    {
+        var host = new FakeSshHost();
+        var log = new List<string>();
+        var keysPath = host.Path(SshdConfigEditor.AuthorizedKeysFileName);
+        var options = Verified();
+        SshSetup.Apply(options, host, _ => { }).Should().BeTrue();
+        host.FirewallRules.Clear();
+        host.Files[keysPath] = "tampered\n";
+
+        SshSetupVerifier.Verify(options, host, host.Path("sshd_config"), keysPath, 22, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("does not hold the key(s) just written", StringComparison.Ordinal));
+        log.Should().Contain(l => l.Contains($"'{SshSetup.FirewallRuleName}' is missing", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_unreadable_effective_config_fails_the_setup_and_probes_the_configured_port()
+    {
+        var host = new FakeSshHost { EffectiveError = "exit code 255. bad" };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("sshd -T could not show the effective config for jenkins: exit code 255. bad", StringComparison.Ordinal));
+        host.Probes.Should().Equal(("127.0.0.1", 22));
+    }
+
+    [Theory]
+    [InlineData("authorizedkeysfile __PROGRAMDATA__/ssh/jenkinsasservice_authorized_keys", true)]
+    [InlineData("authorizedkeysfile __programdata__/SSH/JenkinsAsService_authorized_keys", true)]
+    [InlineData("authorizedkeysfile {ProgramData}/ssh/jenkinsasservice_authorized_keys", true)]
+    [InlineData("authorizedkeysfile .ssh/authorized_keys", false)]
+    [InlineData("authorizedkeysfile __PROGRAMDATA__/ssh/administrators_authorized_keys", false)]
+    public void The_keys_file_may_come_back_as_written_or_expanded(string line, bool ours)
+    {
+        var host = new FakeSshHost();
+        var programData = Path.GetDirectoryName(host.ConfigDirectory)!.Replace('\\', '/');
+        var config = SshEffectiveConfig.Parse(line.Replace("{ProgramData}", programData, StringComparison.Ordinal)
+            + "\npubkeyauthentication yes\npasswordauthentication no\nauthenticationmethods publickey\n");
+
+        SshSetupVerifier.EffectiveConfigProblems(config, host.ConfigDirectory, host.Path(SshdConfigEditor.AuthorizedKeysFileName))
+            .Should().HaveCount(ours ? 0 : 1);
+    }
+
+    [Fact]
+    public void A_password_or_extra_method_in_the_effective_config_is_reported()
+    {
+        var host = new FakeSshHost();
+        var config = SshEffectiveConfig.Parse(
+            "authorizedkeysfile __PROGRAMDATA__/ssh/jenkinsasservice_authorized_keys\npubkeyauthentication no\n"
+            + "passwordauthentication yes\nauthenticationmethods publickey,password\n");
+
+        SshSetupVerifier.EffectiveConfigProblems(config, host.ConfigDirectory, host.Path(SshdConfigEditor.AuthorizedKeysFileName))
+            .Should().HaveCount(3);
+    }
+
+    [Theory]
+    [InlineData("", 2222, "127.0.0.1", 2222)]
+    [InlineData("port 2200", 22, "127.0.0.1", 2200)]
+    [InlineData("port 22\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22", 22, "127.0.0.1", 22)]
+    [InlineData("port 22\nlistenaddress [::]:2022", 22, "::1", 2022)]
+    [InlineData("listenaddress 10.0.0.5:22", 22, "10.0.0.5", 22)]
+    [InlineData("listenaddress [fe80::1]:23", 22, "fe80::1", 23)]
+    [InlineData("port 24\nlistenaddress 10.0.0.5", 22, "10.0.0.5", 24)]
+    public void The_probe_target_follows_the_first_listen_address(string output, int fallback, string address, int port)
+    {
+        SshEffectiveConfig.Parse(output).ProbeTarget(fallback).Should().Be((address, port));
+    }
+
     private sealed class FakeSshHost : ISshHost
     {
         public FakeSshHost()
@@ -593,5 +735,53 @@ public sealed class SshSetupTests
         }
 
         public bool RemoveFirewallRule(string name) => FirewallRules.Remove(name);
+
+        /// <summary>What sshd -T prints; null derives it from sshd_config (the agent block applies, or not).</summary>
+        public string? Effective { get; set; }
+
+        public string? EffectiveError { get; set; }
+
+        public string? BannerError { get; set; }
+
+        public List<(string Address, int Port)> Probes { get; } = [];
+
+        public HashSet<string> ExistingFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Dictionary<string, string> MachineVariables { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool FirewallRuleExists(string name) => FirewallRules.ContainsKey(name);
+
+        public string? EffectiveConfig(string configPath, string user, out string? error)
+        {
+            error = EffectiveError;
+            if (EffectiveError is not null)
+            {
+                return null;
+            }
+
+            if (Effective is not null)
+            {
+                return Effective;
+            }
+
+            var config = Files[configPath];
+            var port = SshdConfigEditor.ConfiguredPort(config);
+            return config.Contains(SshdConfigEditor.BeginMarker, StringComparison.Ordinal)
+                ? $"port {port}\nlistenaddress [::]:{port}\nlistenaddress 0.0.0.0:{port}\npubkeyauthentication yes\n"
+                    + $"passwordauthentication no\nauthenticationmethods publickey\nauthorizedkeysfile {SshdConfigEditor.AuthorizedKeysConfigPath}\n"
+                : $"port {port}\npubkeyauthentication yes\npasswordauthentication yes\nauthenticationmethods any\n"
+                    + "authorizedkeysfile .ssh/authorized_keys\n";
+        }
+
+        public string? ReadBanner(string address, int port, TimeSpan wait, out string? error)
+        {
+            Probes.Add((address, port));
+            error = BannerError;
+            return BannerError is null ? "SSH-2.0-OpenSSH_for_Windows_9.5" : null;
+        }
+
+        public bool FileExists(string path) => ExistingFiles.Contains(path);
+
+        public string? MachineVariable(string name) => MachineVariables.GetValueOrDefault(name);
     }
 }
