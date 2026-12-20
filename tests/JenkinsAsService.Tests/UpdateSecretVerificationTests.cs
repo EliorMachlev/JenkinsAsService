@@ -655,6 +655,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     // A stored mistyped value the run itself replaces is judged as replaced, or the run that repairs it is refused.
     [Theory]
     [InlineData("Connection", "AgentName", "--merge", "--agent-name", "good-name")]
+    [InlineData("Connection", "AgentName", "--merge", "--cm", "Inbound", "--agent-name", "good-name")]
     [InlineData("Connection", "Url", "--merge", "--url", "https://j:8443")]
     [InlineData("Agent", "JavaPath", "--merge", "--java-path", "C:\\Java\\bin", "--svs")]
     [InlineData("Connection", "AgentName", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
