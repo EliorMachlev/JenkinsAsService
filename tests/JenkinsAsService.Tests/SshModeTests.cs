@@ -143,6 +143,29 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
+    public void A_check_that_throws_is_logged_and_the_worker_keeps_checking()
+    {
+        // An access or I/O error in either check must not escape: an unhandled exception stops the service with no
+        // SCM recovery.
+        var logger = new CapturingLogger<SshHealthWorker>();
+        var fail = true;
+        var probe = new ThrowingProbe(() => fail);
+        var settings = Options.Create(new ServiceSettings { Connection = new() { Mode = ConnectionMode.Ssh } });
+        var worker = new SshHealthWorker(logger, settings, probe, Substitute.For<IHostApplicationLifetime>(),
+            new ServiceExitStatus(), TimeSpan.FromHours(1),
+            () => fail ? throw new UnauthorizedAccessException("denied") : JavaFolder());
+
+        worker.Invoking(w => w.CheckOnce()).Should().NotThrow();
+        fail = false;
+        worker.CheckOnce();
+
+        logger.Messages.Should().ContainSingle(m => m.Contains("could not be read"));
+        logger.Messages.Should().ContainSingle(m => m.Contains("Java could not be checked") && m.Contains("denied"));
+        logger.Messages.Should().ContainSingle(m => m.Contains("is running"), "the next pass checks again");
+        logger.Messages.Should().ContainSingle(m => m.Contains("Java for SSH-launched agents"));
+    }
+
+    [Fact]
     public void Java_found_only_through_JAVA_HOME_is_a_problem()
     {
         var configured = Path.Join(_tempDir, "empty");
@@ -397,14 +420,20 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Theory]
-    [InlineData("good-name\n", 0)]
-    [InlineData("\n", 1)]
-    public void An_interactive_switch_to_inbound_judges_the_prompted_agent_name(string agentNameInput, int expected)
+    [InlineData("good-name\n", 0, false)]
+    [InlineData("\n", 1, false)]
+    // With --url the start-up validation can run before the prompts: the stored invalid name must not refuse then.
+    [InlineData("good-name\n", 0, true)]
+    [InlineData("\n", 1, true)]
+    public void An_interactive_switch_to_inbound_judges_the_prompted_agent_name(string agentNameInput, int expected,
+        bool urlGiven)
     {
         const string config = """{"Jenkins":{"Connection":{"Mode":"Ssh","AgentName":"bad/name"}}}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
 
-        var (code, stderr) = RunInteractive($"https://jenkins:8443\n{agentNameInput}\n", promptsAgentName: true);
+        var (code, stderr) = urlGiven
+            ? RunInteractive($"{agentNameInput}\n", promptsAgentName: true, url: "https://jenkins:8443")
+            : RunInteractive($"https://jenkins:8443\n{agentNameInput}\n", promptsAgentName: true);
 
         code.Should().Be(expected, stderr);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
@@ -419,7 +448,7 @@ public sealed class SshModeTests : IDisposable
         }
     }
 
-    private (int Code, string Stderr) RunInteractive(string input, bool promptsAgentName = false)
+    private (int Code, string Stderr) RunInteractive(string input, bool promptsAgentName = false, string? url = null)
     {
         var (originalIn, originalOut, originalError) = (Console.In, Console.Out, Console.Error);
         using var stdin = new StringReader(input);
@@ -430,10 +459,10 @@ public sealed class SshModeTests : IDisposable
         Console.SetError(stderr);
         try
         {
-            var code = UpdateSecretCommand.Run(
-                promptsAgentName
-                    ? [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected"]
-                    : [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected", "--agent-name", "a"],
+            string[] args = promptsAgentName
+                ? [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected"]
+                : [UpdateSecretCommand.Name, "--cm", "Inbound", "--secret", "s", "--mode", "Unprotected", "--agent-name", "a"];
+            var code = UpdateSecretCommand.Run(url is null ? args : [.. args, "--url", url],
                 _tempDir, TestVerifiers.AlwaysReachable(), stdin);
             return (code, stderr.ToString());
         }
@@ -528,6 +557,12 @@ public sealed class SshModeTests : IDisposable
         var worker = new SshHealthWorker(logger, settings, probe, lifetime, status ?? new ServiceExitStatus(),
             interval ?? TimeSpan.FromHours(1), () => javaHome);
         return (worker, logger, lifetime);
+    }
+
+    private sealed class ThrowingProbe(Func<bool> fail) : ISshServerProbe
+    {
+        public SshServerState Probe() =>
+            fail() ? throw new UnauthorizedAccessException("denied") : SshServerState.Running;
     }
 
     private sealed class FakeProbe(SshServerState state) : ISshServerProbe

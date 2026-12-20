@@ -540,17 +540,19 @@ public static class UpdateSecretCommand
 
     // ─── Interactive mode ─────────────────────────────────────────────────────
 
-    // Stands in, in the type check before the prompts, for a value a prompt will supply: any string is well typed.
+    // Stands in, in the checks before the prompts, for a value a prompt will supply: any string is well typed, and
+    // this one is a valid agent name, so a stored invalid one does not refuse the run that prompts for its replacement.
     private const string PromptedValue = "(prompted)";
 
     private static int RunInteractive(string basePath, ParseState args, UpdateSecretVerifier verifier, TextReader input)
     {
         // Before any prompt: a proxy-credential combination the service would refuse is not worth typing a secret for.
-        // The agent name and Java path are prompted for, so a stored mistyped one is judged after the prompts, once it
-        // is known whether the operator replaced it.
+        // The agent name and Java path are prompted for, so a stored mistyped or invalid one is judged after the
+        // prompts, once it is known whether the operator replaced it.
         if (!CheckTypesBeforeWrite(basePath, args, verifier, fullWrite: true,
                 agentName: args.AgentName ?? PromptedValue, javaPath: args.JavaPath ?? PromptedValue)
-            || !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true))
+            || !CheckCombinationsBeforeWrite(basePath, args, verifier, fullWrite: true,
+                agentName: args.AgentName ?? PromptedValue))
         {
             return 1;
         }

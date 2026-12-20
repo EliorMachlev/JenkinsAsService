@@ -97,7 +97,7 @@ internal sealed class SshHealthWorker : BackgroundService
     /// <summary>One pass: probe both, log what changed since the last pass.</summary>
     internal void CheckOnce()
     {
-        var sshd = _probe.Probe();
+        var sshd = ProbeSshd();
         if (sshd != _lastSshd)
         {
             LogSshd(sshd);
@@ -140,6 +140,26 @@ internal sealed class SshHealthWorker : BackgroundService
         catch (InvalidOperationException ex)
         {
             return (ex.Message, null);
+        }
+        catch (Exception ex)
+        {
+            // An I/O or access error reading the Java home: reported, and checked again next pass. The worker keeps
+            // running; an unhandled exception would stop the service with no recovery.
+            return ($"Java could not be checked ({ex.GetType().Name}: {ex.Message}).", null);
+        }
+    }
+
+    // A probe that throws reports Unknown rather than ending the worker.
+    private SshServerState ProbeSshd()
+    {
+        try
+        {
+            return _probe.Probe();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Probing {Service} failed.", WindowsSshServerProbe.ServiceName);
+            return SshServerState.Unknown;
         }
     }
 

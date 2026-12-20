@@ -58,8 +58,9 @@ internal sealed class WindowsSshServerProbe : ISshServerProbe
         {
             return SshServerState.NotInstalled;
         }
-        catch (InvalidOperationException)
+        catch (Exception)
         {
+            // Access denied, an RPC failure, ...: unknown, never a reason for the health worker to stop.
             return SshServerState.Unknown;
         }
     }
