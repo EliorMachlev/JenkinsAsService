@@ -421,7 +421,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td><code>JENKINS_SSH_ACCOUNT</code></td>
             <td>No</td>
             <td><code>jenkins</code></td>
-            <td>The account the controller logs on as: <code>user</code> or <code>.\user</code> (a local user, created with a random password it never uses, since only key logon is allowed) or <code>DOMAIN\user</code> (must already exist; give the NetBIOS domain name, <code>CORP\user</code>, not <code>corp.example.com\user</code>, since <code>sshd</code> matches the NetBIOS logon name)</td>
+            <td>The account the controller logs on as: <code>user</code> or <code>.\user</code> (a local user, created with a random password it never uses, since only key logon is allowed) or <code>DOMAIN\user</code> (must already exist; a DNS domain such as <code>corp.example.com\user</code> is set up under the NetBIOS name Windows gives it, <code>CORP\user</code>, since that is the logon name <code>sshd</code> matches)</td>
           </tr>
           <tr>
             <td><code>JENKINS_SSH_SHELL</code></td>

@@ -40,10 +40,12 @@ internal static class SshSetup
     /// <summary>Runs every step. False (with the reason logged) at the first that fails; later steps do not run.</summary>
     internal static bool Apply(SshSetupOptions options, ISshHost host, Action<string> log)
     {
-        if (!EnsureServer(host, log) || !EnsureAccount(options.Account, host, log))
+        if (!EnsureServer(host, log) || EnsureAccount(options.Account, host, log) is not { } account)
         {
             return false;
         }
+
+        options = options with { Account = account };
 
         var keysPath = Path.Join(host.ConfigDirectory, SshdConfigEditor.AuthorizedKeysFileName);
         host.WriteAuthorizedKeys(keysPath, options.AuthorizedKeys, options.Account);
@@ -192,31 +194,39 @@ internal static class SshSetup
         return true;
     }
 
-    private static bool EnsureAccount(SshAgentAccount account, ISshHost host, Action<string> log)
+    /// <summary>The account to set up, under the name sshd matches; null (with the reason logged) when it cannot be.</summary>
+    private static SshAgentAccount? EnsureAccount(SshAgentAccount account, ISshHost host, Action<string> log)
     {
         if (host.AccountExists(account))
         {
             log($"Agent account {account.QualifiedName} exists.");
-            return true;
+            var named = account.WithWindowsName(host.AccountWindowsName(account));
+            if (!string.Equals(named.QualifiedName, account.QualifiedName, StringComparison.OrdinalIgnoreCase))
+            {
+                log($"Using {named.QualifiedName}, the name Windows gives {account.QualifiedName}: sshd matches the "
+                    + "logon name, which carries the domain's NetBIOS name.");
+            }
+
+            return named;
         }
 
         if (!account.IsLocal)
         {
             log($"Error: the account {account.QualifiedName} was not found. A domain account must exist already; "
                 + "only a local account is created.");
-            return false;
+            return null;
         }
 
         if (host.CreateLocalUser(account.User) is { } error)
         {
             log($"Error: the local user {account.User} could not be created: {error}");
-            return false;
+            return null;
         }
 
         // The password is random and never shown: sshd logs a key-authenticated user on without one (S4U).
         log($"Created the local user {account.User} (member of Users, random password that is not stored; "
             + "it logs on with the controller's key only).");
-        return true;
+        return account;
     }
 
     /// <summary>Validates <paramref name="text"/> with <c>sshd -t</c> next to the live file, swaps it in and restarts sshd.</summary>
@@ -393,6 +403,12 @@ internal interface ISshHost
     string? RestartServer();
 
     bool AccountExists(SshAgentAccount account);
+
+    /// <summary>
+    /// The existing account's name as Windows gives it from its SID (<c>DOMAIN\user</c>, NetBIOS domain), or null
+    /// when it cannot be looked up.
+    /// </summary>
+    string? AccountWindowsName(SshAgentAccount account);
 
     /// <summary>Creates a local user with a random password that never expires. Null on success, else the reason.</summary>
     string? CreateLocalUser(string user);

@@ -264,7 +264,6 @@ public sealed class SshSetupTests
     [InlineData("a,b", "spaces")]
     [InlineData("averyveryverylongusername", "at most 20")]
     [InlineData("bad/name", "at most 20")]
-    [InlineData("corp.example.com\\builder", "NetBIOS name (such as CORP\\builder)")]
     public void Unusable_account_names_are_refused(string name, string reason)
     {
         SshAgentAccount.Parse(name, Machine, out var error).Should().BeNull();
@@ -319,6 +318,34 @@ public sealed class SshSetupTests
     private static SshSetupOptions Options(SshShell? shell = null, bool firewall = true, string account = "jenkins",
         int? port = null, string? remote = null) =>
         new(SshAgentAccount.Parse(account, Machine, out _)!, Ed25519 + "\n", shell, firewall, Port: port, FirewallRemote: remote);
+
+    [Fact]
+    public void A_dns_domain_account_is_set_up_under_its_netbios_name()
+    {
+        var host = new FakeSshHost();
+        host.Accounts.Add("corp.example.com\\builder");
+        host.WindowsNames["corp.example.com\\builder"] = "CORP\\builder";
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(account: "corp.example.com\\builder"), host, log.Add).Should().BeTrue();
+
+        host.Files[host.Path("sshd_config")].Should().Contain("Match User corp\\builder")
+            .And.NotContain("corp.example.com");
+        host.Calls.Should().Contain($"WriteAuthorizedKeys {host.Path(SshdConfigEditor.AuthorizedKeysFileName)} CORP\\builder");
+        log.Should().Contain(l => l.Contains("Using CORP\\builder, the name Windows gives corp.example.com\\builder"));
+    }
+
+    [Theory]
+    [InlineData(null, "corp.example.com\\builder")]
+    [InlineData("", "corp.example.com\\builder")]
+    [InlineData("CORP\\", "corp.example.com\\builder")]
+    [InlineData("CORP\\builder", "CORP\\builder")]
+    public void The_windows_name_replaces_a_domain_account_name_only_when_usable(string? windowsName, string expected)
+    {
+        SshAgentAccount.Parse("corp.example.com\\builder", Machine, out _)!.WithWindowsName(windowsName)
+            .QualifiedName.Should().Be(expected);
+        SshAgentAccount.Parse("jenkins", Machine, out _)!.WithWindowsName("PC\\jenkins").QualifiedName.Should().Be("jenkins");
+    }
 
     [Fact]
     public void A_fresh_machine_is_set_up_in_order()
@@ -988,6 +1015,11 @@ public sealed class SshSetupTests
             Calls.Add($"AccountExists {account.QualifiedName}");
             return Accounts.Contains(account.QualifiedName);
         }
+
+        public string? AccountWindowsName(SshAgentAccount account) =>
+            WindowsNames.GetValueOrDefault(account.QualifiedName) ?? account.QualifiedName;
+
+        public Dictionary<string, string> WindowsNames { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public string? CreateLocalUser(string user)
         {

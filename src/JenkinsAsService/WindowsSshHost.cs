@@ -77,6 +77,18 @@ internal sealed class WindowsSshHost : ISshHost
         service.WaitForStatus(ServiceControllerStatus.Running, ServiceTimeout);
     });
 
+    public string? AccountWindowsName(SshAgentAccount account)
+    {
+        try
+        {
+            return ((NTAccount)AccountSid.Resolve(account.LookupName).Translate(typeof(NTAccount))).Value;
+        }
+        catch (Exception ex) when (ex is IdentityNotMappedException or SystemException)
+        {
+            return null;
+        }
+    }
+
     public bool AccountExists(SshAgentAccount account)
     {
         try
