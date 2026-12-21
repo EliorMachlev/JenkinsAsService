@@ -95,6 +95,44 @@ function Test-FirewallRule {
     return $null -ne (Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue)
 }
 
+# Runs a command line as SYSTEM (a one-off scheduled task) and returns its exit code and output. sshd -T needs it:
+# it resolves the account's groups for the stock "Match Group administrators" block with an S4U logon, which an
+# elevated administrator may not make ("ga_init, unable to resolve user"); the MSI's custom actions run as SYSTEM.
+function Invoke-AsSystem {
+    param([Parameter(Mandatory)][string]$CommandLine, [int]$TimeoutSeconds = 120)
+    $taskName = 'JenkinsAsService SSH verification'
+    $outFile = Join-Path $WorkFolder 'as-system.txt'
+    Remove-Item -Path $outFile -Force -ErrorAction SilentlyContinue
+    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /s /c `"$CommandLine > `"$outFile`" 2>&1`""
+    Register-ScheduledTask -TaskName $taskName -Action $action -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
+    try {
+        $started = (Get-Date).AddSeconds(-2)
+        Start-ScheduledTask -TaskName $taskName
+        $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+        do {
+            Start-Sleep -Milliseconds 500
+            $info = Get-ScheduledTaskInfo -TaskName $taskName
+            $done = $info.LastRunTime -ge $started -and (Get-ScheduledTask -TaskName $taskName).State -ne 'Running'
+        } until ($done -or (Get-Date) -gt $deadline)
+        if (-not $done) { throw "'$CommandLine' as SYSTEM did not finish within $TimeoutSeconds s" }
+        $output = if (Test-Path $outFile) { (Get-Content -Path $outFile -Raw) ?? '' } else { '' }
+        return [pscustomobject]@{ ExitCode = [int]$info.LastTaskResult; Output = $output.Replace("`r`n", "`n") }
+    }
+    finally {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+}
+
+# sshd's own account of the logons since $Since (OpenSSH for Windows logs to OpenSSH/Operational), for a failure.
+function Write-SshdLog {
+    param([Parameter(Mandatory)][datetime]$Since)
+    try {
+        Get-WinEvent -FilterHashtable @{ LogName = 'OpenSSH/Operational'; StartTime = $Since } -ErrorAction Stop |
+            Sort-Object TimeCreated | Select-Object -Last 40 | ForEach-Object { Write-Host "    sshd: $($_.Message)" }
+    }
+    catch { Write-Host "  OpenSSH/Operational: $($_.Exception.Message)" }
+}
+
 # The controller's side: ssh as the agent account with the private key, never prompting.
 function Invoke-AgentSsh {
     param([Parameter(Mandatory)][string[]]$Command, [string[]]$Options = @())
@@ -176,8 +214,9 @@ Assert-That (Test-BlockPresent) 'sshd_config has the agent block'
 Assert-That (Test-FirewallRule) "the firewall rule '$firewallRule' exists"
 
 # The question the unit tests cannot answer: does the real sshd read the keys file through __PROGRAMDATA__?
-$effective = Invoke-Tool -FilePath $sshdExe -Arguments @('-T', '-f', $sshdConfig, '-C', "user=$account,host=localhost,addr=127.0.0.1")
-Assert-That ($effective.ExitCode -eq 0) "sshd -T shows the effective config for $account (exit $($effective.ExitCode))"
+$effective = Invoke-AsSystem -CommandLine "`"$sshdExe`" -T -f `"$sshdConfig`" -C user=$account,host=localhost,addr=127.0.0.1"
+Assert-That ($effective.ExitCode -eq 0) "sshd -T, as SYSTEM, shows the effective config for $account (exit $($effective.ExitCode))"
+if ($effective.ExitCode -ne 0) { Write-Host "  sshd -T: $($effective.Output)" }
 $keysLine = @($effective.Output -split "`n" | Where-Object { $_ -match '^authorizedkeysfile ' }) | Select-Object -First 1
 Write-Host "  sshd -T: $keysLine"
 Assert-That ("$keysLine" -match 'jenkinsasservice_authorized_keys') "sshd takes $account's keys from the installer's file"
@@ -191,8 +230,14 @@ Assert-That ($null -ne $service -and $service.Status -eq 'Running') "service '$s
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 2. The controller logs on ==="
+$logonStart = Get-Date
 $whoami = Invoke-AgentSsh -Command @('whoami')
 Write-Host "  whoami: $($whoami.Output)"
+if ($whoami.ExitCode -ne 0) {
+    $verbose = Invoke-AgentSsh -Command @('whoami') -Options @('-vvv')
+    $verbose.Output -split "`n" | Select-Object -Last 40 | ForEach-Object { Write-Host "    ssh: $_" }
+    Write-SshdLog -Since $logonStart
+}
 Assert-That ($whoami.ExitCode -eq 0 -and $whoami.Output -match "\\$account\s*$") "ssh with the controller's key runs as $account"
 $java = Invoke-AgentSsh -Command @("`"$javaExe`" -version")
 Write-Host "  java -version: $(($java.Output -split "`n")[0])"
@@ -214,6 +259,8 @@ Assert-That ($rerun.Output -match 'sshd answers on .*: SSH-2\.0-') "verification
 Assert-That ($rerun.Output.Contains("java.exe found: $javaExe")) 'verification finds java.exe'
 Assert-That ($rerun.Output -match 'SSH agent ready') 'setup-ssh reports the agent ready'
 Assert-That ($rerun.Output -notmatch '(?m)^Error:') 'no check failed'
+# This run is an elevated administrator, not SYSTEM: sshd -T cannot resolve the account's groups here.
+Assert-That ($rerun.Output -match 'Warning: sshd -T could not resolve the groups of jenkins') 'outside SYSTEM the effective-config check is a warning'
 
 $badJava = Invoke-Tool -FilePath $exe -Arguments @('setup-ssh', '--key-file', $publicKeyFile, '--shell', 'keep', '--java-path', $env:SystemRoot)
 Assert-That ($badJava.ExitCode -eq 1) "setup-ssh fails for a --java-path without java.exe (exit $($badJava.ExitCode))"

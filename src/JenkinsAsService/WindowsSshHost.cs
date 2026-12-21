@@ -193,6 +193,15 @@ internal sealed class WindowsSshHost : ISshHost
         return exit == 0 ? output : null;
     }
 
+    public bool RunsAsSystem
+    {
+        get
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true;
+        }
+    }
+
     public string? ReadBanner(string address, int port, TimeSpan wait, out string? error)
     {
         var deadline = DateTime.UtcNow + wait;

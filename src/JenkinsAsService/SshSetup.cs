@@ -332,6 +332,12 @@ internal interface ISshHost
     string? EffectiveConfig(string configPath, string user, out string? error);
 
     /// <summary>
+    /// True when this process runs as LocalSystem. <c>sshd -T</c> resolves an account's groups (for sshd_config's
+    /// <c>Match Group</c> lines; Windows ships one) with an S4U logon only SYSTEM may make.
+    /// </summary>
+    bool RunsAsSystem { get; }
+
+    /// <summary>
     /// Connects to <paramref name="address"/>:<paramref name="port"/>, retrying for up to <paramref name="wait"/>, and
     /// returns the server's <c>SSH-</c> identification line, or null with the reason in <paramref name="error"/>.
     /// </summary>

@@ -594,6 +594,49 @@ public sealed class SshSetupTests
         host.Probes.Should().Equal(("127.0.0.1", 22));
     }
 
+    private const string GroupLookupError = "exit code 255. ga_init, unable to resolve user jenkins";
+
+    [Fact]
+    public void A_group_lookup_failure_outside_SYSTEM_is_a_warning_and_the_other_checks_still_run()
+    {
+        var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = false };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeTrue();
+
+        log.Should().Contain(l => l.StartsWith("Warning: sshd -T could not resolve the groups of jenkins", StringComparison.Ordinal)
+            && l.Contains("ga_init", StringComparison.Ordinal));
+        log.Should().NotContain(l => l.StartsWith("Error:", StringComparison.Ordinal));
+        host.Probes.Should().Equal(("127.0.0.1", 22));
+    }
+
+    [Fact]
+    public void A_group_lookup_failure_as_SYSTEM_still_fails_the_setup()
+    {
+        var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = true };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("sshd -T could not show the effective config for jenkins: " + GroupLookupError, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Another_sshd_T_failure_outside_SYSTEM_still_fails_the_setup()
+    {
+        var host = new FakeSshHost { EffectiveError = "exit code 255. bad", RunsAsSystem = false };
+
+        SshSetup.Apply(Verified(), host, _ => { }).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("exit code 255. ga_init, unable to resolve user jenkins", true)]
+    [InlineData("GA_INIT failed", true)]
+    [InlineData("exit code 255. bad", false)]
+    [InlineData(null, false)]
+    public void The_group_lookup_failure_is_recognised(string? error, bool expected) =>
+        SshSetupVerifier.NeedsSystemToResolveGroups(error).Should().Be(expected);
+
     [Theory]
     [InlineData("authorizedkeysfile __PROGRAMDATA__/ssh/jenkinsasservice_authorized_keys", true)]
     [InlineData("authorizedkeysfile __programdata__/SSH/JenkinsAsService_authorized_keys", true)]
@@ -740,6 +783,8 @@ public sealed class SshSetupTests
         public string? Effective { get; set; }
 
         public string? EffectiveError { get; set; }
+
+        public bool RunsAsSystem { get; set; } = true;
 
         public string? BannerError { get; set; }
 

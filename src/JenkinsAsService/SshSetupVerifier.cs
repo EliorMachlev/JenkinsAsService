@@ -50,7 +50,16 @@ internal static class SshSetupVerifier
         }
 
         var effective = host.EffectiveConfig(configPath, options.Account.MatchPattern, out var effectiveError);
-        if (effective is null)
+        if (effective is null && !host.RunsAsSystem && NeedsSystemToResolveGroups(effectiveError))
+        {
+            // Measured on a GitHub windows-latest runner: an elevated administrator gets "ga_init, unable to resolve
+            // user", while the same command run by the MSI as SYSTEM passes. A hand re-run (key rotation) is not a
+            // failed setup for that; the block was already checked with sshd -t.
+            log($"Warning: sshd -T could not resolve the groups of {options.Account.MatchPattern} for sshd_config's Match Group "
+                + "lines, which needs SYSTEM (an S4U logon), so the effective-config check was skipped. The installer runs it "
+                + $"as SYSTEM. ({effectiveError})");
+        }
+        else if (effective is null)
         {
             Fail($"sshd -T could not show the effective config for {options.Account.MatchPattern}: {effectiveError}");
         }
@@ -87,6 +96,10 @@ internal static class SshSetupVerifier
 
         return ok;
     }
+
+    /// <summary>OpenSSH for Windows' message when it cannot look up an account's groups (<c>ga_init</c>).</summary>
+    internal static bool NeedsSystemToResolveGroups(string? error) =>
+        error is not null && error.Contains("ga_init", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Why the effective settings would not give the controller the logon this setup intends, empty when they do. The
