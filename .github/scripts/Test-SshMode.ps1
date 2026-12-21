@@ -172,14 +172,15 @@ function Invoke-AgentSsh {
 # A SELECT returns its rows' first two fields as Action and Sequence, which is all 1c reads.
 function Invoke-MsiSql {
     param([Parameter(Mandatory)]$Installer, [Parameter(Mandatory)]$Database, [Parameter(Mandatory)][string]$Sql, [object[]]$Values = @())
-    $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @($Sql))
+    $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @([string]$Sql))
     try {
         $record = $null
         if ($Values.Count -gt 0) {
             $record = $Installer.GetType().InvokeMember('CreateRecord', 'InvokeMethod', $null, $Installer, @($Values.Count))
             for ($i = 0; $i -lt $Values.Count; $i++) {
-                $field = if ($Values[$i] -is [int]) { 'IntegerData' } else { 'StringData' }
-                $record.GetType().InvokeMember($field, 'SetProperty', $null, $record, @($i + 1, $Values[$i])) | Out-Null
+                # Plain [int]/[string]: a PSObject-wrapped value (cmdlet output) is a COM type mismatch.
+                $field, $value = if ($Values[$i] -is [int]) { 'IntegerData', [int]$Values[$i] } else { 'StringData', [string]$Values[$i] }
+                $record.GetType().InvokeMember($field, 'SetProperty', $null, $record, @([int]($i + 1), $value)) | Out-Null
             }
         }
         # Execute takes the record, or no argument at all: a null one is a COM type mismatch.
@@ -196,6 +197,7 @@ function Invoke-MsiSql {
         }
         return $rows
     }
+    catch { throw "MSI SQL failed: $Sql ($($_.Exception.InnerException.Message ?? $_.Exception.Message))" }
     finally { $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null }
 }
 
@@ -296,7 +298,7 @@ $cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
 $probe = "/d /c netsh advfirewall firewall show rule name=`"$firewallRule`" >nul && if exist `"$keysFile`" " +
     "(findstr /c:`"$blockMarker`" `"$sshdConfig`" >nul && exit 3) & exit 1"
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($failingMsi, 1))
+$database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @([string]$failingMsi, [int]1))
 try {
     $sequence = @(Invoke-MsiSql -Installer $installer -Database $database -Sql 'SELECT Action, Sequence FROM InstallExecuteSequence')
     $after = ($sequence | Where-Object Action -EQ 'SetupSsh').Sequence
@@ -305,9 +307,9 @@ try {
     $slot = ($finalize - 1)..($after + 1) | Where-Object { $_ -notin $taken } | Select-Object -First 1
     if ($null -eq $slot) { throw "No free InstallExecuteSequence number between SetupSsh ($after) and InstallFinalize ($finalize)." }
     # Type 50 (an exe named by a property) + 1024 (deferred) + 2048 (as SYSTEM, like SetupSsh).
-    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO Property (Property, Value) VALUES (?, ?)' -Values @('JasTestCmd', $cmdExe) | Out-Null
+    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO Property (Property, Value) VALUES (?, ?)' -Values @('JasTestCmd', [string]$cmdExe) | Out-Null
     Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO CustomAction (Action, Type, Source, Target) VALUES (?, ?, ?, ?)' `
-        -Values @('JasTestFail', 3122, 'JasTestCmd', $probe) | Out-Null
+        -Values @('JasTestFail', [int]3122, 'JasTestCmd', [string]$probe) | Out-Null
     Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO InstallExecuteSequence (Action, Condition, Sequence) VALUES (?, ?, ?)' `
         -Values @('JasTestFail', 'NOT Installed', [int]$slot) | Out-Null
     $database.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $database, $null) | Out-Null
