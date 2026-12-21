@@ -58,7 +58,7 @@ internal static class SshSetupSnapshot
 
     /// <summary>
     /// Puts back the files of the snapshot: <c>sshd_config</c> (checked with <c>sshd -t</c>, then sshd restarted; one
-    /// that did not exist loses only the agent block), the keys file (deleted when it did not exist), and the firewall
+    /// that did not exist loses only the agent block), the keys file with its DACL (deleted when it did not exist), and the firewall
     /// rule and stock rule as <see cref="SshFirewallState"/> had them. The snapshot is then discarded, unless a step
     /// failed. False (each failure logged) when something could not be put back.
     /// </summary>
@@ -88,11 +88,10 @@ internal static class SshSetupSnapshot
         var keysCopy = CopyPath(host, SshdConfigEditor.AuthorizedKeysFileName, kind);
         if (Had(SshdConfigEditor.AuthorizedKeysFileName))
         {
-            if (host.ReadText(keysPath) != host.ReadText(keysCopy))
-            {
-                host.CopyFile(keysCopy, keysPath);
-                log($"Put back the public key(s) {keysPath} held before setup-ssh.");
-            }
+            // Even when the text is the same: the copy carries the DACL too, and a run for another account with the
+            // same key gave that account the read access sshd checks, taking it from the account the copy names.
+            host.CopyFile(keysCopy, keysPath);
+            log($"Put back the public key(s) {keysPath} held before setup-ssh, with its access list.");
         }
         else if (host.DeleteFile(keysPath))
         {

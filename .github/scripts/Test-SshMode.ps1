@@ -14,6 +14,8 @@
         back, with the reason in the Application event log
       * a failure after setup-ssh's writes (sshd cannot bind a port this script holds) rolls the keys file and the
         sshd_config block back, leaving sshd_config as it was
+      * a failure after SetupSsh succeeded (an action added to a copy of the package) is undone by the MSI's
+        RollbackSetupSsh: the firewall rule, the keys file and the block go, sshd_config is as it was
       * a fresh Ssh-mode install: sshd installed, automatic and running; the agent account created; the keys file
         holding the controller's key; the agent block in sshd_config; sshd -T's effective config for the account
         naming that keys file with public-key logon only; the firewall rule; Connection:Mode = Ssh; the service
@@ -166,6 +168,35 @@ function Invoke-AgentSsh {
     return Invoke-Tool -FilePath $sshExe -Arguments $arguments
 }
 
+# Runs one MSI SQL statement on a database opened for writing; ? markers take $Values (an int is an integer field).
+# A SELECT returns its rows' first two fields as Action and Sequence, which is all 1c reads.
+function Invoke-MsiSql {
+    param([Parameter(Mandatory)]$Installer, [Parameter(Mandatory)]$Database, [Parameter(Mandatory)][string]$Sql, [object[]]$Values = @())
+    $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @($Sql))
+    try {
+        $record = $null
+        if ($Values.Count -gt 0) {
+            $record = $Installer.GetType().InvokeMember('CreateRecord', 'InvokeMethod', $null, $Installer, @($Values.Count))
+            for ($i = 0; $i -lt $Values.Count; $i++) {
+                $field = if ($Values[$i] -is [int]) { 'IntegerData' } else { 'StringData' }
+                $record.GetType().InvokeMember($field, 'SetProperty', $null, $record, @($i + 1, $Values[$i])) | Out-Null
+            }
+        }
+        $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @($record)) | Out-Null
+        $rows = @()
+        while ($Sql -like 'SELECT*') {
+            $row = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if ($null -eq $row) { break }
+            $rows += [pscustomobject]@{
+                Action   = $row.GetType().InvokeMember('StringData', 'GetProperty', $null, $row, 1)
+                Sequence = [int]$row.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $row, 2)
+            }
+        }
+        return $rows
+    }
+    finally { $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null }
+}
+
 # --------------------------------------------------------------------------------------------------
 Write-Host '=== 0. Machine and controller key ==='
 $capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
@@ -250,6 +281,57 @@ if ($null -ne $configBefore) {
 Assert-That ((Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $heldPort\s*$") "rollback removed Port $heldPort"
 Assert-That (-not (Test-Path $keysFile)) 'rollback removed the keys file'
 Assert-That (-not (Test-FirewallRule)) 'rollback left no firewall rule'
+
+# --------------------------------------------------------------------------------------------------
+# 1b's failure is inside setup-ssh, which puts its own snapshot back before RollbackSetupSsh runs, so it passes even
+# with that action broken. Here setup-ssh succeeds and the transaction fails afterwards: a copy of the package gets a
+# deferred action after SetupSsh that exits 3 when the firewall rule, the keys file and the sshd_config block are all
+# in place (proof setup-ssh made them) and 1 otherwise. Only RollbackSetupSsh can then take them away.
+Write-Host "`n=== 1c. A failure after SetupSsh succeeded: MSI rollback undoes it ==="
+$failingMsi = Join-Path $WorkFolder 'failing-after-setup-ssh.msi'
+Copy-Item -LiteralPath $Msi -Destination $failingMsi -Force
+$cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$probe = "/d /c netsh advfirewall firewall show rule name=`"$firewallRule`" >nul && if exist `"$keysFile`" " +
+    "(findstr /c:`"$blockMarker`" `"$sshdConfig`" >nul && exit 3) & exit 1"
+$installer = New-Object -ComObject WindowsInstaller.Installer
+$database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($failingMsi, 1))
+try {
+    $sequence = @(Invoke-MsiSql -Installer $installer -Database $database -Sql 'SELECT Action, Sequence FROM InstallExecuteSequence')
+    $after = ($sequence | Where-Object Action -EQ 'SetupSsh').Sequence
+    $finalize = ($sequence | Where-Object Action -EQ 'InstallFinalize').Sequence
+    $taken = @($sequence.Sequence)
+    $slot = ($finalize - 1)..($after + 1) | Where-Object { $_ -notin $taken } | Select-Object -First 1
+    if ($null -eq $slot) { throw "No free InstallExecuteSequence number between SetupSsh ($after) and InstallFinalize ($finalize)." }
+    # Type 50 (an exe named by a property) + 1024 (deferred) + 2048 (as SYSTEM, like SetupSsh).
+    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO Property (Property, Value) VALUES (?, ?)' -Values @('JasTestCmd', $cmdExe) | Out-Null
+    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO CustomAction (Action, Type, Source, Target) VALUES (?, ?, ?, ?)' `
+        -Values @('JasTestFail', 3122, 'JasTestCmd', $probe) | Out-Null
+    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO InstallExecuteSequence (Action, Condition, Sequence) VALUES (?, ?, ?)' `
+        -Values @('JasTestFail', 'NOT Installed', [int]$slot) | Out-Null
+    $database.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $database, $null) | Out-Null
+}
+finally {
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
+}
+Write-Host "  JasTestFail at sequence $slot (SetupSsh $after, InstallFinalize $finalize)"
+$configBefore = if (Test-Path $sshdConfig) { Get-Content -Path $sshdConfig -Raw } else { $null }
+$log = Get-MsiLogPath -Name 'install-ssh-fail-after-setup'
+$code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
+    -Arguments (@('/i', $failingMsi) + $sshProperties + @('/quiet', '/norestart', '/l*v', $log))
+$logText = Get-Content -Path $log -Raw
+Assert-That (-not (Test-InstallerSuccess -ExitCode $code)) "the install fails (exit $code)"
+Assert-That ($logText -notmatch 'SetupSsh returned actual error code') "SetupSsh succeeded (see $log)"
+Assert-That ($logText -match 'JasTestFail returned actual error code 3') "setup-ssh had made the rule, the keys file and the block when the later action failed (see $log)"
+Assert-That ($logText -match 'RollbackSetupSsh') 'RollbackSetupSsh ran'
+Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
+Assert-That (-not (Test-BlockPresent)) 'MSI rollback removed the agent block from sshd_config'
+if ($null -ne $configBefore) {
+    Assert-That ((Get-Content -Path $sshdConfig -Raw) -eq $configBefore) 'MSI rollback put sshd_config back as it was'
+}
+Assert-That (-not (Test-Path $keysFile)) 'MSI rollback removed the keys file'
+Assert-That (-not (Test-FirewallRule)) 'MSI rollback removed the firewall rule'
+Assert-That (@(Get-ChildItem -Path $sshDir -Filter '*.jenkinsasservice.*' -ErrorAction SilentlyContinue).Count -eq 0) 'no snapshot copies are left'
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 1. Fresh Ssh-mode install ==="

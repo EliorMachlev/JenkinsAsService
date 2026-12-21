@@ -193,10 +193,37 @@ internal static class SshSetup
                 + $"'{FirewallRuleName}'); on a Public network, give the controller's address (--firewall <address>).");
         if (options.FirewallRemote is not null)
         {
-            return SetStockRule(host, state, disable: true, log);
+            return SetStockRule(host, state, disable: true, log) && NoOtherAllowRule(options.FirewallRemote, ports, host, log);
         }
 
         return !state.DisabledStockRule || SetStockRule(host, state, disable: false, log);
+    }
+
+    /// <summary>
+    /// With <c>--firewall &lt;addresses&gt;</c>: true when no other enabled allow rule admits TCP to sshd's ports, so
+    /// the addresses given are the only ones that reach it. Rules setup-ssh did not make are not changed; one found
+    /// fails the run, naming it, and the way on.
+    /// </summary>
+    private static bool NoOtherAllowRule(string remote, IReadOnlyList<int> ports, ISshHost host, Action<string> log)
+    {
+        var others = host.OtherAllowRules(ports, out var error);
+        if (others is null)
+        {
+            log($"Error: --firewall {remote} is to limit sshd to those addresses, but whether other rules admit more could "
+                + $"not be checked: {error}");
+            return false;
+        }
+
+        if (others.Count == 0)
+        {
+            return true;
+        }
+
+        log($"Error: --firewall {remote} is to limit sshd to those addresses, but other enabled Windows Firewall rules "
+            + $"also admit TCP {string.Join(",", ports)}: '{string.Join("', '", others)}'. setup-ssh does not change rules "
+            + "it did not make: disable or narrow them (Disable-NetFirewallRule -DisplayName '<name>') and run it again, or "
+            + "run it with --firewall true to let every address on the Domain and Private networks in.");
+        return false;
     }
 
     /// <summary>
@@ -262,8 +289,9 @@ internal static class SshSetup
         var ok = true;
         if (target.HasRule)
         {
+            // A lookup that failed counts as missing: setting the rule replaces it either way.
             if (!current.Ports.SequenceEqual(target.Ports) || current.Remote != target.Remote
-                || !host.FirewallRuleExists(FirewallRuleName))
+                || host.FirewallRuleExists(FirewallRuleName, out _) != true)
             {
                 host.SetFirewallRule(FirewallRuleName, target.Ports, target.Remote);
                 log($"Put back the Windows Firewall rule '{FirewallRuleName}' as it was: inbound TCP "
@@ -824,8 +852,18 @@ internal interface ISshHost
     /// <summary><c>HKLM\SOFTWARE\OpenSSH\DefaultShell</c>, null when unset.</summary>
     string? DefaultShell { get; set; }
 
-    /// <summary>True when the firewall rule <paramref name="name"/> exists.</summary>
-    bool FirewallRuleExists(string name);
+    /// <summary>
+    /// Whether the firewall rule whose display name is <paramref name="name"/> exists: null, with the reason in
+    /// <paramref name="error"/>, when that could not be found out (a lookup that failed is not an absent rule).
+    /// </summary>
+    bool? FirewallRuleExists(string name, out string? error);
+
+    /// <summary>
+    /// The display names of the enabled inbound allow rules other than <see cref="SshSetup.FirewallRuleName"/> that
+    /// admit TCP to one of <paramref name="ports"/> (or to every port) for sshd: no program or sshd.exe, no service or
+    /// sshd. Null, with the reason in <paramref name="error"/>, when the rules could not be read.
+    /// </summary>
+    IReadOnlyList<string>? OtherAllowRules(IReadOnlyList<int> ports, out string? error);
 
     /// <summary>
     /// <c>sshd -T -f <paramref name="configPath"/> -C user=<paramref name="user"/>,...</c>: the settings that apply to a

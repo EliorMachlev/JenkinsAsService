@@ -1,6 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace JenkinsAsService;
@@ -122,7 +123,42 @@ internal static class SshPublicKey
 
     /// <summary>The curve name, which must match the type's, then the point.</summary>
     private static bool Ecdsa(byte[] blob, ref int offset, string curve) =>
-        TryField(blob, ref offset, out var name) && Encoding.ASCII.GetString(name) == curve && NonEmpty(blob, ref offset);
+        TryField(blob, ref offset, out var name) && Encoding.ASCII.GetString(name) == curve
+        && TryField(blob, ref offset, out var point) && IsCurvePoint(curve, point);
+
+    /// <summary>
+    /// An uncompressed point (SEC 1 2.3.3: 0x04, then X and Y of the curve's field size), as ssh-keygen writes it,
+    /// that lies on <paramref name="curve"/>: sshd rejects any other, so the key would never log on.
+    /// </summary>
+    private static bool IsCurvePoint(string curve, ReadOnlySpan<byte> point)
+    {
+        var (named, size) = curve switch
+        {
+            "nistp256" => (ECCurve.NamedCurves.nistP256, 32),
+            "nistp384" => (ECCurve.NamedCurves.nistP384, 48),
+            "nistp521" => (ECCurve.NamedCurves.nistP521, 66),
+            _ => (default(ECCurve), 0),
+        };
+        if (size == 0 || point.Length != 1 + (2 * size) || point[0] != 4)
+        {
+            return false;
+        }
+
+        try
+        {
+            // Importing checks the point is on the curve (and not the point at infinity).
+            using var key = ECDsa.Create(new ECParameters
+            {
+                Curve = named,
+                Q = new ECPoint { X = point.Slice(1, size).ToArray(), Y = point.Slice(1 + size).ToArray() },
+            });
+            return true;
+        }
+        catch (CryptographicException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>A security key's application string (<c>ssh:</c> by default).</summary>
     private static bool Application(byte[] blob, ref int offset) => NonEmpty(blob, ref offset);

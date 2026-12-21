@@ -2,6 +2,7 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -258,9 +259,61 @@ internal sealed class WindowsSshHost : ISshHost
         }
     }
 
-    // netsh's exit code, not its output: the output's field names are localized.
-    public bool FirewallRuleExists(string name) =>
-        RunTool(SystemTool("netsh.exe"), $"advfirewall firewall show rule name=\"{name}\"", ToolTimeout).ExitCode == 0;
+    // Through the firewall's COM policy, not netsh: netsh exits 1 both for "no such rule" and for a failure, and its
+    // output is localized. The script prints the count, then an end marker, so anything else is a failed lookup.
+    public bool? FirewallRuleExists(string name, out string? error)
+    {
+        var (exit, output) = RunTool(WindowsPowerShell, EncodedPowerShell(
+            $"$n = '{name}'; @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object {{ $_.Name -eq $n }}).Count; '{EndMarker}'"),
+            ToolTimeout);
+        var lines = OutputLines(output);
+        if (exit == 0 && lines is [.., var count, EndMarker] && int.TryParse(count, CultureInfo.InvariantCulture, out var found))
+        {
+            error = null;
+            return found > 0;
+        }
+
+        error = $"the firewall rule '{name}' could not be looked up (exit code {exit}). {LastLines(output)}";
+        return null;
+    }
+
+    // Enabled inbound allow rules for TCP (or any protocol) on one of the ports, or on every port, whose program is
+    // none or sshd.exe and whose service is none, any or sshd: what lets a connection reach sshd besides our rule.
+    // Disabled rules are skipped, so OpenSSH's stock rule counts only while it is enabled.
+    public IReadOnlyList<string>? OtherAllowRules(IReadOnlyList<int> ports, out string? error)
+    {
+        var script = $$"""
+            $ports = @({{string.Join(",", ports)}}); $ours = '{{SshSetup.FirewallRuleName}}'
+            $sshd = Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe'
+            foreach ($r in (New-Object -ComObject HNetCfg.FwPolicy2).Rules) {
+                if (-not $r.Enabled -or $r.Direction -ne 1 -or $r.Action -ne 1 -or $r.Name -eq $ours) { continue }
+                if ($r.Protocol -ne 6 -and $r.Protocol -ne 256) { continue }
+                $app = [Environment]::ExpandEnvironmentVariables([string]$r.ApplicationName)
+                if ($app -and $app -ne $sshd) { continue }
+                $svc = [string]$r.ServiceName
+                if ($svc -and $svc -ne '*' -and $svc -ne 'sshd') { continue }
+                $hit = $false
+                foreach ($part in ([string]$r.LocalPorts).Split(',')) {
+                    $part = $part.Trim()
+                    if ($part -eq '' -or $part -eq '*') { $hit = $true }
+                    elseif ($part -match '^(\d+)-(\d+)$') { $hit = $hit -or @($ports | Where-Object { $_ -ge [int]$Matches[1] -and $_ -le [int]$Matches[2] }).Count -gt 0 }
+                    elseif ($part -match '^\d+$') { $hit = $hit -or $ports -contains [int]$part }
+                }
+                if ($hit) { 'RULE ' + $r.Name }
+            }
+            '{{EndMarker}}'
+            """;
+        var (exit, output) = RunTool(WindowsPowerShell, EncodedPowerShell(script), ToolTimeout);
+        var lines = OutputLines(output);
+        if (exit == 0 && lines is [.., EndMarker])
+        {
+            error = null;
+            return [.. lines.Where(l => l.StartsWith("RULE ", StringComparison.Ordinal)).Select(l => l[5..])];
+        }
+
+        error = $"the Windows Firewall rules could not be read (exit code {exit}). {LastLines(output)}";
+        return null;
+    }
 
     public string? EffectiveConfig(string configPath, string user, out string? error)
     {
@@ -337,12 +390,18 @@ internal sealed class WindowsSshHost : ISshHost
             return true;
         }
 
-        if (FirewallRuleExists(name))
+        switch (FirewallRuleExists(name, out var lookupError))
         {
-            error = $"netsh could not delete the firewall rule '{name}' (exit code {exit}). {LastLines(output)}";
+            case false:
+                return false;
+            case true:
+                error = $"netsh could not delete the firewall rule '{name}' (exit code {exit}). {LastLines(output)}";
+                return false;
+            default:
+                error = $"netsh could not delete the firewall rule '{name}' (exit code {exit}), and whether it is still "
+                    + $"there is unknown: {lookupError} {LastLines(output)}";
+                return false;
         }
-
-        return false;
     }
 
     // By the rule's name (its ID), which unlike the display name netsh matches is never localized; the answer is
@@ -428,6 +487,17 @@ internal sealed class WindowsSshHost : ISshHost
     }
 
     private static string WindowsPowerShell => SystemTool(Path.Join("WindowsPowerShell", "v1.0", "powershell.exe"));
+
+    private const string EndMarker = "JAS-END";
+
+    // A script of any quoting, as UTF-16LE Base64: nothing in it is reparsed by the command line. Names in it are this
+    // program's constants and ports are integers.
+    private static string EncodedPowerShell(string script) =>
+        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+        + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+
+    private static string[] OutputLines(string output) =>
+        output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     // The command has no double quotes of its own; ids and names are this program's constants.
     private static string PowerShellCommand(string command) =>

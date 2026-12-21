@@ -48,9 +48,17 @@ internal static class SshSetupVerifier
             Fail($"{keysPath} does not hold the key(s) just written.");
         }
 
-        if (options.Firewall && !host.FirewallRuleExists(SshSetup.FirewallRuleName))
+        if (options.Firewall)
         {
-            Fail($"the Windows Firewall rule '{SshSetup.FirewallRuleName}' is missing after it was added.");
+            switch (host.FirewallRuleExists(SshSetup.FirewallRuleName, out var ruleError))
+            {
+                case false:
+                    Fail($"the Windows Firewall rule '{SshSetup.FirewallRuleName}' is missing after it was added.");
+                    break;
+                case null:
+                    Fail($"the Windows Firewall rule '{SshSetup.FirewallRuleName}' could not be checked: {ruleError}");
+                    break;
+            }
         }
 
         // --port means that port only: Port lines add up, so one left in an Included file keeps sshd (and the firewall
