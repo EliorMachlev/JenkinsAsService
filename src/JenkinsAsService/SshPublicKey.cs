@@ -1,6 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -128,36 +129,43 @@ internal static class SshPublicKey
 
     /// <summary>
     /// An uncompressed point (SEC 1 2.3.3: 0x04, then X and Y of the curve's field size), as ssh-keygen writes it,
-    /// that lies on <paramref name="curve"/>: sshd rejects any other, so the key would never log on.
+    /// that lies on <paramref name="curve"/>: sshd rejects any other, so the key would never log on. Checked with the
+    /// curve's equation, y^2 = x^3 + ax + b (mod p), not by importing the key: CNG and OpenSSL fail an off-curve point
+    /// with different exceptions.
     /// </summary>
     private static bool IsCurvePoint(string curve, ReadOnlySpan<byte> point)
     {
-        var (named, size) = curve switch
-        {
-            "nistp256" => (ECCurve.NamedCurves.nistP256, 32),
-            "nistp384" => (ECCurve.NamedCurves.nistP384, 48),
-            "nistp521" => (ECCurve.NamedCurves.nistP521, 66),
-            _ => (default(ECCurve), 0),
-        };
-        if (size == 0 || point.Length != 1 + (2 * size) || point[0] != 4)
+        if (!Curves.TryGetValue(curve, out var parameters))
         {
             return false;
         }
 
-        try
-        {
-            // Importing checks the point is on the curve (and not the point at infinity).
-            using var key = ECDsa.Create(new ECParameters
-            {
-                Curve = named,
-                Q = new ECPoint { X = point.Slice(1, size).ToArray(), Y = point.Slice(1 + size).ToArray() },
-            });
-            return true;
-        }
-        catch (CryptographicException)
+        var (p, a, b, size) = parameters.Value;
+        if (point.Length != 1 + (2 * size) || point[0] != 4)
         {
             return false;
         }
+
+        var x = new BigInteger(point.Slice(1, size), isUnsigned: true, isBigEndian: true);
+        var y = new BigInteger(point.Slice(1 + size), isUnsigned: true, isBigEndian: true);
+        return x < p && y < p && BigInteger.ModPow(y, 2, p) == (BigInteger.ModPow(x, 3, p) + (a * x) + b) % p;
+    }
+
+    /// <summary>Each curve's prime p, coefficients a and b, and field size in bytes, from the platform's own definition.</summary>
+    private static readonly Dictionary<string, Lazy<(BigInteger P, BigInteger A, BigInteger B, int Size)>> Curves = new(StringComparer.Ordinal)
+    {
+        ["nistp256"] = new(() => Explicit(ECCurve.NamedCurves.nistP256)),
+        ["nistp384"] = new(() => Explicit(ECCurve.NamedCurves.nistP384)),
+        ["nistp521"] = new(() => Explicit(ECCurve.NamedCurves.nistP521)),
+    };
+
+    private static (BigInteger P, BigInteger A, BigInteger B, int Size) Explicit(ECCurve named)
+    {
+        using var key = ECDsa.Create(named);
+        var curve = key.ExportExplicitParameters(includePrivateParameters: false).Curve;
+        var p = new BigInteger(curve.Prime, isUnsigned: true, isBigEndian: true);
+        return (p, new BigInteger(curve.A, isUnsigned: true, isBigEndian: true),
+            new BigInteger(curve.B, isUnsigned: true, isBigEndian: true), curve.Prime!.Length);
     }
 
     /// <summary>A security key's application string (<c>ssh:</c> by default).</summary>

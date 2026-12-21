@@ -182,14 +182,16 @@ function Invoke-MsiSql {
                 $record.GetType().InvokeMember($field, 'SetProperty', $null, $record, @($i + 1, $Values[$i])) | Out-Null
             }
         }
-        $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @($record)) | Out-Null
+        # Execute takes the record, or no argument at all: a null one is a COM type mismatch.
+        $executeArgs = if ($null -ne $record) { @($record) } else { $null }
+        $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $executeArgs) | Out-Null
         $rows = @()
         while ($Sql -like 'SELECT*') {
             $row = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
             if ($null -eq $row) { break }
             $rows += [pscustomobject]@{
-                Action   = $row.GetType().InvokeMember('StringData', 'GetProperty', $null, $row, 1)
-                Sequence = [int]$row.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $row, 2)
+                Action   = $row.GetType().InvokeMember('StringData', 'GetProperty', $null, $row, @(1))
+                Sequence = [int]$row.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $row, @(2))
             }
         }
         return $rows
