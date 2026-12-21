@@ -65,7 +65,7 @@ internal static class SshSetupVerifier
         }
         else
         {
-            foreach (var problem in EffectiveConfigProblems(SshEffectiveConfig.Parse(effective), host.ConfigDirectory, keysPath))
+            foreach (var problem in EffectiveConfigProblems(SshEffectiveConfig.Parse(effective), host.ConfigDirectory, keysPath, options.Account.MatchPattern))
             {
                 Fail($"sshd's effective config for {options.Account.MatchPattern} {problem}");
             }
@@ -104,10 +104,24 @@ internal static class SshSetupVerifier
     /// <summary>
     /// Why the effective settings would not give the controller the logon this setup intends, empty when they do. The
     /// keys file may come back as written (<c>__PROGRAMDATA__/ssh/...</c>) or expanded; either must name
-    /// <paramref name="keysPath"/>.
+    /// <paramref name="keysPath"/>. A non-empty allow list must let <paramref name="matchPattern"/> in, as the agent
+    /// block's <c>AllowUsers</c>/<c>AllowGroups *</c> do.
     /// </summary>
-    internal static IEnumerable<string> EffectiveConfigProblems(SshEffectiveConfig config, string configDirectory, string keysPath)
+    internal static IEnumerable<string> EffectiveConfigProblems(
+        SshEffectiveConfig config, string configDirectory, string keysPath, string matchPattern)
     {
+        var allowUsers = config.Values("allowusers");
+        if (allowUsers.Count > 0 && !allowUsers.Contains(matchPattern, StringComparer.OrdinalIgnoreCase))
+        {
+            yield return $"allows only the users {string.Join(", ", allowUsers)} (AllowUsers): an earlier line in sshd_config wins for it.";
+        }
+
+        var allowGroups = config.Values("allowgroups");
+        if (allowGroups.Count > 0 && !allowGroups.Contains("*", StringComparer.Ordinal))
+        {
+            yield return $"allows only the groups {string.Join(", ", allowGroups)} (AllowGroups): an earlier line in sshd_config wins for it.";
+        }
+
         var keysFile = config.Value("authorizedkeysfile");
         if (keysFile is null || !NamesKeysFile(keysFile, configDirectory, keysPath))
         {
@@ -201,6 +215,9 @@ internal sealed class SshEffectiveConfig
             .Select(line => line.Split(' ', 2, StringSplitOptions.TrimEntries))
             .Where(parts => parts.Length == 2)
             .ToLookup(parts => parts[0].ToLowerInvariant(), parts => parts[1], StringComparer.Ordinal));
+
+    /// <summary>Every value of a keyword sshd prints once per entry (<c>allowusers</c>, <c>allowgroups</c>).</summary>
+    internal IReadOnlyList<string> Values(string keyword) => [.. _values[keyword]];
 
     /// <summary>The keyword's first value, or null.</summary>
     internal string? Value(string keyword) => _values[keyword].FirstOrDefault();

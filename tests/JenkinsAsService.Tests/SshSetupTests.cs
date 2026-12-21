@@ -114,6 +114,8 @@ public sealed class SshSetupTests
         var admins = Array.FindIndex(lines, l => l.StartsWith("Match Group", StringComparison.Ordinal));
         begin.Should().BePositive().And.BeLessThan(admins);
         lines[begin + 1].Should().Be("Match User jenkins");
+        lines[begin + 2].Should().Be("    AllowUsers jenkins");
+        lines[begin + 3].Should().Be("    AllowGroups *");
         updated.Should().Contain($"    AuthorizedKeysFile {SshdConfigEditor.AuthorizedKeysConfigPath}\n")
             .And.Contain("    PasswordAuthentication no\n")
             .And.Contain("    AllowTcpForwarding no\n")
@@ -650,8 +652,50 @@ public sealed class SshSetupTests
         var config = SshEffectiveConfig.Parse(line.Replace("{ProgramData}", programData, StringComparison.Ordinal)
             + "\npubkeyauthentication yes\npasswordauthentication no\nauthenticationmethods publickey\n");
 
-        SshSetupVerifier.EffectiveConfigProblems(config, host.ConfigDirectory, host.Path(SshdConfigEditor.AuthorizedKeysFileName))
+        SshSetupVerifier.EffectiveConfigProblems(config, host.ConfigDirectory, host.Path(SshdConfigEditor.AuthorizedKeysFileName), "jenkins")
             .Should().HaveCount(ours ? 0 : 1);
+    }
+
+    [Theory]
+    [InlineData("allowusers jenkins\nallowgroups *", 0)]
+    [InlineData("", 0)]
+    [InlineData("allowgroups administrators\nallowgroups openssh users", 1)]
+    [InlineData("allowusers runneradmin", 1)]
+    [InlineData("allowusers runneradmin\nallowgroups administrators", 2)]
+    public void A_global_allow_list_the_agent_is_not_on_is_reported(string lists, int problems)
+    {
+        var host = new FakeSshHost();
+        var config = SshEffectiveConfig.Parse(
+            "authorizedkeysfile __PROGRAMDATA__/ssh/jenkinsasservice_authorized_keys\npubkeyauthentication yes\n"
+            + "passwordauthentication no\nauthenticationmethods publickey\n" + lists);
+
+        SshSetupVerifier.EffectiveConfigProblems(config, host.ConfigDirectory, host.Path(SshdConfigEditor.AuthorizedKeysFileName), "jenkins")
+            .Should().HaveCount(problems);
+    }
+
+    [Fact]
+    public void A_global_allow_list_is_overridden_for_the_agent_and_a_deny_list_is_a_warning()
+    {
+        var host = new FakeSshHost();
+        host.Files[host.Path("sshd_config")] = "AllowGroups administrators \"openssh users\"\nDenyUsers guest\n" + StockConfig;
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeTrue();
+
+        log.Should().Contain(l => l.StartsWith("sshd_config limits SSH logons (AllowGroups administrators \"openssh users\")", StringComparison.Ordinal)
+            && l.Contains("lets jenkins in regardless", StringComparison.Ordinal));
+        log.Should().Contain(l => l.StartsWith("Warning: sshd_config has DenyUsers guest", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_access_lists_are_read_from_the_global_section_only()
+    {
+        var config = SshdConfigEditor.Apply("AllowUsers admin\n" + StockConfig + "Match User other\n    DenyUsers x\n", "jenkins");
+
+        var (allow, deny) = SshdConfigEditor.GlobalAccessLists(config);
+
+        allow.Should().Equal("AllowUsers admin");
+        deny.Should().BeEmpty();
     }
 
     [Fact]
@@ -662,7 +706,7 @@ public sealed class SshSetupTests
             "authorizedkeysfile __PROGRAMDATA__/ssh/jenkinsasservice_authorized_keys\npubkeyauthentication no\n"
             + "passwordauthentication yes\nauthenticationmethods publickey,password\n");
 
-        SshSetupVerifier.EffectiveConfigProblems(config, host.ConfigDirectory, host.Path(SshdConfigEditor.AuthorizedKeysFileName))
+        SshSetupVerifier.EffectiveConfigProblems(config, host.ConfigDirectory, host.Path(SshdConfigEditor.AuthorizedKeysFileName), "jenkins")
             .Should().HaveCount(3);
     }
 

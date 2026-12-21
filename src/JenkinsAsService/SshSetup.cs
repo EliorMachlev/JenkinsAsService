@@ -70,6 +70,19 @@ internal static class SshSetup
             log($"{configPath} already has the agent block for {options.Account.MatchPattern}.");
         }
 
+        var (allowLists, denyLists) = SshdConfigEditor.GlobalAccessLists(updated);
+        if (allowLists.Count > 0)
+        {
+            log($"sshd_config limits SSH logons ({string.Join("; ", allowLists)}); the agent block lets "
+                + $"{options.Account.MatchPattern} in regardless, with its key only.");
+        }
+
+        if (denyLists.Count > 0)
+        {
+            log($"Warning: sshd_config has {string.Join("; ", denyLists)}, which the agent block cannot override; make "
+                + $"sure it does not name {options.Account.MatchPattern} or one of its groups.");
+        }
+
         var port = SshdConfigEditor.ConfiguredPort(updated);
         if (options.Firewall)
         {

@@ -36,11 +36,16 @@ internal static class SshdConfigEditor
     /// The block for <paramref name="matchPattern"/> (see <see cref="SshAgentAccount.MatchPattern"/>): public-key
     /// logon only, from the installer's keys file, with every forwarding off. The controller needs a command channel
     /// and nothing else. Each keyword exists in OpenSSH 7.7, the oldest OpenSSH for Windows capability.
+    /// <c>AllowUsers</c>/<c>AllowGroups</c> replace a global allow list for this account only, so a machine that limits
+    /// SSH to some groups (GitHub's Windows runners allow <c>administrators</c> and <c>openssh users</c>) does not
+    /// refuse the agent after a successful install; <c>DenyUsers</c>/<c>DenyGroups</c> still apply.
     /// </summary>
     internal static string BuildBlock(string matchPattern, string newline = "\n") => string.Join(newline,
     [
         BeginMarker,
         $"Match User {matchPattern}",
+        $"    AllowUsers {matchPattern}",
+        "    AllowGroups *",
         $"    AuthorizedKeysFile {AuthorizedKeysConfigPath}",
         "    AuthenticationMethods publickey",
         "    PubkeyAuthentication yes",
@@ -144,6 +149,38 @@ internal static class SshdConfigEditor
         }
 
         return DefaultPort;
+    }
+
+    /// <summary>
+    /// The global access-list lines of <paramref name="config"/> (before the first <c>Match</c>, outside the managed
+    /// block), trimmed: <c>AllowUsers</c>/<c>AllowGroups</c>, which the block overrides for the agent, and
+    /// <c>DenyUsers</c>/<c>DenyGroups</c>, which it cannot.
+    /// </summary>
+    internal static (IReadOnlyList<string> Allow, IReadOnlyList<string> Deny) GlobalAccessLists(string config)
+    {
+        List<string> allow = [], deny = [];
+        foreach (var line in SplitLines(Remove(config, out _)))
+        {
+            if (IsMatchLine(line))
+            {
+                break;
+            }
+
+            var trimmed = line.Trim();
+            var keyword = trimmed.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+            if (keyword.Equals("AllowUsers", StringComparison.OrdinalIgnoreCase)
+                || keyword.Equals("AllowGroups", StringComparison.OrdinalIgnoreCase))
+            {
+                allow.Add(trimmed);
+            }
+            else if (keyword.Equals("DenyUsers", StringComparison.OrdinalIgnoreCase)
+                || keyword.Equals("DenyGroups", StringComparison.OrdinalIgnoreCase))
+            {
+                deny.Add(trimmed);
+            }
+        }
+
+        return (allow, deny);
     }
 
     private static bool IsMatchLine(string line)
