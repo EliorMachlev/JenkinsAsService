@@ -57,9 +57,9 @@ $sshdExe = Join-Path $openSsh 'sshd.exe'
 $installTimeoutSeconds = 900
 
 # Runs a native tool and returns its exit code and its stdout+stderr as one string. Stderr is data here (ssh -v,
-# java -version), so it must not trip $ErrorActionPreference.
+# java -version), so it must not trip $ErrorActionPreference. Empty arguments are real ones (ssh-keygen -N "").
 function Invoke-Tool {
-    param([Parameter(Mandatory)][string]$FilePath, [Parameter(Mandatory)][string[]]$Arguments)
+    param([Parameter(Mandatory)][string]$FilePath, [Parameter(Mandatory)][AllowEmptyString()][string[]]$Arguments)
     $ErrorActionPreference = 'Continue'
     $output = (& $FilePath @Arguments 2>&1 | ForEach-Object { "$_" }) -join "`n"
     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
