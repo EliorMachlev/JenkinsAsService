@@ -37,7 +37,12 @@ internal static class SshSetup
 
     internal const string SshdConfigFileName = "sshd_config";
 
-    /// <summary>Runs every step. False (with the reason logged) at the first that fails; later steps do not run.</summary>
+    /// <summary>
+    /// Runs every step. False (with the reason logged) at the first that fails; later steps do not run. The new
+    /// sshd_config is checked before anything is written, and a failure after the first write puts the keys file,
+    /// sshd_config and the firewall rules back as they were (<see cref="SshSetupSnapshot"/>), so a failed re-run leaves a
+    /// working setup working. The default shell is set last, once the checks passed.
+    /// </summary>
     internal static bool Apply(SshSetupOptions options, ISshHost host, Action<string> log)
     {
         if (!EnsureServer(host, log) || EnsureAccount(options.Account, host, log) is not { } account)
@@ -46,12 +51,6 @@ internal static class SshSetup
         }
 
         options = options with { Account = account };
-
-        var keysPath = Path.Join(host.ConfigDirectory, SshdConfigEditor.AuthorizedKeysFileName);
-        host.WriteAuthorizedKeys(keysPath, options.AuthorizedKeys, options.Account);
-        var keyCount = options.AuthorizedKeys.Count(c => c == '\n');
-        log($"Wrote {keyCount} public key(s) to {keysPath} (readable by {options.Account.QualifiedName}, "
-            + "writable by SYSTEM and Administrators only).");
 
         var configPath = Path.Join(host.ConfigDirectory, SshdConfigFileName);
         var config = host.ReadText(configPath);
@@ -70,9 +69,50 @@ internal static class SshSetup
         }
 
         var updated = SshdConfigEditor.Apply(config, options.Account.MatchPattern, options.Port);
+        if (updated != config && !StageConfig(host, configPath, updated, log))
+        {
+            return false;
+        }
+
+        _ = SshSetupSnapshot.Take(host, SshSetupSnapshot.Kind.Run);
+        bool ok;
+        try
+        {
+            ok = ApplyChanges(options, host, log, configPath, config, updated);
+        }
+        catch (SystemException ex) // IO, access, service manager and Win32 failures; the log names the step
+        {
+            log($"Error: {ex.Message}");
+            ok = false;
+        }
+
+        if (ok)
+        {
+            SshSetupSnapshot.Discard(host, SshSetupSnapshot.Kind.Run);
+            return true;
+        }
+
+        log("Putting back the keys file, sshd_config and the firewall rules as they were before this run...");
+        log(SshSetupSnapshot.Restore(host, SshSetupSnapshot.Kind.Run, log)
+            ? "Put back: the setup is as it was before this run."
+            : $"Warning: not everything could be put back; the copies stay in {host.ConfigDirectory} "
+                + $"(*.jenkinsasservice.undo, listed in {SshSetupSnapshot.MarkerName(SshSetupSnapshot.Kind.Run)}).");
+        return false;
+    }
+
+    /// <summary><see cref="Apply"/>'s writes and checks, once the new sshd_config (<paramref name="updated"/>) is staged.</summary>
+    private static bool ApplyChanges(SshSetupOptions options, ISshHost host, Action<string> log, string configPath,
+        string config, string updated)
+    {
+        var keysPath = Path.Join(host.ConfigDirectory, SshdConfigEditor.AuthorizedKeysFileName);
+        host.WriteAuthorizedKeys(keysPath, options.AuthorizedKeys, options.Account);
+        var keyCount = options.AuthorizedKeys.Count(c => c == '\n');
+        log($"Wrote {keyCount} public key(s) to {keysPath} (readable by {options.Account.QualifiedName}, "
+            + "writable by SYSTEM and Administrators only).");
+
         if (updated != config)
         {
-            if (!ReplaceConfig(host, configPath, updated, log))
+            if (!SwapConfig(host, configPath, log))
             {
                 return false;
             }
@@ -106,28 +146,191 @@ internal static class SshSetup
         var ports = effective is not null && SshEffectiveConfig.Parse(effective).ListenPorts() is { Count: > 0 } listening
             ? listening
             : SshdConfigEditor.ConfiguredPorts(updated);
-        var portList = string.Join(",", ports);
-        if (options.Firewall)
-        {
-            host.SetFirewallRule(FirewallRuleName, ports, options.FirewallRemote);
-            log(options.FirewallRemote is { } remote
-                ? $"Windows Firewall: inbound TCP {portList} allowed from {remote} only (rule '{FirewallRuleName}')."
-                : $"Windows Firewall: inbound TCP {portList} allowed on the Domain and Private network profiles (rule "
-                    + $"'{FirewallRuleName}'); on a Public network, give the controller's address (--firewall <address>).");
-        }
-        else if (host.RemoveFirewallRule(FirewallRuleName))
-        {
-            log($"Windows Firewall: removed the rule '{FirewallRuleName}' an earlier run added (--firewall false).");
-        }
-
-        ApplyShell(options.Shell, host, log);
-        if (!SshSetupVerifier.Verify(options, host, keysPath, effective, effectiveError, ports, log))
+        if (!ApplyFirewall(options, ports, host, log)
+            || !SshSetupVerifier.Verify(options, host, keysPath, effective, effectiveError, ports, log))
         {
             return false;
         }
 
+        ApplyShell(options.Shell, host, log);
         log($"SSH agent ready: the controller logs on as {options.Account.QualifiedName} on port "
-            + $"{options.Port?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? portList} with its private key.");
+            + $"{options.Port?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Join(",", ports)} with its private key.");
+        return true;
+    }
+
+    /// <summary>
+    /// The rule <see cref="FirewallRuleName"/> for <paramref name="ports"/>, or none with <c>--firewall false</c>; and
+    /// with <c>--firewall &lt;addresses&gt;</c>, OpenSSH's own rule disabled, since it admits every address to port 22.
+    /// Each change is written to <see cref="SshFirewallState"/> as it is made.
+    /// </summary>
+    private static bool ApplyFirewall(SshSetupOptions options, IReadOnlyList<int> ports, ISshHost host, Action<string> log)
+    {
+        var state = SshFirewallState.Read(host);
+        if (!options.Firewall)
+        {
+            if (host.RemoveFirewallRule(FirewallRuleName, out var removeError))
+            {
+                log($"Windows Firewall: removed the rule '{FirewallRuleName}' an earlier run added (--firewall false).");
+            }
+            else if (removeError is not null)
+            {
+                log($"Error: {removeError}");
+                return false;
+            }
+
+            state = state with { Ports = [], Remote = null };
+            SshFirewallState.Write(host, state);
+            return !state.DisabledStockRule || SetStockRule(host, state, disable: false, log);
+        }
+
+        var portList = string.Join(",", ports);
+        host.SetFirewallRule(FirewallRuleName, ports, options.FirewallRemote);
+        state = state with { Ports = ports, Remote = options.FirewallRemote };
+        SshFirewallState.Write(host, state);
+        log(options.FirewallRemote is { } remote
+            ? $"Windows Firewall: inbound TCP {portList} allowed from {remote} only (rule '{FirewallRuleName}')."
+            : $"Windows Firewall: inbound TCP {portList} allowed on the Domain and Private network profiles (rule "
+                + $"'{FirewallRuleName}'); on a Public network, give the controller's address (--firewall <address>).");
+        if (options.FirewallRemote is not null)
+        {
+            return SetStockRule(host, state, disable: true, log);
+        }
+
+        return !state.DisabledStockRule || SetStockRule(host, state, disable: false, log);
+    }
+
+    /// <summary>
+    /// Disables <see cref="SshFirewallState.StockRuleId"/> when it is enabled (recorded first, so a failure part-way is
+    /// still undone), or enables it again when setup-ssh disabled it. False, logged, when that could not be done.
+    /// </summary>
+    private static bool SetStockRule(ISshHost host, SshFirewallState state, bool disable, Action<string> log)
+    {
+        const string Stock = SshFirewallState.StockRuleId;
+        var enabled = host.FirewallRuleEnabled(Stock, out var readError);
+        if (readError is not null)
+        {
+            log($"Error: {readError}");
+            return false;
+        }
+
+        if (disable)
+        {
+            if (enabled != true)
+            {
+                return true; // none, or disabled by someone else, who then also enables it
+            }
+
+            SshFirewallState.Write(host, state with { DisabledStockRule = true });
+            if (host.EnableFirewallRule(Stock, enabled: false) is { } disableError)
+            {
+                log($"Error: OpenSSH's own firewall rule '{Stock}' admits every address to port 22, and it could not be "
+                    + $"disabled, so --firewall could not limit sshd to the addresses given: {disableError}");
+                return false;
+            }
+
+            log($"Windows Firewall: disabled OpenSSH's own rule '{Stock}', which admits every address to port 22, so only "
+                + "the addresses given reach sshd; this applies to every SSH user of this machine. remove-ssh, or a run "
+                + "without --firewall addresses, enables it again.");
+            return true;
+        }
+
+        if (enabled == false && host.EnableFirewallRule(Stock, enabled: true) is { } enableError)
+        {
+            log($"Error: OpenSSH's own firewall rule '{Stock}', which setup-ssh disabled, could not be enabled again: {enableError}");
+            return false;
+        }
+
+        if (enabled == false)
+        {
+            log($"Windows Firewall: enabled OpenSSH's own rule '{Stock}' again, which setup-ssh had disabled.");
+        }
+
+        // A rule that is gone (with the capability) has nothing left to enable.
+        SshFirewallState.Write(host, state with { DisabledStockRule = false });
+        return true;
+    }
+
+    /// <summary>
+    /// Makes Windows Firewall what <paramref name="target"/> says setup-ssh had set: its rule as recorded there, or none,
+    /// and OpenSSH's stock rule disabled only if setup-ssh had disabled it. <see cref="SshFirewallState"/> is updated to
+    /// match. False, logged, when a step failed.
+    /// </summary>
+    internal static bool RestoreFirewall(ISshHost host, SshFirewallState target, Action<string> log)
+    {
+        var current = SshFirewallState.Read(host);
+        var rule = current;
+        var ok = true;
+        if (target.HasRule)
+        {
+            if (!current.Ports.SequenceEqual(target.Ports) || current.Remote != target.Remote
+                || !host.FirewallRuleExists(FirewallRuleName))
+            {
+                host.SetFirewallRule(FirewallRuleName, target.Ports, target.Remote);
+                log($"Put back the Windows Firewall rule '{FirewallRuleName}' as it was: inbound TCP "
+                    + $"{string.Join(",", target.Ports)} from {target.Remote ?? "any address (Domain and Private profiles)"}.");
+            }
+
+            rule = target;
+        }
+        else if (host.RemoveFirewallRule(FirewallRuleName, out var removeError))
+        {
+            log($"Removed the Windows Firewall rule '{FirewallRuleName}'.");
+            rule = target;
+        }
+        else if (removeError is not null)
+        {
+            log($"Error: {removeError}");
+            ok = false;
+        }
+        else
+        {
+            rule = target;
+        }
+
+        var state = rule with { DisabledStockRule = current.DisabledStockRule };
+        SshFirewallState.Write(host, state);
+        if (current.DisabledStockRule != target.DisabledStockRule)
+        {
+            ok &= SetStockRule(host, state, disable: target.DisabledStockRule, log);
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// The installer's rollback snapshot (<c>remove-ssh --snapshot</c>, before SetupSsh): <see cref="SshSetupSnapshot"/>
+    /// of <see cref="SshSetupSnapshot.Kind.Install"/>.
+    /// </summary>
+    internal static bool Snapshot(ISshHost host, Action<string> log)
+    {
+        log(SshSetupSnapshot.Take(host, SshSetupSnapshot.Kind.Install)
+            ? $"Saved sshd_config, the keys file and the firewall state in {host.ConfigDirectory} for a rollback."
+            : "No sshd_config, keys file or firewall state of setup-ssh's yet: a rollback removes what setup-ssh adds.");
+        return true;
+    }
+
+    /// <summary>
+    /// The installer's rollback of SetupSsh (<c>remove-ssh --rollback</c>): the snapshot taken before it put back, so a
+    /// setup made earlier stays; without one, <see cref="Remove"/>. The account, the capability and the shell stay,
+    /// as on a default uninstall, and <see cref="SshSetupRecord"/> keeps what setup-ssh added there.
+    /// </summary>
+    internal static bool Rollback(ISshHost host, Action<string> log) =>
+        SshSetupSnapshot.Exists(host, SshSetupSnapshot.Kind.Install)
+            ? SshSetupSnapshot.Restore(host, SshSetupSnapshot.Kind.Install, log)
+            : Remove(host, log);
+
+    /// <summary>
+    /// The end of a successful install (<c>remove-ssh --discard-snapshot</c>, a commit action): the snapshot
+    /// <see cref="Snapshot"/> took is no longer needed, so the copies of the old keys file and sshd_config go.
+    /// </summary>
+    internal static bool DiscardSnapshot(ISshHost host, Action<string> log)
+    {
+        if (SshSetupSnapshot.Exists(host, SshSetupSnapshot.Kind.Install))
+        {
+            SshSetupSnapshot.Discard(host, SshSetupSnapshot.Kind.Install);
+            log($"Deleted the rollback copies in {host.ConfigDirectory}: the install succeeded.");
+        }
+
         return true;
     }
 
@@ -162,10 +365,9 @@ internal static class SshSetup
             log($"Deleted {keysPath}.");
         }
 
-        if (host.RemoveFirewallRule(FirewallRuleName))
-        {
-            log($"Removed the Windows Firewall rule '{FirewallRuleName}'.");
-        }
+        ok &= RestoreFirewall(host, SshFirewallState.Empty, log);
+        SshSetupSnapshot.Discard(host, SshSetupSnapshot.Kind.Install);
+        SshSetupSnapshot.Discard(host, SshSetupSnapshot.Kind.Run);
 
         // The record keeps what setup-ssh added and is still in place, whether or not this run was asked to undo it:
         // a rollback or a plain uninstall must not forget it, or a later install would find the capability or the
@@ -373,7 +575,11 @@ internal static class SshSetup
     }
 
     /// <summary>Validates <paramref name="text"/> with <c>sshd -t</c> next to the live file, swaps it in and restarts sshd.</summary>
-    private static bool ReplaceConfig(ISshHost host, string configPath, string text, Action<string> log)
+    internal static bool ReplaceConfig(ISshHost host, string configPath, string text, Action<string> log) =>
+        StageConfig(host, configPath, text, log) && SwapConfig(host, configPath, log);
+
+    /// <summary>Writes <paramref name="text"/> beside the live file and checks it with <c>sshd -t</c>; deleted when rejected.</summary>
+    private static bool StageConfig(ISshHost host, string configPath, string text, Action<string> log)
     {
         var candidate = configPath + CandidateSuffix;
         host.WriteText(candidate, text);
@@ -384,7 +590,13 @@ internal static class SshSetup
             return false;
         }
 
-        host.ReplaceFile(candidate, configPath, configPath + BackupSuffix);
+        return true;
+    }
+
+    /// <summary>Swaps the staged file in (the old one kept as the backup) and restarts sshd.</summary>
+    private static bool SwapConfig(ISshHost host, string configPath, Action<string> log)
+    {
+        host.ReplaceFile(configPath + CandidateSuffix, configPath, configPath + BackupSuffix);
         if (host.RestartServer() is { } restartError)
         {
             log($"Error: {configPath} was updated (the previous one is {configPath}{BackupSuffix}), but sshd could not "
@@ -591,8 +803,23 @@ internal interface ISshHost
     /// </summary>
     void SetFirewallRule(string name, IReadOnlyList<int> ports, string? remote);
 
-    /// <summary>True when the rule existed and was removed.</summary>
-    bool RemoveFirewallRule(string name);
+    /// <summary>
+    /// True when the rule existed and was removed; false when there was none, or (with the reason in
+    /// <paramref name="error"/>) when it is still there.
+    /// </summary>
+    bool RemoveFirewallRule(string name, out string? error);
+
+    /// <summary>
+    /// Whether the firewall rule whose name (ID, not display name) is <paramref name="id"/> is enabled: null when there
+    /// is no such rule, or (with the reason in <paramref name="error"/>) when it could not be read.
+    /// </summary>
+    bool? FirewallRuleEnabled(string id, out string? error);
+
+    /// <summary>Enables or disables the firewall rule <paramref name="id"/>. Null on success, else the reason.</summary>
+    string? EnableFirewallRule(string id, bool enabled);
+
+    /// <summary>Copies a file over <paramref name="destination"/> with its DACL and owner.</summary>
+    void CopyFile(string source, string destination);
 
     /// <summary><c>HKLM\SOFTWARE\OpenSSH\DefaultShell</c>, null when unset.</summary>
     string? DefaultShell { get; set; }

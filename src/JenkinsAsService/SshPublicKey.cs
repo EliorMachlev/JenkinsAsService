@@ -80,22 +80,72 @@ internal static class SshPublicKey
             return null;
         }
 
-        // The blob starts with the key type again (uint32 length + name): a truncated paste or a key of one type
-        // labelled as another fails here instead of in sshd, where it would be a silent logon failure.
-        if (blob.Length < 4)
-        {
-            return null;
-        }
-
-        var length = BinaryPrimitives.ReadUInt32BigEndian(blob);
-        // The name must leave room for key material after it: a blob that is only the name is not a key.
-        if (length >= (uint)(blob.Length - 4)
-            || Encoding.ASCII.GetString(blob, 4, (int)length) != parts[0])
+        // The blob is the key type again, then the type's own length-prefixed fields; each is read here, so a
+        // truncated paste, a key of one type labelled as another or a blob missing its key material fails here
+        // instead of in sshd, where it would be a silent logon failure.
+        if (!IsWellFormed(blob, parts[0]))
         {
             return null;
         }
 
         var comment = parts.Length == 3 ? " " + parts[2].Trim() : string.Empty;
         return $"{parts[0]} {parts[1]}{comment}";
+    }
+
+    /// <summary>
+    /// Whether <paramref name="blob"/> is a complete OpenSSH public-key encoding of <paramref name="type"/>
+    /// (RFC 4253 6.6, RFC 5656 3.1, RFC 8709 4, OpenSSH PROTOCOL.u2f): the type name, then every field the type
+    /// carries, nothing missing and nothing after.
+    /// </summary>
+    private static bool IsWellFormed(byte[] blob, string type)
+    {
+        var offset = 0;
+        if (!TryField(blob, ref offset, out var name) || Encoding.ASCII.GetString(name) != type)
+        {
+            return false;
+        }
+
+        var ok = type switch
+        {
+            "ssh-ed25519" => Ed25519(blob, ref offset),
+            "sk-ssh-ed25519@openssh.com" => Ed25519(blob, ref offset) && Application(blob, ref offset),
+            "ssh-rsa" => NonEmpty(blob, ref offset) && NonEmpty(blob, ref offset),
+            "sk-ecdsa-sha2-nistp256@openssh.com" => Ecdsa(blob, ref offset, "nistp256") && Application(blob, ref offset),
+            _ => Ecdsa(blob, ref offset, type["ecdsa-sha2-".Length..]),
+        };
+        return ok && offset == blob.Length;
+    }
+
+    /// <summary>An Ed25519 public key is exactly 32 bytes.</summary>
+    private static bool Ed25519(byte[] blob, ref int offset) =>
+        TryField(blob, ref offset, out var key) && key.Length == 32;
+
+    /// <summary>The curve name, which must match the type's, then the point.</summary>
+    private static bool Ecdsa(byte[] blob, ref int offset, string curve) =>
+        TryField(blob, ref offset, out var name) && Encoding.ASCII.GetString(name) == curve && NonEmpty(blob, ref offset);
+
+    /// <summary>A security key's application string (<c>ssh:</c> by default).</summary>
+    private static bool Application(byte[] blob, ref int offset) => NonEmpty(blob, ref offset);
+
+    private static bool NonEmpty(byte[] blob, ref int offset) => TryField(blob, ref offset, out var field) && field.Length > 0;
+
+    /// <summary>One uint32-length-prefixed field at <paramref name="offset"/>, which is moved past it.</summary>
+    private static bool TryField(byte[] blob, ref int offset, out ReadOnlySpan<byte> field)
+    {
+        field = default;
+        if (blob.Length - offset < 4)
+        {
+            return false;
+        }
+
+        var length = BinaryPrimitives.ReadUInt32BigEndian(blob.AsSpan(offset));
+        if (length > (uint)(blob.Length - offset - 4))
+        {
+            return false;
+        }
+
+        field = blob.AsSpan(offset + 4, (int)length);
+        offset += 4 + (int)length;
+        return true;
     }
 }

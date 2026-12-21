@@ -1,6 +1,4 @@
 // Copyright (c) 2024 All rights reserved
-using System.Buffers.Binary;
-using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
 
@@ -29,16 +27,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(Command(action), p => values.GetValueOrDefault(p, "")));
 
-    private static readonly string Key = KeyLine();
-
-    private static string KeyLine()
-    {
-        var name = Encoding.ASCII.GetBytes("ssh-ed25519");
-        var blob = new byte[4 + name.Length + 32];
-        BinaryPrimitives.WriteUInt32BigEndian(blob, (uint)name.Length);
-        name.CopyTo(blob, 4);
-        return $"ssh-ed25519 {Convert.ToBase64String(blob)} jenkins@controller";
-    }
+    private static readonly string Key = $"ssh-ed25519 {TestSshKeys.Blob("ssh-ed25519")} jenkins@controller";
 
     /// <summary>The fresh-install rows that write the config, in sequence order (SetDataDir aside: it moves the tree).</summary>
     private static List<string> FreshConfigActions()
@@ -65,6 +54,8 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         rows["WriteSshConfig"].Should().EndWith("AND JENKINS_CONNECTION_MODE ~= \"Ssh\"");
         rows["SetupSsh"].Should().Be(rows["WriteSshConfig"]);
         rows["RollbackSetupSsh"].Should().Be(rows["WriteSshConfig"]);
+        rows["SnapshotSsh"].Should().Be(rows["WriteSshConfig"]);
+        rows["DiscardSshSnapshot"].Should().Be(rows["WriteSshConfig"]);
         rows["RemoveSsh"].Should().Contain("REMOVE=\"ALL\"").And.Contain("NOT UPGRADINGPRODUCTCODE");
     }
 
@@ -76,6 +67,24 @@ public sealed class InstallerSshAuthoringTests : IDisposable
             .Should().Be("RollbackSetupSsh");
         var rollback = Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == "RollbackSetupSsh");
         ((string?)rollback.Attribute("Execute")).Should().Be("rollback");
+    }
+
+    [Fact]
+    public void The_snapshot_is_taken_before_the_rollback_is_armed_and_discarded_on_commit()
+    {
+        var after = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom")
+            .ToDictionary(r => (string)r.Attribute("Action")!, r => (string?)r.Attribute("After"));
+        after["RollbackSetupSsh"].Should().Be("SnapshotSsh", "a failed snapshot must leave no rollback to run");
+        after["DiscardSshSnapshot"].Should().Be("SetupSsh");
+
+        string Execute(string id) =>
+            (string)Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == id).Attribute("Execute")!;
+        Execute("SnapshotSsh").Should().Be("deferred");
+        Execute("DiscardSshSnapshot").Should().Be("commit");
+
+        RemoveSshCommand.Parse([.. Command("SnapshotSsh").Split(' ')]).Options!.Snapshot.Should().BeTrue();
+        RemoveSshCommand.Parse([.. Command("RollbackSetupSsh").Split(' ')]).Options!.Rollback.Should().BeTrue();
+        RemoveSshCommand.Parse([.. Command("DiscardSshSnapshot").Split(' ')]).Options!.DiscardSnapshot.Should().BeTrue();
     }
 
     [Theory]
@@ -213,6 +222,20 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         command.Should().EndWith("--java-path \"[JENKINS_JAVA_PATH]\"");
     }
 
+    [Fact]
+    public void Every_launch_condition_fits_its_column()
+    {
+        // LaunchCondition.Condition holds 255 characters, as CustomAction.Target does.
+        var conditions = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!).ToList();
+
+        conditions.Should().OnlyContain(c => c.Length < 256);
+        foreach (var name in new[] { "JENKINS_SSH_KEY", "JENKINS_SSH_KEY_FILE", "JENKINS_SSH_ACCOUNT", "JENKINS_SSH_FIREWALL" })
+        {
+            conditions.Should().Contain(c => c.Contains($"{name} >< JAS_DOUBLE_QUOTE", StringComparison.Ordinal)
+                && c.Contains($"{name} >> \"\\\"", StringComparison.Ordinal), $"SetupSsh quotes {name}");
+        }
+    }
+
     [Theory]
     [InlineData("", "", "", false, false, false)]
     [InlineData("1", "", "", true, false, false)]
@@ -231,7 +254,8 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         error.Should().BeNull();
         options.Should().Be(new SshRemoveOptions(removeServer, restoreShell, deleteAccount));
         Command("RemoveSsh").Length.Should().BeLessThan(256, "CustomAction.Target holds 255 characters (ICE03)");
-        Command("RollbackSetupSsh").Should().Be("remove-ssh", "a rolled-back install keeps the capability, account and shell");
+        Command("RollbackSetupSsh").Should().Be("remove-ssh --rollback true",
+            "a rolled-back install puts the earlier files back and keeps the capability, account and shell");
     }
 
     [Fact]

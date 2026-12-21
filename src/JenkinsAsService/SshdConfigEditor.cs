@@ -262,11 +262,32 @@ internal static class SshdConfigEditor
     /// <summary>The lines before the first <c>Match</c>: sshd_config's global section.</summary>
     private static IEnumerable<string> GlobalLines(string config) => SplitLines(config).TakeWhile(l => !IsMatchLine(l));
 
-    private static string Keyword(string line) =>
-        line.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+    private static string Keyword(string line) => SplitKeyword(line).Keyword;
 
-    private static string? Value(string line) =>
-        line.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries) is [_, var value] ? value.Trim() : null;
+    private static string? Value(string line) => SplitKeyword(line).Value;
+
+    /// <summary>
+    /// A line's keyword and value as sshd reads them: the keyword ends at whitespace or <c>=</c>, and one <c>=</c>
+    /// with optional whitespace around it may separate the two (<c>Port=22</c>, <c>Match = all</c>), as in
+    /// OpenSSH's <c>strdelim</c>.
+    /// </summary>
+    private static (string Keyword, string? Value) SplitKeyword(string line)
+    {
+        var trimmed = line.Trim();
+        var end = 0;
+        while (end < trimmed.Length && !char.IsWhiteSpace(trimmed[end]) && trimmed[end] != '=')
+        {
+            end++;
+        }
+
+        var rest = trimmed[end..].TrimStart();
+        if (rest.StartsWith('='))
+        {
+            rest = rest[1..].TrimStart();
+        }
+
+        return (trimmed[..end], rest.Length == 0 ? null : rest);
+    }
 
     /// <summary>The port of a <c>Port</c> line, or null for any other line or an invalid port.</summary>
     private static int? ParsePort(string line) =>
@@ -274,12 +295,7 @@ internal static class SshdConfigEditor
         && int.TryParse(Value(line), NumberStyles.None, CultureInfo.InvariantCulture, out var port)
         && port is > 0 and <= 65535 ? port : null;
 
-    private static bool IsMatchLine(string line)
-    {
-        var trimmed = line.TrimStart();
-        return trimmed.StartsWith("Match", StringComparison.OrdinalIgnoreCase)
-            && (trimmed.Length == 5 || char.IsWhiteSpace(trimmed[5]));
-    }
+    private static bool IsMatchLine(string line) => Keyword(line).Equals("Match", StringComparison.OrdinalIgnoreCase);
 
     private static List<string> SplitLines(string text)
     {

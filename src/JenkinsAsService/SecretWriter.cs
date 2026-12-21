@@ -44,7 +44,12 @@ public static class SecretWriter
     /// it holds the secret. An account that cannot be resolved, or a DACL that cannot be set, refuses the
     /// write (<see cref="InvalidOperationException"/>) before anything is stored.
     /// </summary>
-    public static void WriteConfig(string basePath, string secret, SecretMode mode,
+    /// <param name="secret">
+    /// The agent secret, or null for none (an Ssh-mode write, #113): the stored one is then kept as it is when
+    /// <paramref name="mode"/> and <paramref name="dpapiScope"/> are the ones it is stored under, else the value is
+    /// left empty. An empty secret is never put in a store.
+    /// </param>
+    public static void WriteConfig(string basePath, string? secret, SecretMode mode,
         string server, string? agentName, string? javaPath,
         DpapiScope dpapiScope = DpapiScope.Machine, string? controllerCertThumbprint = null,
         string? serviceAccount = null, ConfigMergeFields? optionalFields = null,
@@ -82,7 +87,9 @@ public static class SecretWriter
             }
         }
 
-        var configSecret = AsIdentity(() => ProcessSecret(secret, mode, dpapiScope, serviceAccount))!;
+        var configSecret = secret is null
+            ? KeptSecret(existingJenkins, mode, dpapiScope)
+            : AsIdentity(() => ProcessSecret(secret, mode, dpapiScope, serviceAccount))!;
         var jenkins = BuildJenkinsSection(
             configSecret, mode, server, agentName, javaPath, dpapiScope, controllerCertThumbprint, existingJenkins);
 
@@ -359,6 +366,30 @@ public static class SecretWriter
         return asIdentity is null
             ? ProcessProtected(setting, plain, mode, scope, serviceAccount: null)
             : asIdentity(() => ProcessProtected(setting, plain, mode, scope, serviceAccount: null))!;
+    }
+
+    /// <summary>
+    /// The stored <c>Secret:Mode</c> and <c>Secret:DpapiScope</c> of the config beside <paramref name="basePath"/>,
+    /// or null for either when the file, the key or a valid value is not there.
+    /// </summary>
+    internal static (SecretMode? Mode, DpapiScope? Scope) StoredProtection(string basePath)
+    {
+        var secret = ExistingObject(ReadExistingRoot(ConfigPath(basePath))?[ConfigSectionName] as JsonObject,
+            ConfigKeys.Secret.Name);
+        return (InstalledConfig.ParseSecretMode(ExistingString(secret, ConfigKeys.Secret.Mode)),
+            EnumNames.TryParse<DpapiScope>(ExistingString(secret, ConfigKeys.Secret.DpapiScope), out var scope) ? scope : null);
+    }
+
+    // A write with no secret keeps the stored value when it stays readable: the same mode and (for DPAPI) scope.
+    private static string KeptSecret(JsonObject? existingJenkins, SecretMode mode, DpapiScope scope)
+    {
+        var secret = ExistingObject(existingJenkins, ConfigKeys.Secret.Name);
+        var storedMode = InstalledConfig.ParseSecretMode(ExistingString(secret, ConfigKeys.Secret.Mode)) ?? SecretMode.Unprotected;
+        var storedScope = EnumNames.TryParse<DpapiScope>(ExistingString(secret, ConfigKeys.Secret.DpapiScope), out var s)
+            ? s : DpapiScope.Machine;
+        return storedMode == mode && (mode != SecretMode.Dpapi || storedScope == scope)
+            ? ExistingString(secret, ConfigKeys.Secret.Value) ?? string.Empty
+            : string.Empty;
     }
 
     /// <summary>

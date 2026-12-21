@@ -1,6 +1,5 @@
 // Copyright (c) 2024 All rights reserved
 using System.Buffers.Binary;
-using System.Text;
 using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
@@ -11,20 +10,7 @@ public sealed class SshSetupTests
 {
     private const string Machine = "BUILD01";
 
-    // A blob shaped like an OpenSSH key: uint32 length + type name, then key material.
-    private static string Blob(string type, int materialLength = 32, string? embeddedType = null)
-    {
-        var name = Encoding.ASCII.GetBytes(embeddedType ?? type);
-        var blob = new byte[4 + name.Length + materialLength];
-        BinaryPrimitives.WriteUInt32BigEndian(blob, (uint)name.Length);
-        name.CopyTo(blob, 4);
-        for (var i = 4 + name.Length; i < blob.Length; i++)
-        {
-            blob[i] = (byte)i;
-        }
-
-        return Convert.ToBase64String(blob);
-    }
+    private static string Blob(string type) => TestSshKeys.Blob(type);
 
     private static readonly string Ed25519 = $"ssh-ed25519 {Blob("ssh-ed25519")} jenkins@controller";
 
@@ -40,7 +26,7 @@ public sealed class SshSetupTests
     [Fact]
     public void Blank_lines_and_comments_are_dropped_and_keys_joined_with_LF()
     {
-        var rsa = $"ssh-rsa {Blob("ssh-rsa", 270)}";
+        var rsa = $"ssh-rsa {Blob("ssh-rsa")}";
         var text = $"# controller keys\r\n\r\n  {Ed25519}  \r\n{rsa}\r\n";
 
         SshPublicKey.Normalize(text, out _).Should().Be($"{Ed25519}\n{rsa}\n");
@@ -61,7 +47,14 @@ public sealed class SshSetupTests
         "ssh-ed25519",                                                        // no blob
         "ssh-ed25519 not*base64",                                             // not base64
         $"ssh-rsa {Blob("ssh-ed25519")}",                                     // labelled as another type
-        $"ssh-ed25519 {Blob("ssh-ed25519", 0)}",                              // the name and no key material
+        $"ssh-ed25519 {TestSshKeys.BlobOf(TestSshKeys.Ascii("ssh-ed25519"))}", // the name and no key material
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AA==",                               // the name and one stray byte
+        $"ssh-ed25519 {TestSshKeys.BlobOf(TestSshKeys.Ascii("ssh-ed25519"), TestSshKeys.Filler(31))}", // a short key
+        $"ssh-ed25519 {Blob("ssh-ed25519")}AA==",                             // data after the key
+        $"ssh-rsa {TestSshKeys.BlobOf(TestSshKeys.Ascii("ssh-rsa"), [1, 0, 1])}", // an exponent and no modulus
+        $"ecdsa-sha2-nistp384 {Blob("ecdsa-sha2-nistp256")}",                 // labelled as another curve
+        $"ecdsa-sha2-nistp256 {TestSshKeys.BlobOf(TestSshKeys.Ascii("ecdsa-sha2-nistp256"), TestSshKeys.Ascii("nistp384"), TestSshKeys.Filler(97))}", // curve mismatch
+        $"sk-ssh-ed25519@openssh.com {TestSshKeys.BlobOf(TestSshKeys.Ascii("sk-ssh-ed25519@openssh.com"), TestSshKeys.Filler(32))}", // no application
         $"ssh-ed25519 {Blob("ssh-ed25519")[..20]}",                           // truncated paste
         $"command=\"whoami\" ssh-ed25519 {Blob("ssh-ed25519")}",              // options before the type
         "-----BEGIN OPENSSH " + "PRIVATE KEY-----",                           // a private key (header only; split for secret scanners)
@@ -78,6 +71,29 @@ public sealed class SshSetupTests
         if (line.Length > 12)
         {
             error.Should().NotContain(line);
+        }
+    }
+
+    // Throwaway keys from OpenSSH's ssh-keygen: the validator must take what OpenSSH writes.
+    [Theory]
+    [InlineData("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPbDwwJFIIIVsM+7NjBW1qCpY40pSE+Taderi5QPzzl1")]
+    [InlineData("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQDiJGpKZA/nWGNADuAyHm/FEC/x9peqcoew4bgJGwB2IZlJWXJnwSuh40J7aRoTUG4cbl+tEQPhvy7dEWAxp2OnbfpwYXGn8FgsT9uZSuDKhfquY9KVp2u3IPaUkGmlyBZq6HreKZTMvRIBgPXUogfNzsQbvCmLRO0H2Tc+Ny0KoQ==")]
+    [InlineData("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBJdhcFTTdUTHTDqnBMDPyYLVMX7QXIwal082Zt9a4bTZ4flkQsYa/hjikUy3Qwemkgrwzi4BVdPpVszraoKW8Js=")]
+    [InlineData("ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBPqGNwzRXZVMtk0Xe6jCuMkAibHxn0KFKWdqjBKDTdiPt2VKxMXjdetX/yx7vT36g9OuVCQZ2gdWAj7IdSfkffgj6CVnmoCSQh2fXm2TkO79c1ECNW2mql7qzWaer0ekPA==")]
+    [InlineData("ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBAHp+XWPR/sUO2hsZrfZ5D90VH4F6Hv9jKyRZZIz5bvOTP4MdebHq5BelCib/dClOSfduiJI2pPh0Sx1Dc3c7b6+7QAUbIdzyENVzxQkagvOBs/VWetelF1s3hC3KxfcBmLV20NW7EFkpMp+B9GfukTLAK/4+d8r1D6oSfnI6xmMfZJxUQ==")]
+    public void A_key_ssh_keygen_wrote_is_accepted(string line)
+    {
+        SshPublicKey.Normalize(line + " jenkins@controller", out var error).Should().Be(line + " jenkins@controller\n");
+        error.Should().BeNull();
+    }
+
+    [Fact]
+    public void Every_supported_type_is_accepted_in_its_own_encoding()
+    {
+        foreach (var type in SshPublicKey.KeyTypes)
+        {
+            SshPublicKey.Normalize($"{type} {Blob(type)}", out var error).Should().NotBeNull(type);
+            error.Should().BeNull();
         }
     }
 
@@ -200,6 +216,9 @@ public sealed class SshSetupTests
     [InlineData("Match User x\nPort 2222\n", "22")]
     [InlineData("ListenAddress 0.0.0.0:2222\n", "2222")]
     [InlineData("Port 2200\nListenAddress 0.0.0.0\nListenAddress [::]:2300\n", "2200,2300")]
+    [InlineData("Port=2222\nPort = 2223\n", "2222,2223")]
+    [InlineData("ListenAddress=0.0.0.0:2222\n", "2222")]
+    [InlineData("Match=all\nPort 2222\n", "22")]
     public void The_ports_are_the_global_Port_and_ListenAddress_ones(string config, string expected)
     {
         string.Join(",", SshdConfigEditor.ConfiguredPorts(config)).Should().Be(expected);
@@ -222,11 +241,26 @@ public sealed class SshSetupTests
         removed.Should().BeTrue();
     }
 
+    [Fact]
+    public void Lines_using_the_equals_separator_are_read_as_sshd_reads_them()
+    {
+        var config = "Port=22\nSubsystem sftp sftp-server.exe\n\nMatch=all\n    X11Forwarding no\n";
+
+        var applied = SshdConfigEditor.Apply(config, "jenkins", 2200);
+
+        applied.Should().Contain(SshdConfigEditor.ReplacedPrefix + "Port=22\n");
+        applied.IndexOf(SshdConfigEditor.EndMarker, StringComparison.Ordinal)
+            .Should().BeLessThan(applied.IndexOf("Match=all", StringComparison.Ordinal), "the block and its Port go before Match=all");
+        string.Join(",", SshdConfigEditor.ConfiguredPorts(applied)).Should().Be("2200");
+        SshdConfigEditor.Remove(applied, out _).Should().Be(config);
+    }
+
     [Theory]
     [InlineData("ListenAddress 0.0.0.0:2222\n", 2200, "ListenAddress 0.0.0.0:2222")]
     [InlineData("ListenAddress 0.0.0.0:2222\n", 2222, "")]
     [InlineData("ListenAddress 0.0.0.0\n", 2200, "")]
     [InlineData("Match User x\nListenAddress 0.0.0.0:2222\n", 2200, "")]
+    [InlineData("ListenAddress=0.0.0.0:2222\n", 2200, "ListenAddress=0.0.0.0:2222")]
     public void Listen_addresses_with_another_port_are_found(string config, int port, string expected)
     {
         string.Join(";", SshdConfigEditor.ListenAddressesOffPort(config, port)).Should().Be(expected);
@@ -356,9 +390,12 @@ public sealed class SshSetupTests
 
         host.Calls.Should().Equal(
             "InstallServer", "StartServer", "AccountExists jenkins", "CreateLocalUser jenkins",
-            $"WriteAuthorizedKeys {host.Path(SshdConfigEditor.AuthorizedKeysFileName)} jenkins",
             $"ValidateConfig {host.Path("sshd_config" + SshSetup.CandidateSuffix)}",
+            "CopyFile sshd_config sshd_config.jenkinsasservice.undo",
+            $"WriteAuthorizedKeys {host.Path(SshdConfigEditor.AuthorizedKeysFileName)} jenkins",
             "ReplaceFile", "RestartServer", $"SetFirewallRule {SshSetup.FirewallRuleName} 22");
+        host.Files.Keys.Should().NotContain(k => k.Contains(".jenkinsasservice.undo", StringComparison.Ordinal)
+            || k.EndsWith(SshSetupSnapshot.MarkerName(SshSetupSnapshot.Kind.Run), StringComparison.Ordinal));
         host.Files[host.Path("sshd_config")].Should().Contain("Match User jenkins");
         host.Files[host.Path(SshdConfigEditor.AuthorizedKeysFileName)].Should().Be(Ed25519 + "\n");
         host.Files.Should().NotContainKey(host.Path("sshd_config" + SshSetup.CandidateSuffix));
@@ -619,6 +656,208 @@ public sealed class SshSetupTests
         host.Calls.Should().NotContain("ReplaceFile").And.NotContain("RestartServer");
     }
 
+    // ─── putting a working setup back (snapshot) ─────────────────────────────
+
+    private static readonly string Rotated = $"ssh-ed25519 {Blob("ssh-ed25519")} rotated@controller\n";
+
+    private static IEnumerable<string> SnapshotFiles(FakeSshHost host) =>
+        host.Files.Keys.Where(k => k.Contains(".jenkinsasservice.undo", StringComparison.Ordinal)
+            || k.Contains(".jenkinsasservice.rollback", StringComparison.Ordinal)
+            || k.EndsWith(SshSetupSnapshot.MarkerName(SshSetupSnapshot.Kind.Run), StringComparison.Ordinal)
+            || k.EndsWith(SshSetupSnapshot.MarkerName(SshSetupSnapshot.Kind.Install), StringComparison.Ordinal));
+
+    [Fact]
+    public void A_failed_rerun_puts_back_the_keys_sshd_config_and_firewall_rule_that_worked()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        var config = host.Files[host.Path("sshd_config")];
+        host.BannerError = "connection refused";
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(port: 2200) with { AuthorizedKeys = Rotated }, host, log.Add).Should().BeFalse();
+
+        host.Files[host.Path(SshdConfigEditor.AuthorizedKeysFileName)].Should().Be(Ed25519 + "\n");
+        host.Files[host.Path("sshd_config")].Should().Be(config);
+        host.FirewallRules[SshSetup.FirewallRuleName].Should().Be("22");
+        SshFirewallState.Read(host).Ports.Should().Equal(22);
+        SnapshotFiles(host).Should().BeEmpty();
+        log[^1].Should().Contain("as it was before this run");
+    }
+
+    [Fact]
+    public void A_failed_first_run_leaves_no_keys_file_block_or_rule()
+    {
+        var host = new FakeSshHost { BannerError = "connection refused" };
+
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeFalse();
+
+        host.Files[host.Path("sshd_config")].Should().Be(StockConfig);
+        host.Files.Should().NotContainKey(host.Path(SshdConfigEditor.AuthorizedKeysFileName));
+        host.FirewallRules.Should().BeEmpty();
+        SnapshotFiles(host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Sshd_failing_to_restart_puts_the_old_config_back_and_a_retry_restarts_it()
+    {
+        var host = new FakeSshHost();
+        host.RestartErrors.Enqueue("service did not start");
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeFalse();
+
+        host.Files[host.Path("sshd_config")].Should().Be(StockConfig);
+        log.Should().Contain(l => l.Contains("could not be restarted", StringComparison.Ordinal));
+        host.Calls.Clear();
+
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+
+        host.Calls.Should().Contain("ReplaceFile").And.Contain("RestartServer");
+        host.Files[host.Path("sshd_config")].Should().Contain("Match User jenkins");
+    }
+
+    [Fact]
+    public void A_firewall_rule_that_cannot_be_deleted_fails_instead_of_counting_as_none()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        host.RemoveFirewallError = "netsh could not delete the firewall rule (exit code 1).";
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(firewall: false), host, log.Add).Should().BeFalse();
+        log.Should().Contain(l => l.Contains("netsh could not delete", StringComparison.Ordinal));
+
+        SshSetup.Remove(host, log.Add).Should().BeFalse();
+        host.FirewallRules.Should().ContainKey(SshSetup.FirewallRuleName);
+        SshFirewallState.Read(host).HasRule.Should().BeTrue("the state still names the rule, so a re-run removes it");
+
+        host.RemoveFirewallError = null;
+        SshSetup.Remove(host, _ => { }).Should().BeTrue();
+        host.FirewallRules.Should().BeEmpty();
+        host.Files.Should().NotContainKey(host.Path(SshFirewallState.FileName));
+    }
+
+    [Fact]
+    public void Remote_addresses_disable_the_stock_rule_until_a_run_without_them_or_remove()
+    {
+        var host = new FakeSshHost();
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(remote: "10.0.0.5"), host, log.Add).Should().BeTrue();
+        host.StockRuleEnabled.Should().BeFalse();
+        SshFirewallState.Read(host).DisabledStockRule.Should().BeTrue();
+        log.Should().Contain(l => l.Contains($"disabled OpenSSH's own rule '{SshFirewallState.StockRuleId}'", StringComparison.Ordinal));
+
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        host.StockRuleEnabled.Should().BeTrue();
+
+        SshSetup.Apply(Options(remote: "10.0.0.5"), host, _ => { }).Should().BeTrue();
+        SshSetup.Remove(host, _ => { }).Should().BeTrue();
+        host.StockRuleEnabled.Should().BeTrue();
+        host.Files.Should().NotContainKey(host.Path(SshFirewallState.FileName));
+    }
+
+    [Fact]
+    public void A_stock_rule_someone_else_disabled_stays_disabled()
+    {
+        var host = new FakeSshHost { StockRuleEnabled = false };
+
+        SshSetup.Apply(Options(remote: "10.0.0.5"), host, _ => { }).Should().BeTrue();
+        SshSetup.Remove(host, _ => { }).Should().BeTrue();
+
+        host.Calls.Should().NotContain(c => c.StartsWith("EnableFirewallRule", StringComparison.Ordinal));
+        host.StockRuleEnabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_stock_rule_that_cannot_be_disabled_fails_the_run_and_is_left_enabled()
+    {
+        var host = new FakeSshHost { EnableRuleError = "access denied" };
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(remote: "10.0.0.5"), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("could not limit sshd", StringComparison.Ordinal));
+        host.StockRuleEnabled.Should().BeTrue();
+        host.FirewallRules.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Another_port_sshd_listens_on_besides_the_given_one_fails_the_setup()
+    {
+        var host = new FakeSshHost
+        {
+            Effective = "port 2200\nport 22\npubkeyauthentication yes\npasswordauthentication no\n"
+                + $"authenticationmethods publickey\nauthorizedkeysfile {SshdConfigEditor.AuthorizedKeysConfigPath}\n",
+        };
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(port: 2200), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("sshd listens on port 22 as well as on --port 2200", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_installers_rollback_puts_an_earlier_setup_back_instead_of_removing_it()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Apply(Options(remote: "10.0.0.5"), host, _ => { }).Should().BeTrue();
+        var config = host.Files[host.Path("sshd_config")];
+
+        SshSetup.Snapshot(host, _ => { }).Should().BeTrue();
+        SshSetup.Apply(Options(port: 2200) with { AuthorizedKeys = Rotated }, host, _ => { }).Should().BeTrue();
+        SshSetup.Rollback(host, _ => { }).Should().BeTrue();
+
+        host.Files[host.Path(SshdConfigEditor.AuthorizedKeysFileName)].Should().Be(Ed25519 + "\n");
+        SshSetup.Snapshot(host, _ => { });
+        SshSetup.DiscardSnapshot(host, _ => { }).Should().BeTrue();
+        host.Files[host.Path("sshd_config")].Should().Be(config);
+        host.FirewallRules[SshSetup.FirewallRuleName].Should().Be("22 10.0.0.5");
+        host.StockRuleEnabled.Should().BeFalse();
+        SnapshotFiles(host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void The_installers_rollback_without_an_earlier_setup_removes_what_setup_added()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Snapshot(host, _ => { }).Should().BeTrue();
+        SshSetup.Apply(Options(remote: "10.0.0.5"), host, _ => { }).Should().BeTrue();
+
+        SshSetup.Rollback(host, _ => { }).Should().BeTrue();
+
+        host.Files[host.Path("sshd_config")].Should().Be(StockConfig);
+        host.Files.Should().NotContainKey(host.Path(SshdConfigEditor.AuthorizedKeysFileName));
+        host.FirewallRules.Should().BeEmpty();
+        host.StockRuleEnabled.Should().BeTrue();
+        SnapshotFiles(host).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(new[] { "remove-ssh", "--snapshot", "true" }, true, false)]
+    [InlineData(new[] { "remove-ssh", "--rollback", "1" }, false, true)]
+    [InlineData(new[] { "remove-ssh", "--snapshot", "", "--remove-server", "1" }, false, false)]
+    public void Snapshot_and_rollback_parse(string[] args, bool snapshot, bool rollback)
+    {
+        var (options, error) = RemoveSshCommand.Parse(args);
+
+        error.Should().BeNull();
+        options!.Snapshot.Should().Be(snapshot);
+        options.Rollback.Should().Be(rollback);
+        options.DiscardSnapshot.Should().BeFalse();
+        RemoveSshCommand.Parse(["remove-ssh", "--discard-snapshot", "yes"]).Options!.DiscardSnapshot.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("--snapshot", "1", "--rollback", "1")]
+    [InlineData("--rollback", "1", "--delete-account", "1")]
+    [InlineData("--discard-snapshot", "1", "--snapshot", "1")]
+    public void Snapshot_and_rollback_each_go_alone(params string[] args)
+    {
+        RemoveSshCommand.Parse(["remove-ssh", .. args]).Error.Should().Contain("each go alone");
+    }
+
     // ─── opt-in removal (uninstall's advanced choices) ──────────────────────
 
     private static readonly SshShell Pwsh = new(@"C:\Program Files\PowerShell\7\pwsh.exe", IsCmd: false);
@@ -679,7 +918,7 @@ public sealed class SshSetupTests
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
-        SshSetup.Remove(host, _ => { }).Should().BeTrue(); // RollbackSetupSsh, or a plain uninstall
+        SshSetup.Remove(host, _ => { }).Should().BeTrue(); // a plain uninstall, or RollbackSetupSsh without a snapshot
 
         // The server and the account are there now, so this run adds neither.
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
@@ -1212,10 +1451,13 @@ public sealed class SshSetupTests
             return null;
         }
 
+        /// <summary>RestartServer's answers in turn (null = success); once used up, success.</summary>
+        public Queue<string?> RestartErrors { get; } = new();
+
         public string? RestartServer()
         {
             Calls.Add("RestartServer");
-            return null;
+            return RestartErrors.Count > 0 ? RestartErrors.Dequeue() : null;
         }
 
         public bool AccountExists(SshAgentAccount account)
@@ -1298,7 +1540,44 @@ public sealed class SshSetupTests
             FirewallRules[name] = rule;
         }
 
-        public bool RemoveFirewallRule(string name) => FirewallRules.Remove(name);
+        public string? RemoveFirewallError { get; set; }
+
+        public bool RemoveFirewallRule(string name, out string? error)
+        {
+            Calls.Add($"RemoveFirewallRule {name}");
+            error = FirewallRules.ContainsKey(name) ? RemoveFirewallError : null;
+            return error is null && FirewallRules.Remove(name);
+        }
+
+        /// <summary>OpenSSH's stock rule: enabled (the capability's default), disabled, or null when absent.</summary>
+        public bool? StockRuleEnabled { get; set; } = true;
+
+        public string? StockRuleReadError { get; set; }
+
+        public string? EnableRuleError { get; set; }
+
+        public bool? FirewallRuleEnabled(string id, out string? error)
+        {
+            error = StockRuleReadError;
+            return error is null && id == SshFirewallState.StockRuleId ? StockRuleEnabled : null;
+        }
+
+        public string? EnableFirewallRule(string id, bool enabled)
+        {
+            Calls.Add($"EnableFirewallRule {id} {enabled}");
+            if (EnableRuleError is null)
+            {
+                StockRuleEnabled = enabled;
+            }
+
+            return EnableRuleError;
+        }
+
+        public void CopyFile(string source, string destination)
+        {
+            Calls.Add($"CopyFile {System.IO.Path.GetFileName(source)} {System.IO.Path.GetFileName(destination)}");
+            Files[destination] = Files[source];
+        }
 
         /// <summary>What sshd -T prints; null derives it from sshd_config (the agent block applies, or not).</summary>
         public string? Effective { get; set; }
@@ -1346,7 +1625,7 @@ public sealed class SshSetupTests
             return BannerError is null ? "SSH-2.0-OpenSSH_for_Windows_9.5" : null;
         }
 
-        public bool FileExists(string path) => ExistingFiles.Contains(path);
+        public bool FileExists(string path) => ExistingFiles.Contains(path) || Files.ContainsKey(path);
 
         public string? MachineVariable(string name) => MachineVariables.GetValueOrDefault(name);
     }

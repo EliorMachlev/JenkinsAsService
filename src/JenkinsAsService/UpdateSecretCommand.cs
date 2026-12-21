@@ -284,14 +284,19 @@ public static class UpdateSecretCommand
         return ReportConfigWritten(basePath, args.Mode.Value);
     }
 
-    // A silent Ssh write with no secret: an empty Unprotected value, since there is nothing to protect, and the
-    // stores of the other modes are never touched. --url is kept when given (for a later switch to Inbound).
+    // A silent Ssh write with no secret. Secret:Mode stays what it was (--mode when given), so a secret and a proxy
+    // password already stored keep their protection and a later switch back to Inbound still finds the secret; a new
+    // config gets DPAPI (machine scope), which needs no store, so the values the installer merges next (the proxy
+    // password) are never written in plain text. An empty secret is never put in a store. --url is kept when given.
     private static int WriteSshConfig(string basePath, ParseState args, UpdateSecretVerifier verifier)
     {
+        var (storedMode, storedScope) = SecretWriter.StoredProtection(basePath);
+        var mode = args.Mode ?? storedMode ?? SecretMode.Dpapi;
+        var scope = args.Fields.DpapiScope ?? storedScope ?? DpapiScope.Machine;
         try
         {
-            SecretWriter.WriteConfig(basePath, string.Empty, SecretMode.Unprotected, args.Url ?? string.Empty,
-                args.AgentName, args.JavaPath, DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields);
+            SecretWriter.WriteConfig(basePath, secret: null, mode, args.Url ?? string.Empty,
+                args.AgentName, args.JavaPath, scope, args.Thumbprint, args.ServiceAccount, args.Fields);
         }
         catch (Exception ex) when (IsRefusedWrite(ex))
         {
@@ -300,7 +305,8 @@ public static class UpdateSecretCommand
             return 1;
         }
 
-        Console.WriteLine($"Configuration written to {Path.Combine(basePath, ConfigFileName)} (connection mode: Ssh)");
+        Console.WriteLine($"Configuration written to {Path.Combine(basePath, ConfigFileName)} (connection mode: Ssh, "
+            + $"secret mode: {mode})");
         return 0;
     }
 

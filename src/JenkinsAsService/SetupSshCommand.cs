@@ -257,6 +257,7 @@ internal static class RemoveSshCommand
     private const string UsageText = """
         Usage: JenkinsAsService remove-ssh [--remove-server true|false] [--restore-shell true|false]
                                            [--delete-account true|false]
+               JenkinsAsService remove-ssh --snapshot true | --rollback true | --discard-snapshot true
 
         Removes what setup-ssh added for the SSH agent: the JenkinsAsService block in
         %ProgramData%\ssh\sshd_config (checked with sshd -t, then sshd is restarted), the
@@ -277,19 +278,30 @@ internal static class RemoveSshCommand
                                        unless it was changed again since.
           --delete-account true|false  Delete the local agent account(s) setup-ssh created, with
                                        their profiles (C:\Users\<account>) and the files in them.
+          --snapshot true|false        Installer use, alone: remove nothing; save sshd_config, the
+                                       keys file and the firewall state as *.jenkinsasservice.rollback
+                                       beside them, before the installer runs setup-ssh.
+          --rollback true|false        Installer use, alone: put back what --snapshot saved, so a failed
+                                       install leaves an earlier setup as it was (without a snapshot,
+                                       remove as above). The account, capability and shell stay.
+          --discard-snapshot true|false Installer use, alone: delete what --snapshot saved, once the
+                                       install has succeeded.
           --help                       Show this help
         """;
 
-    private static readonly string[] Options = ["--remove-server", "--restore-shell", "--delete-account"];
+    private static readonly string[] Options = ["--remove-server", "--restore-shell", "--delete-account", "--snapshot", "--rollback",
+        "--discard-snapshot"];
 
     /// <summary>Short aliases for this command's options.</summary>
+    /// <remarks>Appended to, never reordered: each alias is the shortest prefix unused by the options before it.</remarks>
     internal static readonly CliAliases Aliases = new(Options);
 
     internal static int Run(string[] args) => Run(args, new WindowsSshHost());
 
     internal static int Run(string[] args, ISshHost host) =>
         CliOptionParser.RunParsed(args, UsageText, Parse, parsed => parsed.Error, parsed => Execute(parsed.Options!, host),
-            arg => Aliases.Resolve(arg) is "--remove-server" or "--restore-shell" or "--delete-account");
+            arg => Aliases.Resolve(arg) is "--remove-server" or "--restore-shell" or "--delete-account" or "--snapshot"
+                or "--rollback" or "--discard-snapshot");
 
     private static int Execute(SshRemoveOptions options, ISshHost host)
     {
@@ -303,7 +315,10 @@ internal static class RemoveSshCommand
         bool ok;
         try
         {
-            ok = SshSetup.Remove(host, Log, options);
+            ok = options.Snapshot ? SshSetup.Snapshot(host, Log)
+                : options.Rollback ? SshSetup.Rollback(host, Log)
+                : options.DiscardSnapshot ? SshSetup.DiscardSnapshot(host, Log)
+                : SshSetup.Remove(host, Log, options);
         }
         catch (SystemException ex)
         {
@@ -333,6 +348,15 @@ internal static class RemoveSshCommand
         }
 
         bool On(string option) => values.TryGetValue(option, out var text) && SetupSshCommand.Switch(text) == true;
-        return (new SshRemoveOptions(On("--remove-server"), On("--restore-shell"), On("--delete-account")), null);
+        var options = new SshRemoveOptions(On("--remove-server"), On("--restore-shell"), On("--delete-account"),
+            On("--snapshot"), On("--rollback"), On("--discard-snapshot"));
+        var installerSwitches = new[] { options.Snapshot, options.Rollback, options.DiscardSnapshot }.Count(on => on);
+        if (installerSwitches > 1
+            || (installerSwitches == 1 && (options.RemoveServer || options.RestoreShell || options.DeleteAccount)))
+        {
+            return (null, "Error: --snapshot, --rollback and --discard-snapshot each go alone.");
+        }
+
+        return (options, null);
     }
 }

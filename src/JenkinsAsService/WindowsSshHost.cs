@@ -241,7 +241,13 @@ internal sealed class WindowsSshHost : ISshHost
     // remote comes from SshFirewallRemote.Normalize: addresses, subnets, ranges and LocalSubnet only, no spaces or quotes.
     public void SetFirewallRule(string name, IReadOnlyList<int> ports, string? remote)
     {
-        RemoveFirewallRule(name);
+        // A rule that could not be deleted would stay beside the new one, and may admit more than it.
+        _ = RemoveFirewallRule(name, out var removeError);
+        if (removeError is not null)
+        {
+            throw new InvalidOperationException(removeError);
+        }
+
         var scope = remote is null ? "profile=domain,private" : $"profile=any remoteip={remote}";
         var (exit, output) = RunTool(SystemTool("netsh.exe"),
             $"advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=TCP localport={string.Join(",", ports)} {scope}",
@@ -321,8 +327,71 @@ internal sealed class WindowsSshHost : ISshHost
     public string? MachineVariable(string name) =>
         Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine) is { Length: > 0 } value ? value : null;
 
-    public bool RemoveFirewallRule(string name) =>
-        RunTool(SystemTool("netsh.exe"), $"advfirewall firewall delete rule name=\"{name}\"", ToolTimeout).ExitCode == 0;
+    // netsh exits 1 both for "no rule matches" and for a failure, so a failed delete is told apart by asking again.
+    public bool RemoveFirewallRule(string name, out string? error)
+    {
+        error = null;
+        var (exit, output) = RunTool(SystemTool("netsh.exe"), $"advfirewall firewall delete rule name=\"{name}\"", ToolTimeout);
+        if (exit == 0)
+        {
+            return true;
+        }
+
+        if (FirewallRuleExists(name))
+        {
+            error = $"netsh could not delete the firewall rule '{name}' (exit code {exit}). {LastLines(output)}";
+        }
+
+        return false;
+    }
+
+    // By the rule's name (its ID), which unlike the display name netsh matches is never localized; the answer is
+    // PowerShell's enum name, not localized output either.
+    public bool? FirewallRuleEnabled(string id, out string? error)
+    {
+        error = null;
+        var (exit, output) = RunTool(WindowsPowerShell, PowerShellCommand(
+            $"$r = Get-NetFirewallRule -Name '{id}' -ErrorAction SilentlyContinue; if ($r) {{ [string]$r.Enabled }} else {{ 'None' }}"),
+            ToolTimeout);
+        var answer = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
+        switch (exit == 0 ? answer : null)
+        {
+            case "True":
+                return true;
+            case "False":
+                return false;
+            case "None":
+                return null;
+            default:
+                error = $"Get-NetFirewallRule could not read the firewall rule '{id}' (exit code {exit}). {LastLines(output)}";
+                return null;
+        }
+    }
+
+    public string? EnableFirewallRule(string id, bool enabled)
+    {
+        var (exit, output) = RunTool(WindowsPowerShell,
+            PowerShellCommand($"{(enabled ? "Enable" : "Disable")}-NetFirewallRule -Name '{id}' -ErrorAction Stop"), ToolTimeout);
+        return exit == 0 ? null : $"exit code {exit}. {LastLines(output)}";
+    }
+
+    public void CopyFile(string source, string destination)
+    {
+        // The DACL goes with it, and the owner when it is SYSTEM or Administrators (which SYSTEM may set; any other
+        // owner is left to the default, SYSTEM's own): sshd refuses a keys file anyone else can write or own. A
+        // FileSecurity read and written back unchanged persists nothing, so the sections are set explicitly.
+        var sourceSecurity = new FileInfo(source).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+        var sections = sourceSecurity.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
+            && (owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
+            ? AccessControlSections.Access | AccessControlSections.Owner
+            : AccessControlSections.Access;
+        var security = new FileSecurity();
+        security.SetSecurityDescriptorBinaryForm(sourceSecurity.GetSecurityDescriptorBinaryForm(), sections);
+        var temp = destination + SshSetup.CandidateSuffix;
+        File.Copy(source, temp, overwrite: true);
+        new FileInfo(temp).SetAccessControl(security);
+        File.Move(temp, destination, overwrite: true);
+    }
 
     public string? DefaultShell
     {
@@ -347,6 +416,12 @@ internal sealed class WindowsSshHost : ISshHost
             }
         }
     }
+
+    private static string WindowsPowerShell => SystemTool(Path.Join("WindowsPowerShell", "v1.0", "powershell.exe"));
+
+    // The command has no double quotes of its own; ids and names are this program's constants.
+    private static string PowerShellCommand(string command) =>
+        $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{command}\"";
 
     /// <summary>A tool in System32 as a 64-bit process sees it: an x86 build on 64-bit Windows goes through Sysnative.</summary>
     private static string SystemTool(string relativePath)

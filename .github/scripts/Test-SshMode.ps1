@@ -12,6 +12,8 @@
     Asserted here:
       * a setup-ssh failure (a domain account that does not exist) fails the install and rolls the sshd changes
         back, with the reason in the Application event log
+      * a failure after setup-ssh's writes (sshd cannot bind a port this script holds) rolls the keys file and the
+        sshd_config block back, leaving sshd_config as it was
       * a fresh Ssh-mode install: sshd installed, automatic and running; the agent account created; the keys file
         holding the controller's key; the agent block in sshd_config; sshd -T's effective config for the account
         naming that keys file with public-key logon only; the firewall rule; Connection:Mode = Ssh; the service
@@ -218,6 +220,38 @@ if ($events.Count -gt 0) {
 }
 
 # --------------------------------------------------------------------------------------------------
+# 1a fails before setup-ssh writes anything, so it cannot show that a rollback undoes the writes. This one fails
+# after them: the port is held (exclusively, on IPv4 and IPv6) by this script, so sshd cannot bind it and its restart
+# fails once the account, the keys file and the sshd_config block are in place. setup-ssh puts its own snapshot back
+# and RollbackSetupSsh then puts back the one SnapshotSsh took before the install.
+Write-Host "`n=== 1b. A failure after setup-ssh's writes rolls them back ==="
+$heldPort = 2299
+$holder = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetworkV6, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+try {
+    $holder.DualMode = $true
+    $holder.ExclusiveAddressUse = $true
+    $holder.Bind([Net.IPEndPoint]::new([Net.IPAddress]::IPv6Any, $heldPort))
+    $holder.Listen(1)
+    # sshd writes its stock sshd_config on its first start, which 1a may not have reached.
+    $configBefore = if (Test-Path $sshdConfig) { Get-Content -Path $sshdConfig -Raw } else { $null }
+    $log = Get-MsiLogPath -Name 'install-ssh-port-taken'
+    $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
+        -Arguments (@('/i', $Msi) + $sshProperties + @("JENKINS_SSH_PORT=$heldPort", '/quiet', '/norestart', '/l*v', $log))
+}
+finally { $holder.Dispose() }
+Assert-That (-not (Test-InstallerSuccess -ExitCode $code)) "the install fails (exit $code)"
+Assert-That ((Get-Content -Path $log -Raw) -match 'SetupSsh returned actual error code 1') "the failing action is SetupSsh (see $log)"
+Assert-That ($null -ne (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) "setup-ssh got past its account step ($account exists; rollback keeps it)"
+Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
+Assert-That (-not (Test-BlockPresent)) 'rollback removed the agent block from sshd_config'
+if ($null -ne $configBefore) {
+    Assert-That ((Get-Content -Path $sshdConfig -Raw) -eq $configBefore) 'rollback put sshd_config back as it was'
+}
+Assert-That ((Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $heldPort\s*$") "rollback removed Port $heldPort"
+Assert-That (-not (Test-Path $keysFile)) 'rollback removed the keys file'
+Assert-That (-not (Test-FirewallRule)) 'rollback left no firewall rule'
+
+# --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 1. Fresh Ssh-mode install ==="
 $log = Get-MsiLogPath -Name 'install-ssh'
 $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
@@ -347,7 +381,7 @@ $after = Invoke-AgentSsh -Command @('whoami')
 Assert-That ($after.ExitCode -ne 0) "the controller's key no longer logs on (exit $($after.ExitCode))"
 Assert-That ($null -ne (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) "the account $account stays (documented)"
 Assert-That ($null -ne (Get-Service sshd -ErrorAction SilentlyContinue)) 'OpenSSH Server stays (documented)'
-# The rollback in step 0b and this uninstall each left the record alone, so it still names what setup-ssh added.
+# The rollbacks in steps 1a and 1b and this uninstall each left the record alone, so it still names what setup-ssh added.
 $record = if (Test-Path $recordFile) { Get-Content -Path $recordFile -Raw } else { '' }
 Assert-That ($record -match "(?m)^CreatedAccount=$account\s*$") "$recordFile still lists the account setup-ssh created"
 Assert-That ($record -match "(?m)^InstalledServer=$(if ($serverBefore) { '0' } else { '1' })\s*$") "$recordFile says whether setup-ssh installed OpenSSH Server ($(-not $serverBefore))"

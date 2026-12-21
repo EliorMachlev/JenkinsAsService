@@ -72,7 +72,11 @@ internal sealed record SshSetupRecord(bool InstalledServer, IReadOnlyList<string
 /// <param name="RemoveServer">Remove the OpenSSH Server capability, if setup-ssh added it.</param>
 /// <param name="RestoreShell">Put back the default shell, if setup-ssh replaced it and nobody changed it since.</param>
 /// <param name="DeleteAccount">Delete the local accounts setup-ssh created, with their profiles.</param>
-internal sealed record SshRemoveOptions(bool RemoveServer = false, bool RestoreShell = false, bool DeleteAccount = false)
+/// <param name="Snapshot">Installer use: only save the state a rollback restores (<see cref="SshSetup.Snapshot"/>).</param>
+/// <param name="Rollback">Installer use: only restore that state (<see cref="SshSetup.Rollback"/>).</param>
+/// <param name="DiscardSnapshot">Installer use: only delete that state (<see cref="SshSetup.DiscardSnapshot"/>).</param>
+internal sealed record SshRemoveOptions(bool RemoveServer = false, bool RestoreShell = false, bool DeleteAccount = false,
+    bool Snapshot = false, bool Rollback = false, bool DiscardSnapshot = false)
 {
     internal static readonly SshRemoveOptions None = new();
 }

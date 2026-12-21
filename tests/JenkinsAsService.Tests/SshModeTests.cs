@@ -276,8 +276,30 @@ public sealed class SshModeTests : IDisposable
         code.Should().Be(0);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
         settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
-        settings.Secret.Mode.Should().Be(SecretMode.Unprotected, "there is nothing to protect");
+        settings.Secret.Mode.Should().Be(SecretMode.Dpapi, "a proxy password merged next must not be plain text");
         settings.Secret.Value.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Dpapi", "AQAA-stored-dpapi", "AQAA-stored-dpapi")]
+    [InlineData("EnvironmentVariable", "JENKINS_SECRET", "JENKINS_SECRET")]
+    public void A_silent_ssh_write_keeps_the_stored_protection_and_secret(string mode, string value, string expected)
+    {
+        // A DPAPI proxy password stays as it is: it is read back only when the mode changes.
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
+            """{"Jenkins":{"Connection":{"Mode":"Inbound","Url":"https://jenkins:8443","Proxy":"http://proxy:3128","ProxyUsername":"u","ProxyPassword":"AQAAblob"},"Secret":{"Mode":"MODE","Value":"VALUE"}}}"""
+                .Replace("MODE", mode, StringComparison.Ordinal).Replace("VALUE", value, StringComparison.Ordinal));
+
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--cm", "Ssh", "--secret", "", "--url", "", "--mode", ""], _tempDir,
+            TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0);
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Secret.Mode.Should().Be(Enum.Parse<SecretMode>(mode));
+        settings.Secret.Value.Should().Be(expected);
+        settings.Connection.ProxyPassword.Should().Be("AQAAblob");
     }
 
     [Fact]

@@ -220,9 +220,12 @@
     <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT (JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;) OR (JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY) OR UILevel &gt;= 5"
             Message="JENKINS_CONNECTION_MODE=Ssh needs the controller's public key in exactly one of JENKINS_SSH_KEY (one line of its .pub file) and JENKINS_SSH_KEY_FILE (a file of public keys)." />
     <!-- SetupSsh quotes each of these, so a double quote or a trailing backslash would end its value early, as for
-         the other quoted properties below. -->
-    <Launch Condition="Installed OR NOT (JENKINS_SSH_KEY &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_KEY &gt;&gt; &quot;\&quot; OR JENKINS_SSH_KEY_FILE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_KEY_FILE &gt;&gt; &quot;\&quot; OR JENKINS_SSH_ACCOUNT &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_ACCOUNT &gt;&gt; &quot;\&quot; OR JENKINS_SSH_FIREWALL &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_FIREWALL &gt;&gt; &quot;\&quot;)"
-            Message="JENKINS_SSH_KEY, JENKINS_SSH_KEY_FILE, JENKINS_SSH_ACCOUNT and JENKINS_SSH_FIREWALL cannot contain a double quote or end with a backslash." />
+         the other quoted properties below. Two conditions, since one holding all four would pass the 255 characters a
+         LaunchCondition holds. -->
+    <Launch Condition="Installed OR NOT (JENKINS_SSH_KEY &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_KEY &gt;&gt; &quot;\&quot; OR JENKINS_SSH_KEY_FILE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_KEY_FILE &gt;&gt; &quot;\&quot;)"
+            Message="JENKINS_SSH_KEY and JENKINS_SSH_KEY_FILE cannot contain a double quote or end with a backslash." />
+    <Launch Condition="Installed OR NOT (JENKINS_SSH_ACCOUNT &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_ACCOUNT &gt;&gt; &quot;\&quot; OR JENKINS_SSH_FIREWALL &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_FIREWALL &gt;&gt; &quot;\&quot;)"
+            Message="JENKINS_SSH_ACCOUNT and JENKINS_SSH_FIREWALL cannot contain a double quote or end with a backslash." />
     <!-- An integer comparison is false for a value that is not one, so this also refuses text (and quotes). -->
     <Launch Condition="Installed OR NOT JENKINS_SSH_PORT OR (JENKINS_SSH_PORT &gt;= 1 AND JENKINS_SSH_PORT &lt;= 65535)"
             Message="JENKINS_SSH_PORT must be a number from 1 to 65535 (empty: leave sshd's port as it is)." />
@@ -611,16 +614,28 @@
          JENKINS_SSH_FIREWALL rather than in a property of their own.
          HideTarget, and JENKINS_SSH_KEY is Hidden and forwarded by the bundle as a secret: a public key is not secret,
          but it is handled as one so it appears in no log, and the account and the key file are nobody else's business
-         in a verbose log either. RollbackSetupSsh undoes the sshd_config block, the keys file and the firewall rule; it
-         leaves the capability, a created account and the shell, as remove-ssh on uninstall does by default. -->
+         in a verbose log either. SnapshotSsh first copies sshd_config, the keys file and the firewall state beside
+         them, and RollbackSetupSsh puts those copies back, so a failed install leaves a setup made earlier (by hand, or
+         by an install since removed with the files kept) as it was; with nothing to copy it removes the sshd_config
+         block, the keys file and the firewall rule. Either way it leaves the capability, a created account and the
+         shell, as remove-ssh on uninstall does by default. DiscardSshSnapshot deletes the copies once the install has
+         succeeded (a commit action). -->
+    <CustomAction Id="SnapshotSsh"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='remove-ssh --snapshot true'
+                  Execute="deferred" Impersonate="no" />
     <CustomAction Id="SetupSsh"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='setup-ssh --key "[JENKINS_SSH_KEY]" --a "[JENKINS_SSH_ACCOUNT]" --s "[JENKINS_SSH_SHELL]" --f "[JENKINS_SSH_FIREWALL]" --kf "[JENKINS_SSH_KEY_FILE]" --p "[JENKINS_SSH_PORT]" --sk "[JENKINS_SKIP_VERIFICATION]" --java-path "[JENKINS_JAVA_PATH]"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
     <CustomAction Id="RollbackSetupSsh"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='remove-ssh'
+                  ExeCommand='remove-ssh --rollback true'
                   Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="DiscardSshSnapshot"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='remove-ssh --discard-snapshot true'
+                  Execute="commit" Impersonate="no" Return="ignore" />
     <!-- Uninstall: whatever the mode, since remove-ssh is a no-op on a machine setup-ssh never changed. Return="ignore"
          like PurgeInstallation: an sshd that will not restart must not fail an uninstall. The three switches are
          uninstall's opt-in choices (SshRemoveDlg, or the properties on a silent uninstall); remove-ssh takes only 1 /
@@ -823,8 +838,10 @@
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork3" After="WriteNetwork2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="RollbackSetupSsh" After="WriteNetwork3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+      <Custom Action="SnapshotSsh" After="WriteNetwork3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+      <Custom Action="RollbackSetupSsh" After="SnapshotSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
       <Custom Action="SetupSsh" After="RollbackSetupSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+      <Custom Action="DiscardSshSnapshot" After="SetupSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on
            disk) and Before StartServices (so the full config exists before SCM launches the service). -->
       <Custom Action="UpgradeConfig" After="SetDataDir" Condition="WIX_UPGRADE_DETECTED" />

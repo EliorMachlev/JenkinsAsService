@@ -53,10 +53,16 @@ internal static class SshSetupVerifier
             Fail($"the Windows Firewall rule '{SshSetup.FirewallRuleName}' is missing after it was added.");
         }
 
-        if (options.Port is { } wanted && !ports.Contains(wanted))
+        // --port means that port only: Port lines add up, so one left in an Included file keeps sshd (and the firewall
+        // rule) on its port too.
+        if (options.Port is { } wanted && ports.Any(p => p != wanted))
         {
-            Fail($"sshd listens on port {string.Join(", ", ports)}, not on --port {wanted}: a ListenAddress or an Include in "
-                + "sshd_config sets it.");
+            var others = string.Join(", ", ports.Where(p => p != wanted));
+            Fail(ports.Contains(wanted)
+                ? $"sshd listens on port {others} as well as on --port {wanted}: a Port or ListenAddress line in a file "
+                    + "sshd_config Includes sets it, and Port lines add up. Remove that line, or leave --port out."
+                : $"sshd listens on port {others}, not on --port {wanted}: a ListenAddress or an Include in sshd_config "
+                    + "sets it.");
         }
 
         if (effective is null && !host.RunsAsSystem && NeedsSystemToResolveGroups(effectiveError))
