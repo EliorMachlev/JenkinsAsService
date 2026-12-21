@@ -377,9 +377,11 @@ internal sealed class WindowsSshHost : ISshHost
 
     public void CopyFile(string source, string destination)
     {
-        // The DACL goes with it, and the owner when it is SYSTEM or Administrators (which SYSTEM may set; any other
-        // owner is left to the default, SYSTEM's own): sshd refuses a keys file anyone else can write or own. A
-        // FileSecurity read and written back unchanged persists nothing, so the sections are set explicitly.
+        // The DACL goes with it, and the owner when it is SYSTEM or Administrators (any other owner is left to the
+        // default): sshd refuses a keys file anyone else can write or own. A FileSecurity read and written back
+        // unchanged persists nothing, so the sections are set explicitly. Only SYSTEM may make SYSTEM the owner
+        // unaided; an administrator re-running setup-ssh needs SeRestorePrivilege, which it holds disabled, so the
+        // write runs with it enabled (CI's key-rotation step: "not allowed to be the owner of this object").
         var sourceSecurity = new FileInfo(source).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
         var sections = sourceSecurity.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
             && (owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
@@ -389,8 +391,16 @@ internal sealed class WindowsSshHost : ISshHost
         security.SetSecurityDescriptorBinaryForm(sourceSecurity.GetSecurityDescriptorBinaryForm(), sections);
         var temp = destination + SshSetup.CandidateSuffix;
         File.Copy(source, temp, overwrite: true);
-        new FileInfo(temp).SetAccessControl(security);
-        File.Move(temp, destination, overwrite: true);
+        try
+        {
+            SecurityPrivileges.Run(() => new FileInfo(temp).SetAccessControl(security));
+            File.Move(temp, destination, overwrite: true);
+        }
+        catch
+        {
+            File.Delete(temp);
+            throw;
+        }
     }
 
     public string? DefaultShell
