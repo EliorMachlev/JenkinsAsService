@@ -246,6 +246,11 @@
         "title": "MSI install / upgrade / uninstall test",
         "url": "ci-cd.html#msi-lifecycle",
         "keywords": ["msi test", "upgrade test", "install test", "custom action", "wix_upgrade_detected", "lifecycle", "ci"]
+      },
+      {
+        "title": "SSH verification test",
+        "url": "ci-cd.html#ssh-verification",
+        "keywords": ["ssh test", "openssh", "sshd", "ssh mode", "setup-ssh", "authorized_keys", "ci"]
       }
     ]
   },

@@ -103,6 +103,14 @@
       <li><strong>It earned its keep immediately</strong>, catching on its first real run that the WiX Util extension's architecture-suffixed custom-action DLLs cannot be mixed within one Windows Installer transaction &mdash; so the x64 &rarr; ARM64 migration failed and rolled back, while the same package installed, upgraded and uninstalled perfectly same-architecture. No other job could have seen it.</li>
     </ul>
 
+    <h3 id="ssh-verification">SSH verification (<code>build.yml</code>, fourth job)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> prove an SSH-mode install (<code>JENKINS_CONNECTION_MODE=Ssh</code>, #113) against a real OpenSSH Server. The unit tests drive <code>SshSetup</code> through a fake <code>ISshHost</code>, so only a real machine shows that the <code>OpenSSH.Server</code> capability installs from inside the MSI transaction, that <code>sshd</code> accepts the agent block and resolves <code>__PROGRAMDATA__</code> to the installer's keys file, and that a controller can then log on.</li>
+      <li><strong>Runner:</strong> <code>windows-latest</code> (administrator, so it can add the capability). It builds its own x64 MSI and runs <code>.github/scripts/Test-SshMode.ps1</code>, which plays the controller with an ed25519 key pair it generates. The runner image's <code>JAVA_HOME</code> is the agent's Java.</li>
+      <li><strong>Asserted:</strong> a <code>setup-ssh</code> failure (a domain account that does not exist) fails the install and rolls back, with the reason in the Application event log and without the key; a fresh install (<code>sshd</code> automatic and running, the <code>jenkins</code> account, the keys file and its ACL, the agent block, <code>sshd -T</code> naming the keys file with public-key logon only, the firewall rule, <code>Connection:Mode = Ssh</code>, the service running, the key absent from the verbose MSI log); <code>ssh</code> as <code>jenkins</code> runs <code>whoami</code> and <code>java -version</code>, and <code>sshd</code> offers public-key logon only; <code>setup-ssh</code> re-run by hand is idempotent and its verification passes (banner, <code>java.exe</code>), while a <code>--java-path</code> without <code>java.exe</code> fails it; uninstall removes the block, the keys file and the firewall rule and the key no longer logs on, while the account and OpenSSH Server stay.</li>
+      <li><strong>Its own job</strong> rather than a step of <code>msi-lifecycle</code>: it changes machine state the other suites never touch, and the capability install can take minutes. MSI logs are uploaded as <code>ssh-verification-logs</code> on failure.</li>
+    </ul>
+
     <h3 id="release">Release (<code>.github/workflows/release.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> Automated tri-architecture release (x64, x86, ARM64) plus the self-selecting <code>.exe</code> bundle</li>
