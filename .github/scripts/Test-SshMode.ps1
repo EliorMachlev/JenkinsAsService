@@ -170,7 +170,7 @@ if (Test-Path $keysFile) {
     $writers = @((Get-Acl -Path $keysFile).Access | Where-Object {
             $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -and
             $_.IdentityReference.Value -notmatch '^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators)$' })
-    Assert-That ($writers.Count -eq 0) "only SYSTEM and Administrators can write the keys file ($(@($writers.IdentityReference) -join ', '))"
+    Assert-That ($writers.Count -eq 0) "only SYSTEM and Administrators can write the keys file ($(($writers | ForEach-Object { $_.IdentityReference.Value }) -join ', '))"
 }
 Assert-That (Test-BlockPresent) 'sshd_config has the agent block'
 Assert-That (Test-FirewallRule) "the firewall rule '$firewallRule' exists"
