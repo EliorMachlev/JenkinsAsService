@@ -237,7 +237,7 @@ internal static class SetupSshCommand
     }
 
     /// <summary>1/true/yes/on, or blank/0/false/no/off (blank is off: an empty installer property); null otherwise.</summary>
-    private static bool? Switch(string text) => CliCommands.TrimQuoted(text).ToLowerInvariant() switch
+    internal static bool? Switch(string text) => CliCommands.TrimQuoted(text).ToLowerInvariant() switch
     {
         "1" or "true" or "yes" or "on" => true,
         "" or "0" or "false" or "no" or "off" => false,
@@ -247,41 +247,92 @@ internal static class SetupSshCommand
 
 /// <summary>
 /// The <c>remove-ssh</c> CLI command (#113): undoes <c>setup-ssh</c>'s changes to sshd (the agent block, the keys file,
-/// the firewall rule). The MSI runs it on uninstall; it is a no-op on a machine <c>setup-ssh</c> never touched.
+/// the firewall rule), and on request what it added beyond them (<see cref="SshRemoveOptions"/>). The MSI runs it on
+/// uninstall; it is a no-op on a machine <c>setup-ssh</c> never touched.
 /// </summary>
 internal static class RemoveSshCommand
 {
     internal const string Name = "remove-ssh";
 
     private const string UsageText = """
-        Usage: JenkinsAsService remove-ssh
+        Usage: JenkinsAsService remove-ssh [--remove-server true|false] [--restore-shell true|false]
+                                           [--delete-account true|false]
 
         Removes what setup-ssh added for the SSH agent: the JenkinsAsService block in
         %ProgramData%\ssh\sshd_config (checked with sshd -t, then sshd is restarted), the
         keys file %ProgramData%\ssh\jenkinsasservice_authorized_keys and the Windows Firewall rule
-        "JenkinsAsService SSH agent". The agent account, the OpenSSH Server capability and the
-        default shell are left as they are. Nothing happens where setup-ssh never ran.
+        "JenkinsAsService SSH agent". Nothing happens where setup-ssh never ran.
 
-        Options:
-          --help                  Show this help
+        The agent account, the OpenSSH Server capability and the default shell are left as they
+        are unless asked for below, and then only what setup-ssh itself added or changed, as it
+        recorded in %ProgramData%\ssh\jenkinsasservice_setup.txt: an account or a capability that
+        was there before is never removed. The record keeps what is still in place, asked for or
+        not, so a later run (or a later uninstall) can still remove it; it is deleted once nothing
+        is left.
+
+        Options (1/true/yes/on asks for it; any other value, blank included, does not):
+          --remove-server true|false   Remove the OpenSSH Server Windows capability, if setup-ssh
+                                       installed it. This stops sshd for every SSH user.
+          --restore-shell true|false   Put back the OpenSSH default shell setup-ssh replaced,
+                                       unless it was changed again since.
+          --delete-account true|false  Delete the local agent account(s) setup-ssh created, with
+                                       their profiles (C:\Users\<account>) and the files in them.
+          --help                       Show this help
         """;
+
+    private static readonly string[] Options = ["--remove-server", "--restore-shell", "--delete-account"];
+
+    /// <summary>Short aliases for this command's options.</summary>
+    internal static readonly CliAliases Aliases = new(Options);
 
     internal static int Run(string[] args) => Run(args, new WindowsSshHost());
 
     internal static int Run(string[] args, ISshHost host) =>
-        CliOptionParser.RunParsed(args, UsageText,
-            a => a.Skip(1).Any() ? CliOptionParser.Unrecognised(1) : null,
-            error => error, _ =>
-            {
-                try
-                {
-                    return SshSetup.Remove(host, Console.WriteLine) ? 0 : 1;
-                }
-                catch (SystemException ex)
-                {
-                    Console.Error.WriteLine($"Error: {ex.Message}");
-                    EventLogSourceInstaller.TryWriteError($"{Name} failed: {ex.Message}");
-                    return 1;
-                }
-            });
+        CliOptionParser.RunParsed(args, UsageText, Parse, parsed => parsed.Error, parsed => Execute(parsed.Options!, host),
+            arg => Aliases.Resolve(arg) is "--remove-server" or "--restore-shell" or "--delete-account");
+
+    private static int Execute(SshRemoveOptions options, ISshHost host)
+    {
+        var transcript = new List<string>();
+        void Log(string line)
+        {
+            Console.WriteLine(line);
+            transcript.Add(line);
+        }
+
+        bool ok;
+        try
+        {
+            ok = SshSetup.Remove(host, Log, options);
+        }
+        catch (SystemException ex)
+        {
+            Log($"Error: {ex.Message}");
+            ok = false;
+        }
+
+        if (!ok)
+        {
+            // The MSI ignores this action's exit code and never sees its console: the event log is the only trace.
+            EventLogSourceInstaller.TryWriteError($"{Name} failed.{Environment.NewLine}{string.Join(Environment.NewLine, transcript)}");
+        }
+
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The switches. Never an error for a value: the MSI passes its checkbox properties as they are, and an uninstall
+    /// must still remove the block, so a stray value only means "no" (fails closed).
+    /// </summary>
+    internal static (SshRemoveOptions? Options, string? Error) Parse(string[] args)
+    {
+        var (values, error) = CliOptionParser.ParseValues(args, Name, Aliases, Options);
+        if (values is null)
+        {
+            return (null, error);
+        }
+
+        bool On(string option) => values.TryGetValue(option, out var text) && SetupSshCommand.Switch(text) == true;
+        return (new SshRemoveOptions(On("--remove-server"), On("--restore-shell"), On("--delete-account")), null);
+    }
 }

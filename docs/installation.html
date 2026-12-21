@@ -441,6 +441,24 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td>(empty)</td>
             <td>The port <code>sshd</code> listens on, 1 to 65535 (wizard: <em>Port</em> on the SSH page). It replaces the file's own <code>Port</code> lines (commented out, and restored on uninstall). Empty leaves the port as it is: 22, or the one an earlier setup set. Set the node's port on the controller to match</td>
           </tr>
+          <tr>
+            <td><code>JENKINS_SSH_REMOVE_SERVER</code></td>
+            <td>No</td>
+            <td>(empty)</td>
+            <td><strong>Uninstall only.</strong> <code>1</code> also removes the OpenSSH Server capability, if setup installed it (wizard: <em>Remove OpenSSH Server</em> on the uninstall's SSH page). This stops SSH for every user of the computer. Empty keeps it. See <a href="#ssh-uninstall">Uninstalling an SSH agent</a></td>
+          </tr>
+          <tr>
+            <td><code>JENKINS_SSH_RESTORE_SHELL</code></td>
+            <td>No</td>
+            <td>(empty)</td>
+            <td><strong>Uninstall only.</strong> <code>1</code> puts back the OpenSSH default shell setup replaced, unless it was changed again since. Empty keeps the current shell</td>
+          </tr>
+          <tr>
+            <td><code>JENKINS_SSH_DELETE_ACCOUNT</code></td>
+            <td>No</td>
+            <td>(empty)</td>
+            <td><strong>Uninstall only.</strong> <code>1</code> deletes the local agent account setup created, with its profile folder (<code>C:\Users\&lt;account&gt;</code>) and every file in it. An account that existed before setup, and a domain account, are never deleted. Empty keeps it</td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -574,12 +592,23 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
       <li>Sets OpenSSH's default shell (<code>HKLM\SOFTWARE\OpenSSH\DefaultShell</code>) to <code>JENKINS_SSH_SHELL</code> unless it is <code>keep</code>.</li>
     </ol>
     <p>It then checks the result, as an Inbound install checks its URL: <code>sshd</code> is running; the keys file holds exactly the keys written; the firewall rule exists (when asked for); <code>sshd -T</code>'s effective config for the agent account takes its keys from that file, with public-key logon only and no password; <code>sshd</code> answers with its <code>SSH-</code> banner on the address and port it listens on (up to 15&nbsp;s after the restart); and <code>java.exe</code> is found. A <code>JENKINS_JAVA_PATH</code> without <code>java.exe</code> fails; with none, <code>java.exe</code> is looked for in the machine <code>JAVA_HOME</code> and <code>Path</code>, and not finding it is only a warning, since the node's <em>JavaPath</em> can name it. <code>JENKINS_SKIP_VERIFICATION=1</code> skips the port and <code>java.exe</code> checks; the others check the setup's own writes and always run.</p>
-    <p>Any failure fails the install and rolls it back, including the <code>sshd_config</code> block, the keys file and the firewall rule. Uninstall runs <code>remove-ssh</code>, which removes those three, puts back any <code>Port</code> lines it commented out, and restarts <code>sshd</code>. It leaves the OpenSSH Server capability, the default shell and a created account, since other things may use them. An upgrade does not touch the SSH setup. Key rotation is yours: to replace the controller's key, re-run <code>JenkinsAsService.exe setup-ssh --key "&lt;new .pub line&gt;" --shell keep</code> (or <code>--key-file</code>) as an administrator from the install folder, with the same <code>--account</code> and <code>--firewall</code> as the install (the port an earlier setup set is kept unless you pass <code>--port</code>). It rewrites the keys file and leaves an unchanged block alone. Run as an administrator rather than SYSTEM, its <code>sshd -T</code> check usually ends in a warning instead: <code>sshd</code> cannot look up the account's groups for the <code>Match Group administrators</code> block Windows ships, because that lookup needs SYSTEM. The installer runs the check as SYSTEM, and the other checks still apply; sshd reads the keys file on each logon, so no restart is needed.</p>
+    <p>Any failure fails the install and rolls it back, including the <code>sshd_config</code> block, the keys file and the firewall rule. Uninstall runs <code>remove-ssh</code>, which removes those three, puts back any <code>Port</code> lines it commented out, and restarts <code>sshd</code>. By default it leaves the OpenSSH Server capability, the default shell and a created account, since other things may use them; see <a href="#ssh-uninstall">Uninstalling an SSH agent</a> to remove them too. An upgrade does not touch the SSH setup. Key rotation is yours: to replace the controller's key, re-run <code>JenkinsAsService.exe setup-ssh --key "&lt;new .pub line&gt;" --shell keep</code> (or <code>--key-file</code>) as an administrator from the install folder, with the same <code>--account</code> and <code>--firewall</code> as the install (the port an earlier setup set is kept unless you pass <code>--port</code>). It rewrites the keys file and leaves an unchanged block alone. Run as an administrator rather than SYSTEM, its <code>sshd -T</code> check usually ends in a warning instead: <code>sshd</code> cannot look up the account's groups for the <code>Match Group administrators</code> block Windows ships, because that lookup needs SYSTEM. The installer runs the check as SYSTEM, and the other checks still apply; sshd reads the keys file on each logon, so no restart is needed.</p>
 <pre><code>msiexec /i JenkinsAsService-x64.msi /qn ^
     JENKINS_CONNECTION_MODE=Ssh ^
     JENKINS_SSH_KEY="ssh-ed25519 AAAA... jenkins@controller" ^
     JENKINS_JAVA_PATH="C:\Program Files\Eclipse Adoptium\jdk-21\bin"</code></pre>
     <p>On the controller, set the node's <em>Credentials</em> to the matching private key and user, and its <em>JavaPath</em> to the same <code>java.exe</code>. A launch prefix must suit the default shell, for example <code>cmd /c</code> syntax with <code>cmd</code>.</p>
+
+    <h4 id="ssh-uninstall">Uninstalling an SSH agent</h4>
+    <p><code>setup-ssh</code> records what it added beyond its own files in <code>%ProgramData%\ssh\jenkinsasservice_setup.txt</code>: whether it installed OpenSSH Server, the local accounts it created, and the default shell it set with the one it replaced. Where that record exists, the wizard's <em>Remove</em> shows an extra page with three boxes, all cleared by default, and a silent uninstall takes the matching properties:</p>
+    <ol>
+      <li><em>Remove OpenSSH Server</em> (<code>JENKINS_SSH_REMOVE_SERVER=1</code>): removes the capability, only if setup installed it. SSH stops for every user. It can take several minutes.</li>
+      <li><em>Restore the default shell</em> (<code>JENKINS_SSH_RESTORE_SHELL=1</code>): puts back the shell setup replaced, or removes the setting if there was none, unless the shell was changed again since.</li>
+      <li><em>Delete the agent account</em> (<code>JENKINS_SSH_DELETE_ACCOUNT=1</code>): deletes the local account setup created, with its profile folder and every file in it. An account that existed before setup is never deleted.</li>
+    </ol>
+<pre><code>msiexec /x JenkinsAsService-x64.msi /qn ^
+    JENKINS_SSH_REMOVE_SERVER=1 JENKINS_SSH_RESTORE_SHELL=1 JENKINS_SSH_DELETE_ACCOUNT=1</code></pre>
+    <p>Through the bundle, pass the same properties to <code>JenkinsAsService-Setup.exe -uninstall -quiet</code>. Only <code>1</code>, <code>true</code>, <code>yes</code> or <code>on</code> asks for a removal; anything else keeps the item. The record keeps whatever is still in place, asked for or not, and is deleted once nothing is left: after a rollback or a plain uninstall, a later install of the SSH agent still knows what the first one added, and its uninstall offers to remove it. After a failed removal, <code>JenkinsAsService.exe remove-ssh --remove-server true --restore-shell true --delete-account true</code> (from the install folder of an installed agent, as an administrator) can finish the job. A failure never fails the uninstall; the reason is in the Application event log.</p>
 
     <h3 id="portable-archive">Portable (Archive)</h3>
     <p>For environments where MSI installation isn't possible, download the <code>.7z</code> archive from <a href="https://github.com/EliorMachlev/JenkinsAsService/releases">Releases</a>:</p>

@@ -212,4 +212,55 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         command.Length.Should().BeLessThan(256, "CustomAction.Target holds 255 characters (ICE03)");
         command.Should().EndWith("--java-path \"[JENKINS_JAVA_PATH]\"");
     }
+
+    [Theory]
+    [InlineData("", "", "", false, false, false)]
+    [InlineData("1", "", "", true, false, false)]
+    [InlineData("", "1", "1", false, true, true)]
+    [InlineData("stray", "1", "", false, true, false)]
+    public void RemoveSsh_passes_uninstalls_opt_in_choices(string server, string shell, string account, bool removeServer,
+        bool restoreShell, bool deleteAccount)
+    {
+        var args = Expand("RemoveSsh", new Dictionary<string, string>
+        {
+            ["JENKINS_SSH_REMOVE_SERVER"] = server, ["JENKINS_SSH_RESTORE_SHELL"] = shell, ["JENKINS_SSH_DELETE_ACCOUNT"] = account,
+        });
+
+        var (options, error) = RemoveSshCommand.Parse(args);
+
+        error.Should().BeNull();
+        options.Should().Be(new SshRemoveOptions(removeServer, restoreShell, deleteAccount));
+        Command("RemoveSsh").Length.Should().BeLessThan(256, "CustomAction.Target holds 255 characters (ICE03)");
+        Command("RollbackSetupSsh").Should().Be("remove-ssh", "a rolled-back install keeps the capability, account and shell");
+    }
+
+    [Fact]
+    public void Uninstalls_choices_default_to_keeping_everything()
+    {
+        foreach (var name in new[] { "JENKINS_SSH_REMOVE_SERVER", "JENKINS_SSH_RESTORE_SHELL", "JENKINS_SSH_DELETE_ACCOUNT" })
+        {
+            var property = Package().Descendants(Wix + "Property").Single(p => Id(p) == name);
+            property.Attribute("Value").Should().BeNull($"{name} must start cleared");
+            ((string?)property.Attribute("Secure")).Should().Be("yes", "a property set in the wizard reaches the elevated server only if secure");
+        }
+    }
+
+    [Fact]
+    public void Remove_shows_the_ssh_choices_only_where_setup_ssh_ran()
+    {
+        var dialogs = RepoFiles.Installer("ConfigDialog.wxs");
+        var remove = dialogs.Descendants(Wix + "Publish")
+            .Where(p => (string?)p.Attribute("Dialog") == "MaintenanceTypeDlg" && (string?)p.Attribute("Control") == "RemoveButton")
+            .ToDictionary(p => (string)p.Attribute("Value")!, p => (string?)p.Attribute("Condition"));
+        remove["SshRemoveDlg"].Should().Be("JAS_SSH_RECORD");
+        remove["BeforeStartDlg"].Should().Be("NOT JAS_SSH_RECORD");
+
+        var dialog = dialogs.Descendants(Wix + "Dialog").Single(d => Id(d) == "SshRemoveDlg");
+        dialog.Descendants(Wix + "Control").Where(c => (string?)c.Attribute("Type") == "CheckBox")
+            .Select(c => (string?)c.Attribute("Property"))
+            .Should().BeEquivalentTo("JENKINS_SSH_REMOVE_SERVER", "JENKINS_SSH_RESTORE_SHELL", "JENKINS_SSH_DELETE_ACCOUNT");
+
+        var record = Package().Descendants(Wix + "Property").Single(p => Id(p) == "JAS_SSH_RECORD");
+        ((string?)record.Descendants(Wix + "FileSearch").Single().Attribute("Name")).Should().Be(SshSetupRecord.FileName);
+    }
 }

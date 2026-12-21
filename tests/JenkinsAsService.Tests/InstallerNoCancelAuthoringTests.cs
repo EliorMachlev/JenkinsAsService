@@ -142,7 +142,8 @@ public class InstallerNoCancelAuthoringTests
             ["AgentFoldersDlg"] = "NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT (JENKINS_CONNECTION_MODE ~= \"Ssh\")",
             ["SshAgentDlg"] = "NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= \"Ssh\"",
             ["InstallDirDlg"] = "NOT Installed AND WIX_UPGRADE_DETECTED",
-            ["MaintenanceTypeDlg"] = "Installed",
+            ["MaintenanceTypeDlg"] = "Installed AND NOT (WixUI_InstallMode = \"Remove\" AND JAS_SSH_RECORD)",
+            ["SshRemoveDlg"] = "Installed AND WixUI_InstallMode = \"Remove\" AND JAS_SSH_RECORD",
         });
     }
 }

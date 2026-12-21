@@ -749,6 +749,60 @@
       </Dialog>
 
       <!-- ════════════════════════════════════════════════════════════════════
+           Uninstall options for the SSH agent setup (#113)
+           ════════════════════════════════════════════════════════════════════ -->
+      <!-- Remove shows this page only where setup-ssh has run (JAS_SSH_RECORD, its record file, found by AppSearch).
+           Uninstall always removes the agent block, the keys file and the firewall rule; these boxes are the
+           opt-in rest, all cleared by default so an uninstall that is clicked through changes no more than before.
+           Each undoes only what setup-ssh itself added or changed (remove-ssh reads its record): an OpenSSH Server
+           or an account that was there before is never removed, and a shell changed since is left. The boxes set
+           the properties a silent uninstall is given on its command line (RemoveSsh passes them). -->
+      <Dialog Id="SshRemoveDlg" Width="370" Height="270" Title="[ProductName] Setup">
+
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}SSH Agent Setup" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="Advanced: choose what else to remove with the SSH agent." />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="IntroText" Type="Text" X="25" Y="52" Width="320" Height="40" NoPrefix="yes"
+                 Text="Uninstall removes the agent's block from sshd_config, its keys file and its firewall rule. Setup also left the items below, which other users or programs may rely on. Tick one to remove it too; only what setup added or changed is removed." />
+
+        <Control Id="RemoveServerCheck" Type="CheckBox" X="25" Y="98" Width="320" Height="16"
+                 Property="JENKINS_SSH_REMOVE_SERVER" CheckBoxValue="1"
+                 Text="Remove OpenSSH Server, if setup installed it" />
+        <Control Id="RemoveServerNote" Type="Text" X="40" Y="114" Width="305" Height="18" NoPrefix="yes"
+                 Text="Stops SSH for every user of this computer. Can take several minutes." />
+
+        <Control Id="RestoreShellCheck" Type="CheckBox" X="25" Y="136" Width="320" Height="16"
+                 Property="JENKINS_SSH_RESTORE_SHELL" CheckBoxValue="1"
+                 Text="Restore the OpenSSH default shell setup replaced" />
+        <Control Id="RestoreShellNote" Type="Text" X="40" Y="152" Width="305" Height="18" NoPrefix="yes"
+                 Text="Left as it is if it was changed after setup. Applies to every SSH user." />
+
+        <Control Id="DeleteAccountCheck" Type="CheckBox" X="25" Y="174" Width="320" Height="16"
+                 Property="JENKINS_SSH_DELETE_ACCOUNT" CheckBoxValue="1"
+                 Text="Delete the local agent account setup created" />
+        <Control Id="DeleteAccountNote" Type="Text" X="40" Y="190" Width="305" Height="28" NoPrefix="yes"
+                 Text="Deletes its profile folder too, with any workspaces and files in it. An account that existed before setup is never deleted." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Event="NewDialog" Value="BeforeStartDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+
+      </Dialog>
+
+      <!-- ════════════════════════════════════════════════════════════════════
            Before You Start: the page before the confirm page, on every path the wizard takes
            ════════════════════════════════════════════════════════════════════ -->
       <!-- Once it starts, setup cannot be cancelled (InstallProgressDlg below offers no cancel), so this is
@@ -757,7 +811,7 @@
            write the config, grant the data folder and, on uninstall, purge it are not all undoable, so a setup
            killed part-way (Task Manager, a forced restart, a power loss) can leave files behind.
            Reached from: the Agent Folders page (fresh Inbound install), the SSH agent page (fresh Ssh install), the install-folder page (upgrade - the
-           configuration pages are skipped) and the Repair / Remove buttons (maintenance). A patch goes from
+           configuration pages are skipped) and the Repair / Remove buttons (maintenance; Remove via SshRemoveDlg where setup-ssh has run). A patch goes from
            WelcomeDlg to the confirm page untouched; this product ships no patches. -->
       <Dialog Id="BeforeStartDlg" Width="370" Height="270" Title="[ProductName] Setup">
 
@@ -793,7 +847,8 @@
           <Publish Event="NewDialog" Value="AgentFoldersDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT (JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;)" />
           <Publish Event="NewDialog" Value="SshAgentDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
           <Publish Event="NewDialog" Value="InstallDirDlg" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
-          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed" />
+          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed AND NOT (WixUI_InstallMode = &quot;Remove&quot; AND JAS_SSH_RECORD)" />
+          <Publish Event="NewDialog" Value="SshRemoveDlg" Condition="Installed AND WixUI_InstallMode = &quot;Remove&quot; AND JAS_SSH_RECORD" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next"
                  DisableCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT) AND NOT APPROVE_ACCOUNT_CHANGE"
@@ -892,7 +947,11 @@
       <!-- Repair and Remove go through BeforeStartDlg too. WixUI_InstallDir publishes their NewDialog to
            VerifyReadyDlg at the default Order 1; a higher Order wins, as on InstallDirDlg above. -->
       <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="BeforeStartDlg" Order="5" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="BeforeStartDlg" Order="5" />
+      <!-- Remove goes through SshRemoveDlg first where setup-ssh has run (its record exists). -->
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="BeforeStartDlg" Order="5"
+               Condition="NOT JAS_SSH_RECORD" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="SshRemoveDlg" Order="5"
+               Condition="JAS_SSH_RECORD" />
       <!-- Back from the confirm page returns to BeforeStartDlg on every path that came through it (fresh install,
            upgrade, repair, remove), and BeforeStartDlg's own Back picks the page before it: AgentFoldersDlg on a
            fresh install, InstallDirDlg on an upgrade (the config pages were never shown, and walking into them

@@ -619,6 +619,214 @@ public sealed class SshSetupTests
         host.Calls.Should().NotContain("ReplaceFile").And.NotContain("RestartServer");
     }
 
+    // ─── opt-in removal (uninstall's advanced choices) ──────────────────────
+
+    private static readonly SshShell Pwsh = new(@"C:\Program Files\PowerShell\7\pwsh.exe", IsCmd: false);
+    private static readonly SshRemoveOptions Everything = new(RemoveServer: true, RestoreShell: true, DeleteAccount: true);
+
+    private static SshSetupRecord RecordOf(FakeSshHost host) =>
+        SshSetupRecord.Parse(host.ReadText(host.Path(SshSetupRecord.FileName)));
+
+    [Fact]
+    public void Setup_records_what_it_added_beyond_sshds_files()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled, DefaultShell = @"C:\tools\bash.exe" };
+
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+
+        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, ["jenkins"], Pwsh.Path, @"C:\tools\bash.exe"));
+    }
+
+    [Fact]
+    public void A_rerun_keeps_the_first_runs_record()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled };
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+
+        SshSetup.Apply(Options(new SshShell(@"C:\Windows\System32\cmd.exe", IsCmd: true)), host, _ => { }).Should().BeTrue();
+
+        // The server and account were there by then, but setup-ssh still added them; the shell to put back is the first.
+        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, ["jenkins"], @"C:\Windows\System32\cmd.exe", null));
+    }
+
+    [Fact]
+    public void Setup_on_a_prepared_machine_records_nothing_to_undo()
+    {
+        var host = new FakeSshHost { DefaultShell = Pwsh.Path };
+        host.Accounts.Add("jenkins");
+
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+
+        host.Files.Should().NotContainKey(host.Path(SshSetupRecord.FileName), "the MSI offers its uninstall choices only by it");
+    }
+
+    [Fact]
+    public void Remove_without_options_keeps_the_server_the_shell_and_the_account()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled };
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+
+        SshSetup.Remove(host, _ => { }).Should().BeTrue();
+
+        host.Calls.Should().NotContain(c => c.StartsWith("DeleteLocalUser", StringComparison.Ordinal)).And.NotContain("RemoveServer");
+        host.DefaultShell.Should().Be(Pwsh.Path);
+        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, ["jenkins"], Pwsh.Path, null),
+            "what is still in place stays setup-ssh's to undo later");
+    }
+
+    [Fact]
+    public void A_reinstall_after_a_rollback_can_still_remove_what_the_first_install_added()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled };
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+        SshSetup.Remove(host, _ => { }).Should().BeTrue(); // RollbackSetupSsh, or a plain uninstall
+
+        // The server and the account are there now, so this run adds neither.
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+        SshSetup.Remove(host, _ => { }, Everything).Should().BeTrue();
+
+        host.State.Should().Be(SshServerState.NotInstalled);
+        host.Accounts.Should().NotContain("jenkins");
+        host.DefaultShell.Should().BeNull();
+        host.Files.Should().NotContainKey(host.Path(SshSetupRecord.FileName));
+    }
+
+    [Fact]
+    public void Remove_with_every_option_undoes_what_setup_added_server_last()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled };
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+        var log = new List<string>();
+
+        SshSetup.Remove(host, log.Add, Everything).Should().BeTrue();
+
+        host.DefaultShell.Should().BeNull("there was none before setup-ssh, i.e. cmd");
+        host.Accounts.Should().NotContain("jenkins");
+        host.State.Should().Be(SshServerState.NotInstalled);
+        host.Calls.Should().EndWith("RemoveServer");
+        host.Files.Should().NotContainKey(host.Path(SshSetupRecord.FileName));
+        log.Should().Contain(l => l.Contains("Deleted the local user jenkins", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Remove_never_undoes_what_was_there_before_setup()
+    {
+        var host = new FakeSshHost { DefaultShell = Pwsh.Path };
+        host.Accounts.Add("jenkins");
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+        var log = new List<string>();
+
+        SshSetup.Remove(host, log.Add, Everything).Should().BeTrue();
+
+        host.Calls.Should().NotContain(c => c.StartsWith("DeleteLocalUser", StringComparison.Ordinal)).And.NotContain("RemoveServer");
+        host.DefaultShell.Should().Be(Pwsh.Path);
+        host.Accounts.Should().Contain("jenkins");
+        log.Should().Contain("OpenSSH Server left installed: it was there before setup-ssh.");
+    }
+
+    [Fact]
+    public void Remove_without_a_record_undoes_nothing_beyond_sshds_files()
+    {
+        var host = new FakeSshHost { DefaultShell = Pwsh.Path };
+        host.Accounts.Add("jenkins");
+
+        SshSetup.Remove(host, _ => { }, Everything).Should().BeTrue();
+
+        host.Calls.Should().NotContain(c => c.StartsWith("DeleteLocalUser", StringComparison.Ordinal)).And.NotContain("RemoveServer");
+        host.DefaultShell.Should().Be(Pwsh.Path);
+    }
+
+    [Fact]
+    public void A_shell_changed_after_setup_is_not_restored()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+        host.DefaultShell = @"C:\tools\bash.exe";
+
+        SshSetup.Remove(host, _ => { }, new SshRemoveOptions(RestoreShell: true)).Should().BeTrue();
+
+        host.DefaultShell.Should().Be(@"C:\tools\bash.exe");
+    }
+
+    [Fact]
+    public void The_replaced_shell_is_put_back()
+    {
+        var host = new FakeSshHost { DefaultShell = @"C:\tools\bash.exe" };
+        SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
+
+        SshSetup.Remove(host, _ => { }, new SshRemoveOptions(RestoreShell: true)).Should().BeTrue();
+
+        host.DefaultShell.Should().Be(@"C:\tools\bash.exe");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_failed_undo_keeps_the_record_for_a_rerun(bool serverFails)
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled };
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        host.RemoveServerError = serverFails ? "DISM exited with 5." : null;
+        host.DeleteUserError = serverFails ? null : "NetUserDel failed with 5.";
+        var log = new List<string>();
+
+        SshSetup.Remove(host, log.Add, Everything).Should().BeFalse();
+
+        RecordOf(host).Should().BeEquivalentTo(serverFails
+            ? new SshSetupRecord(true, [], null, null)
+            : new SshSetupRecord(false, ["jenkins"], null, null), "it lists only what is left");
+        host.Files[host.Path("sshd_config")].Should().NotContain(SshdConfigEditor.AuthorizedKeysFileName, "sshd's files are undone anyway");
+        log.Should().Contain(l => l.Contains("still lists what could not be removed, so remove-ssh can be run again", StringComparison.Ordinal));
+
+        host.RemoveServerError = host.DeleteUserError = null;
+        SshSetup.Remove(host, _ => { }, Everything).Should().BeTrue();
+        host.Files.Should().NotContainKey(host.Path(SshSetupRecord.FileName));
+        host.State.Should().Be(SshServerState.NotInstalled);
+        host.Accounts.Should().NotContain("jenkins");
+    }
+
+    [Fact]
+    public void A_profile_that_stays_is_a_warning_not_a_failure()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        host.DeleteUserWarning = "its profile could not be deleted";
+        var log = new List<string>();
+
+        SshSetup.Remove(host, log.Add, new SshRemoveOptions(DeleteAccount: true)).Should().BeTrue();
+
+        log.Should().Contain(l => l.Contains("Warning: its profile could not be deleted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_record_round_trips_and_ignores_what_it_does_not_know()
+    {
+        var record = new SshSetupRecord(true, ["jenkins", "builder"], Pwsh.Path, null);
+
+        SshSetupRecord.Parse(record.Format()).Should().BeEquivalentTo(record);
+        SshSetupRecord.Parse("garbage\r\nCreatedAccount=a\r\nCreatedAccount=A\r\nFuture=1\r\n").Should()
+            .BeEquivalentTo(SshSetupRecord.Empty with { CreatedAccounts = ["a"] });
+        SshSetupRecord.Parse(null).Should().BeEquivalentTo(SshSetupRecord.Empty);
+    }
+
+    [Theory]
+    [InlineData(new[] { "remove-ssh" }, false, false, false)]
+    [InlineData(new[] { "remove-ssh", "--remove-server", "1", "--restore-shell", "", "--delete-account", "yes" }, true, false, true)]
+    [InlineData(new[] { "remove-ssh", "--remove-server", "maybe", "--restore-shell", "true", "--delete-account", "0" }, false, true, false)]
+    public void Remove_ssh_switches_are_on_only_for_yes_values(string[] args, bool server, bool shell, bool account)
+    {
+        var (options, error) = RemoveSshCommand.Parse(args);
+
+        error.Should().BeNull();
+        options.Should().Be(new SshRemoveOptions(server, shell, account));
+    }
+
+    [Fact]
+    public void Remove_ssh_refuses_an_unknown_option()
+    {
+        RemoveSshCommand.Parse(["remove-ssh", "--everything", "1"]).Error.Should().NotBeNull();
+    }
+
     // ─── setup-ssh options ───────────────────────────────────────────────────
 
     private static (SshSetupOptions? Options, string? Error) Parse(params string[] args) =>
@@ -1026,6 +1234,35 @@ public sealed class SshSetupTests
             Calls.Add($"CreateLocalUser {user}");
             Accounts.Add(user);
             return null;
+        }
+
+        public string? DeleteUserError { get; set; }
+
+        public string? DeleteUserWarning { get; set; }
+
+        public string? RemoveServerError { get; set; }
+
+        public string? DeleteLocalUser(string user, out string? warning)
+        {
+            Calls.Add($"DeleteLocalUser {user}");
+            warning = DeleteUserError is null ? DeleteUserWarning : null;
+            if (DeleteUserError is null)
+            {
+                Accounts.Remove(user);
+            }
+
+            return DeleteUserError;
+        }
+
+        public string? RemoveServer()
+        {
+            Calls.Add("RemoveServer");
+            if (RemoveServerError is null)
+            {
+                State = SshServerState.NotInstalled;
+            }
+
+            return RemoveServerError;
         }
 
         public string? ReadText(string path) => Files.GetValueOrDefault(path);

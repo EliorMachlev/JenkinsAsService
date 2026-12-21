@@ -14,7 +14,7 @@ using Microsoft.Win32;
 namespace JenkinsAsService;
 
 /// <summary>
-/// The production <see cref="ISshHost"/>: DISM, the service manager, NetUserAdd, <c>sshd -t</c>, netsh and the
+/// The production <see cref="ISshHost"/>: DISM, the service manager, NetUserAdd/NetUserDel, <c>sshd -t</c>, netsh and the
 /// registry. Runs elevated (the installer's custom action runs as SYSTEM). Not covered by the xUnit suite, which drives
 /// <see cref="SshSetup"/> through a fake; checked by hand on a real install.
 /// </summary>
@@ -32,6 +32,8 @@ internal sealed class WindowsSshHost : ISshHost
     private const uint UserFlags = 0x0001 | 0x0040 | 0x10000;
     private const int NerrUserExists = 2224;
     private const int ErrorMemberInAlias = 1378;
+    private const int NerrUserNotFound = 2221;
+    private const int ErrorFileNotFound = 2;
 
     public string ConfigDirectory { get; } =
         Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ssh");
@@ -100,6 +102,61 @@ internal sealed class WindowsSshHost : ISshHost
         {
             return false;
         }
+    }
+
+    public string? RemoveServer()
+    {
+        // Stopped first, so DISM does not wait on a running service (or leave it to a restart).
+        var stopError = ServiceAction(service =>
+        {
+            if (service.Status != ServiceControllerStatus.Stopped)
+            {
+                service.Stop();
+                service.WaitForStatus(ServiceControllerStatus.Stopped, ServiceTimeout);
+            }
+        });
+        if (stopError is not null)
+        {
+            return $"the sshd service could not be stopped: {stopError}";
+        }
+
+        // 3010: removed, a restart is pending to finish it.
+        var (exit, output) = RunTool(SystemTool("dism.exe"),
+            $"/Online /Remove-Capability /CapabilityName:{CapabilityName} /NoRestart", CapabilityTimeout);
+        return exit is 0 or 3010 ? null : $"DISM exited with {exit}. {LastLines(output)}";
+    }
+
+    public string? DeleteLocalUser(string user, out string? warning)
+    {
+        warning = null;
+        SecurityIdentifier sid;
+        try
+        {
+            sid = AccountSid.Resolve(".\\" + user);
+        }
+        catch (IdentityNotMappedException)
+        {
+            return null; // deleted already
+        }
+
+        var status = NativeMethods.NetUserDel(null, user);
+        if (status != 0 && status != NerrUserNotFound)
+        {
+            return $"NetUserDel failed with {status} ({new Win32Exception(status).Message}).";
+        }
+
+        // The profile (C:\Users\<user> and its ProfileList entry) exists only once the account has logged on.
+        if (!NativeMethods.DeleteProfile(sid.Value, null, null))
+        {
+            var error = Marshal.GetLastPInvokeError();
+            if (error != ErrorFileNotFound)
+            {
+                warning = $"its profile could not be deleted ({error}: {new Win32Exception(error).Message}); remove it in "
+                    + "System Properties > Advanced > User Profiles.";
+            }
+        }
+
+        return null;
     }
 
     public string? CreateLocalUser(string user)
@@ -393,5 +450,12 @@ internal sealed class WindowsSshHost : ISshHost
         [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
         internal static extern int NetLocalGroupAddMembers(string? serverName, string groupName, int level,
             ref LocalGroupMembersInfo0 buffer, int totalEntries);
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        internal static extern int NetUserDel(string? serverName, string userName);
+
+        [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool DeleteProfile(string sidString, string? profilePath, string? computerName);
     }
 }

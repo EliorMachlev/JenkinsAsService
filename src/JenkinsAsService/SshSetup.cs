@@ -133,11 +133,14 @@ internal static class SshSetup
 
     /// <summary>
     /// Undoes <see cref="Apply"/>'s changes to sshd: the <c>Match</c> block, the keys file and the firewall rule. The
-    /// account, the OpenSSH capability and the default shell stay: an account can own files and other users may rely
-    /// on the other two. False only when <c>sshd_config</c> could not be put back.
+    /// account, the OpenSSH capability and the default shell stay unless <paramref name="options"/> asks, and then
+    /// only what <see cref="SshSetupRecord"/> says setup-ssh itself added or changed: an account can own files and
+    /// other users may rely on the other two. False when a step could not be done (the record is then kept, so a
+    /// re-run can finish it).
     /// </summary>
-    internal static bool Remove(ISshHost host, Action<string> log)
+    internal static bool Remove(ISshHost host, Action<string> log, SshRemoveOptions? options = null)
     {
+        options ??= SshRemoveOptions.None;
         var ok = true;
         var configPath = Path.Join(host.ConfigDirectory, SshdConfigFileName);
         if (host.ReadText(configPath) is { } config)
@@ -164,11 +167,144 @@ internal static class SshSetup
             log($"Removed the Windows Firewall rule '{FirewallRuleName}'.");
         }
 
-        return ok;
+        // The record keeps what setup-ssh added and is still in place, whether or not this run was asked to undo it:
+        // a rollback or a plain uninstall must not forget it, or a later install would find the capability or the
+        // account already there, count it as the machine's own, and never offer to remove it.
+        var recordPath = Path.Join(host.ConfigDirectory, SshSetupRecord.FileName);
+        var recordText = host.ReadText(recordPath);
+        var record = SshSetupRecord.Parse(recordText);
+        var extrasOk = true;
+        if (options.RestoreShell)
+        {
+            record = RestoreShell(record, host, log);
+        }
+
+        if (options.DeleteAccount)
+        {
+            (record, var deleted) = DeleteAccounts(record, host, log);
+            extrasOk &= deleted;
+        }
+
+        // Last: removing the capability stops sshd, after the block is out of its config.
+        if (options.RemoveServer)
+        {
+            (record, var removedServer) = RemoveServer(record, host, log);
+            extrasOk &= removedServer;
+        }
+
+        if (record.IsEmpty)
+        {
+            _ = host.DeleteFile(recordPath);
+        }
+        else if (record.Format() != recordText)
+        {
+            host.WriteText(recordPath, record.Format());
+        }
+
+        if (!extrasOk)
+        {
+            log($"{recordPath} still lists what could not be removed, so remove-ssh can be run again to finish.");
+        }
+
+        return ok && extrasOk;
+    }
+
+    private static SshSetupRecord RestoreShell(SshSetupRecord record, ISshHost host, Action<string> log)
+    {
+        if (record.SetShell is null)
+        {
+            log("OpenSSH default shell left as it is: setup-ssh did not change it.");
+            return record;
+        }
+
+        var current = host.DefaultShell;
+        if (!string.Equals(current, record.SetShell, StringComparison.OrdinalIgnoreCase))
+        {
+            log($"OpenSSH default shell left as it is ({current ?? "cmd.exe, OpenSSH's default"}): it was changed after "
+                + $"setup-ssh set it to {record.SetShell}.");
+        }
+        else
+        {
+            host.DefaultShell = record.PreviousShell;
+            log($"OpenSSH default shell restored to {record.PreviousShell ?? "cmd.exe (OpenSSH's default; the value is removed)"}.");
+        }
+
+        // Either way it is no longer setup-ssh's to undo.
+        return record with { SetShell = null, PreviousShell = null };
+    }
+
+    private static (SshSetupRecord Record, bool Ok) DeleteAccounts(SshSetupRecord record, ISshHost host, Action<string> log)
+    {
+        if (record.CreatedAccounts.Count == 0)
+        {
+            log("No agent account deleted: setup-ssh created none (an existing account is never deleted).");
+            return (record, true);
+        }
+
+        var left = new List<string>();
+        foreach (var user in record.CreatedAccounts)
+        {
+            if (host.DeleteLocalUser(user, out var warning) is { } error)
+            {
+                log($"Error: the local user {user} could not be deleted: {error}");
+                left.Add(user);
+                continue;
+            }
+
+            log(warning is null
+                ? $"Deleted the local user {user} that setup-ssh created, and its profile."
+                : $"Deleted the local user {user} that setup-ssh created. Warning: {warning}");
+        }
+
+        return (record with { CreatedAccounts = left }, left.Count == 0);
+    }
+
+    private static (SshSetupRecord Record, bool Ok) RemoveServer(SshSetupRecord record, ISshHost host, Action<string> log)
+    {
+        if (!record.InstalledServer)
+        {
+            log("OpenSSH Server left installed: it was there before setup-ssh.");
+            return (record, true);
+        }
+
+        if (host.ServerState() == SshServerState.NotInstalled)
+        {
+            log("OpenSSH Server is already uninstalled.");
+            return (record with { InstalledServer = false }, true);
+        }
+
+        log("Removing the OpenSSH Server Windows capability that setup-ssh added (this can take several minutes)...");
+        if (host.RemoveServer() is { } error)
+        {
+            log($"Error: the OpenSSH Server capability could not be removed: {error}");
+            return (record, false);
+        }
+
+        log("OpenSSH Server removed.");
+        return (record with { InstalledServer = false }, true);
+    }
+
+    /// <summary>Updates <see cref="SshSetupRecord"/> on disk as soon as a change is made, so a failed run still records it.</summary>
+    private static void Record(ISshHost host, Func<SshSetupRecord, SshSetupRecord> change)
+    {
+        var path = Path.Join(host.ConfigDirectory, SshSetupRecord.FileName);
+        var before = host.ReadText(path);
+        var record = change(SshSetupRecord.Parse(before));
+        if (record.IsEmpty)
+        {
+            return; // nothing to undo, so no file: the MSI offers its uninstall choices only where there is one
+        }
+
+        var after = record.Format();
+        if (after != before)
+        {
+            host.WriteText(path, after);
+        }
     }
 
     private static bool EnsureServer(ISshHost host, Action<string> log)
     {
+        var installed = false;
         if (host.ServerState() == SshServerState.NotInstalled)
         {
             log("Installing the OpenSSH Server Windows capability (this can take several minutes)...");
@@ -181,6 +317,7 @@ internal static class SshSetup
             }
 
             log("OpenSSH Server installed.");
+            installed = true;
         }
 
         // Started now so that a first start creates sshd_config and the host keys before the block is written.
@@ -191,6 +328,8 @@ internal static class SshSetup
         }
 
         log("sshd service: automatic start, running.");
+        // Written once sshd has started, which creates %ProgramData%\ssh; every run writes it, so the MSI can tell.
+        Record(host, r => installed ? r with { InstalledServer = true } : r);
         return true;
     }
 
@@ -222,6 +361,10 @@ internal static class SshSetup
             log($"Error: the local user {account.User} could not be created: {error}");
             return null;
         }
+
+        Record(host, r => r.CreatedAccounts.Contains(account.User, StringComparer.OrdinalIgnoreCase)
+            ? r
+            : r with { CreatedAccounts = [.. r.CreatedAccounts, account.User] });
 
         // The password is random and never shown: sshd logs a key-authenticated user on without one (S4U).
         log($"Created the local user {account.User} (member of Users, random password that is not stored; "
@@ -275,6 +418,8 @@ internal static class SshSetup
         }
 
         host.DefaultShell = shell.Path;
+        // The first value replaced is the one to put back; a later run only updates what setup-ssh last wrote.
+        Record(host, r => r.SetShell is null ? r with { SetShell = shell.Path, PreviousShell = current } : r with { SetShell = shell.Path });
         log(current is null
             ? $"OpenSSH default shell set to {shell.Path} (applies to every SSH user of this machine)."
             : $"OpenSSH default shell changed from {current} to {shell.Path} (applies to every SSH user of this machine).");
@@ -409,6 +554,15 @@ internal interface ISshHost
     /// when it cannot be looked up.
     /// </summary>
     string? AccountWindowsName(SshAgentAccount account);
+
+    /// <summary>
+    /// Deletes a local user and its profile. Null on success (also when it no longer exists), else the reason; a
+    /// profile that could not be deleted is a <paramref name="warning"/>.
+    /// </summary>
+    string? DeleteLocalUser(string user, out string? warning);
+
+    /// <summary>Stops <c>sshd</c> and removes the OpenSSH Server capability. Null on success, else the reason.</summary>
+    string? RemoveServer();
 
     /// <summary>Creates a local user with a random password that never expires. Null on success, else the reason.</summary>
     string? CreateLocalUser(string user);

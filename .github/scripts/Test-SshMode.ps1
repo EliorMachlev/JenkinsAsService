@@ -21,7 +21,10 @@
       * setup-ssh re-run by hand: idempotent, and its verification passes against the real sshd (banner, java.exe);
         a --java-path without java.exe fails it
       * uninstall removes the block, the keys file and the firewall rule, and the key no longer logs on; the
-        account and OpenSSH Server stay, as documented
+        account and OpenSSH Server stay, as documented, and setup-ssh's record still names what it added
+      * a reinstall, then an uninstall with JENKINS_SSH_REMOVE_SERVER / _RESTORE_SHELL / _DELETE_ACCOUNT = 1:
+        the account is deleted, the default shell is back to what it was before the first install, and OpenSSH
+        Server is removed if setup-ssh installed it (kept if the runner had it)
 #>
 [CmdletBinding()]
 # Write-Host is deliberate: this writes a human-readable PASS/FAIL transcript to the CI console (see
@@ -50,6 +53,8 @@ $sshdConfig = Join-Path $sshDir 'sshd_config'
 $keysFile = Join-Path $sshDir 'jenkinsasservice_authorized_keys'
 $blockMarker = '# BEGIN JenkinsAsService agent'
 $firewallRule = 'JenkinsAsService SSH agent'
+$recordFile = Join-Path $sshDir 'jenkinsasservice_setup.txt'
+$shellKey = 'HKLM:\SOFTWARE\OpenSSH'
 $openSsh = Join-Path $env:SystemRoot 'System32\OpenSSH'
 $sshExe = Join-Path $openSsh 'ssh.exe'
 $sshdExe = Join-Path $openSsh 'sshd.exe'
@@ -164,6 +169,9 @@ Write-Host '=== 0. Machine and controller key ==='
 $capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
 Write-Host "  OpenSSH Server before the install: $($capability.State)"
 Write-Host "  sshd service: $((Get-Service sshd -ErrorAction SilentlyContinue)?.Status ?? 'not registered')"
+$serverBefore = $capability.State -eq 'Installed'
+$shellBefore = (Get-ItemProperty -Path $shellKey -Name 'DefaultShell' -ErrorAction SilentlyContinue)?.DefaultShell
+Write-Host "  OpenSSH default shell before the install: $($shellBefore ?? '(unset: cmd)')"
 
 $javaHome = $env:JAVA_HOME
 if (-not $javaHome) { $javaHome = Split-Path (Split-Path (Get-Command java.exe).Source -Parent) -Parent }
@@ -339,5 +347,44 @@ $after = Invoke-AgentSsh -Command @('whoami')
 Assert-That ($after.ExitCode -ne 0) "the controller's key no longer logs on (exit $($after.ExitCode))"
 Assert-That ($null -ne (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) "the account $account stays (documented)"
 Assert-That ($null -ne (Get-Service sshd -ErrorAction SilentlyContinue)) 'OpenSSH Server stays (documented)'
+# The rollback in step 0b and this uninstall each left the record alone, so it still names what setup-ssh added.
+$record = if (Test-Path $recordFile) { Get-Content -Path $recordFile -Raw } else { '' }
+Assert-That ($record -match "(?m)^CreatedAccount=$account\s*$") "$recordFile still lists the account setup-ssh created"
+Assert-That ($record -match "(?m)^InstalledServer=$(if ($serverBefore) { '0' } else { '1' })\s*$") "$recordFile says whether setup-ssh installed OpenSSH Server ($(-not $serverBefore))"
+
+# --------------------------------------------------------------------------------------------------
+# A reinstall finds the account and the server already there and adds neither; its uninstall can still remove them.
+Write-Host "`n=== 5. Reinstall, then uninstall removing the server, the shell and the account ==="
+$log = Get-MsiLogPath -Name 'reinstall-ssh'
+$code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
+    -Arguments (@('/i', $Msi) + $sshProperties + @('/quiet', '/norestart', '/l*v', $log))
+Assert-InstallerSucceeded -ExitCode $code -LogPath $log -Activity 'Ssh-mode reinstall'
+$profileFolder = (Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq (Get-LocalUser -Name $account).SID.Value })?.LocalPath
+
+$since = Get-Date
+$log = Get-MsiLogPath -Name 'uninstall-ssh-everything'
+$code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
+    -Arguments @('/x', $Msi, 'JENKINS_SSH_REMOVE_SERVER=1', 'JENKINS_SSH_RESTORE_SHELL=1', 'JENKINS_SSH_DELETE_ACCOUNT=1', '/quiet', '/norestart', '/l*v', $log)
+Assert-UninstallClean -ExitCode $code -LogPath $log -Activity 'Ssh-mode uninstall with every removal'
+$failures = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $eventSource; StartTime = $since } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match 'remove-ssh failed' } | ForEach-Object { $_.Message })
+Assert-That ($failures.Count -eq 0) "remove-ssh logged no failure: $($failures -join ' | ')"
+Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
+Assert-That ($null -eq (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) "the account $account setup-ssh created is deleted"
+if ($profileFolder) {
+    # A file still held open keeps the folder, which remove-ssh reports as a warning only.
+    if (Test-Path $profileFolder) { Write-Host "  NOTE: the profile folder $profileFolder is still there" }
+    else { Write-Host "  PASS: the profile folder $profileFolder is deleted" }
+}
+$shellAfter = (Get-ItemProperty -Path $shellKey -Name 'DefaultShell' -ErrorAction SilentlyContinue)?.DefaultShell
+Assert-That ($shellAfter -eq $shellBefore) "the default shell is back to $($shellBefore ?? '(unset)') (got $($shellAfter ?? '(unset)'))"
+$stateAfter = (Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0').State
+if ($serverBefore) {
+    Assert-That ("$stateAfter" -eq 'Installed') "OpenSSH Server, there before the install, stays (got $stateAfter)"
+}
+else {
+    Assert-That ("$stateAfter" -ne 'Installed') "OpenSSH Server, which setup-ssh installed, is removed (got $stateAfter)"
+}
+Assert-That (-not (Test-Path $recordFile)) "$recordFile is deleted once nothing is left to undo"
 
 Complete-AssertionReport -Subject 'SSH verification'
