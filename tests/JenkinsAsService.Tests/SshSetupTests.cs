@@ -192,15 +192,44 @@ public sealed class SshSetupTests
     }
 
     [Theory]
-    [InlineData("", 22)]
-    [InlineData("#Port 2200\n", 22)]
-    [InlineData("Port 2222\n", 2222)]
-    [InlineData("  port\t2022\nPort 2023\n", 2022)]
-    [InlineData("Port 0\nPort 70000\nPort 2024\n", 2024)]
-    [InlineData("Match User x\nPort 2222\n", 22)]
-    public void The_port_is_the_first_valid_global_Port(string config, int expected)
+    [InlineData("", "22")]
+    [InlineData("#Port 2200\n", "22")]
+    [InlineData("Port 2222\n", "2222")]
+    [InlineData("  port\t2022\nPort 2023\n", "2022,2023")]
+    [InlineData("Port 0\nPort 70000\nPort 2024\n", "2024")]
+    [InlineData("Match User x\nPort 2222\n", "22")]
+    [InlineData("ListenAddress 0.0.0.0:2222\n", "2222")]
+    [InlineData("Port 2200\nListenAddress 0.0.0.0\nListenAddress [::]:2300\n", "2200,2300")]
+    public void The_ports_are_the_global_Port_and_ListenAddress_ones(string config, string expected)
     {
-        SshdConfigEditor.ConfiguredPort(config).Should().Be(expected);
+        string.Join(",", SshdConfigEditor.ConfiguredPorts(config)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void A_port_goes_before_the_block_and_replaces_the_files_own_Port_until_removed()
+    {
+        var config = "Port 22\n" + StockConfig;
+
+        var applied = SshdConfigEditor.Apply(config, "jenkins", 2200);
+
+        applied.Should().Contain(SshdConfigEditor.ReplacedPrefix + "Port 22\n");
+        applied.IndexOf("Port 2200\n", StringComparison.Ordinal).Should().BeLessThan(applied.IndexOf("Match User jenkins", StringComparison.Ordinal));
+        string.Join(",", SshdConfigEditor.ConfiguredPorts(applied)).Should().Be("2200");
+        SshdConfigEditor.ManagedPort(applied).Should().Be(2200);
+        SshdConfigEditor.Apply(applied, "jenkins").Should().Be(applied, "a re-run without a port keeps the earlier one");
+        SshdConfigEditor.Apply(applied, "jenkins", 2300).Should().Be(SshdConfigEditor.Apply(config, "jenkins", 2300));
+        SshdConfigEditor.Remove(applied, out var removed).Should().Be(config);
+        removed.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("ListenAddress 0.0.0.0:2222\n", 2200, "ListenAddress 0.0.0.0:2222")]
+    [InlineData("ListenAddress 0.0.0.0:2222\n", 2222, "")]
+    [InlineData("ListenAddress 0.0.0.0\n", 2200, "")]
+    [InlineData("Match User x\nListenAddress 0.0.0.0:2222\n", 2200, "")]
+    public void Listen_addresses_with_another_port_are_found(string config, int port, string expected)
+    {
+        string.Join(";", SshdConfigEditor.ListenAddressesOffPort(config, port)).Should().Be(expected);
     }
 
     // ─── SshAgentAccount ─────────────────────────────────────────────────────
@@ -235,6 +264,7 @@ public sealed class SshSetupTests
     [InlineData("a,b", "spaces")]
     [InlineData("averyveryverylongusername", "at most 20")]
     [InlineData("bad/name", "at most 20")]
+    [InlineData("corp.example.com\\builder", "NetBIOS name (such as CORP\\builder)")]
     public void Unusable_account_names_are_refused(string name, string reason)
     {
         SshAgentAccount.Parse(name, Machine, out var error).Should().BeNull();
@@ -286,8 +316,9 @@ public sealed class SshSetupTests
 
     // ─── SshSetup ────────────────────────────────────────────────────────────
 
-    private static SshSetupOptions Options(SshShell? shell = null, bool firewall = true, string account = "jenkins") =>
-        new(SshAgentAccount.Parse(account, Machine, out _)!, Ed25519 + "\n", shell, firewall);
+    private static SshSetupOptions Options(SshShell? shell = null, bool firewall = true, string account = "jenkins",
+        int? port = null, string? remote = null) =>
+        new(SshAgentAccount.Parse(account, Machine, out _)!, Ed25519 + "\n", shell, firewall, Port: port, FirewallRemote: remote);
 
     [Fact]
     public void A_fresh_machine_is_set_up_in_order()
@@ -370,6 +401,139 @@ public sealed class SshSetupTests
         var noFirewall = new FakeSshHost();
         SshSetup.Apply(Options(firewall: false), noFirewall, _ => { });
         noFirewall.Calls.Should().NotContain(c => c.StartsWith("SetFirewallRule", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_firewall_rule_opens_a_ListenAddress_port()
+    {
+        var host = new FakeSshHost();
+        host.Files[host.Path("sshd_config")] = "ListenAddress 0.0.0.0:2222\n" + StockConfig;
+
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+
+        host.Calls.Should().Contain($"SetFirewallRule {SshSetup.FirewallRuleName} 2222");
+    }
+
+    [Fact]
+    public void The_firewall_rule_follows_the_ports_sshd_T_reports()
+    {
+        var host = new FakeSshHost
+        {
+            Effective = "port 22\nlistenaddress 0.0.0.0:2022\nlistenaddress [::]:2022\npubkeyauthentication yes\npasswordauthentication no\n"
+                + $"authenticationmethods publickey\nauthorizedkeysfile {SshdConfigEditor.AuthorizedKeysConfigPath}\n",
+        };
+
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+
+        host.Calls.Should().Contain($"SetFirewallRule {SshSetup.FirewallRuleName} 2022");
+    }
+
+    [Fact]
+    public void Firewall_false_removes_the_rule_an_earlier_run_added()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        host.FirewallRules.Should().ContainKey(SshSetup.FirewallRuleName);
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(firewall: false), host, log.Add).Should().BeTrue();
+
+        host.FirewallRules.Should().BeEmpty();
+        log.Should().Contain(l => l.Contains($"removed the rule '{SshSetup.FirewallRuleName}'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_firewall_rule_is_limited_to_the_given_remote_addresses()
+    {
+        var host = new FakeSshHost();
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(remote: "10.0.0.0/24"), host, log.Add).Should().BeTrue();
+
+        host.FirewallRules[SshSetup.FirewallRuleName].Should().Be("22 10.0.0.0/24");
+        log.Should().Contain(l => l.Contains("allowed from 10.0.0.0/24 only", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_port_moves_sshd_the_rule_and_the_probe_and_survives_a_rerun_without_it()
+    {
+        var host = new FakeSshHost();
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(port: 2200), host, log.Add).Should().BeTrue(string.Join("\n", log));
+
+        host.Files[host.Path("sshd_config")].Should().Contain("Port 2200");
+        host.FirewallRules[SshSetup.FirewallRuleName].Should().Be("2200");
+        host.Probes.Should().Equal(("::1", 2200));
+        log.Should().Contain(l => l.Contains("sshd listens on port 2200 (for every SSH user", StringComparison.Ordinal));
+        log[^1].Should().Contain("on port 2200");
+
+        host.Calls.Clear();
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        host.Calls.Should().NotContain("RestartServer");
+        host.FirewallRules[SshSetup.FirewallRuleName].Should().Be("2200");
+
+        SshSetup.Remove(host, _ => { }).Should().BeTrue();
+        host.Files[host.Path("sshd_config")].Should().Be(StockConfig);
+    }
+
+    [Fact]
+    public void A_port_a_ListenAddress_overrides_is_refused_before_anything_changes()
+    {
+        var host = new FakeSshHost();
+        var config = "ListenAddress 0.0.0.0:2222\n" + StockConfig;
+        host.Files[host.Path("sshd_config")] = config;
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(port: 2200), host, log.Add).Should().BeFalse();
+
+        host.Files[host.Path("sshd_config")].Should().Be(config);
+        log[^1].Should().Contain("ListenAddress 0.0.0.0:2222").And.Contain("--port 2200 cannot take effect");
+    }
+
+    [Fact]
+    public void Sshd_listening_elsewhere_than_the_port_fails_the_setup()
+    {
+        var host = new FakeSshHost
+        {
+            Effective = "port 22\npubkeyauthentication yes\npasswordauthentication no\nauthenticationmethods publickey\n"
+                + $"authorizedkeysfile {SshdConfigEditor.AuthorizedKeysConfigPath}\n",
+        };
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(port: 2200), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("not on --port 2200", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("10.0.0.5", "10.0.0.5")]
+    [InlineData(" 10.0.0.0/24 , localsubnet", "10.0.0.0/24,LocalSubnet")]
+    [InlineData("10.0.0.5-10.0.0.9", "10.0.0.5-10.0.0.9")]
+    [InlineData("fe80::1,2001:db8::/32", "fe80::1,2001:db8::/32")]
+    [InlineData("", null)]
+    [InlineData("  ", null)]
+    public void Firewall_remote_addresses_are_normalized(string text, string? expected)
+    {
+        SshFirewallRemote.Normalize(text, out var error).Should().Be(expected);
+        error.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("10")]
+    [InlineData("0x0a.0.0.1")]
+    [InlineData("10.0.0.0/33")]
+    [InlineData("10.0.0.0/")]
+    [InlineData("10.0.0.1 x")]
+    [InlineData("10.0.0.1\" x")]
+    [InlineData("fe80::1%eth0")]
+    [InlineData("10.0.0.1-fe80::1")]
+    [InlineData("10.0.0.1,")]
+    [InlineData("controller.corp")]
+    public void Unusable_firewall_remote_addresses_are_refused(string text)
+    {
+        SshFirewallRemote.Normalize(text, out var error).Should().BeNull();
+        error.Should().Contain("is not an IP address");
     }
 
     [Fact]
@@ -463,15 +627,56 @@ public sealed class SshSetupTests
     [InlineData(new[] { "--key-file", "other.pub" }, "could not be read")]
     [InlineData(new[] { "--key", "ssh-ed25519 AAAA" }, "--key: line 1 is not")]
     [InlineData(new[] { "--key", "k", "--account", "a@b" }, "user@domain")]
-    [InlineData(new[] { "--firewall", "maybe", "--key-file", "keys.pub" }, "--firewall must be")]
+    [InlineData(new[] { "--firewall", "maybe", "--key-file", "keys.pub" }, "--firewall must be true, false, or the addresses")]
     [InlineData(new[] { "--shell", "bash", "--key-file", "keys.pub" }, "--shell 'bash'")]
     [InlineData(new[] { "--remove" }, "not a recognised option")]
+    [InlineData(new[] { "--key-file", "keys.pub", "--port", "0" }, "--port '0' must be a number from 1 to 65535")]
+    [InlineData(new[] { "--key-file", "keys.pub", "--port", "70000" }, "--port '70000'")]
+    [InlineData(new[] { "--key-file", "keys.pub", "--port", "22x" }, "--port '22x'")]
+    [InlineData(new[] { "--key-file", "keys.pub", "--port", "+22" }, "--port '+22'")]
+    [InlineData(new[] { "--key-file", "keys.pub", "--firewall", "10" }, "--firewall must be true, false, or the addresses to admit: '10'")]
     public void Bad_options_are_refused(string[] args, string reason)
     {
         var (options, error) = Parse(args);
 
         options.Should().BeNull();
         error.Should().Contain(reason);
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("2200", 2200)]
+    [InlineData("65535", 65535)]
+    public void The_port_is_optional(string value, int? expected)
+    {
+        var (options, error) = Parse("--key-file", "keys.pub", "--port", value);
+
+        error.Should().BeNull();
+        options!.Port.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Firewall_remote_addresses_are_parsed()
+    {
+        var options = Parse("--key-file", "keys.pub", "--firewall", "10.0.0.5, LocalSubnet").Options!;
+        options.Firewall.Should().BeTrue();
+        options.FirewallRemote.Should().Be("10.0.0.5,LocalSubnet");
+        Parse("--key-file", "keys.pub", "--firewall", "1").Options!.FirewallRemote.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData("true", true)]
+    [InlineData("", false)]
+    [InlineData("0", false)]
+    [InlineData("maybe", false)]
+    [InlineData("2", false)]
+    public void Only_a_yes_value_skips_verification_and_no_value_is_an_error(string value, bool skip)
+    {
+        var (options, error) = Parse("--key-file", "keys.pub", "--skip-verification", value);
+
+        error.Should().BeNull();
+        options!.SkipVerification.Should().Be(skip);
     }
 
     [Fact]
@@ -578,7 +783,8 @@ public sealed class SshSetupTests
         host.FirewallRules.Clear();
         host.Files[keysPath] = "tampered\n";
 
-        SshSetupVerifier.Verify(options, host, host.Path("sshd_config"), keysPath, 22, log.Add).Should().BeFalse();
+        var effective = host.EffectiveConfig(host.Path("sshd_config"), options.Account.MatchPattern, out var effectiveError);
+        SshSetupVerifier.Verify(options, host, keysPath, effective, effectiveError, [22], log.Add).Should().BeFalse();
 
         log.Should().Contain(l => l.Contains("does not hold the key(s) just written", StringComparison.Ordinal));
         log.Should().Contain(l => l.Contains($"'{SshSetup.FirewallRuleName}' is missing", StringComparison.Ordinal));
@@ -738,7 +944,8 @@ public sealed class SshSetupTests
 
         public HashSet<string> Accounts { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, int> FirewallRules { get; } = [];
+        /// <summary>Each rule's ports, then its remote addresses if any ("22", "2200 10.0.0.0/24").</summary>
+        public Dictionary<string, string> FirewallRules { get; } = [];
 
         public SshServerState State { get; set; } = SshServerState.Running;
 
@@ -815,10 +1022,11 @@ public sealed class SshSetupTests
             return ValidationError;
         }
 
-        public void SetFirewallRule(string name, int port)
+        public void SetFirewallRule(string name, IReadOnlyList<int> ports, string? remote)
         {
-            Calls.Add($"SetFirewallRule {name} {port}");
-            FirewallRules[name] = port;
+            var rule = string.Join(",", ports) + (remote is null ? string.Empty : $" {remote}");
+            Calls.Add($"SetFirewallRule {name} {rule}");
+            FirewallRules[name] = rule;
         }
 
         public bool RemoveFirewallRule(string name) => FirewallRules.Remove(name);
@@ -854,7 +1062,7 @@ public sealed class SshSetupTests
             }
 
             var config = Files[configPath];
-            var port = SshdConfigEditor.ConfiguredPort(config);
+            var port = SshdConfigEditor.ConfiguredPorts(config)[0];
             return config.Contains(SshdConfigEditor.BeginMarker, StringComparison.Ordinal)
                 ? $"port {port}\nlistenaddress [::]:{port}\nlistenaddress 0.0.0.0:{port}\npubkeyauthentication yes\n"
                     + $"passwordauthentication no\nauthenticationmethods publickey\nauthorizedkeysfile {SshdConfigEditor.AuthorizedKeysConfigPath}\n"

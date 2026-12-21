@@ -169,11 +169,13 @@ internal sealed class WindowsSshHost : ISshHost
         return exit == 0 ? null : $"exit code {exit}. {LastLines(output)}";
     }
 
-    public void SetFirewallRule(string name, int port)
+    // remote comes from SshFirewallRemote.Normalize: addresses, subnets, ranges and LocalSubnet only, no spaces or quotes.
+    public void SetFirewallRule(string name, IReadOnlyList<int> ports, string? remote)
     {
         RemoveFirewallRule(name);
+        var scope = remote is null ? "profile=domain,private" : $"profile=any remoteip={remote}";
         var (exit, output) = RunTool(SystemTool("netsh.exe"),
-            $"advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=TCP localport={port} profile=any",
+            $"advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol=TCP localport={string.Join(",", ports)} {scope}",
             ToolTimeout);
         if (exit != 0)
         {

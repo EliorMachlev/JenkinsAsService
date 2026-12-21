@@ -9,8 +9,13 @@ namespace JenkinsAsService;
 /// <param name="Firewall">Whether to open the sshd port in Windows Firewall.</param>
 /// <param name="JavaPath">The folder holding <c>java.exe</c>, or null to look in the machine JAVA_HOME and Path.</param>
 /// <param name="SkipVerification">Skip <see cref="SshSetupVerifier"/>'s port and <c>java.exe</c> checks.</param>
+/// <param name="Port">The port sshd is to listen on, or null to leave it (or the one an earlier run set).</param>
+/// <param name="FirewallRemote">
+/// The addresses the firewall rule admits (<see cref="SshFirewallRemote.Normalize"/>), or null for any address on the
+/// Domain and Private profiles only.
+/// </param>
 internal sealed record SshSetupOptions(SshAgentAccount Account, string AuthorizedKeys, SshShell? Shell, bool Firewall,
-    string? JavaPath = null, bool SkipVerification = false);
+    string? JavaPath = null, bool SkipVerification = false, int? Port = null, string? FirewallRemote = null);
 
 /// <summary>
 /// Sets up this machine as an SSH agent (#113): the OpenSSH Server capability and its <c>sshd</c> service, the agent
@@ -55,7 +60,14 @@ internal static class SshSetup
             return false;
         }
 
-        var updated = SshdConfigEditor.Apply(config, options.Account.MatchPattern);
+        if (options.Port is { } port && SshdConfigEditor.ListenAddressesOffPort(config, port) is { Count: > 0 } fixedPorts)
+        {
+            log($"Error: {configPath} has {string.Join("; ", fixedPorts)}, where sshd listens whatever its Port says, so "
+                + $"--port {port} cannot take effect. Remove the port from that line, or leave --port out.");
+            return false;
+        }
+
+        var updated = SshdConfigEditor.Apply(config, options.Account.MatchPattern, options.Port);
         if (updated != config)
         {
             if (!ReplaceConfig(host, configPath, updated, log))
@@ -63,7 +75,10 @@ internal static class SshSetup
                 return false;
             }
 
-            log($"Updated {configPath}: public-key-only logon for {options.Account.MatchPattern}, forwarding off.");
+            log($"Updated {configPath}: public-key-only logon for {options.Account.MatchPattern}, forwarding off"
+                + (SshdConfigEditor.ManagedPort(updated) is { } managed
+                    ? $"; sshd listens on port {managed} (for every SSH user of this machine)."
+                    : "."));
         }
         else
         {
@@ -83,20 +98,34 @@ internal static class SshSetup
                 + $"sure it does not name {options.Account.MatchPattern} or one of its groups.");
         }
 
-        var port = SshdConfigEditor.ConfiguredPort(updated);
+        // The ports from sshd itself where it can say (it follows ListenAddress host:port and Include), so the rule
+        // opens what sshd listens on; sshd_config's global section otherwise (a group lookup only SYSTEM may make).
+        var effective = host.EffectiveConfig(configPath, options.Account.MatchPattern, out var effectiveError);
+        var ports = effective is not null && SshEffectiveConfig.Parse(effective).ListenPorts() is { Count: > 0 } listening
+            ? listening
+            : SshdConfigEditor.ConfiguredPorts(updated);
+        var portList = string.Join(",", ports);
         if (options.Firewall)
         {
-            host.SetFirewallRule(FirewallRuleName, port);
-            log($"Windows Firewall: inbound TCP {port} allowed (rule '{FirewallRuleName}').");
+            host.SetFirewallRule(FirewallRuleName, ports, options.FirewallRemote);
+            log(options.FirewallRemote is { } remote
+                ? $"Windows Firewall: inbound TCP {portList} allowed from {remote} only (rule '{FirewallRuleName}')."
+                : $"Windows Firewall: inbound TCP {portList} allowed on the Domain and Private network profiles (rule "
+                    + $"'{FirewallRuleName}'); on a Public network, give the controller's address (--firewall <address>).");
+        }
+        else if (host.RemoveFirewallRule(FirewallRuleName))
+        {
+            log($"Windows Firewall: removed the rule '{FirewallRuleName}' an earlier run added (--firewall false).");
         }
 
         ApplyShell(options.Shell, host, log);
-        if (!SshSetupVerifier.Verify(options, host, configPath, keysPath, port, log))
+        if (!SshSetupVerifier.Verify(options, host, keysPath, effective, effectiveError, ports, log))
         {
             return false;
         }
 
-        log($"SSH agent ready: the controller logs on as {options.Account.QualifiedName} on port {port} with its private key.");
+        log($"SSH agent ready: the controller logs on as {options.Account.QualifiedName} on port "
+            + $"{options.Port?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? portList} with its private key.");
         return true;
     }
 
@@ -286,6 +315,66 @@ internal sealed record SshShell(string Path, bool IsCmd)
     }
 }
 
+/// <summary>
+/// The addresses <c>setup-ssh --firewall &lt;addresses&gt;</c> limits the firewall rule to: netsh's <c>remoteip</c>, as a
+/// comma-separated list of IP addresses, subnets (<c>10.0.0.0/24</c>), ranges (<c>10.0.0.5-10.0.0.9</c>) and the
+/// keyword <c>LocalSubnet</c>. Each entry is parsed, since the list goes onto netsh's command line.
+/// </summary>
+internal static class SshFirewallRemote
+{
+    /// <summary>The list, normalized (no spaces), null for a blank one, or null with the reason in <paramref name="error"/>.</summary>
+    internal static string? Normalize(string? text, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var entries = text.Split(',', StringSplitOptions.TrimEntries);
+        foreach (var entry in entries)
+        {
+            if (!IsEntry(entry))
+            {
+                error = $"'{entry}' is not an IP address, a subnet (10.0.0.0/24), a range "
+                    + "(10.0.0.5-10.0.0.9) or LocalSubnet.";
+                return null;
+            }
+        }
+
+        return string.Join(",", entries.Select(e => e.Equals("LocalSubnet", StringComparison.OrdinalIgnoreCase) ? "LocalSubnet" : e));
+    }
+
+    private static bool IsEntry(string entry)
+    {
+        if (entry.Equals("LocalSubnet", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (entry.Split('/') is [var network, var prefix])
+        {
+            return System.Net.IPAddress.TryParse(network, out var ip) && IsLiteral(network)
+                && int.TryParse(prefix, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var bits)
+                && bits <= (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128);
+        }
+
+        if (entry.Split('-') is [var first, var last])
+        {
+            return System.Net.IPAddress.TryParse(first, out var a) && System.Net.IPAddress.TryParse(last, out var b)
+                && IsLiteral(first) && IsLiteral(last) && a.AddressFamily == b.AddressFamily;
+        }
+
+        return System.Net.IPAddress.TryParse(entry, out _) && IsLiteral(entry);
+    }
+
+    // IPAddress.TryParse also takes "10", "0x0a.1" and a scope id ("fe80::1%eth0"); netsh wants the plain forms.
+    private static bool IsLiteral(string text) =>
+        text.Length > 0 && text.All(c => char.IsAsciiHexDigit(c) || c is '.' or ':')
+        && (text.Contains(':', StringComparison.Ordinal) || text.Count(c => c == '.') == 3)
+        && (text.Contains(':', StringComparison.Ordinal) || text.All(c => char.IsAsciiDigit(c) || c == '.'));
+}
+
 /// <summary>The machine-facing half of <see cref="SshSetup"/>; a seam so it is testable off Windows.</summary>
 internal interface ISshHost
 {
@@ -326,8 +415,11 @@ internal interface ISshHost
     /// <summary><c>sshd -t -f <paramref name="configPath"/></c>: null when valid, else sshd's message.</summary>
     string? ValidateConfig(string configPath);
 
-    /// <summary>Creates or replaces the inbound TCP allow rule <paramref name="name"/> for <paramref name="port"/>.</summary>
-    void SetFirewallRule(string name, int port);
+    /// <summary>
+    /// Creates or replaces the inbound TCP allow rule <paramref name="name"/> for <paramref name="ports"/>: from
+    /// <paramref name="remote"/> on every profile, or from anywhere on the Domain and Private profiles when it is null.
+    /// </summary>
+    void SetFirewallRule(string name, IReadOnlyList<int> ports, string? remote);
 
     /// <summary>True when the rule existed and was removed.</summary>
     bool RemoveFirewallRule(string name);

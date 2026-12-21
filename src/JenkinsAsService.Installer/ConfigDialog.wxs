@@ -187,7 +187,9 @@
            exactly one key source, as the silent install's launch condition does; setup-ssh checks the key itself at
            install time. The firewall box is the UI-only JAS_SSH_FIREWALL_BOX, seeded by Package.wxs and written back
            as 1 or 0, for the same reason as the Security Options boxes: an empty forwarded property must keep its
-           default-on. -->
+           default-on. A ticked box keeps remote addresses given on the command line (JENKINS_SSH_FIREWALL=10.0.0.5):
+           1 is written only over an off value. The port field is JENKINS_SSH_PORT itself (blank: leave sshd's port),
+           checked on Next like the launch condition does for a silent install. -->
       <Dialog Id="SshAgentDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
                  Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}SSH Agent" />
@@ -227,24 +229,40 @@
         <Control Id="JavaHint" Type="Text" X="135" Y="182" Width="220" Height="14" Transparent="yes" NoPrefix="yes"
                  Text="Optional. Leave blank to use JAVA_HOME." />
 
-        <Control Id="FirewallBox" Type="CheckBox" X="15" Y="204" Width="340" Height="17"
+        <Control Id="FirewallBox" Type="CheckBox" X="15" Y="204" Width="210" Height="17"
                  Property="JAS_SSH_FIREWALL_BOX" CheckBoxValue="1"
                  Text="Open the sshd port in Windows Firewall" />
+        <Control Id="PortLabel" Type="Text" X="235" Y="207" Width="48" Height="13" NoPrefix="yes"
+                 Text="sshd port:" />
+        <Control Id="PortEdit" Type="Edit" X="285" Y="204" Width="70" Height="16" Property="JENKINS_SSH_PORT" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="ConnectionModeDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Property="JENKINS_SSH_FIREWALL" Value="1" Order="1" Condition="JAS_SSH_FIREWALL_BOX" />
+          <Publish Property="JENKINS_SSH_FIREWALL" Value="1" Order="1"
+                   Condition="JAS_SSH_FIREWALL_BOX AND (NOT JENKINS_SSH_FIREWALL OR JENKINS_SSH_FIREWALL ~= &quot;0&quot; OR JENKINS_SSH_FIREWALL ~= &quot;false&quot; OR JENKINS_SSH_FIREWALL ~= &quot;no&quot; OR JENKINS_SSH_FIREWALL ~= &quot;off&quot;)" />
           <Publish Property="JENKINS_SSH_FIREWALL" Value="0" Order="2" Condition="NOT JAS_SSH_FIREWALL_BOX" />
           <Publish Event="SpawnDialog" Value="SshKeyRequiredDlg" Order="3"
                    Condition="NOT ((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY))" />
-          <Publish Event="NewDialog" Value="BeforeStartDlg" Order="4"
-                   Condition="(JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY)" />
+          <Publish Event="SpawnDialog" Value="SshPortInvalidDlg" Order="4"
+                   Condition="((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY)) AND NOT (NOT JENKINS_SSH_PORT OR (JENKINS_SSH_PORT &gt;= 1 AND JENKINS_SSH_PORT &lt;= 65535))" />
+          <Publish Event="NewDialog" Value="BeforeStartDlg" Order="5"
+                   Condition="((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY)) AND (NOT JENKINS_SSH_PORT OR (JENKINS_SSH_PORT &gt;= 1 AND JENKINS_SSH_PORT &lt;= 65535))" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Modal shown when the SSH agent page's port is not blank or a number from 1 to 65535. -->
+      <Dialog Id="SshPortInvalidDlg" Width="260" Height="85" Title="[ProductName] Setup" NoMinimize="yes">
+        <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="40" NoPrefix="yes"
+                 Text="The sshd port must be a number from 1 to 65535. Leave it blank to keep sshd's port as it is (22 by default)." />
+        <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes"
+                 Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
         </Control>
       </Dialog>
 

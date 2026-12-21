@@ -135,6 +135,31 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         options.Firewall.Should().Be(open);
     }
 
+    [Theory]
+    [InlineData("", "1", null, true, null)]
+    [InlineData("2222", "10.0.0.0/24, 10.0.1.5", 2222, true, "10.0.0.0/24,10.0.1.5")]
+    [InlineData("65535", "off", 65535, false, null)]
+    public void SetupSsh_takes_the_port_and_the_firewall_addresses(string port, string firewall, int? expectedPort, bool open,
+        string? remote)
+    {
+        var values = new Dictionary<string, string>
+        {
+            ["JENKINS_SSH_KEY"] = Key,
+            ["JENKINS_SSH_SHELL"] = "keep",
+            ["JENKINS_SSH_FIREWALL"] = firewall,
+            ["JENKINS_SSH_PORT"] = port,
+        };
+
+        var (options, error) = SetupSshCommand.Parse(Expand("SetupSsh", values),
+            _ => throw new FileNotFoundException("no key file was given"), _ => true, "BUILD01",
+            Path.Join(Path.GetTempPath(), "Windows"), Path.Join(Path.GetTempPath(), "Program Files"));
+
+        error.Should().BeNull();
+        options!.Port.Should().Be(expectedPort);
+        options.Firewall.Should().Be(open);
+        options.FirewallRemote.Should().Be(remote);
+    }
+
     [Fact]
     public void SetupSsh_reads_a_key_file_when_no_key_is_given()
     {

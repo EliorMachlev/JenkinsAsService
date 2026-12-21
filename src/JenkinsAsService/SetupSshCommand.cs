@@ -14,8 +14,9 @@ internal static class SetupSshCommand
 
     private const string UsageText = """
         Usage: JenkinsAsService setup-ssh (--key <public key> | --key-file <path>) [--account <account>]
-                                          [--shell <shell>] [--firewall true|false]
-                                          [--java-path <folder>] [--skip-verification true|false]
+                                          [--shell <shell>] [--port <port>]
+                                          [--firewall true|false|<addresses>] [--java-path <folder>]
+                                          [--skip-verification true|false]
 
         Sets this machine up for a Jenkins agent the controller starts over SSH (Connection:Mode = Ssh):
 
@@ -28,12 +29,17 @@ internal static class SetupSshCommand
           4. Adds an agent-only block to %ProgramData%\ssh\sshd_config: for <account>, public-key logon
              from that file only, no password, no forwarding. Nothing else in the file changes. The
              result is checked with sshd -t before it replaces the file, and sshd is restarted.
-          5. Opens the sshd port (sshd_config's Port, default 22) in Windows Firewall.
+             With --port, sshd listens on that port only (sshd_config's own Port lines are
+             commented out, and remove-ssh puts them back); this applies to every SSH user.
+          5. Opens the ports sshd listens on (from sshd -T) in Windows Firewall: on the Domain and
+             Private network profiles, or from the --firewall addresses only, on every profile. With
+             --firewall false, removes the rule an earlier run added.
           6. Sets the OpenSSH default shell (HKLM\SOFTWARE\OpenSSH\DefaultShell; every SSH user).
 
         Then it checks the result: sshd is running, the keys file holds the keys, the firewall rule
         exists, sshd's effective config for <account> (sshd -T) uses that file with public-key logon
-        only, sshd answers on its port, and java.exe is found. A failure exits 1.
+        only, sshd listens on --port, sshd answers on its port, and java.exe is found. A failure
+        exits 1.
 
         Re-running is safe: the block, the keys file and the firewall rule are replaced, not added to.
         remove-ssh undoes steps 3 to 5.
@@ -46,19 +52,29 @@ internal static class SetupSshCommand
           --shell <shell>         cmd, powershell, pwsh, or the full path to an .exe. cmd is OpenSSH's
                                   default and what the SSH Build Agents plugin's launch command expects.
                                   Blank or keep: leave the current default shell.
-          --firewall true|false   Open the sshd port in Windows Firewall (default: true; blank: false;
-                                  1/yes/on and 0/no/off are accepted too)
+          --port <port>           The port sshd listens on, 1 to 65535. Blank: leave it as it is
+                                  (sshd_config's Port, default 22, or the one an earlier run set).
+          --firewall true|false|<addresses>
+                                  Open the sshd port in Windows Firewall (default: true; blank: false;
+                                  1/yes/on and 0/no/off are accepted too). true admits any address on
+                                  the Domain and Private network profiles. Addresses (the controller's)
+                                  open it on every profile, to them only: IP addresses, subnets
+                                  (10.0.0.0/24), ranges (10.0.0.5-10.0.0.9) or LocalSubnet,
+                                  comma-separated.
           --java-path <folder>    The folder holding java.exe (a JDK's bin), which must contain it.
                                   Blank: look in the machine JAVA_HOME and Path; not found is a warning,
                                   since the controller's node configuration can name the Java.
           --skip-verification true|false
-                                  Skip the sshd port and java.exe checks (default: false). The checks
-                                  of setup-ssh's own changes always run.
+                                  Skip the sshd port and java.exe checks: 1/true/yes/on skips, any other
+                                  value (blank included) does not. The checks of setup-ssh's own
+                                  changes always run.
           --help                  Show this help
         """;
 
     /// <summary>Short aliases for this command's options.</summary>
-    internal static readonly CliAliases Aliases = new(["--key", "--key-file", "--account", "--shell", "--firewall", "--java-path", "--skip-verification"],
+    /// <remarks>Appended to, never reordered: the MSI's SetupSsh uses the short forms to fit its 255 characters.</remarks>
+    internal static readonly CliAliases Aliases = new(["--key", "--key-file", "--account", "--shell", "--firewall", "--java-path",
+            "--skip-verification", "--port"],
         explicitAliases: new Dictionary<string, string>(StringComparer.Ordinal) { ["--key-file"] = "--kf" });
 
     /// <summary>Runs the command against the real machine. Returns a process exit code.</summary>
@@ -68,7 +84,7 @@ internal static class SetupSshCommand
         CliOptionParser.RunParsed(args, UsageText, a => ParseAndRecord(a, readFile, fileExists),
             parsed => parsed.Error, parsed => Execute(parsed.Options!, host),
             arg => Aliases.Resolve(arg) is "--key" or "--key-file" or "--account" or "--shell" or "--firewall" or "--java-path"
-                or "--skip-verification");
+                or "--skip-verification" or "--port");
 
     // A refused option fails the custom action too, and its stderr never reaches the MSI log either.
     private static (SshSetupOptions? Options, string? Error) ParseAndRecord(string[] args, Func<string, string> readFile,
@@ -120,7 +136,7 @@ internal static class SetupSshCommand
         Func<string, bool> fileExists, string machineName, string? systemRoot = null, string? programFiles = null)
     {
         var (values, error) = CliOptionParser.ParseValues(args, Name, Aliases,
-            "--key", "--key-file", "--account", "--shell", "--firewall", "--java-path", "--skip-verification");
+            "--key", "--key-file", "--account", "--shell", "--firewall", "--java-path", "--skip-verification", "--port");
         if (values is null)
         {
             return (null, error);
@@ -182,29 +198,42 @@ internal static class SetupSshCommand
         }
 
         var firewall = true;
+        string? remote = null;
         if (values.TryGetValue("--firewall", out var firewallText))
         {
-            if (Switch(firewallText) is not { } firewallOn)
+            if (Switch(firewallText) is { } firewallOn)
             {
-                return (null, "Error: --firewall must be true or false.");
+                firewall = firewallOn;
             }
-
-            firewall = firewallOn;
+            else
+            {
+                // Not a switch: the addresses the rule admits (the controller's), one value so the MSI's command fits.
+                remote = SshFirewallRemote.Normalize(firewallText, out var remoteError);
+                if (remote is null)
+                {
+                    return (null, $"Error: --firewall must be true, false, or the addresses to admit: {remoteError}");
+                }
+            }
         }
 
-        var skip = false;
-        if (values.TryGetValue("--skip-verification", out var skipText))
+        // Never an error: the MSI passes JENKINS_SKIP_VERIFICATION as it is, and skips its own checks for exactly 1, so
+        // a stray value there must not fail the install here; an unrecognized value runs the checks (fails closed).
+        var skip = values.TryGetValue("--skip-verification", out var skipText) && Switch(skipText) == true;
+
+        int? port = null;
+        if (Value("--port") is { } portText)
         {
-            if (Switch(skipText) is not { } skipOn)
+            if (!int.TryParse(portText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                    out var portNumber) || portNumber is < 1 or > 65535)
             {
-                return (null, "Error: --skip-verification must be true or false.");
+                return (null, $"Error: --port '{portText}' must be a number from 1 to 65535.");
             }
 
-            skip = skipOn;
+            port = portNumber;
         }
 
         var javaPath = UpdateSecretOptions.SanitizePathArgument(Value("--java-path"));
-        return (new SshSetupOptions(account, keys, shell, firewall, javaPath, skip), null);
+        return (new SshSetupOptions(account, keys, shell, firewall, javaPath, skip, port, remote), null);
     }
 
     /// <summary>1/true/yes/on, or blank/0/false/no/off (blank is off: an empty installer property); null otherwise.</summary>

@@ -23,9 +23,13 @@ internal static class SshSetupVerifier
 
     private const string SkipHint = " To install anyway, set JENKINS_SKIP_VERIFICATION=1 (setup-ssh --skip-verification true).";
 
-    /// <summary>Runs every check, logging each failure. True when all passed.</summary>
-    internal static bool Verify(SshSetupOptions options, ISshHost host, string configPath, string keysPath, int configuredPort,
-        Action<string> log)
+    /// <summary>
+    /// Runs every check, logging each failure. True when all passed. <paramref name="effective"/> is <c>sshd -T</c>'s
+    /// output for the agent account (null with the reason in <paramref name="effectiveError"/>), and
+    /// <paramref name="ports"/> the ports sshd listens on, taken from it or, failing that, from sshd_config.
+    /// </summary>
+    internal static bool Verify(SshSetupOptions options, ISshHost host, string keysPath, string? effective,
+        string? effectiveError, IReadOnlyList<int> ports, Action<string> log)
     {
         var ok = true;
         void Fail(string message)
@@ -49,7 +53,12 @@ internal static class SshSetupVerifier
             Fail($"the Windows Firewall rule '{SshSetup.FirewallRuleName}' is missing after it was added.");
         }
 
-        var effective = host.EffectiveConfig(configPath, options.Account.MatchPattern, out var effectiveError);
+        if (options.Port is { } wanted && !ports.Contains(wanted))
+        {
+            Fail($"sshd listens on port {string.Join(", ", ports)}, not on --port {wanted}: a ListenAddress or an Include in "
+                + "sshd_config sets it.");
+        }
+
         if (effective is null && !host.RunsAsSystem && NeedsSystemToResolveGroups(effectiveError))
         {
             // Measured on a GitHub windows-latest runner: an elevated administrator gets "ga_init, unable to resolve
@@ -77,9 +86,10 @@ internal static class SshSetupVerifier
             return ok;
         }
 
+        var preferred = options.Port ?? ports[0];
         var (address, port) = effective is null
-            ? (IPAddress.Loopback.ToString(), configuredPort)
-            : SshEffectiveConfig.Parse(effective).ProbeTarget(configuredPort);
+            ? (IPAddress.Loopback.ToString(), preferred)
+            : SshEffectiveConfig.Parse(effective).ProbeTarget(preferred);
         if (host.ReadBanner(address, port, BannerWait, out var bannerError) is { } banner)
         {
             log($"sshd answers on {Endpoint(address, port)}: {banner}");
@@ -223,48 +233,76 @@ internal sealed class SshEffectiveConfig
     internal string? Value(string keyword) => _values[keyword].FirstOrDefault();
 
     /// <summary>
-    /// Where to look for sshd's banner: its first <c>listenaddress</c>, with a wildcard (<c>0.0.0.0</c>, <c>[::]</c>)
-    /// replaced by the matching loopback address; else loopback and its first <c>port</c>, else
-    /// <paramref name="fallbackPort"/>.
+    /// The ports sshd listens on: those of its <c>listenaddress</c> lines (<c>sshd -T</c> prints each with its port),
+    /// else its <c>port</c> lines; empty when it prints neither.
     /// </summary>
-    internal (string Address, int Port) ProbeTarget(int fallbackPort)
+    internal IReadOnlyList<int> ListenPorts()
     {
-        var port = int.TryParse(Value("port"), out var p) && p is > 0 and <= 65535 ? p : fallbackPort;
-        var listen = Value("listenaddress");
-        if (listen is null)
+        var listen = Values("listenaddress").Select(a => SshListenAddress.Split(a).Port).OfType<int>().Distinct().ToList();
+        return listen.Count > 0
+            ? listen
+            : [.. Values("port").Select(v => int.TryParse(v, out var p) && p is > 0 and <= 65535 ? p : 0).Where(p => p > 0).Distinct()];
+    }
+
+    /// <summary>
+    /// Where to look for sshd's banner: the first <c>listenaddress</c> on <paramref name="port"/> (else the first one),
+    /// with a wildcard (<c>0.0.0.0</c>, <c>[::]</c>) replaced by the matching loopback address; else loopback and its
+    /// first <c>port</c>, else <paramref name="port"/>.
+    /// </summary>
+    internal (string Address, int Port) ProbeTarget(int port)
+    {
+        var entries = Values("listenaddress").Select(SshListenAddress.Split).ToList();
+        if (entries.Count == 0)
         {
-            return (IPAddress.Loopback.ToString(), port);
+            var ports = ListenPorts();
+            return (IPAddress.Loopback.ToString(), ports.Count == 0 || ports.Contains(port) ? port : ports[0]);
         }
 
-        string host;
-        var separator = listen.LastIndexOf(':');
-        if (listen.StartsWith('['))
-        {
-            var close = listen.IndexOf(']', StringComparison.Ordinal);
-            host = close > 0 ? listen[1..close] : listen.Trim('[', ']');
-            separator = close > 0 && close + 1 < listen.Length && listen[close + 1] == ':' ? close + 1 : -1;
-        }
-        else
-        {
-            host = separator > 0 && listen.IndexOf(':') == separator ? listen[..separator] : listen;
-            separator = host.Length < listen.Length ? separator : -1;
-        }
-
-        if (separator > 0 && int.TryParse(listen[(separator + 1)..], out var listenPort) && listenPort is > 0 and <= 65535)
-        {
-            port = listenPort;
-        }
-
+        var portLine = int.TryParse(Value("port"), out var configured) && configured is > 0 and <= 65535 ? configured : port;
+        var (host, own) = entries.FirstOrDefault(e => (e.Port ?? portLine) == port, entries[0]);
+        var target = own ?? portLine;
         if (!IPAddress.TryParse(host, out var ip))
         {
-            return (host, port);
+            return (host, target);
         }
 
         if (ip.Equals(IPAddress.Any))
         {
-            return (IPAddress.Loopback.ToString(), port);
+            return (IPAddress.Loopback.ToString(), target);
         }
 
-        return ip.Equals(IPAddress.IPv6Any) ? (IPAddress.IPv6Loopback.ToString(), port) : (ip.ToString(), port);
+        return ip.Equals(IPAddress.IPv6Any) ? (IPAddress.IPv6Loopback.ToString(), target) : (ip.ToString(), target);
+    }
+}
+
+/// <summary>A <c>ListenAddress</c> value: <c>host</c>, <c>host:port</c>, <c>[v6]</c>, <c>[v6]:port</c> or a bare IPv6 address.</summary>
+internal static class SshListenAddress
+{
+    internal static (string Host, int? Port) Split(string value)
+    {
+        var listen = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? value; // drop "rdomain x"
+        string host;
+        string? portText = null;
+        if (listen.StartsWith('['))
+        {
+            var close = listen.IndexOf(']', StringComparison.Ordinal);
+            host = close > 0 ? listen[1..close] : listen.Trim('[', ']');
+            if (close > 0 && close + 1 < listen.Length && listen[close + 1] == ':')
+            {
+                portText = listen[(close + 2)..];
+            }
+        }
+        else if (listen.IndexOf(':') is var colon and > 0 && colon == listen.LastIndexOf(':'))
+        {
+            host = listen[..colon];
+            portText = listen[(colon + 1)..];
+        }
+        else
+        {
+            host = listen; // a name, an IPv4 address, or a bare IPv6 address (several colons, no port)
+        }
+
+        return (host, int.TryParse(portText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var port) && port is > 0 and <= 65535 ? port : null);
     }
 }

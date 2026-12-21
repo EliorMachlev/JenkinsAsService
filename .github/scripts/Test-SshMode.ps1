@@ -297,6 +297,34 @@ $badJava = Invoke-Tool -FilePath $exe -Arguments @('setup-ssh', '--key-file', $p
 Assert-That ($badJava.ExitCode -eq 1) "setup-ssh fails for a --java-path without java.exe (exit $($badJava.ExitCode))"
 Assert-That ($badJava.Output -match 'does not contain java\.exe') "it says why: $(($badJava.Output -split "`n" | Where-Object { $_ -match '^Error:' }) -join ' ')"
 
+$rule = Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue
+Assert-That ($null -ne $rule -and "$($rule.Profile)" -eq 'Domain, Private') "the default rule covers the Domain and Private profiles only (got '$($rule.Profile)')"
+
+# --------------------------------------------------------------------------------------------------
+Write-Host "`n=== 3b. A non-default port, a firewall rule for one address, and --firewall false ==="
+$altPort = 2200
+$moved = Invoke-Tool -FilePath $exe -Arguments @('setup-ssh', '--key-file', $publicKeyFile, '--shell', 'keep', '--port', "$altPort",
+    '--firewall', '127.0.0.1', '--java-path', $javaBin)
+$moved.Output -split "`n" | ForEach-Object { Write-Host "    $_" }
+Assert-That ($moved.ExitCode -eq 0) "setup-ssh --port $altPort exits 0 (exit $($moved.ExitCode))"
+Assert-That ($moved.Output -match "sshd answers on .*:$altPort\b.*SSH-2\.0-") "verification reads sshd's banner on port $altPort"
+Assert-That ((Get-Content -Path $sshdConfig -Raw) -match "(?m)^Port $altPort\s*$") "sshd_config has Port $altPort"
+$rule = Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue
+$ports = if ($rule) { @($rule | Get-NetFirewallPortFilter).LocalPort } else { @() }
+$remote = if ($rule) { @($rule | Get-NetFirewallAddressFilter).RemoteAddress } else { @() }
+Assert-That (@($ports) -contains "$altPort") "the firewall rule opens port $altPort (got '$($ports -join ',')')"
+Assert-That (@($remote) -contains '127.0.0.1') "the firewall rule admits 127.0.0.1 only (got '$($remote -join ',')')"
+$onAlt = Invoke-AgentSsh -Command @('whoami') -Options @('-p', "$altPort")
+Assert-That ($onAlt.ExitCode -eq 0) "the controller logs on at port $altPort (exit $($onAlt.ExitCode))"
+$on22 = Invoke-AgentSsh -Command @('whoami') -Options @('-o', 'ConnectTimeout=5')
+Assert-That ($on22.ExitCode -ne 0) "sshd no longer listens on port 22 (exit $($on22.ExitCode))"
+
+$closed = Invoke-Tool -FilePath $exe -Arguments @('setup-ssh', '--key-file', $publicKeyFile, '--shell', 'keep', '--firewall', 'false',
+    '--java-path', $javaBin)
+Assert-That ($closed.ExitCode -eq 0) "setup-ssh --firewall false exits 0 (exit $($closed.ExitCode))"
+Assert-That (-not (Test-FirewallRule)) 'setup-ssh --firewall false removes the rule an earlier run added'
+Assert-That ((Get-Content -Path $sshdConfig -Raw) -match "(?m)^Port $altPort\s*$") 'a re-run without --port keeps the port'
+
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 4. Uninstall ==="
 $log = Get-MsiLogPath -Name 'uninstall-ssh'
@@ -306,6 +334,7 @@ Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
 Assert-That (-not (Test-BlockPresent)) 'the agent block is gone from sshd_config'
 Assert-That (-not (Test-Path $keysFile)) 'the keys file is gone'
 Assert-That (-not (Test-FirewallRule)) 'the firewall rule is gone'
+Assert-That ((Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $altPort\s*$") "sshd's own port is back (no Port $altPort)"
 $after = Invoke-AgentSsh -Command @('whoami')
 Assert-That ($after.ExitCode -ne 0) "the controller's key no longer logs on (exit $($after.ExitCode))"
 Assert-That ($null -ne (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) "the account $account stays (documented)"

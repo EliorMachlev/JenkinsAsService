@@ -80,6 +80,15 @@ internal sealed record SshAgentAccount(string? Domain, string User)
         }
 
         var isLocal = domain is null || domain == "." || string.Equals(domain, machineName, StringComparison.OrdinalIgnoreCase);
+        if (!isLocal && domain!.Contains('.', StringComparison.Ordinal))
+        {
+            // sshd matches the logon name, which Windows gives with the NetBIOS domain name (CORP\user), so a block for
+            // corp.example.com\user would never apply and the controller's key would be refused.
+            error = $"--account '{value}': give the domain's NetBIOS name (such as CORP\\{user}), not its DNS name, "
+                + "because sshd matches the logon name, which carries the NetBIOS name.";
+            return null;
+        }
+
         if (isLocal && (user.Length > MaxLocalUserLength || user.IndexOfAny(ForbiddenUserCharacters.ToCharArray()) >= 0))
         {
             error = $"--account '{value}': a local user name has at most {MaxLocalUserLength} characters and none of {ForbiddenUserCharacters}";
