@@ -95,32 +95,45 @@ function Test-FirewallRule {
     return $null -ne (Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue)
 }
 
-# Runs a command line as SYSTEM (a one-off scheduled task) and returns its exit code and output. sshd -T needs it:
-# it resolves the account's groups for the stock "Match Group administrators" block with an S4U logon, which an
-# elevated administrator may not make ("ga_init, unable to resolve user"); the MSI's custom actions run as SYSTEM.
-function Invoke-AsSystem {
-    param([Parameter(Mandatory)][string]$CommandLine, [int]$TimeoutSeconds = 120)
-    $taskName = 'JenkinsAsService SSH verification'
-    $outFile = Join-Path $WorkFolder 'as-system.txt'
-    Remove-Item -Path $outFile -Force -ErrorAction SilentlyContinue
-    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /s /c `"$CommandLine > `"$outFile`" 2>&1`""
-    Register-ScheduledTask -TaskName $taskName -Action $action -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
+# Runs a command line as SYSTEM through a one-off scheduled task. sshd -T needs it: it resolves the account's groups
+# for the stock "Match Group administrators" block with an S4U logon, which an elevated administrator may not make
+# ("ga_init, unable to resolve user"); the MSI's custom actions run as SYSTEM. Invoke-AsSystemDetached returns at once (the
+# sshd -d diagnostic must be listening while ssh connects); Wait-AsSystem collects the exit code and output.
+$systemTaskName = 'JenkinsAsService SSH verification'
+$systemOutFile = Join-Path $WorkFolder 'as-system.txt'
+
+function Invoke-AsSystemDetached {
+    param([Parameter(Mandatory)][string]$CommandLine)
+    Remove-Item -Path $systemOutFile -Force -ErrorAction SilentlyContinue
+    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /s /c `"$CommandLine > `"$systemOutFile`" 2>&1`""
+    Register-ScheduledTask -TaskName $systemTaskName -Action $action -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
+    $started = (Get-Date).AddSeconds(-2)
+    Start-ScheduledTask -TaskName $systemTaskName
+    return $started
+}
+
+function Wait-AsSystem {
+    param([Parameter(Mandatory)][datetime]$Started, [int]$TimeoutSeconds = 120)
     try {
-        $started = (Get-Date).AddSeconds(-2)
-        Start-ScheduledTask -TaskName $taskName
         $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
         do {
             Start-Sleep -Milliseconds 500
-            $info = Get-ScheduledTaskInfo -TaskName $taskName
-            $done = $info.LastRunTime -ge $started -and (Get-ScheduledTask -TaskName $taskName).State -ne 'Running'
+            $info = Get-ScheduledTaskInfo -TaskName $systemTaskName
+            $done = $info.LastRunTime -ge $Started -and (Get-ScheduledTask -TaskName $systemTaskName).State -ne 'Running'
         } until ($done -or (Get-Date) -gt $deadline)
-        if (-not $done) { throw "'$CommandLine' as SYSTEM did not finish within $TimeoutSeconds s" }
-        $output = if (Test-Path $outFile) { (Get-Content -Path $outFile -Raw) ?? '' } else { '' }
-        return [pscustomobject]@{ ExitCode = [int]$info.LastTaskResult; Output = $output.Replace("`r`n", "`n") }
+        if (-not $done) { Stop-ScheduledTask -TaskName $systemTaskName -ErrorAction SilentlyContinue }
+        $output = if (Test-Path $systemOutFile) { (Get-Content -Path $systemOutFile -Raw) ?? '' } else { '' }
+        $code = if ($done) { [int]$info.LastTaskResult } else { -1 }
+        return [pscustomobject]@{ ExitCode = $code; Output = $output.Replace("`r`n", "`n") }
     }
     finally {
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $systemTaskName -Confirm:$false -ErrorAction SilentlyContinue
     }
+}
+
+function Invoke-AsSystem {
+    param([Parameter(Mandatory)][string]$CommandLine)
+    return Wait-AsSystem -Started (Invoke-AsSystemDetached -CommandLine $CommandLine)
 }
 
 # sshd's own account of the logons since $Since (OpenSSH for Windows logs to OpenSSH/Operational), for a failure.
@@ -131,6 +144,11 @@ function Write-SshdLog {
             Sort-Object TimeCreated | Select-Object -Last 40 | ForEach-Object { Write-Host "    sshd: $($_.Message)" }
     }
     catch { Write-Host "  OpenSSH/Operational: $($_.Exception.Message)" }
+    # A SyslogFacility LOCAL0 config logs to a file instead.
+    $logFile = Join-Path $env:ProgramData 'ssh\logs\sshd.log'
+    if (Test-Path -LiteralPath $logFile) {
+        Get-Content -LiteralPath $logFile -Tail 40 | ForEach-Object { Write-Host "    sshd.log: $_" }
+    }
 }
 
 # The controller's side: ssh as the agent account with the private key, never prompting.
@@ -237,6 +255,19 @@ if ($whoami.ExitCode -ne 0) {
     $verbose = Invoke-AgentSsh -Command @('whoami') -Options @('-vvv')
     $verbose.Output -split "`n" | Select-Object -Last 40 | ForEach-Object { Write-Host "    ssh: $_" }
     Write-SshdLog -Since $logonStart
+    Write-Host '  keys file ACL:'
+    & icacls.exe $keysFile | ForEach-Object { Write-Host "    $_" }
+    Write-Host "  keys file starts: $(([IO.File]::ReadAllBytes($keysFile) | Select-Object -First 16 | ForEach-Object { $_.ToString('x2') }) -join ' ')"
+    $effective.Output -split "`n" | Where-Object { $_ -match '^(allowusers|denyusers|allowgroups|denygroups|strictmodes|pubkeyauthentication|authorizedkeyscommand|pubkeyacceptedalgorithms) ' } |
+        ForEach-Object { Write-Host "  sshd -T: $_" }
+    # sshd's side: a second sshd in debug mode (one connection, then it exits) on another port, as SYSTEM.
+    Write-Host '  sshd -ddd on port 2222:'
+    $debugStart = Invoke-AsSystemDetached -CommandLine "`"$sshdExe`" -ddd -p 2222 -f `"$sshdConfig`""
+    Start-Sleep -Seconds 3
+    $null = Invoke-AgentSsh -Command @('whoami') -Options @('-p', '2222')
+    $debug = Wait-AsSystem -Started $debugStart -TimeoutSeconds 30
+    $debug.Output -split "`n" | Where-Object { $_ -notmatch 'debug3: (send|receive) packet' } | Select-Object -Last 80 |
+        ForEach-Object { Write-Host "    sshd-d: $_" }
 }
 Assert-That ($whoami.ExitCode -eq 0 -and $whoami.Output -match "\\$account\s*$") "ssh with the controller's key runs as $account"
 $java = Invoke-AgentSsh -Command @("`"$javaExe`" -version")
