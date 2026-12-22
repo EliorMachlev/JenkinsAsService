@@ -278,7 +278,8 @@ internal sealed class WindowsSshHost : ISshHost
     }
 
     // Enabled inbound allow rules for TCP (or any protocol) on one of the ports, or on every port, whose program is
-    // none or sshd.exe and whose service is none, any or sshd: what lets a connection reach sshd besides our rule.
+    // none or sshd.exe, whose service is none, any or sshd, and that is no app package's (a Store app's rule admits
+    // only that app's processes, and Windows has dozens on every port): what lets a connection reach sshd besides ours.
     // Disabled rules are skipped, so OpenSSH's stock rule counts only while it is enabled.
     public IReadOnlyList<string>? OtherAllowRules(IReadOnlyList<int> ports, out string? error)
     {
@@ -292,6 +293,8 @@ internal sealed class WindowsSshHost : ISshHost
                 if ($app -and $app -ne $sshd) { continue }
                 $svc = [string]$r.ServiceName
                 if ($svc -and $svc -ne '*' -and $svc -ne 'sshd') { continue }
+                $pkg = ''; try { $pkg = [string]$r.LocalAppPackageId } catch { }
+                if ($pkg) { continue }
                 $hit = $false
                 foreach ($part in ([string]$r.LocalPorts).Split(',')) {
                     $part = $part.Trim()

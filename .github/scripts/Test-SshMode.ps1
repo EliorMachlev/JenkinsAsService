@@ -55,6 +55,14 @@ $account = 'jenkins'
 $sshDir = Join-Path $env:ProgramData 'ssh'
 $sshdConfig = Join-Path $sshDir 'sshd_config'
 $keysFile = Join-Path $sshDir 'jenkinsasservice_authorized_keys'
+
+# A snapshot's copies (*.jenkinsasservice.undo / .rollback) and markers. Not sshd_config.jenkinsasservice.bak: every
+# config swap keeps the previous file there on purpose.
+function Get-SnapshotCopy {
+    @(Get-ChildItem -Path $sshDir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '\.jenkinsasservice\.(undo|rollback)$|^jenkinsasservice_(undo|rollback)\.txt$' } |
+        ForEach-Object Name)
+}
 $blockMarker = '# BEGIN JenkinsAsService agent'
 $firewallRule = 'JenkinsAsService SSH agent'
 $recordFile = Join-Path $sshDir 'jenkinsasservice_setup.txt'
@@ -290,7 +298,8 @@ Assert-That ((Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $heldPort
 Assert-That (-not (Test-Path $keysFile)) 'rollback removed the keys file'
 Assert-That (-not (Test-FirewallRule)) 'rollback left no firewall rule'
 Assert-That ((Get-Content -Path $log -Raw) -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded (see $log)"
-Assert-That (@(Get-ChildItem -Path $sshDir -Filter '*.jenkinsasservice.*' -ErrorAction SilentlyContinue).Count -eq 0) 'rollback left no snapshot copies'
+$left = Get-SnapshotCopy
+Assert-That ($left.Count -eq 0) ('rollback left no snapshot copies' + $(if ($left.Count) { ": $($left -join ', ')" }))
 
 # --------------------------------------------------------------------------------------------------
 # 1b's failure is inside setup-ssh, which puts its own snapshot back before RollbackSetupSsh runs, so it passes even
@@ -355,7 +364,8 @@ if ($null -ne $configBefore) {
 }
 Assert-That (-not (Test-Path $keysFile)) 'MSI rollback removed the keys file'
 Assert-That (-not (Test-FirewallRule)) 'MSI rollback removed the firewall rule'
-Assert-That (@(Get-ChildItem -Path $sshDir -Filter '*.jenkinsasservice.*' -ErrorAction SilentlyContinue).Count -eq 0) 'no snapshot copies are left'
+$left = Get-SnapshotCopy
+Assert-That ($left.Count -eq 0) ('no snapshot copies are left' + $(if ($left.Count) { ": $($left -join ', ')" }))
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 1. Fresh Ssh-mode install ==="
