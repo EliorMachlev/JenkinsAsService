@@ -8,25 +8,46 @@ on:
     branches: [ "main" ]
     paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py" ]
 
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   lint:
     name: Lint Docs
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Both linters are pinned with their whole dependency tree under .github/html-lint (pip hashes and an
+      # npm lock file), which Dependabot updates. Nothing is installed unpinned.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
 
       - name: Validate HTML (W3C Nu Checker)
         run: |
-          pip install html5validator --quiet
+          python -m pip install --quiet --require-hashes -r .github/html-lint/requirements.txt
           html5validator --root docs/ --match "*.html" --log INFO
 
+      # --config-basedir: stylelint-config-standard resolves from the lock file's node_modules, not the root.
       - name: Lint CSS (Stylelint)
         run: |
-          npm install --no-save stylelint stylelint-config-standard --silent
-          npx stylelint "docs/*.css"
+          npm ci --prefix .github/html-lint --ignore-scripts --no-audit --no-fund --silent
+          .github/html-lint/node_modules/.bin/stylelint --config-basedir .github/html-lint "docs/*.css"
 
       # Nu validates markup and Stylelint validates CSS; neither notices a link pointing at a section that
       # no longer exists. Uses only the standard library, so there is nothing to install and no new action pin.

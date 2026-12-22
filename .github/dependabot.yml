@@ -78,13 +78,30 @@ updates:
   # Semgrep for semgrep.yml and every package it needs, pinned by hash in .github/semgrep/requirements.txt
   # (compiled from requirements.in with pip-compile --generate-hashes on Python 3.14, which Dependabot reruns).
   # One grouped PR: Semgrep's ~60 pinned packages would otherwise each get their own.
+  # The same pattern for zizmor (zizmor.yml), arbitre (arbitre.yml) and html5validator (html-lint.yml).
   - package-ecosystem: pip
-    directory: /.github/semgrep
+    directories:
+      - /.github/semgrep
+      - /.github/zizmor
+      - /.github/arbitre
+      - /.github/html-lint
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
     groups:
-      semgrep:
+      python:
+        patterns:
+          - "*"
+
+  # Stylelint for html-lint.yml, installed with npm ci from .github/html-lint/package-lock.json.
+  - package-ecosystem: npm
+    directory: /.github/html-lint
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      stylelint:
         patterns:
           - "*"

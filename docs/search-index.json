@@ -233,6 +233,16 @@
         "keywords": ["sbom", "cyclonedx", "software bill of materials", "supply chain", "code signing", "authenticode", "signpath", "azure trusted signing"]
       },
       {
+        "title": "Workflow hardening",
+        "url": "ci-cd.html#workflow-hardening",
+        "keywords": ["harden-runner", "egress", "persist-credentials", "permissions", "least privilege", "timeout", "concurrency", "zizmor", "arbitre", "actionlint", "scorecard"]
+      },
+      {
+        "title": "Release provenance (attestations)",
+        "url": "ci-cd.html#release",
+        "keywords": ["provenance", "attestation", "slsa", "sigstore", "gh attestation verify", "release environment"]
+      },
+      {
         "title": "Dependabot",
         "url": "ci-cd.html#dependabot",
         "keywords": ["dependabot", "grouped updates", "nuget", "github actions", "dependency updates"]

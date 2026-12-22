@@ -8,13 +8,18 @@ on:
   schedule:
     - cron: '28 23 * * 6'
 
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only by default; each job adds what it needs.
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   trivy:
-    uses: ./.github/workflows/trivy-reusable.yml
+    uses: $/.github/workflows/trivy-reusable.yml
     permissions:
       contents: read
       security-events: write

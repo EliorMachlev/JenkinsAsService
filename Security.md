@@ -122,6 +122,9 @@ Agent secrets are scrubbed from all log output (file and Event Log) before being
 - Deterministic builds with locked NuGet restore (`packages.lock.json`)
 - Embedded PDB symbols (no separate symbol files to tamper with)
 - SHA256 checksums published for all release artifacts
+- Build provenance for every release artifact: a Sigstore-signed [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) that ties the file to the commit and the `release.yml` run that built it. Check a download with `gh attestation verify <file> --repo EliorMachlev/JenkinsAsService --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml`
+- Hardened CI: every job starts with `step-security/harden-runner` (outbound traffic audited), checkouts keep no token, workflows are read-only by default, and the release is built by a job with no write token; only the separate publish job, gated by the `release` environment, can create the release
+- Release artifacts are not yet Authenticode-signed (tracked in #183)
 - Single-file self-contained deployment (no external DLLs to substitute)
 
 ### Automated Security Scanning
@@ -136,6 +139,8 @@ Six security scans run on every push and pull request (Dependency Review is a pu
 | **PSScriptAnalyzer** | PowerShell script security rules |
 | **Dependency Review** | CVE gate on pull requests (blocks known-vulnerable dependencies) |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV databases) |
+
+The workflows themselves are checked by **zizmor** (template injection, excessive permissions, persisted credentials, impostor or vulnerable actions; medium or above fails) and **arbitre** (workflow lint, ShellCheck), on every change to them. **OpenSSF Scorecard** scores the repository weekly and on every push to `main`.
 
 ## Dependencies
 

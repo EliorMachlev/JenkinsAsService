@@ -1,0 +1,5 @@
+# html5validator for the html-lint workflow (.github/workflows/html-lint.yml), installed with --require-hashes.
+# requirements.txt is compiled from this file with Python 3.14 (what the workflow sets up):
+#   pip-compile --allow-unsafe --generate-hashes --strip-extras requirements.in
+# Dependabot (pip ecosystem, this directory) recompiles it when html5validator or a dependency has a new release.
+html5validator==0.4.2

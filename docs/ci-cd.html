@@ -51,12 +51,23 @@
 
     <h2 id="github-actions-workflows">GitHub Actions Workflows</h2>
 
-    <p>The repository has ten workflows covering build, test, docs quality, security scanning, and release automation.</p>
+    <p>The repository has thirteen workflow files covering build, test, docs quality, security scanning, workflow auditing and release automation.</p>
+
+    <h3 id="workflow-hardening">Workflow hardening (#183)</h3>
+    <p>Every workflow follows the same rules, and zizmor plus arbitre (below) fail a PR that breaks one:</p>
+    <ul>
+      <li><strong>harden-runner first:</strong> every job starts with <a href="https://github.com/step-security/harden-runner">step-security/harden-runner</a> in <code>egress-policy: audit</code>, which records each outbound connection, process and file write of the job (Insights on step-security.io). Block mode with an allow-list follows once the audit shows what each job needs.</li>
+      <li><strong>No persisted token:</strong> every <code>actions/checkout</code> sets <code>persist-credentials: false</code>, so later steps cannot read the job token from <code>.git/config</code>.</li>
+      <li><strong>Least privilege:</strong> the workflow default is <code>permissions: contents: read</code>; a job that writes (SARIF upload, the release) grants itself only that.</li>
+      <li><strong>Bounded runs:</strong> every job has a <code>timeout-minutes</code> set from its measured duration, and every workflow a <code>concurrency</code> group. A newer push to a PR cancels the run still going; runs on <code>main</code> always finish, and a release is never cancelled.</li>
+      <li><strong>Pinned runners:</strong> <code>windows-2025</code>, <code>ubuntu-24.04</code> and <code>windows-11-arm</code>, never a <code>-latest</code> label, so an image switch is a reviewed change.</li>
+      <li><strong>Locked tool installs:</strong> anything installed with <code>pip</code> or <code>npm</code> comes from a hash-pinned <code>requirements.txt</code> or a <code>package-lock.json</code> under <code>.github/</code>, which Dependabot keeps current.</li>
+    </ul>
 
     <h3 id="net-build">.NET Build (<code>.github/workflows/build.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> Full end-to-end build validation on every push/PR to <code>main</code></li>
-      <li><strong>Runner:</strong> <code>windows-latest</code></li>
+      <li><strong>Runner:</strong> <code>windows-2025</code></li>
       <li><strong>Steps:</strong> Setup .NET (the exact SDK pinned in <code>global.json</code> &mdash; the lock files depend on it, see <a href="#sdk-pin">SDK pin</a>) &rarr; <code>dotnet restore -p:RestoreLockedMode=true</code> &rarr; <code>dotnet test</code> &rarr; CycloneDX SBOM (uploaded as artifact) &rarr; optimized publish (win-x64 + win-x86 + win-arm64, all cross-compiled from the x64 runner) &rarr; the wizard-check DLL (C++, Visual Studio's MSBuild, one per architecture) &rarr; WiX v5 MSI build (all three architectures, <code>Version=0.0.0</code>)</li>
       <li><strong>Package checks</strong> (<code>Test-MsiPlatform.ps1</code>, no installing): each package's Summary Information <code>Template</code> really names the architecture it claims; no two packages are byte-identical (a released x86 MSI was once a copy of the x64 one, because MSBuild's up-to-date check ignores property changes); the service is registered by <code>RegisterService</code> after its rollback and snapshot rows, the <code>GrantDataAccess</code> and <code>ConfigureRecovery</code> actions are sequenced strictly between <code>RegisterService</code> and <code>StartServices</code>, and <code>UnregisterService</code> is skipped when an upgrade removes the old product; every <code>[PROPERTY]</code> in a custom-action command line is quoted, since an empty one otherwise lets its flag swallow the next flag as a value (private, mixed-case properties included); and <code>JENKINS_SKIP_VERIFICATION</code> reaches the two custom actions that write a URL (<code>WriteConfig</code>, <code>UpgradeConfig</code>) through the quoted <code>JasSkipVerificationArg</code>, set in the execute sequence before either is formatted; and the wizard's native check action (<code>JasCheckWizardInputs</code>) is in no sequence table, is an immediate DLL action that ignores its result, runs only from the config page's Next, and embeds a DLL of the package's own architecture.</li>
       <li><strong>Wizard check</strong> (<code>Test-WizardCheck.ps1</code>, no installing): opens the x64 and x86 packages as installer sessions, runs the check the Next button runs, and asserts its finding for a loopback port that answers, a released one, a folder without <code>java.exe</code> and a proxy. The ARM64 job does the same for the arm64 and x64 packages on ARM64 hardware, the only place the arm64 DLL can load.</li>
@@ -106,7 +117,7 @@
     <h3 id="ssh-verification">SSH verification (<code>build.yml</code>, fourth job)</h3>
     <ul>
       <li><strong>Purpose:</strong> prove an SSH-mode install (<code>JENKINS_CONNECTION_MODE=Ssh</code>, #113) against a real OpenSSH Server. The unit tests drive <code>SshSetup</code> through a fake <code>ISshHost</code>, so only a real machine shows that the <code>OpenSSH.Server</code> capability installs from inside the MSI transaction, that <code>sshd</code> accepts the agent block and resolves <code>__PROGRAMDATA__</code> to the installer's keys file, and that a controller can then log on.</li>
-      <li><strong>Runner:</strong> <code>windows-latest</code> (administrator, so it can add the capability). It builds its own x64 MSI and runs <code>.github/scripts/Test-SshMode.ps1</code>, which plays the controller with an ed25519 key pair it generates. The runner image's <code>JAVA_HOME</code> is the agent's Java.</li>
+      <li><strong>Runner:</strong> <code>windows-2025</code> (administrator, so it can add the capability). It builds its own x64 MSI and runs <code>.github/scripts/Test-SshMode.ps1</code>, which plays the controller with an ed25519 key pair it generates. The runner image's <code>JAVA_HOME</code> is the agent's Java.</li>
       <li><strong>Asserted:</strong> a <code>setup-ssh</code> failure (a domain account that does not exist) fails the install and rolls back, with the reason in the Application event log and without the key; a fresh install (<code>sshd</code> automatic and running, the <code>jenkins</code> account, the keys file and its ACL, the agent block, <code>sshd -T</code> naming the keys file with public-key logon only, the firewall rule, <code>Connection:Mode = Ssh</code>, the service running, the key absent from the verbose MSI log); <code>ssh</code> as <code>jenkins</code> runs <code>whoami</code> and <code>java -version</code>, and <code>sshd</code> offers public-key logon only; <code>setup-ssh</code> re-run by hand is idempotent and its verification passes (banner, <code>java.exe</code>), while a <code>--java-path</code> without <code>java.exe</code> fails it; uninstall removes the block, the keys file and the firewall rule and the key no longer logs on, while the account and OpenSSH Server stay.</li>
       <li><strong>Its own job</strong> rather than a step of <code>msi-lifecycle</code>: it changes machine state the other suites never touch, and the capability install can take minutes. MSI logs are uploaded as <code>ssh-verification-logs</code> on failure.</li>
     </ul>
@@ -125,7 +136,7 @@
           </li>
         </ul>
       </li>
-      <li><strong>Runner:</strong> <code>windows-latest</code></li>
+      <li><strong>Runner:</strong> <code>windows-2025</code></li>
       <li><strong>Steps:</strong>
         <ol>
           <li>Setup .NET (SDK from <code>global.json</code>) &rarr; <code>dotnet test</code></li>
@@ -135,10 +146,13 @@
           <li>Create <code>.7z</code> archives (LZMA2, max compression) via 7-Zip</li>
           <li>Generate a CycloneDX SBOM (<code>JenkinsAsService_&lt;version&gt;_sbom.json</code>) and attach it to the release</li>
           <li>Generate <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOM included)</li>
-          <li>Create GitHub Release with all artifacts and auto-generated release notes</li>
+          <li>Check that every asset exists, then upload them as one <code>release-assets</code> artifact</li>
         </ol>
       </li>
-      <li><strong>Tool:</strong> <a href="https://github.com/softprops/action-gh-release">softprops/action-gh-release</a></li>
+      <li><strong>Two jobs:</strong> <code>build</code> (above) runs on Windows with a read-only token. <code>publish</code> (<code>ubuntu-24.04</code>, <code>environment: release</code>) has no checkout and no build step: it downloads <code>release-assets</code>, signs build provenance for every file with <a href="https://github.com/actions/attest-build-provenance">actions/attest-build-provenance</a> (Sigstore, stored in GitHub&rsquo;s attestation store) and creates the release with the runner&rsquo;s own <code>gh release create --generate-notes</code>. Only this job holds <code>contents: write</code>, <code>id-token: write</code> and <code>attestations: write</code>, and no third-party action sees that token. A manual run tags the commit it built (<code>--target</code>).</li>
+      <li><strong>Environment:</strong> the <code>release</code> environment is where a required reviewer and a tag/<code>main</code> deployment rule are configured (repository settings, not the workflow file).</li>
+      <li><strong>Verifying a download:</strong> <code>gh attestation verify &lt;file&gt; --repo EliorMachlev/JenkinsAsService --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code> (see <a href="installation.html#verify-download">Verifying a Download</a>).</li>
+      <li><strong>Concurrency:</strong> one release at a time, never cancelled halfway (a cancelled run can leave a tag with no release).</li>
       <li><strong>Naming:</strong> <code>JenkinsAsService_&lt;version&gt;_&lt;arch&gt;.&lt;ext&gt;</code></li>
     </ul>
 
@@ -158,7 +172,7 @@
     <h3 id="psscriptanalyzer">PSScriptAnalyzer (<code>.github/workflows/powershell.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> Static analysis of PowerShell code (full ruleset)</li>
-      <li><strong>Implementation:</strong> Direct <code>pwsh</code> <code>run:</code> step &mdash; no action wrapper, no external modules. <code>PSScriptAnalyzer</code> is pre-installed on <code>ubuntu-latest</code> runners; SARIF 2.1.0 output is serialised inline in PowerShell using <code>ConvertTo-Json</code> and written to <code>results.sarif</code>, then uploaded via <code>github/codeql-action/upload-sarif</code>.</li>
+      <li><strong>Implementation:</strong> Direct <code>pwsh</code> <code>run:</code> step &mdash; no action wrapper, no external modules. <code>PSScriptAnalyzer</code> is pre-installed on the <code>ubuntu-24.04</code> runner; SARIF 2.1.0 output is serialised inline in PowerShell using <code>ConvertTo-Json</code> and written to <code>results.sarif</code>, then uploaded via <code>github/codeql-action/upload-sarif</code>.</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 23:23 UTC, <code>workflow_dispatch</code> (manual)</li>
       <li><strong>Output:</strong> SARIF uploaded to GitHub Security &rarr; Code scanning results (category: <code>psscriptanalyzer</code>)</li>
       <li><strong>Note:</strong> Replaces the unmaintained <code>microsoft/action-psscriptanalyzer</code> (last updated 2023; Microsoft&rsquo;s <code>ConvertToSARIF</code> repo archived June 2026). No PSGallery dependency required.</li>
@@ -216,16 +230,40 @@
     <ul>
       <li><strong>Purpose:</strong> Validate documentation HTML and CSS quality on every docs change</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code> when any file under <code>docs/</code> changes (path filter)</li>
-      <li><strong>Runner:</strong> <code>ubuntu-latest</code></li>
+      <li><strong>Runner:</strong> <code>ubuntu-24.04</code></li>
       <li><strong>Steps:</strong>
         <ol>
-          <li><strong>W3C Nu HTML Checker</strong> &mdash; <code>pip install html5validator</code>, then <code>html5validator --root docs/ --match "*.html"</code>. Wraps the official vnu.jar validator; catches malformed markup, invalid nesting, and missing attributes.</li>
-          <li><strong>Stylelint</strong> &mdash; <code>npm install stylelint stylelint-config-standard</code>, then <code>npx stylelint "docs/*.css"</code>. Enforces modern CSS standards: no vendor-prefix shortcuts, modern <code>rgb()</code>/<code>hsl()</code> notation, range media queries (<code>width &lt;= N</code>), no deprecated <code>page-break-*</code>, consistent selector specificity ordering, and kebab-case class naming.</li>
+          <li><strong>W3C Nu HTML Checker</strong> &mdash; <code>pip install --require-hashes -r .github/html-lint/requirements.txt</code>, then <code>html5validator --root docs/ --match "*.html"</code>. Wraps the official vnu.jar validator; catches malformed markup, invalid nesting, and missing attributes.</li>
+          <li><strong>Stylelint</strong> &mdash; <code>npm ci</code> from <code>.github/html-lint/package-lock.json</code>, then <code>stylelint "docs/*.css"</code>. Enforces modern CSS standards: no vendor-prefix shortcuts, modern <code>rgb()</code>/<code>hsl()</code> notation, range media queries (<code>width &lt;= N</code>), no deprecated <code>page-break-*</code>, consistent selector specificity ordering, and kebab-case class naming.</li>
           <li><strong>Internal link check</strong> &mdash; <code>.github/scripts/check_doc_links.py</code> (standard library only, no install, no new action pin). Nu validates markup and Stylelint validates CSS; neither notices an <code>href</code> pointing at a section that no longer exists. Verifies every internal link and every <code>search-index.json</code> URL resolves to a real page <em>and</em> a real <code>id</code>, and that no page defines the same <code>id</code> twice.</li>
         </ol>
       </li>
       <li><strong>Config:</strong> <code>.stylelintrc.json</code> at repo root extends <code>stylelint-config-standard</code> with <code>alpha-value-notation: number</code> (keep <code>.4</code> instead of <code>40%</code>)</li>
-      <li><strong>No new actions</strong> &mdash; uses only <code>actions/checkout</code> (already SHA-pinned); HTML and CSS tooling run via <code>pip</code> and <code>npm</code> directly, so no allowlist changes required</li>
+      <li><strong>No new actions</strong> &mdash; uses only <code>actions/checkout</code> (already SHA-pinned); HTML and CSS tooling run via <code>pip</code> and <code>npm</code> directly, both from lock files under <code>.github/html-lint</code> that Dependabot updates</li>
+    </ul>
+
+    <h3 id="zizmor">Zizmor (<code>.github/workflows/zizmor.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> security audit of the workflows and local actions: template injection, over-broad permissions, credentials a checkout leaves behind, cache poisoning, unpinned or impostor actions, actions with known vulnerabilities</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/zizmorcore/zizmor">zizmor</a>, installed with <code>pip install --require-hashes -r .github/zizmor/requirements.txt</code>; runs online with the job&rsquo;s read token, which the impostor-commit and known-vulnerable-actions audits need</li>
+      <li><strong>Trigger:</strong> Push/PR to <code>main</code> touching <code>.github/workflows</code>, <code>.github/actions</code> or <code>.github/zizmor</code>; Mondays at 07:20 UTC; <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> every finding goes to code scanning (category <code>zizmor</code>, on the PR&rsquo;s head commit); a finding of medium severity or above fails the job</li>
+    </ul>
+
+    <h3 id="workflow-lint">Workflow lint (<code>.github/workflows/arbitre.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> lint the workflows, local actions and <code>dependabot.yml</code>: syntax, expressions, runner labels, action inputs, ShellCheck on every <code>bash</code> script, plus the default profile&rsquo;s rules (timeouts, concurrency, unused outputs, packages installed outside a lock file)</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/jdx/arbitre">arbitre</a>, the maintained successor of actionlint, installed with <code>pip install --require-hashes -r .github/arbitre/requirements.txt</code></li>
+      <li><strong>Strictness:</strong> <code>--profile default --strict-exit --no-ignores --config-file=/dev/null</code>: a warning or note fails the job, and no ignore comment, baseline or config file can hide a finding without editing that line</li>
+      <li><strong>Trigger:</strong> Push/PR to <code>main</code> touching <code>.github/workflows</code>, <code>.github/actions</code>, <code>.github/arbitre</code> or <code>dependabot.yml</code>; <code>workflow_dispatch</code></li>
+    </ul>
+
+    <h3 id="scorecard">OpenSSF Scorecard (<code>.github/workflows/scorecard.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> score the repository&rsquo;s supply-chain practices (<a href="https://scorecard.dev">scorecard.dev</a>): pinned dependencies, token permissions, branch protection, signed releases and more</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/ossf/scorecard-action">ossf/scorecard-action</a> with <code>publish_results: true</code>, which feeds the README badge; <code>id-token: write</code> signs the published result</li>
+      <li><strong>Trigger:</strong> push to <code>main</code>, Mondays at 06:00 UTC, <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> SARIF to code scanning (category <code>scorecard</code>)</li>
     </ul>
 
     <h2 id="dependabot">Dependabot (<code>.github/dependabot.yml</code>)</h2>
@@ -254,9 +292,10 @@
       <li>Not covered by any ecosystem, so bumped by hand: the trivy binary (<code>version</code> input) and the gitleaks binary (<code>GITLEAKS_VERSION</code>)</li>
     </ul>
 
-    <h3 id="dependabot-pip">Semgrep (<code>pip</code>)</h3>
+    <h3 id="dependabot-pip">CI tools (<code>pip</code>, <code>npm</code>)</h3>
     <ul>
-      <li>Covers <code>/.github/semgrep</code>: Semgrep and its whole dependency tree, hash-pinned in <code>requirements.txt</code>. Dependabot re-runs <code>pip-compile</code>, so the hashes are regenerated with the versions; all updates arrive as one grouped PR (<code>semgrep</code>) rather than one per package.</li>
+      <li><code>pip</code> covers <code>/.github/semgrep</code>, <code>/.github/zizmor</code>, <code>/.github/arbitre</code> and <code>/.github/html-lint</code>: each tool and its whole dependency tree, hash-pinned in a <code>requirements.txt</code>. Dependabot re-runs <code>pip-compile</code>, so the hashes are regenerated with the versions; the updates arrive as one grouped PR rather than one per package.</li>
+      <li><code>npm</code> covers <code>/.github/html-lint</code> (Stylelint and its config, from <code>package-lock.json</code>), grouped as <code>stylelint</code>.</li>
     </ul>
 
     <h3 id="dependabot-cooldown">Cooldown</h3>
@@ -317,6 +356,36 @@
             <td>All NuGet deps, multi-DB (NVD + GHSA + OSV)</td>
           </tr>
           <tr>
+            <td>Workflow security</td>
+            <td>zizmor</td>
+            <td>Push/PR (workflow changes)/weekly</td>
+            <td>Template injection, permissions, persisted credentials, impostor or vulnerable actions; SARIF in code scanning</td>
+          </tr>
+          <tr>
+            <td>Workflow lint</td>
+            <td>arbitre</td>
+            <td>Push/PR (workflow changes)</td>
+            <td>Syntax, expressions, ShellCheck, timeouts, concurrency, lock-file installs</td>
+          </tr>
+          <tr>
+            <td>Supply-chain posture</td>
+            <td>OpenSSF Scorecard</td>
+            <td>Push to main/weekly</td>
+            <td>Repository practices; published score and SARIF in code scanning</td>
+          </tr>
+          <tr>
+            <td>Runner egress</td>
+            <td>harden-runner</td>
+            <td>Every job</td>
+            <td>Outbound connections, processes and file writes of each job (audit mode)</td>
+          </tr>
+          <tr>
+            <td>Release provenance</td>
+            <td>attest-build-provenance</td>
+            <td>Every release</td>
+            <td>Sigstore-signed SLSA provenance for every asset, checked with <code>gh attestation verify</code></td>
+          </tr>
+          <tr>
             <td>Docs quality</td>
             <td>W3C Nu + Stylelint</td>
             <td>Push/PR (docs/** only)</td>
@@ -346,12 +415,14 @@
 
     <h2 id="code-scanning-results">Code Scanning Results (Security Tab)</h2>
 
-    <p>Four workflows upload SARIF and contribute findings to GitHub Security &rarr; Code scanning:</p>
+    <p>Six workflows upload SARIF and contribute findings to GitHub Security &rarr; Code scanning:</p>
     <ul>
       <li><strong>CodeQL Advanced</strong> &mdash; two matrix jobs: <code>language: actions</code> (workflow YAML) and <code>language: csharp</code> (C# source via autobuild)</li>
       <li><strong>PSScriptAnalyzer</strong> &mdash; static analysis of the repository&rsquo;s PowerShell scripts (category <code>psscriptanalyzer</code>)</li>
       <li><strong>Semgrep</strong> &mdash; pattern SAST and secrets (category <code>semgrep</code>)</li>
       <li><strong>Trivy</strong> &mdash; dependency vulnerabilities</li>
+      <li><strong>Zizmor</strong> &mdash; workflow and action security (category <code>zizmor</code>)</li>
+      <li><strong>OpenSSF Scorecard</strong> &mdash; repository supply-chain checks (category <code>scorecard</code>)</li>
     </ul>
 
     <h2 id="sbom">Software Bill of Materials (SBOM)</h2>
@@ -371,7 +442,7 @@
 
     <pre data-lang="powershell"><code>Select-String -Path .github/workflows/*.yml -Pattern 'uses:' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique</code></pre>
 
-    <p>The action set is small and deliberately so: <code>actions/checkout</code>, <code>actions/setup-dotnet</code>, <code>actions/setup-python</code> (Semgrep), <code>actions/upload-artifact</code>, <code>actions/download-artifact</code>, <code>actions/dependency-review-action</code>, <code>github/codeql-action/*</code> (init / analyze / upload-sarif, always pinned to one consistent SHA), <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code> and <code>softprops/action-gh-release</code>. The rules for changing it:</p>
+    <p>The action set is small and deliberately so: <code>actions/checkout</code>, <code>actions/setup-dotnet</code>, <code>actions/setup-python</code> (Semgrep, zizmor, arbitre, html5validator), <code>actions/upload-artifact</code>, <code>actions/download-artifact</code>, <code>actions/dependency-review-action</code>, <code>github/codeql-action/*</code> (init / analyze / upload-sarif, always pinned to one consistent SHA), <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code>, <code>step-security/harden-runner</code>, <code>actions/attest-build-provenance</code> and <code>ossf/scorecard-action</code>. The rules for changing it:</p>
     <ul>
       <li>Never replace a SHA pin with a floating tag, even temporarily.</li>
       <li>New tooling should run through <code>pip</code>/<code>npm</code>/<code>pwsh</code> in a <code>run:</code> step rather than adding an action, when that is practical &mdash; this is why HTML/CSS linting and PSScriptAnalyzer need no new pins.</li>
@@ -384,6 +455,7 @@
       <ul>
         <li><strong>Codacy</strong> (<code>codacy.yml</code>) &mdash; removed. The native Codacy GitHub App ("SonarSharp reported by Codacy") is separate.</li>
         <li><strong>DevSkim</strong> &mdash; removed. Docker/MCR rate-limit issues; unmaintained. Replaced by Semgrep + Gitleaks.</li>
+        <li><strong><code>softprops/action-gh-release</code></strong> &mdash; replaced by <code>gh release create</code> in the release&rsquo;s <code>publish</code> job, so no third-party action holds the write token (#183).</li>
         <li><strong><code>semgrep/semgrep-action</code></strong> &mdash; replaced by <code>semgrep scan</code> (first in the <code>semgrep/semgrep</code> image, now a hash-pinned <code>pip</code> install). The action is archived and had silently stopped scanning (see <a href="#semgrep">Semgrep</a>).</li>
       </ul>
     </div>

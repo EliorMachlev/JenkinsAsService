@@ -4,6 +4,7 @@ Run a Jenkins inbound (JNLP) agent as a native Windows Service — no login sess
 
 [![Build](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/build.yml/badge.svg)](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/build.yml)
 [![CodeQL](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/codeql.yml/badge.svg)](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/EliorMachlev/JenkinsAsService/badge)](https://scorecard.dev/viewer/?uri=github.com/EliorMachlev/JenkinsAsService)
 [![License](misc/badges/license.svg)](LICENSE)
 [![.NET](misc/badges/dotnet.svg)](https://dotnet.microsoft.com/)
 ![Platform](misc/badges/platform.svg)
@@ -320,7 +321,8 @@ dotnet build src/JenkinsAsService.Installer -c Release `
 - CycloneDX **SBOM** generated in CI and attached to every release (with SHA-256 checksum)
 - Unit tests run on every push and PR
 - 6 security scans: **CodeQL** (C# SAST + Actions YAML), **Semgrep** (pattern SAST + secrets), **Gitleaks** (git history), **PSScriptAnalyzer** (PowerShell, via direct `pwsh` step), **Dependency Review** (CVE gate), **Trivy** (SCA, NVD + GHSA + OSV); all actions SHA-pinned against tag mutation
-- Automated dual-arch release pipeline with SHA256 checksums
+- Automated tri-arch release pipeline with SHA256 checksums and signed build provenance (`gh attestation verify`)
+- Hardened workflows: egress auditing (harden-runner), read-only tokens by default, no persisted checkout credentials, checked by **zizmor**, **arbitre** and **OpenSSF Scorecard**
 
 See [Security Policy](Security.md) for vulnerability reporting.
 

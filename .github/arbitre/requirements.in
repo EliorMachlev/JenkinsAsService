@@ -1,0 +1,5 @@
+# arbitre for the workflow lint (.github/workflows/arbitre.yml), installed with --require-hashes.
+# requirements.txt is compiled from this file with Python 3.14 (what the workflow sets up):
+#   pip-compile --allow-unsafe --generate-hashes --strip-extras requirements.in
+# arbitre has no dependencies. Dependabot (pip ecosystem, this directory) recompiles it on a new release.
+arbitre==3.1.0

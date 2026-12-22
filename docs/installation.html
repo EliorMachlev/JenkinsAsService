@@ -691,6 +691,8 @@ sc.exe delete Jenkins</code></pre>
       <li>Creates <code>.7z</code> (LZMA2, max compression) archives</li>
       <li>Generates a CycloneDX SBOM for the service project</li>
       <li>Generates <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOM included)</li>
+      <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build job never holds a token that can change the repository</li>
+      <li>Records signed build provenance for every artifact (GitHub artifact attestations, Sigstore)</li>
       <li>Creates GitHub Release with auto-generated release notes</li>
     </ol>
 
@@ -748,6 +750,13 @@ sc.exe delete Jenkins</code></pre>
         </tbody>
       </table>
     </div>
+
+    <h3 id="verify-download">Verifying a Download</h3>
+    <p>Every release artifact carries a signed build provenance attestation that ties the file to the commit and the release workflow run that built it. With the <a href="https://cli.github.com/">GitHub CLI</a>:</p>
+    <pre data-lang="powershell"><code>gh attestation verify JenkinsAsService_1.0.4.exe `
+    --repo EliorMachlev/JenkinsAsService `
+    --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code></pre>
+    <p>It fails if the file was changed after the build, or was built anywhere other than this repository's release workflow. The checksums file sits on the same release as the files it covers, so on its own it detects a damaged download but not a swapped one; the attestation detects both. Releases published before attestations were added have none.</p>
 
     <h2 id="service-recovery">Service Recovery (Windows-Level)</h2>
     <p>The MSI installer configures Windows service recovery automatically, via the <code>ConfigureRecovery</code> custom action (re-runnable by hand as <code>JenkinsAsService.exe configure-recovery</code>):</p>

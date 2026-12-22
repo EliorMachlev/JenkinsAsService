@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ "main" ]
 
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -34,9 +39,18 @@ env:
 jobs:
   build:
     name: Build & Test
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 30
     steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The SDK comes from global.json, exactly, never a floating 10.0.x. The lock file records the implicit
       # Microsoft.NET.ILLink.Tasks reference (PublishSingleFile + RuntimeIdentifiers), whose version is the
@@ -71,13 +85,13 @@ jobs:
           if-no-files-found: error
 
       - name: Publish x64
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-x64
           output: publish/x64/
 
       - name: Publish x86
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-x86
           output: publish/x86/
@@ -86,13 +100,13 @@ jobs:
       # host, so no ARM64 runner is needed to BUILD the native package. Running it is another matter; see the
       # note on the arm64 coverage gap in the msi-lifecycle job below.
       - name: Publish arm64
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-arm64
           output: publish/arm64/
 
       - name: Build MSI x64
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x64/
           platform: x64
@@ -100,7 +114,7 @@ jobs:
           output: msi/x64/
 
       - name: Build MSI x86
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x86/
           platform: x86
@@ -108,7 +122,7 @@ jobs:
           output: msi/x86/
 
       - name: Build MSI arm64
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/arm64/
           platform: arm64
@@ -137,10 +151,18 @@ jobs:
   # which is why the upgrade path stayed on the "not verified" list release after release.
   msi-lifecycle:
     name: MSI Install / Upgrade / Uninstall / Arch Migration
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 45
     steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -150,7 +172,7 @@ jobs:
       # Same flags as the shipped artifact: this job installs and runs the binary, so it must exercise the
       # one users actually get, not a cheaper approximation of it.
       - name: Publish x64
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-x64
           output: publish/x64/
@@ -159,7 +181,7 @@ jobs:
       # a per-version intermediate directory, which is what keeps the several x64 builds in this job from
       # collapsing into one copied package — see the action for why that matters.
       - name: Build MSI x64 ${{ env.BASELINE_VERSION }}
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x64/
           platform: x64
@@ -169,7 +191,7 @@ jobs:
       # The x64 <-> x86 migration gate needs a real package of the OTHER architecture: the two share an
       # UpgradeCode, so nothing short of actually installing one over the other exercises it.
       - name: Publish x86
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-x86
           output: publish/x86/
@@ -177,7 +199,7 @@ jobs:
       # Higher than the baseline the migration test installs, so it is an upgrade (matching versions would make
       # msiexec reconfigure instead, and every assertion would pass without a migration happening).
       - name: Build MSI x86 ${{ env.X86_VERSION }}
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x86/
           platform: x86
@@ -188,7 +210,7 @@ jobs:
       # earlier x64 build, because that version has to outrank the x86 baseline the bundle test installs (see
       # the ladder above). This is the rung whose ordering matters most and is easiest to get wrong.
       - name: Build MSI x64 ${{ env.BUNDLE_VERSION }}
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x64/
           platform: x64
@@ -196,7 +218,7 @@ jobs:
           output: msi/bundle-x64/
 
       - name: Build MSI x86 ${{ env.BUNDLE_VERSION }}
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x86/
           platform: x86
@@ -207,13 +229,13 @@ jobs:
       # does, from the artifact uploaded at the end of this job. Built here rather than there so one job
       # builds every package and the ARM64 runner installs exactly what was verified, not a second build.
       - name: Publish arm64
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-arm64
           output: publish/arm64/
 
       - name: Build MSI arm64 ${{ env.BUNDLE_VERSION }}
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/arm64/
           platform: arm64
@@ -224,7 +246,7 @@ jobs:
       # the same reason everything else is: one place builds packages, so the artifacts that job installs are
       # the ones this job verified, not a second set built with a second set of flags.
       - name: Build MSI arm64 ${{ env.BASELINE_VERSION }}
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/arm64/
           platform: arm64
@@ -232,7 +254,7 @@ jobs:
           output: msi/arm64-baseline/
 
       - name: Build bundle ${{ env.BUNDLE_VERSION }}
-        uses: ./.github/actions/build-bundle
+        uses: $/.github/actions/build-bundle
         with:
           x64-msi: ../../msi/bundle-x64/JenkinsAsService.Installer.msi
           x86-msi: ../../msi/bundle-x86/JenkinsAsService.Installer.msi
@@ -331,7 +353,15 @@ jobs:
     timeout-minutes: 45
     needs: msi-lifecycle
     steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # No setup-dotnet: nothing here compiles. The suites drive msiexec and the bundle .exe and read the
       # results out of the registry, the filesystem and SCM - all of which Windows PowerShell provides.
@@ -401,10 +431,18 @@ jobs:
   # a local account, a firewall rule), and the capability install alone can take minutes.
   ssh-verification:
     name: SSH verification
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 45
     steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -413,13 +451,13 @@ jobs:
 
       # The shipped flags, as in msi-lifecycle: this job installs and runs the binary.
       - name: Publish x64
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-x64
           output: publish/x64/
 
       - name: Build MSI x64 ${{ env.BASELINE_VERSION }}
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x64/
           platform: x64

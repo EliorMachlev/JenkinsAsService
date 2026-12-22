@@ -1,0 +1,5 @@
+# zizmor for the Zizmor workflow (.github/workflows/zizmor.yml), installed with --require-hashes.
+# requirements.txt is compiled from this file with Python 3.14 (what the workflow sets up):
+#   pip-compile --allow-unsafe --generate-hashes --strip-extras requirements.in
+# zizmor has no dependencies. Dependabot (pip ecosystem, this directory) recompiles it on a new release.
+zizmor==1.33.1
