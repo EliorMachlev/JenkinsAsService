@@ -278,31 +278,43 @@ internal sealed class WindowsSshHost : ISshHost
     }
 
     // Enabled inbound allow rules for TCP (or any protocol) on one of the ports, or on every port, whose program is
-    // none or sshd.exe, whose service is none, any or sshd, and that is no app package's (a Store app's rule admits
-    // only that app's processes, and Windows has dozens on every port): what lets a connection reach sshd besides ours.
-    // Disabled rules are skipped, so OpenSSH's stock rule counts only while it is enabled.
+    // any or sshd.exe, whose service is any or sshd, and that is no app package's (a Store app's rule admits only that
+    // app's processes, and Windows has dozens on every port): what lets a connection reach sshd besides our rule.
+    // Disabled rules are skipped, so OpenSSH's stock rule counts only while it is enabled. Read from the active store
+    // (Group Policy rules included) through NetSecurity's bulk filter queries: the COM policy's rule object does not
+    // show its package to Windows PowerShell (LocalAppPackageId is INetFwRule3's, and the adapter sees INetFwRule).
     public IReadOnlyList<string>? OtherAllowRules(IReadOnlyList<int> ports, out string? error)
     {
         var script = $$"""
+            $ErrorActionPreference = 'Stop'
             $ports = @({{string.Join(",", ports)}}); $ours = '{{SshSetup.FirewallRuleName}}'
             $sshd = Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe'
-            foreach ($r in (New-Object -ComObject HNetCfg.FwPolicy2).Rules) {
-                if (-not $r.Enabled -or $r.Direction -ne 1 -or $r.Action -ne 1 -or $r.Name -eq $ours) { continue }
-                if ($r.Protocol -ne 6 -and $r.Protocol -ne 256) { continue }
-                $app = [Environment]::ExpandEnvironmentVariables([string]$r.ApplicationName)
-                if ($app -and $app -ne $sshd) { continue }
-                $svc = [string]$r.ServiceName
-                if ($svc -and $svc -ne '*' -and $svc -ne 'sshd') { continue }
-                $pkg = ''; try { $pkg = [string]$r.LocalAppPackageId } catch { }
-                if ($pkg) { continue }
+            $rules = @{}
+            # Filtered here: a filtered Get-NetFirewallRule that matches nothing is an error, not an empty answer.
+            foreach ($r in @(Get-NetFirewallRule -PolicyStore ActiveStore)) {
+                if ("$($r.Enabled)" -ne 'True' -or "$($r.Direction)" -ne 'Inbound' -or "$($r.Action)" -ne 'Allow') { continue }
+                if ($r.DisplayName -ne $ours) { $rules[[string]$r.Name] = [string]$r.DisplayName }
+            }
+            foreach ($f in @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -All)) {
+                $app = [Environment]::ExpandEnvironmentVariables([string]$f.Program)
+                if ($f.Package -or ($app -and $app -ne 'Any' -and $app -ne $sshd)) { $rules.Remove([string]$f.InstanceID) }
+            }
+            foreach ($f in @(Get-NetFirewallServiceFilter -PolicyStore ActiveStore -All)) {
+                $svc = [string]$f.Service
+                if ($svc -and $svc -ne 'Any' -and $svc -ne '*' -and $svc -ne 'sshd') { $rules.Remove([string]$f.InstanceID) }
+            }
+            foreach ($f in @(Get-NetFirewallPortFilter -PolicyStore ActiveStore -All)) {
+                $id = [string]$f.InstanceID
+                if (-not $rules.ContainsKey($id)) { continue }
+                if ($f.Protocol -ne 'TCP' -and $f.Protocol -ne 'Any' -and $f.Protocol -ne '6') { continue }
                 $hit = $false
-                foreach ($part in ([string]$r.LocalPorts).Split(',')) {
-                    $part = $part.Trim()
-                    if ($part -eq '' -or $part -eq '*') { $hit = $true }
+                foreach ($part in @($f.LocalPort)) {
+                    $part = ([string]$part).Trim()
+                    if ($part -eq '' -or $part -eq 'Any') { $hit = $true }
                     elseif ($part -match '^(\d+)-(\d+)$') { $hit = $hit -or @($ports | Where-Object { $_ -ge [int]$Matches[1] -and $_ -le [int]$Matches[2] }).Count -gt 0 }
                     elseif ($part -match '^\d+$') { $hit = $hit -or $ports -contains [int]$part }
                 }
-                if ($hit) { 'RULE ' + $r.Name }
+                if ($hit) { 'RULE ' + $rules[$id] }
             }
             '{{EndMarker}}'
             """;
