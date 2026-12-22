@@ -285,6 +285,15 @@
       <li><strong>Output:</strong> SARIF to code scanning (category <code>scorecard</code>)</li>
     </ul>
 
+    <h3 id="audit-main">Audit of main (<code>.github/workflows/audit-main.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> detect a commit that reached <code>main</code> past the <a href="#repository-rulesets">Main Security</a> ruleset, which an admin could edit or turn off. Detection, not prevention: whoever can push to <code>main</code> can change this workflow too</li>
+      <li><strong>Rule:</strong> every commit after the baseline (<code>BASELINE_COMMIT</code> in <code>.github/scripts/audit_main_commits.py</code>, the newest commit without a verified signature, from July 2026) must be signed and verified by the owner, or signed by GitHub (<code>web-flow</code>: merges, rebases, Dependabot, edits on github.com) <strong>and</strong> part of a merged pull request into <code>main</code></li>
+      <li><strong>Scope:</strong> the commits of the last 90 days and the newest 50 whatever their dates; on a push also the pushed range, and a push that does not contain the previous tip is reported as a rewritten <code>main</code></li>
+      <li><strong>Trigger:</strong> push to <code>main</code>, daily at 06:53 UTC, <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> findings open (or update) the issue <em>Unexpected commit on main</em> and fail the run; the next clean run closes it. An audit that cannot finish (an API error, a missing baseline) opens <em>The audit of main failed</em>. Only the reporting jobs hold <code>issues: write</code>; the audit itself reads. The checker is unit-tested in the same job</li>
+    </ul>
+
     <h2 id="dependabot">Dependabot (<code>.github/dependabot.yml</code>)</h2>
 
     <p>Weekly automated PRs using <strong>grouped updates</strong> to reduce noise:</p>
@@ -501,7 +510,7 @@
       <li><strong>Tag Protection</strong> (every tag): a tag cannot be deleted, moved or force-updated, and must point at a signed commit. Creating one is allowed, because <code>release.yml</code> creates the release tag. Admins bypass it, to remove a mistaken tag.</li>
       <li><strong>Actions:</strong> every <code>uses:</code> must be a full commit SHA (GitHub refuses to start a workflow otherwise). Only GitHub-owned actions and five others may run: <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code> and the <code>aquasecurity/setup-trivy</code> it calls, <code>step-security/harden-runner</code>, <code>ossf/scorecard-action</code>. The <code>GITHUB_TOKEN</code> is read-only by default and cannot approve pull requests, and commits made on the web need a sign-off.</li>
     </ul>
-    <p>A new required check must come from a job that runs on <strong>every</strong> pull request to <code>main</code> (no <code>paths</code> filter), or every pull request that skips it waits forever; the check&rsquo;s name is the job&rsquo;s <code>name:</code>. An action from a new owner must be added to the allow-list before the workflow that uses it is merged, or the workflow fails to start.</p>
+    <p>A new required check must come from a job that runs on <strong>every</strong> pull request to <code>main</code> (no <code>paths</code> filter), or every pull request that skips it waits forever; the check&rsquo;s name is the job&rsquo;s <code>name:</code>. An action from a new owner must be added to the allow-list before the workflow that uses it is merged, or the workflow fails to start. Whether anything reached <code>main</code> past these rules anyway is checked daily by the <a href="#audit-main">audit of main</a>.</p>
 
     <h2 id="codacy-sonarsharp-alert-resolution">Codacy / SonarSharp Alert Resolution (Historical)</h2>
 

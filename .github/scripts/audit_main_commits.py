@@ -1,0 +1,277 @@
+"""Audit the commits on main (audit-main.yml).
+
+The "Main Security" ruleset requires signed commits and a pull request on main, with no bypass. But an
+admin can edit or turn off a ruleset, and nothing would then show that main took a commit it should not
+have. So every commit on main after the baseline must be one of:
+
+  owner     GitHub reports its signature verified, and its committer is the repository's owner;
+  web-flow  GitHub reports its signature verified, its committer is web-flow (the key GitHub signs merges,
+            rebases, Dependabot commits and edits made on github.com with), AND it is part of a merged
+            pull request into main (GET /repos/{repo}/commits/{sha}/pulls): a commit made on github.com
+            straight onto main is still a finding.
+
+Anything else is a finding. This is detection, not prevention: whoever can push to main can also change
+this script and its workflow.
+
+Usage: audit_main_commits.py audit [BEFORE AFTER]
+       audit_main_commits.py report < findings
+       audit_main_commits.py failed
+Env:   GH_REPO         owner/repo (required)
+       GH_TOKEN        contents, pull-requests: read for audit; issues: write for report and failed
+       RUN_URL         the run, linked from the issue (optional)
+       AUDIT_BASELINE  TESTS ONLY: replaces BASELINE_COMMIT
+
+audit:  run in a full clone with HEAD on main. Checks, newest first and once each: every commit after the
+        baseline committed in the last WINDOW_DAYS days, the newest MIN_COMMITS whatever their dates (a
+        back-dated commit is still checked) and, given a pushed range, every commit in BEFORE..AFTER (and a
+        finding if AFTER does not contain BEFORE: main was rewritten). Prints one finding per line,
+        "<sha>\\t<author>\\t<reason>", on stdout; nothing when all is well.
+report: reads those lines on stdin and keeps one issue in step, found by its exact title: opened when
+        there are findings, its body replaced (and a comment added) when they change, closed with a
+        comment when there are none. Exits 1 on findings. Also closes the issue `failed` opens.
+failed: the audit itself failed (an API error, a missing baseline, a rewritten main), so nothing was
+        checked: opens the issue "The audit of main failed", or comments on it if it is already open.
+Exit:   0 = clean, 1 = findings, 2 = the audit could not run.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+# How far back the audit looks, and how many commits it checks whatever their dates.
+WINDOW_DAYS = 90
+MIN_COMMITS = 50
+# The newest commit on main without a verified signature (2026-07-20): it and its ancestors are not
+# audited. After a finding has been dealt with (reverted, key rotated), move this to the newest commit
+# reviewed.
+BASELINE_COMMIT = "61d77d713b48bc72a283ab5e6834475da0fd54af"
+# The account GitHub signs merges and github.com edits as; its commits must belong to a merged PR.
+PULL_REQUEST_COMMITTER = "web-flow"
+MAIN_BRANCH = "main"
+ISSUE_TITLE = "Unexpected commit on main"
+FAILED_ISSUE_TITLE = "The audit of main failed"
+ZERO_SHA = "0" * 40
+PAGE_SIZE = 100
+
+_SHA = re.compile(r"[0-9a-f]{40}")
+_REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+
+
+class AuditError(Exception):
+    """The audit could not run to the end."""
+
+
+def run(args, stdin=None):
+    """Run a command and return its stdout; AuditError if it fails."""
+    result = subprocess.run(args, input=stdin, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise AuditError(f"{' '.join(args[:3])} failed: {result.stderr.strip()[:300]}")
+    return result.stdout
+
+
+def succeeds(args):
+    """True if the command exits 0."""
+    return subprocess.run(args, capture_output=True, check=False).returncode == 0
+
+
+def log(message):
+    print(message, file=sys.stderr)
+
+
+def repo_from_env(env):
+    repo = env.get("GH_REPO", "")
+    if not _REPO.fullmatch(repo):
+        raise AuditError(f"GH_REPO must be owner/repo, not {repo!r}")
+    return repo, repo.split("/", 1)[0]
+
+
+def clean(text):
+    """Make text safe for one Markdown table cell: printable ASCII, no pipe, backtick, angle bracket or @."""
+    text = "".join(c if " " <= c <= "~" else " " for c in text)
+    text = text.translate(str.maketrans("|`<>", "/'()")).replace("@", " at ")
+    return text[:200]
+
+
+def finding(sha, reason, cmd=run):
+    try:
+        author = clean(cmd(["git", "show", "-s", "--format=%an", sha]).strip())
+    except AuditError:
+        author = ""
+    return f"{sha}\t{author or 'unknown'}\t{clean(reason)}"
+
+
+def commits_to_audit(baseline, now, pushed=None, cmd=run, ok=succeeds):
+    """Return (SHAs to check newest first, once each; the pushed tip if main was rewritten, else None)."""
+    since = now - WINDOW_DAYS * 86400
+    newest = cmd(["git", "rev-list", "--topo-order", f"--max-count={MIN_COMMITS}", "HEAD", "--not", baseline]).split()
+    recent = []
+    for line in cmd(["git", "rev-list", "--topo-order", "--format=%ct %H", "--no-commit-header",
+                     "HEAD", "--not", baseline]).splitlines():
+        stamp, sha = line.split()
+        if int(stamp) >= since:
+            recent.append(sha)
+    in_range, rewritten = [], None
+    if pushed and pushed[0] != ZERO_SHA:
+        before, after = pushed
+        if ok(["git", "merge-base", "--is-ancestor", before, after]):
+            in_range = cmd(["git", "rev-list", "--topo-order", f"{before}..{after}"]).split()
+        else:
+            rewritten = after
+    return list(dict.fromkeys(newest + recent + in_range)), rewritten
+
+
+def api(path, cmd=run):
+    return json.loads(cmd(["gh", "api", path]))
+
+
+def audit_commit(repo, owner, sha, get=api):
+    """Return why a commit is a finding, or None if it is allowed."""
+    commit = get(f"repos/{repo}/commits/{sha}")
+    verification = (commit.get("commit") or {}).get("verification") or {}
+    login = (commit.get("committer") or {}).get("login")
+    if verification.get("verified") is not True:
+        return f"no verified signature (GitHub: {verification.get('reason') or 'unknown'})"
+    if login == owner:
+        return None
+    if login == PULL_REQUEST_COMMITTER:
+        pulls = get(f"repos/{repo}/commits/{sha}/pulls?per_page={PAGE_SIZE}")
+        if len(pulls) >= PAGE_SIZE:
+            raise AuditError(f"{sha} is in {PAGE_SIZE}+ pull requests; the audit reads one page")
+        if any(p.get("merged_at") and (p.get("base") or {}).get("ref") == MAIN_BRANCH for p in pulls):
+            return None
+        return f"signed by {PULL_REQUEST_COMMITTER}, but not part of a merged pull request into {MAIN_BRANCH}"
+    return f"signed and verified, but committed by {login or '(no GitHub account)'}, not a trusted account"
+
+
+def audit(args, env, now=None, cmd=run, ok=succeeds, get=api):
+    """Return the finding lines."""
+    repo, owner = repo_from_env(env)
+    if len(args) not in (0, 2):
+        raise AuditError("usage: audit_main_commits.py audit [BEFORE AFTER]")
+    if args and not all(_SHA.fullmatch(a) for a in args):
+        raise AuditError("the pushed range must be two full SHAs")
+    baseline = env.get("AUDIT_BASELINE") or BASELINE_COMMIT
+    if not ok(["git", "cat-file", "-e", f"{baseline}^{{commit}}"]):
+        raise AuditError(f"the baseline {baseline} is not in this clone (a shallow checkout? fetch-depth: 0)")
+    if not ok(["git", "merge-base", "--is-ancestor", baseline, "HEAD"]):
+        raise AuditError(f"the baseline {baseline} is not an ancestor of HEAD: main was rewritten")
+    shas, rewritten = commits_to_audit(baseline, time.time() if now is None else now, args or None, cmd, ok)
+    findings = []
+    if rewritten:
+        findings.append(finding(rewritten, "main was rewritten: the push does not contain the previous tip", cmd))
+    for sha in shas:
+        reason = audit_commit(repo, owner, sha, get)
+        if reason:
+            findings.append(finding(sha, reason, cmd))
+    log(f"audited {len(shas)} commit(s) after {baseline[:12]}")
+    return findings
+
+
+def parse_findings(text):
+    lines = [line for line in text.splitlines() if line.strip()]
+    for line in lines:
+        fields = line.split("\t")
+        if len(fields) != 3 or not _SHA.fullmatch(fields[0]):
+            raise AuditError(f"not a finding line: {clean(line)!r}")
+    return lines
+
+
+def issue_body(findings):
+    rows = []
+    for line in findings:
+        sha, author, reason = line.split("\t")
+        rows.append(f"| `{sha}` | {clean(author)} | {clean(reason)} |")
+    return "\n".join([
+        ("The audit of `main` (`.github/scripts/audit_main_commits.py`) found commits that are neither signed "
+         "and verified by the owner, nor signed by GitHub as part of a merged pull request into `main`:"),
+        "",
+        "| Commit | Author | Why |",
+        "|---|---|---|",
+        *rows,
+        "",
+        ("**Someone may have pushed to `main` past the \"Main Security\" ruleset.** Check that the ruleset is "
+         "still active with no bypass, look at what each commit changed, revert what is not yours, and review "
+         "the audit log, deploy keys, tokens and workflow runs since. Then move `BASELINE_COMMIT` in the "
+         "script past the reviewed commits; this issue closes on the next clean run."),
+    ])
+
+
+def open_issue_number(title, cmd=run):
+    issues = json.loads(cmd(["gh", "issue", "list", "--state", "open", "--limit", "100",
+                             "--search", f'in:title "{title}"', "--json", "number,title"]))
+    return next((str(i["number"]) for i in issues if i["title"] == title), None)
+
+
+def report(text, env, cmd=run):
+    """Keep the issue in step with the findings; return the exit code."""
+    findings = parse_findings(text)
+    run_url = env.get("RUN_URL", "")
+    failed_issue = open_issue_number(FAILED_ISSUE_TITLE, cmd)
+    if failed_issue:
+        cmd(["gh", "issue", "close", failed_issue, "--comment", f"The audit ran to the end again. {run_url}".strip()])
+        log(f"closed issue #{failed_issue}")
+    existing = open_issue_number(ISSUE_TITLE, cmd)
+    if not findings:
+        if existing:
+            cmd(["gh", "issue", "close", existing, "--comment",
+                 f"Clean again: every audited commit on main is allowed. {run_url}".strip()])
+            log(f"closed issue #{existing}")
+        log("no finding")
+        return 0
+    body = issue_body(findings)
+    if not existing:
+        cmd(["gh", "issue", "create", "--title", ISSUE_TITLE, "--body-file", "-"], body)
+    elif cmd(["gh", "issue", "view", existing, "--json", "body", "--jq", ".body"]).strip() != body.strip():
+        cmd(["gh", "issue", "edit", existing, "--body-file", "-"], body)
+        cmd(["gh", "issue", "comment", existing, "--body",
+             f"The findings changed; the list above is updated. {run_url}".strip()])
+    else:
+        log(f"issue #{existing} already lists these findings")
+    shas = " ".join(line.split("\t", 1)[0] for line in findings)
+    print(f"::error::{len(findings)} unexpected commit(s) on main: {shas}")
+    return 1
+
+
+def failed(env, cmd=run):
+    run_url = env.get("RUN_URL") or "(no run link)"
+    existing = open_issue_number(FAILED_ISSUE_TITLE, cmd)
+    if existing:
+        cmd(["gh", "issue", "comment", existing, "--body", f"Failed again: {run_url}"])
+        return
+    body = "\n".join([
+        ("The audit of `main` (`.github/scripts/audit_main_commits.py`, run by `audit-main.yml`) failed before "
+         f"it finished, so the commits on `main` were not checked: {run_url}"),
+        "",
+        ("Read the run's log. An API error or an outage: run *Audit main* again. *the baseline ... is not an "
+         "ancestor of HEAD* or *is not in this clone*: `main` was rewritten or the baseline moved; treat a "
+         "rewrite like a finding. This issue closes on the next run that finishes."),
+    ])
+    cmd(["gh", "issue", "create", "--title", FAILED_ISSUE_TITLE, "--body-file", "-"], body)
+
+
+def main(argv, env=None, stdin=None):
+    env = os.environ if env is None else env
+    command = argv[1] if len(argv) > 1 else ""
+    try:
+        if command == "audit":
+            for line in audit(argv[2:], env):
+                print(line)
+            return 0
+        if command == "report" and len(argv) == 2:
+            repo_from_env(env)
+            return report((stdin or sys.stdin).read(), env)
+        if command == "failed" and len(argv) == 2:
+            repo_from_env(env)
+            failed(env)
+            return 0
+        raise AuditError("usage: audit_main_commits.py audit [BEFORE AFTER] | report | failed")
+    except AuditError as error:
+        print(f"::error::{error}")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
