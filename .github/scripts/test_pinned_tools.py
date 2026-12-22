@@ -6,6 +6,7 @@ import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -68,6 +69,19 @@ class FakeGet:
 
 def checksums_file(version, digest=A):
     return f"{'c' * 64}  other.tar.gz\n{digest}  tool_{version}_linux_amd64.tar.gz\n".encode()
+
+
+class HttpsOnly(unittest.TestCase):
+    def test_get_refuses_other_schemes(self):
+        for url in ("file:///etc/passwd", "http://example.com/", "ftp://example.com/x", "data:,x", ""):
+            with self.subTest(url=url), self.assertRaises(pt.PinError):
+                pt.get(url)
+
+    def test_opener_has_no_handler_but_https(self):
+        # A redirect target goes through OPENER.open, so it is refused the same way, without network.
+        for url in ("file:///etc/passwd", "http://example.com/", "ftp://example.com/x", "data:,x"):
+            with self.subTest(url=url), self.assertRaisesRegex(urllib.error.URLError, "unknown url type"):
+                pt.OPENER.open(url, timeout=1)
 
 
 class LatestRelease(unittest.TestCase):

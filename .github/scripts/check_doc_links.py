@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Validate internal links across the documentation site.
 
 The W3C Nu checker validates markup and Stylelint validates CSS, but neither notices that

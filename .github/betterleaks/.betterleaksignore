@@ -7,6 +7,8 @@
 
 # generic-api-key: 's3cr3t-jnlp-token' in AgentSecretFileTests.cs
 5e80d2cbae368a9a91ecf670a3e38a20c37548cfd19d3a0088d2712e59efa462
+# generic-api-key: 'TRUFFLEHOG_SHA256' in pinned_tools.py (the name of a workflow env key)
+e920e8db01d887f89c0d464ca957847d8eb77a60ec4934c1254ef4dea0ba5708
 # generic-credential-uri: '8443?contact=a' in InstallerUrlPrecheckAuthoringTests.cs
 eb94cce396bef840b6a3e3e835261d6bfa38160f36cfa67c99b820965592dcc2
 # generic-credential-uri: 'pa55' in UpdateSecretVerificationTests.cs

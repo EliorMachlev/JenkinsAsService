@@ -73,13 +73,28 @@ class PinError(RuntimeError):
     """A tool that cannot be checked or updated."""
 
 
+# HTTPS only. Asset URLs come from the API's JSON, so the opener has no file:, ftp:, data: or plain
+# http: handler: neither such a URL nor a redirect to one can read a local file or leave TLS.
+OPENER = urllib.request.OpenerDirector()
+for handler in (
+    urllib.request.UnknownHandler(),
+    urllib.request.HTTPSHandler(),
+    urllib.request.HTTPRedirectHandler(),
+    urllib.request.HTTPDefaultErrorHandler(),
+    urllib.request.HTTPErrorProcessor(),
+):
+    OPENER.add_handler(handler)
+
+
 def get(url: str) -> bytes:
+    if not url.startswith("https://"):
+        raise PinError(f"not an https URL: {url!r}")
     request = urllib.request.Request(url, headers={"User-Agent": "jenkinsasservice-pinned-tools"})
     token = os.environ.get("GITHUB_TOKEN")
     if token and url.startswith("https://api.github.com/"):
         # Unredirected: a redirect (a renamed repository) must not carry the token to another host.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with OPENER.open(request, timeout=60) as response:
         return response.read()
 
 
