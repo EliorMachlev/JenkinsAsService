@@ -515,7 +515,8 @@ Assert-That ($null -ne (Get-LocalUser -Name $account -ErrorAction SilentlyContin
 Assert-That ($null -ne (Get-Service sshd -ErrorAction SilentlyContinue)) 'OpenSSH Server stays (documented)'
 # The rollbacks in steps 1a and 1b and this uninstall each left the record alone, so it still names what setup-ssh added.
 $record = if (Test-Path $recordFile) { Get-Content -Path $recordFile -Raw } else { '' }
-Assert-That ($record -match "(?m)^CreatedAccount=$account\s*$") "$recordFile still lists the account setup-ssh created"
+$accountSid = (Get-LocalUser -Name $account -ErrorAction SilentlyContinue).SID.Value
+Assert-That ($record -match "(?m)^CreatedAccount=$([regex]::Escape($account))\|$([regex]::Escape([string]$accountSid))\s*$") "$recordFile still lists the account setup-ssh created, with its SID ($accountSid)"
 Assert-That ($record -match "(?m)^InstalledServer=$(if ($serverBefore) { '0' } else { '1' })\s*$") "$recordFile says whether setup-ssh installed OpenSSH Server ($(-not $serverBefore))"
 
 # --------------------------------------------------------------------------------------------------
