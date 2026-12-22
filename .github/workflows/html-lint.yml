@@ -46,7 +46,6 @@ jobs:
       # --config-basedir: stylelint-config-standard resolves from the lock file's node_modules, not the root.
       - name: Lint CSS (Stylelint)
         run: |
-          # npm ci --prefix does not find the lock file on the runner's npm, so it runs in the directory.
           (cd .github/html-lint && npm ci --ignore-scripts --no-audit --no-fund)
           .github/html-lint/node_modules/.bin/stylelint --config-basedir .github/html-lint "docs/*.css"
 
