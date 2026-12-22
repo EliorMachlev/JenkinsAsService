@@ -198,7 +198,11 @@ function Invoke-MsiSql {
         return $rows
     }
     catch { throw "MSI SQL failed: $Sql ($($_.Exception.InnerException.Message ?? $_.Exception.Message))" }
-    finally { $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null }
+    finally {
+        $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+        if ($null -ne $record) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record) }
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+    }
 }
 
 # --------------------------------------------------------------------------------------------------
@@ -285,6 +289,8 @@ if ($null -ne $configBefore) {
 Assert-That ((Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $heldPort\s*$") "rollback removed Port $heldPort"
 Assert-That (-not (Test-Path $keysFile)) 'rollback removed the keys file'
 Assert-That (-not (Test-FirewallRule)) 'rollback left no firewall rule'
+Assert-That ((Get-Content -Path $log -Raw) -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded (see $log)"
+Assert-That (@(Get-ChildItem -Path $sshDir -Filter '*.jenkinsasservice.*' -ErrorAction SilentlyContinue).Count -eq 0) 'rollback left no snapshot copies'
 
 # --------------------------------------------------------------------------------------------------
 # 1b's failure is inside setup-ssh, which puts its own snapshot back before RollbackSetupSsh runs, so it passes even
@@ -317,6 +323,18 @@ try {
 finally {
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
+    $database = $installer = $null
+    # Fetched rows are COM objects too; until they are collected the database stays open and msiexec gets a sharing
+    # violation (1619).
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+}
+$deadline = (Get-Date).AddSeconds(30)
+while ($true) {
+    try { [IO.File]::Open($failingMsi, 'Open', 'Read', 'None').Dispose(); break }
+    catch [IO.IOException] {
+        if ((Get-Date) -gt $deadline) { throw "$failingMsi is still open after editing it: $($_.Exception.Message)" }
+        Start-Sleep -Milliseconds 500
+    }
 }
 Write-Host "  JasTestFail at sequence $slot (SetupSsh $after, InstallFinalize $finalize)"
 $configBefore = if (Test-Path $sshdConfig) { Get-Content -Path $sshdConfig -Raw } else { $null }
@@ -324,10 +342,12 @@ $log = Get-MsiLogPath -Name 'install-ssh-fail-after-setup'
 $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
     -Arguments (@('/i', $failingMsi) + $sshProperties + @('/quiet', '/norestart', '/l*v', $log))
 $logText = Get-Content -Path $log -Raw
-Assert-That (-not (Test-InstallerSuccess -ExitCode $code)) "the install fails (exit $code)"
+Assert-That ($code -eq 1603) "the install fails with 1603 (exit $code)"
+Assert-That ($logText -match 'CustomActionSchedule\(Action=SetupSsh,') "SetupSsh ran (see $log)"
 Assert-That ($logText -notmatch 'SetupSsh returned actual error code') "SetupSsh succeeded (see $log)"
 Assert-That ($logText -match 'JasTestFail returned actual error code 3') "setup-ssh had made the rule, the keys file and the block when the later action failed (see $log)"
-Assert-That ($logText -match 'RollbackSetupSsh') 'RollbackSetupSsh ran'
+Assert-That ($logText -match 'CustomActionRollback\(Action=RollbackSetupSsh,') "RollbackSetupSsh ran (see $log)"
+Assert-That ($logText -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded: it is Return=ignore, so only the log shows a failure (see $log)"
 Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
 Assert-That (-not (Test-BlockPresent)) 'MSI rollback removed the agent block from sshd_config'
 if ($null -ne $configBefore) {
@@ -340,8 +360,13 @@ Assert-That (@(Get-ChildItem -Path $sshDir -Filter '*.jenkinsasservice.*' -Error
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 1. Fresh Ssh-mode install ==="
 $log = Get-MsiLogPath -Name 'install-ssh'
+$installStart = Get-Date
 $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
     -Arguments (@('/i', $Msi) + $sshProperties + @('/quiet', '/norestart', '/l*v', $log))
+if (-not (Test-InstallerSuccess -ExitCode $code)) {
+    # setup-ssh's transcript is in the Application log, not the MSI log.
+    Get-ProductEvent -Since $installStart | ForEach-Object { Write-Host "  event: $_" }
+}
 Assert-InstallerSucceeded -ExitCode $code -LogPath $log -Activity 'Ssh-mode install'
 Assert-That (-not (Get-Content -Path $log -Raw).Contains($keyBlob)) 'the verbose MSI log does not contain the key (Hidden, HideTarget)'
 

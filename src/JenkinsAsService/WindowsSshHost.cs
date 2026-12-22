@@ -266,8 +266,8 @@ internal sealed class WindowsSshHost : ISshHost
         var (exit, output) = RunTool(WindowsPowerShell, EncodedPowerShell(
             $"$n = '{name}'; @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object {{ $_.Name -eq $n }}).Count; '{EndMarker}'"),
             ToolTimeout);
-        var lines = OutputLines(output);
-        if (exit == 0 && lines is [.., var count, EndMarker] && int.TryParse(count, CultureInfo.InvariantCulture, out var found))
+        var lines = ScriptLines(output);
+        if (exit == 0 && lines is [.., var count] && int.TryParse(count, CultureInfo.InvariantCulture, out var found))
         {
             error = null;
             return found > 0;
@@ -304,8 +304,8 @@ internal sealed class WindowsSshHost : ISshHost
             '{{EndMarker}}'
             """;
         var (exit, output) = RunTool(WindowsPowerShell, EncodedPowerShell(script), ToolTimeout);
-        var lines = OutputLines(output);
-        if (exit == 0 && lines is [.., EndMarker])
+        var lines = ScriptLines(output);
+        if (exit == 0 && lines is not null)
         {
             error = null;
             return [.. lines.Where(l => l.StartsWith("RULE ", StringComparison.Ordinal)).Select(l => l[5..])];
@@ -488,16 +488,23 @@ internal sealed class WindowsSshHost : ISshHost
 
     private static string WindowsPowerShell => SystemTool(Path.Join("WindowsPowerShell", "v1.0", "powershell.exe"));
 
-    private const string EndMarker = "JAS-END";
+    internal const string EndMarker = "JAS-END";
 
     // A script of any quoting, as UTF-16LE Base64: nothing in it is reparsed by the command line. Names in it are this
-    // program's constants and ports are integers.
+    // program's constants and ports are integers. Progress is off: with output redirected, Windows PowerShell writes
+    // progress records ("Preparing modules for first use") to stderr as CLIXML.
     private static string EncodedPowerShell(string script) =>
         "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
-        + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        + Convert.ToBase64String(Encoding.Unicode.GetBytes("$ProgressPreference = 'SilentlyContinue'\n" + script));
 
-    private static string[] OutputLines(string output) =>
-        output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    // The script's stdout lines before its end marker, or null when the marker is missing (it stopped part-way).
+    // RunTool puts stderr after stdout, so anything PowerShell wrote there comes after the marker and is ignored.
+    internal static string[]? ScriptLines(string output)
+    {
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var end = Array.IndexOf(lines, EndMarker);
+        return end < 0 ? null : lines[..end];
+    }
 
     // The command has no double quotes of its own; ids and names are this program's constants.
     private static string PowerShellCommand(string command) =>
