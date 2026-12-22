@@ -46,7 +46,8 @@ jobs:
       # --config-basedir: stylelint-config-standard resolves from the lock file's node_modules, not the root.
       - name: Lint CSS (Stylelint)
         run: |
-          npm ci --prefix .github/html-lint --ignore-scripts --no-audit --no-fund --silent
+          node --version
+          npm ci --prefix .github/html-lint --ignore-scripts --no-audit --no-fund
           .github/html-lint/node_modules/.bin/stylelint --config-basedir .github/html-lint "docs/*.css"
 
       # Nu validates markup and Stylelint validates CSS; neither notices a link pointing at a section that
