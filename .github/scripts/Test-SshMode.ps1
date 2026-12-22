@@ -216,6 +216,22 @@ function Invoke-MsiSql {
 # --------------------------------------------------------------------------------------------------
 Write-Host '=== 0. Machine and controller key ==='
 $capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
+Write-Host "  OpenSSH Server on the runner image: $($capability.State)"
+if ($capability.State -eq 'Installed') {
+    # The image ships OpenSSH Server. Removed (with %ProgramData%\ssh) so that the run covers what a fresh machine
+    # sees: setup-ssh installing the capability, making the folder ahead of sshd, and remove-ssh removing it again.
+    # The case of a server that was there before (and stays) is left to the unit tests.
+    Write-Host '  Removing it, and its folder, so the run starts from a machine without OpenSSH Server...'
+    $removeStart = Get-Date
+    Stop-Service -Name sshd -Force -ErrorAction SilentlyContinue
+    Remove-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
+    Remove-Item -Path $sshDir -Recurse -Force -ErrorAction SilentlyContinue
+    $capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
+    Write-Host "  Removed in $([int]((Get-Date) - $removeStart).TotalSeconds) s; now: $($capability.State)"
+    if ($capability.State -eq 'Installed' -or (Test-Path $sshDir)) {
+        throw "OpenSSH Server or $sshDir is still there; the fresh-machine run cannot start."
+    }
+}
 Write-Host "  OpenSSH Server before the install: $($capability.State)"
 Write-Host "  sshd service: $((Get-Service sshd -ErrorAction SilentlyContinue)?.Status ?? 'not registered')"
 $serverBefore = $capability.State -eq 'Installed'
