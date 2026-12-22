@@ -4,7 +4,7 @@
   python3 -I .github/scripts/security_txt.py status   # days left; due/current/new to $GITHUB_OUTPUT
   python3 -I .github/scripts/security_txt.py renew    # move Expires to RENEW_DAYS from today
 
-check fails on a line that is not a comment or a `Field: value`, a missing Contact, an Expires that is
+check fails on a line that is not a comment or a `Field: value` or has a control character, a missing Contact, an Expires that is
 missing, repeated, not an RFC 3339 time, past, fewer than MIN_DAYS away or more than a year away, a
 Contact/Canonical/Policy that is not https (Contact may also be mailto: or tel:), a repeated
 Preferred-Languages, or no Canonical naming the site in docs/CNAME. status calls it due once fewer
@@ -29,21 +29,35 @@ MAX_DAYS = 366
 
 FIELD = re.compile(r"^(?P<name>[A-Za-z0-9-]+): (?P<value>\S.*)$")
 RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
-EXPIRES_LINE = re.compile(r"^Expires: .*$", re.MULTILINE)
+
+
+def lines(text: str) -> list[str]:
+    """The lines as RFC 9116 ends them (LF or CRLF), without the CR. check and renew both read through
+    this, so they agree on which line is the Expires (str.splitlines would also split on form feeds,
+    vertical tabs and Unicode separators that a line ending in LF keeps)."""
+    return [line.removesuffix("\r") for line in text.split("\n")]
+
+
+def field(line: str) -> tuple[str, str] | None:
+    """(lower-case name, value) for a 'Field: value' line, else None."""
+    match = FIELD.match(line)
+    return None if match is None else (match["name"].lower(), match["value"].strip())
 
 
 def fields(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     """([(lower-case name, value)], problems) for every line that is not blank or a comment."""
     found, problems = [], []
-    for number, line in enumerate(text.splitlines(), 1):
-        line = line.rstrip("\r")
+    for number, line in enumerate(lines(text), 1):
+        if any(c < " " and c != "\t" or c == "\x7f" for c in line):
+            problems.append(f"line {number} has a control character")
+            continue
         if not line.strip() or line.startswith("#"):
             continue
-        match = FIELD.match(line)
-        if match is None:
+        parsed = field(line)
+        if parsed is None:
             problems.append(f"line {number} is not a comment or a 'Field: value' line")
         else:
-            found.append((match["name"].lower(), match["value"].strip()))
+            found.append(parsed)
     return found, problems
 
 
@@ -94,9 +108,14 @@ def renewed(now: datetime.datetime) -> str:
 
 
 def renew(text: str, now: datetime.datetime) -> str:
-    if len(EXPIRES_LINE.findall(text)) != 1:
-        raise ValueError("expected one Expires line")
-    return EXPIRES_LINE.sub(f"Expires: {renewed(now)}", text)
+    """text with its one Expires line (any case) replaced, every other byte kept, CRLF included."""
+    raw = text.split("\n")
+    found = [i for i, line in enumerate(lines(text)) if (parsed := field(line)) and parsed[0] == "expires"]
+    if len(found) != 1:
+        raise ValueError(f"expected one Expires line, found {len(found)}")
+    index = found[0]
+    raw[index] = f"Expires: {renewed(now)}" + ("\r" if raw[index].endswith("\r") else "")
+    return "\n".join(raw)
 
 
 def main(argv: list[str], now: datetime.datetime | None = None) -> int:

@@ -100,6 +100,27 @@ class Renew(unittest.TestCase):
         with self.assertRaises(ValueError):
             st.renew(GOOD + "Expires: 2027-01-01T00:00:00Z\n", NOW)
 
+    def test_renew_counts_expires_as_check_does(self):
+        # Field names are case-insensitive: a second Expires in lower case is still a second Expires.
+        with self.assertRaises(ValueError):
+            st.renew(GOOD + "expires: 2027-01-01T00:00:00Z\n", NOW)
+        lower = GOOD.replace("Expires:", "expires:")
+        self.assertIn("Expires: 2027-11-22T00:00:00.000Z", st.renew(lower, NOW))
+
+    def test_only_lf_ends_a_line(self):
+        # A form feed is not a line end for either side: renew sees one Expires, as check does, and check
+        # refuses the control character rather than let a viewer that breaks on it show a second Expires.
+        hidden = GOOD + "X: y\x0cExpires: 2027-01-01T00:00:00Z\n"
+        self.assertEqual(st.expires(hidden), st.expires(GOOD))
+        self.assertTrue(st.renew(hidden, NOW).endswith("X: y\x0cExpires: 2027-01-01T00:00:00Z\n"))
+        self.assertIn(f"line {GOOD.count(chr(10)) + 1} has a control character", st.problems(hidden, SITE, NOW))
+
+    def test_renew_keeps_crlf(self):
+        crlf = GOOD.replace("\n", "\r\n")
+        new = st.renew(crlf, NOW)
+        self.assertEqual(new.replace("2027-11-22", "X"), crlf.replace("2027-11-22", "X"))
+        self.assertEqual(st.problems(new, SITE, NOW), [])
+
 
 class Cli(unittest.TestCase):
     def setUp(self):
