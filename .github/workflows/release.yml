@@ -314,6 +314,32 @@ jobs:
           name: release-assets
           path: assets
 
+      # ECDSA P-256 / SHA-256 signature over the checksums file, which carries every asset's SHA-256, so one
+      # signature covers the release. Unlike the attestations it needs no GitHub account or gh to check, and
+      # it is what the service's auto-update (#138) will verify against the public key it is built with.
+      # Public key: docs/release-signing-key.pem. The private key exists only as this environment's secret,
+      # handed to openssl through a pipe, never written to disk. Before anything is published, the key in
+      # the secret must match the pinned fingerprint and the signature must verify.
+      - name: Sign the checksums
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          # SHA-256 of the DER public key, the same value docs/installation.html and Security.md give.
+          SIGNER_FINGERPRINT: d43cf7b509316402ffb237ae755781af8af29c6dd9588196662728f28c61bbe1
+        shell: bash
+        run: |
+          shopt -s failglob
+          if [ -z "$SIGNING_KEY" ]; then echo "::error::RELEASE_SIGNING_KEY is not set"; exit 1; fi
+          sums=(assets/JenkinsAsService_*_checksums.json)
+          if [ "${#sums[@]}" -ne 1 ]; then echo "::error::expected one checksums file, found ${#sums[@]}"; exit 1; fi
+          pub="$RUNNER_TEMP/release-signing-key.pem"
+          openssl pkey -pubout -out "$pub" -in <(printf '%s\n' "$SIGNING_KEY")
+          actual=$(openssl pkey -pubin -in "$pub" -outform DER | sha256sum | cut -d' ' -f1)
+          if [ "$actual" != "$SIGNER_FINGERPRINT" ]; then
+            echo "::error::RELEASE_SIGNING_KEY does not match the pinned public key ($actual)"; exit 1
+          fi
+          openssl dgst -sha256 -sign <(printf '%s\n' "$SIGNING_KEY") -out "${sums[0]}.sig" "${sums[0]}"
+          openssl dgst -sha256 -verify "$pub" -signature "${sums[0]}.sig" "${sums[0]}"
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

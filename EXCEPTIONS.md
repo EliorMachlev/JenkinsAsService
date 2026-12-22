@@ -27,6 +27,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 | [7](#7-dependabot-wix-major-versions) | Dependabot `ignore` | `WixToolset.*` major versions | [`.github/dependabot.yml`](.github/dependabot.yml) (nuget) | owner's licensing decision | none |
 | [8](#8-dependabot-net-sdk-major-versions) | Dependabot `ignore` | .NET SDK major versions in `global.json` | `.github/dependabot.yml` (dotnet-sdk) | next target-framework change | none |
 | [9](#9-historical-dismissals-on-github) | GitHub code scanning: 118 dismissed alerts (Codacy PSScriptAnalyzer / Remark-lint, DevSkim) | the removed `JenkinsAsService.ps1` script, `README.md`, `.github/ISSUE_TEMPLATE/bug_report.md` | Dismissed on GitHub's Security tab | none (tools no longer run) | none |
+| [10](#10-semgrep-mutable-action-tag-on--local-actions) | Semgrep `yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag` | the whole scan (rule switched off) | `--exclude-rule` in [`.github/workflows/semgrep.yml`](.github/workflows/semgrep.yml) | when the rule understands `$/` | [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183) |
 
 ### 1. Semgrep's pinned `mcp` and `wcmatch` advisories
 
@@ -105,9 +106,16 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 - **Why they're listed:** for completeness. The script they mostly point at no longer exists (the service is the .NET 10 executable), DevSkim was removed, and the in-repo Codacy workflow was removed; no current scan reports them.
 - **What exactly is excluded:** nothing current; a dismissal does not hide a new alert. Check the Security tab against this entry when reviewing.
 
+### 10. Semgrep: mutable-action-tag on `$/` local actions
+
+- **What the rule says:** a `uses:` reference is a mutable tag or branch and should be pinned to a commit SHA.
+- **Why it's acceptable:** it fires on every `uses: $/.github/actions/...` and `uses: $/.github/workflows/...` line (25 at the time). `$/` is GitHub's reference to the workflow's own repository at the commit being run, which zizmor's `self-repository` audit asks for because `./` means whatever is checked out in the workspace. There is no tag to pin: the reference is already the running commit. The rule's actual concern, third-party actions not pinned to a SHA, is still enforced by zizmor's `unpinned-uses` (fails `zizmor.yml` at medium and above) and by arbitre.
+- **What exactly is excluded:** this one rule, for the whole scan, with `--exclude-rule`. This is wider than "the narrowest exclusion" asks for: per-line `nosemgrep` markers on every local-action line were the alternative, and the maintainer chose the rule switch (as CurrenciX does). Every other `p/github-actions` rule still runs.
+- **When it goes:** when the rule recognises `$/`; then remove the `--exclude-rule` line and this row and section.
+
 ### Decided
 
-1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change.
+1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change. 10 decided by the maintainer on 2026-12-22 (PR [#184](https://github.com/EliorMachlev/JenkinsAsService/pull/184), issue [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183)).
 
 ## Not exceptions
 

@@ -124,6 +124,7 @@ Agent secrets are scrubbed from all log output (file and Event Log) before being
 - SHA256 checksums published for all release artifacts
 - Build provenance for every release artifact: a Sigstore-signed [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) that ties the file to the commit and the `release.yml` run that built it. Check a download with `gh attestation verify <file> --repo EliorMachlev/JenkinsAsService --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml`
 - Hardened CI: every job starts with `step-security/harden-runner` (outbound traffic audited), checkouts keep no token, workflows are read-only by default, and the release is built by a job with no write token; only the separate publish job, gated by the `release` environment, can create the release
+- The checksums file is signed (ECDSA P-256 / SHA-256, `JenkinsAsService_<version>_checksums.json.sig`) by the release workflow with a key held only in the `release` environment; public key [`docs/release-signing-key.pem`](docs/release-signing-key.pem), fingerprint (SHA-256 of the DER public key) `d43cf7b509316402ffb237ae755781af8af29c6dd9588196662728f28c61bbe1`. How to verify: [Verifying a Download](https://jenkinsasservice.machlev.org/installation.html#verify-signature)
 - Release artifacts are not yet Authenticode-signed (tracked in #183)
 - Single-file self-contained deployment (no external DLLs to substitute)
 
