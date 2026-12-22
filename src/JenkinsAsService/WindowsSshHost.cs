@@ -278,8 +278,8 @@ internal sealed class WindowsSshHost : ISshHost
     }
 
     // Enabled inbound allow rules for TCP (or any protocol) on one of the ports, or on every port, whose program is
-    // any or sshd.exe, whose service is any or sshd, and that is no app package's (a Store app's rule admits only that
-    // app's processes, and Windows has dozens on every port): what lets a connection reach sshd besides our rule.
+    // any or sshd.exe, whose service is any or sshd, and that is no app package's or user's (a Store app's rule admits
+    // only that app's processes, and Windows has dozens on every port): what lets a connection reach sshd besides ours.
     // Disabled rules are skipped, so OpenSSH's stock rule counts only while it is enabled. Read from the active store
     // (Group Policy rules included) through NetSecurity's bulk filter queries: the COM policy's rule object does not
     // show its package to Windows PowerShell (LocalAppPackageId is INetFwRule3's, and the adapter sees INetFwRule).
@@ -293,7 +293,9 @@ internal sealed class WindowsSshHost : ISshHost
             # Filtered here: a filtered Get-NetFirewallRule that matches nothing is an error, not an empty answer.
             foreach ($r in @(Get-NetFirewallRule -PolicyStore ActiveStore)) {
                 if ("$($r.Enabled)" -ne 'True' -or "$($r.Direction)" -ne 'Inbound' -or "$($r.Action)" -ne 'Allow') { continue }
-                if ($r.DisplayName -ne $ours) { $rules[[string]$r.Name] = [string]$r.DisplayName }
+                # A per-user rule (an app package's, installed for one user) applies to that user's processes; sshd
+                # listens as SYSTEM.
+                if ($r.DisplayName -ne $ours -and -not $r.Owner) { $rules[[string]$r.Name] = $r }
             }
             foreach ($f in @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -All)) {
                 $app = [Environment]::ExpandEnvironmentVariables([string]$f.Program)
@@ -314,7 +316,12 @@ internal sealed class WindowsSshHost : ISshHost
                     elseif ($part -match '^(\d+)-(\d+)$') { $hit = $hit -or @($ports | Where-Object { $_ -ge [int]$Matches[1] -and $_ -le [int]$Matches[2] }).Count -gt 0 }
                     elseif ($part -match '^\d+$') { $hit = $hit -or $ports -contains [int]$part }
                 }
-                if ($hit) { 'RULE ' + $rules[$id] }
+                if (-not $hit) { continue }
+                # Read again through the rule itself: the bulk answer is matched by ID, this one cannot be mismatched.
+                $app = $rules[$id] | Get-NetFirewallApplicationFilter
+                $program = [Environment]::ExpandEnvironmentVariables([string]$app.Program)
+                if ($app.Package -or ($program -and $program -ne 'Any' -and $program -ne $sshd)) { continue }
+                'RULE ' + $rules[$id].DisplayName
             }
             '{{EndMarker}}'
             """;

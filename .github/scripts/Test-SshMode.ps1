@@ -470,6 +470,17 @@ $moved = Invoke-Tool -FilePath $exe -Arguments @('setup-ssh', '--key-file', $pub
     '--firewall', '127.0.0.1', '--java-path', $javaBin)
 $moved.Output -split "`n" | ForEach-Object { Write-Host "    $_" }
 Assert-That ($moved.ExitCode -eq 0) "setup-ssh --port $altPort exits 0 (exit $($moved.ExitCode))"
+if ($moved.ExitCode -ne 0 -and $moved.Output -match 'also admit TCP') {
+    # What made setup-ssh count them, for the first few rules it named.
+    foreach ($name in @([regex]::Matches($moved.Output.Substring($moved.Output.IndexOf('also admit TCP')), "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Select-Object -First 3)) {
+        foreach ($r in @(Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName $name -ErrorAction SilentlyContinue)) {
+            $app = $r | Get-NetFirewallApplicationFilter
+            $port = $r | Get-NetFirewallPortFilter
+            Write-Host ("    rule '{0}' id={1} owner={2} package={3} program={4} protocol={5} localport={6} profile={7} store={8}" -f
+                $name, $r.Name, $r.Owner, $app.Package, $app.Program, $port.Protocol, ($port.LocalPort -join ','), $r.Profile, $r.PolicyStoreSourceType)
+        }
+    }
+}
 Assert-That ($moved.Output -match "sshd answers on .*:$altPort\b.*SSH-2\.0-") "verification reads sshd's banner on port $altPort"
 Assert-That ((Get-Content -Path $sshdConfig -Raw) -match "(?m)^Port $altPort\s*$") "sshd_config has Port $altPort"
 $rule = Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue
