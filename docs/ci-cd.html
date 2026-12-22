@@ -56,7 +56,7 @@
     <h3 id="workflow-hardening">Workflow hardening (#183)</h3>
     <p>Every workflow follows the same rules, and zizmor plus arbitre (below) fail a PR that breaks one:</p>
     <ul>
-      <li><strong>harden-runner first:</strong> every job starts with <a href="https://github.com/step-security/harden-runner">step-security/harden-runner</a> in <code>egress-policy: audit</code>, which records each outbound connection, process and file write of the job (Insights on step-security.io). Block mode with an allow-list follows once the audit shows what each job needs.</li>
+      <li><strong>harden-runner first:</strong> every job starts with <a href="https://github.com/step-security/harden-runner">step-security/harden-runner</a> (Insights on step-security.io). Every Ubuntu job except <code>scorecard</code> and <code>release.yml</code>'s <code>publish</code> runs <code>egress-policy: block</code> with an <code>allowed-endpoints</code> list built from the hosts its audited runs reached, so a compromised tool cannot send data anywhere else; a blocked host fails the step and is named in the job summary. The Windows jobs, <code>scorecard</code> (Sigstore and OIDC endpoints) and the rarely run release jobs stay in <code>egress-policy: audit</code>: harden-runner's block mode is Linux-only, and a release blocked halfway is worse than one audited. Semgrep runs with <code>--metrics=off</code> and Trivy with its version check and telemetry off, so neither phones home.</li>
       <li><strong>No persisted token:</strong> every <code>actions/checkout</code> sets <code>persist-credentials: false</code>, so later steps cannot read the job token from <code>.git/config</code>.</li>
       <li><strong>Least privilege:</strong> the workflow default is <code>permissions: contents: read</code>; a job that writes (SARIF upload, the release) grants itself only that.</li>
       <li><strong>Bounded runs:</strong> every job has a <code>timeout-minutes</code> set from its measured duration, and every workflow a <code>concurrency</code> group. A newer push to a PR cancels the run still going; runs on <code>main</code> always finish, and a release is never cancelled.</li>
@@ -393,7 +393,7 @@
             <td>Runner egress</td>
             <td>harden-runner</td>
             <td>Every job</td>
-            <td>Outbound connections, processes and file writes of each job (audit mode)</td>
+            <td>Outbound connections, processes and file writes of each job; Ubuntu jobs block every host not on their allow-list</td>
           </tr>
           <tr>
             <td>Release provenance</td>

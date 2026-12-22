@@ -33,11 +33,19 @@ jobs:
       contents: read
       security-events: write  # upload the SARIF
     steps:
-      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the hash-pinned pip install and the registry rule packs (metrics are off). A blocked host fails the step and is named in the job summary.
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            pypi.org:443
+            files.pythonhosted.org:443
+            semgrep.dev:443
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +80,7 @@ jobs:
             --config=p/secrets \
             --config=p/github-actions \
             --exclude-rule=yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag \
+            --metrics=off \
             --error \
             --sarif-output=semgrep.sarif || code=$?
           echo "exit-code=$code" >> "$GITHUB_OUTPUT"

@@ -59,11 +59,29 @@ jobs:
         # If you are analyzing a compiled language, you can modify the 'build-mode' for that language to customize how
         # your codebase is analyzed, see https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/codeql-code-scanning-for-compiled-languages
     steps:
-    # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+    # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+    # list covers the CodeQL bundle and upload; the .NET SDK, NuGet restore and package-signature revocation checks (csharp). A blocked host fails the step and is named in the job summary.
     - name: Harden the runner
       uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
       with:
-        egress-policy: audit
+        egress-policy: block
+        allowed-endpoints: >
+          github.com:443
+          api.github.com:443
+          *.actions.githubusercontent.com:443
+          release-assets.githubusercontent.com:443
+          codeload.github.com:443
+          uploads.github.com:443
+          *.blob.core.windows.net:443
+          aka.ms:443
+          builds.dotnet.microsoft.com:443
+          ci.dot.net:443
+          api.nuget.org:443
+          crl3.digicert.com:80
+          crl4.digicert.com:80
+          s.symcb.com:80
+          ts-crl.ws.symantec.com:80
+          www.microsoft.com:80
 
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
