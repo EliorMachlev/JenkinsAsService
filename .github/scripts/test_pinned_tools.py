@@ -224,7 +224,9 @@ class Run(unittest.TestCase):
         self.assertIn("tool: FAILED, skipped: TOOL_SHA256", err)
         self.assertIn("1 tool(s) updated, 1 failed", out)
         self.assertEqual((self.root / "wf.yml").read_text(), "TOOL_VERSION: 1.0.0\nversion: v0.6.0\n")
-        self.assertFalse(any("api.github.com/repos/o/r/" in url for url in fake.calls), "pins are checked before any fetch")
+        self.assertFalse(
+            any("api.github.com/repos/o/r/" in url for url in fake.calls), "pins are checked before any fetch"
+        )
 
     def test_missing_file_and_network_error_fail(self):
         status, _, err = self.run_tools([PLAIN], FakeGet(), apply=False)

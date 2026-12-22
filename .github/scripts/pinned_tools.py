@@ -97,7 +97,9 @@ def latest_release(tool: Tool, now: datetime.datetime) -> tuple[str, dict] | Non
     for page in itertools.count(1):
         if page > MAX_PAGES:
             raise PinError(f"more than {MAX_PAGES} pages of releases")
-        releases = json.loads(get(f"https://api.github.com/repos/{tool.repo}/releases?per_page={PAGE_SIZE}&page={page}"))
+        releases = json.loads(
+            get(f"https://api.github.com/repos/{tool.repo}/releases?per_page={PAGE_SIZE}&page={page}")
+        )
         for release in releases:
             tag = release.get("tag_name") or ""
             if release.get("draft") or release.get("prerelease") or not tag.startswith(tool.tag_prefix):
@@ -113,7 +115,9 @@ def latest_release(tool: Tool, now: datetime.datetime) -> tuple[str, dict] | Non
 
 
 def _pin_pattern(key: str) -> re.Pattern[str]:
-    return re.compile(rf"^(?P<lead>[ \t]*{re.escape(key)}:[ \t]*(?P<q>[\"']?))(?P<value>[^\s\"'#]+)(?P=q)(?P<tail>.*)$", re.MULTILINE)
+    return re.compile(
+        rf"^(?P<lead>[ \t]*{re.escape(key)}:[ \t]*(?P<q>[\"']?))(?P<value>[^\s\"'#]+)(?P=q)(?P<tail>.*)$", re.MULTILINE
+    )
 
 
 def _matches(text: str, key: str) -> list[re.Match[str]]:
