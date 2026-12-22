@@ -33,7 +33,7 @@ jobs:
         with:
           # Exceptions, each listed in EXCEPTIONS.md; one with no entry there is not allowed.
           # EXCEPTIONS.md #1 / issue #111 (review by 2027-02-09): mcp 1.29.0 (the five mcp GHSAs) and
-          # wcmatch 8.5.2 (GHSA-53pm-wgxf-c6qf), pinned by Semgrep 1.188.0 in
+          # wcmatch 8.5.2 (GHSA-53pm-wgxf-c6qf, GHSA-5fhc-4v76-7q52), pinned by Semgrep 1.188.0 in
           # .github/semgrep/requirements.txt. Remove when a Semgrep release raises the pins.
           allow-ghsas: >-
             GHSA-84m7-p3x7-pcfv,
@@ -41,4 +41,5 @@ jobs:
             GHSA-5h93-6whr-6q8j,
             GHSA-rwrf-2pqf-9j8j,
             GHSA-qx49-fqc8-xw99,
-            GHSA-53pm-wgxf-c6qf
+            GHSA-53pm-wgxf-c6qf,
+            GHSA-5fhc-4v76-7q52
