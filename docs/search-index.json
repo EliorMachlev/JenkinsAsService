@@ -273,6 +273,16 @@
         "keywords": ["pinned tools", "gitleaks version", "trivy version", "trufflehog version", "sha256", "cooldown", "update pinned tools"]
       },
       {
+        "title": "Renew security.txt",
+        "url": "ci-cd.html#security-txt",
+        "keywords": ["security.txt", "rfc 9116", "well-known", "expires", "renew security.txt", "vulnerability contact"]
+      },
+      {
+        "title": "Key review",
+        "url": "ci-cd.html#key-review",
+        "keywords": ["key review", "signing key", "fingerprint", "rotation", "release signing key", "signer_fingerprint"]
+      },
+      {
         "title": "MSI install / upgrade / uninstall test",
         "url": "ci-cd.html#msi-lifecycle",
         "keywords": ["msi test", "upgrade test", "install test", "custom action", "wix_upgrade_detected", "lifecycle", "ci"]

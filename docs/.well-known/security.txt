@@ -1,0 +1,5 @@
+Contact: https://github.com/EliorMachlev/JenkinsAsService/security/advisories/new
+Expires: 2027-11-22T00:00:00.000Z
+Preferred-Languages: en, he
+Canonical: https://jenkinsasservice.machlev.org/.well-known/security.txt
+Policy: https://github.com/EliorMachlev/JenkinsAsService/blob/main/Security.md

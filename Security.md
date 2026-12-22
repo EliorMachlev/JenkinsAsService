@@ -37,6 +37,8 @@ Only the **latest release** receives security fixes. Older versions are not patc
 
 GitHub will create a private advisory visible only to you and the maintainers.
 
+The same contact is published for automated tools at [`/.well-known/security.txt`](https://jenkinsasservice.machlev.org/.well-known/security.txt) (RFC 9116).
+
 ### Alternative: Email
 
 If you prefer email, contact the maintainer directly. You can find contact information on the [GitHub profile](https://github.com/EliorMachlev).

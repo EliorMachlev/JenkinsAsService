@@ -1,0 +1,141 @@
+name: Renew security.txt
+# RFC 9116 wants the Expires of docs/.well-known/security.txt (served at
+# https://jenkinsasservice.machlev.org/.well-known/security.txt) less than a year away, so it has to be
+# renewed. On the 1st of every month this runs .github/scripts/security_txt.py status: once fewer than 120
+# days are left it opens the issue "Renew security.txt" (or comments on it if already open) with the
+# command that moves the date about eleven months ahead, and fails; once the date is far enough ahead it
+# closes the issue. Every run also checks the whole file (security_txt.py check), and the Lint Docs job
+# fails every docs change once fewer than 30 days are left. On a pull request that touches the file or
+# the script, only the tests and the check run.
+#
+# It cannot make the change itself: the "Main Security" ruleset (signed commits, a pull request, no
+# bypass) refuses any push made with GITHUB_TOKEN, so the maintainer commits the renewal, signed and
+# signed off, through a pull request; merging it publishes the site.
+
+on:
+  schedule:
+    - cron: '17 5 1 * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - docs/.well-known/**
+      - docs/CNAME
+      - .github/scripts/security_txt.py
+      - .github/scripts/test_security_txt.py
+      - .github/workflows/renew-security-txt.yml
+
+# Scheduled and manual runs queue rather than cancel (each may open or close the issue); a newer push to
+# the same pull request supersedes a run still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  ISSUE_TITLE: Renew security.txt
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check security.txt
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the checker
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_security_txt.py'
+
+      - name: Check the file
+        run: python3 -I .github/scripts/security_txt.py check
+
+  renew:
+    name: Check the Expires of security.txt
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write            # open, comment on and close "Renew security.txt"
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check how long security.txt has left
+        id: status
+        run: python3 -I .github/scripts/security_txt.py status
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DUE: ${{ steps.status.outputs.due }}
+          CURRENT: ${{ steps.status.outputs.current }}
+          NEW: ${{ steps.status.outputs.new }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          existing=$(gh issue list --state open --limit 100 --search "in:title \"$ISSUE_TITLE\"" \
+            --json number,title --jq 'first(.[] | select(.title == env.ISSUE_TITLE) | .number)')
+          if [ "$DUE" != true ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "Renewed: Expires is $CURRENT ($RUN_URL)"
+            fi
+            exit 0
+          fi
+          {
+            echo "\`docs/.well-known/security.txt\` expires on $CURRENT, less than four months away. RFC 9116 wants a date under a year ahead; Lint Docs fails every docs change once fewer than 30 days are left."
+            echo
+            echo "Check that the file's Contact and Policy are still right, then, from a branch off \`main\`:"
+            echo
+            echo '```bash'
+            echo 'python3 -I .github/scripts/security_txt.py renew'
+            echo 'python3 -I .github/scripts/security_txt.py check'
+            echo 'git commit -s -S -am "docs: renew security.txt"'
+            echo '```'
+            echo
+            echo "That writes \`Expires: $NEW\` if run today. Merging the pull request publishes the site, and next month's run closes this issue. This workflow cannot make the commit itself: the rulesets refuse any push made with \`GITHUB_TOKEN\`."
+            echo
+            echo "Run: $RUN_URL"
+          } > "$RUNNER_TEMP/body.md"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          echo "::error::security.txt expires on $CURRENT: renew it (issue \"$ISSUE_TITLE\")"
+          exit 1
+
+      # After the issue step, so a file that is also malformed still gets its renewal issue.
+      - name: Check the file
+        run: python3 -I .github/scripts/security_txt.py check

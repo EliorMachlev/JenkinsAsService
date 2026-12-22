@@ -3,10 +3,10 @@ name: HTML & CSS Lint
 on:
   push:
     branches: [ "main" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py" ]
+    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py" ]
   pull_request:
     branches: [ "main" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py" ]
+    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py" ]
 
 # A newer push to the same PR supersedes a run still going; runs on main always finish.
 concurrency:
@@ -61,3 +61,9 @@ jobs:
       # no longer exists. Uses only the standard library, so there is nothing to install and no new action pin.
       - name: Check internal links and search index
         run: python .github/scripts/check_doc_links.py
+
+      # docs/.well-known/security.txt (RFC 9116): valid, and more than 30 days from its Expires. The monthly
+      # "Renew security.txt" workflow asks for the renewal four months ahead; this stops docs changes once
+      # it is overdue.
+      - name: Check security.txt
+        run: python .github/scripts/security_txt.py check

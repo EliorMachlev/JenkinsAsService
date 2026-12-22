@@ -255,6 +255,7 @@
           <li><strong>W3C Nu HTML Checker</strong> &mdash; <code>pip install --require-hashes -r .github/html-lint/requirements.txt</code>, then <code>html5validator --root docs/ --match "*.html"</code>. Wraps the official vnu.jar validator; catches malformed markup, invalid nesting, and missing attributes.</li>
           <li><strong>Stylelint</strong> &mdash; <code>npm ci</code> from <code>.github/html-lint/package-lock.json</code>, then <code>stylelint "docs/*.css"</code>. Enforces modern CSS standards: no vendor-prefix shortcuts, modern <code>rgb()</code>/<code>hsl()</code> notation, range media queries (<code>width &lt;= N</code>), no deprecated <code>page-break-*</code>, consistent selector specificity ordering, and kebab-case class naming.</li>
           <li><strong>Internal link check</strong> &mdash; <code>.github/scripts/check_doc_links.py</code> (standard library only, no install, no new action pin). Nu validates markup and Stylelint validates CSS; neither notices an <code>href</code> pointing at a section that no longer exists. Verifies every internal link and every <code>search-index.json</code> URL resolves to a real page <em>and</em> a real <code>id</code>, and that no page defines the same <code>id</code> twice.</li>
+          <li><strong>security.txt check</strong> &mdash; <code>.github/scripts/security_txt.py check</code>: <code>docs/.well-known/security.txt</code> is valid and more than 30 days from its <code>Expires</code> (<a href="#security-txt">Renew security.txt</a>), so an overdue renewal stops every docs change.</li>
         </ol>
       </li>
       <li><strong>Config:</strong> <code>.stylelintrc.json</code> at repo root extends <code>stylelint-config-standard</code> with <code>alpha-value-notation: number</code> (keep <code>.4</code> instead of <code>40%</code>)</li>
@@ -308,6 +309,22 @@
       <li><strong>Rule:</strong> <code>.github/scripts/pinned_tools.py</code> finds each tool&rsquo;s newest stable GitHub release at least 7 days old (the cooldown <code>dependabot.yml</code> gives every ecosystem). A pinned SHA-256 comes from the digest GitHub records for the asset and must match the project&rsquo;s own checksums file; a release with neither fails that tool rather than trusting a hash of the download. It never downgrades</li>
       <li><strong>Trigger:</strong> Mondays at 05:23 UTC and <code>workflow_dispatch</code>; on a pull request that touches a pin or the script, only the offline tests run, which also check that every pin the script names is still in its workflow, exactly once</li>
       <li><strong>Output:</strong> a newer release opens (or comments on) the issue <em>Update pinned tools</em> and fails the run; the next run with nothing outdated closes it. Only that job holds <code>issues: write</code>. It cannot commit the bump: the rulesets refuse any push made with <code>GITHUB_TOKEN</code>, so the maintainer runs <code>python3 -I .github/scripts/pinned_tools.py --apply</code> on a branch and opens a pull request, whose scans show what the new scanner version finds</li>
+    </ul>
+
+    <h3 id="security-txt">Renew security.txt (<code>.github/workflows/renew-security-txt.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> keep <a href="https://jenkinsasservice.machlev.org/.well-known/security.txt"><code>/.well-known/security.txt</code></a> (<a href="https://www.rfc-editor.org/rfc/rfc9116">RFC 9116</a>, source <code>docs/.well-known/security.txt</code>) valid: its <code>Expires</code> must stay under a year ahead, so it is renewed about every eleven months. <code>docs/.nojekyll</code> makes GitHub Pages serve the <code>.well-known</code> folder</li>
+      <li><strong>Rule:</strong> <code>.github/scripts/security_txt.py</code>. <code>check</code> fails on a line that is not a comment or a field, no <code>Contact</code>, an <code>Expires</code> that is missing, repeated, not an RFC 3339 time, under 30 days or over a year away, a link that is not <code>https</code>, or no <code>Canonical</code> naming the site in <code>docs/CNAME</code>. <code>status</code> calls it due under 120 days; <code>renew</code> writes a date 335 days ahead</li>
+      <li><strong>Trigger:</strong> the 1st of every month at 05:17 UTC and <code>workflow_dispatch</code>; on a pull request that touches the file, <code>docs/CNAME</code> or the script, only its tests and <code>check</code> run</li>
+      <li><strong>Output:</strong> when due, opens (or comments on) the issue <em>Renew security.txt</em> with the commands to run and fails; the first run after the renewal closes it. Only that job holds <code>issues: write</code>. It cannot commit the renewal: the rulesets refuse any push made with <code>GITHUB_TOKEN</code></li>
+    </ul>
+
+    <h3 id="key-review">Key review (<code>.github/workflows/key-review.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> keep the <a href="#release">release signing key</a>&rsquo;s fingerprint consistent and its handling reviewed. The SHA-256 of <code>docs/release-signing-key.pem</code> appears in four places: the PEM itself, <code>SIGNER_FINGERPRINT</code> in <code>release.yml</code>, <code>Security.md</code> and <code>docs/installation.html</code> (twice: the text and the verification script)</li>
+      <li><strong>Rule:</strong> <code>.github/scripts/check_signing_key.py</code> computes the fingerprint from the PEM and fails, naming the file, when any of the others differs, so a rotation cannot leave one behind</li>
+      <li><strong>Trigger:</strong> every pull request touching one of those files or the script; every 2 January at 08:17 UTC and <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> on the schedule, the issue <em>Key review &lt;year&gt;</em> with a checklist (no copy of the private key outside the secret, the secret&rsquo;s scope to the <code>release</code> environment, whether to rotate, the commit signing key, security.txt&rsquo;s contact, any scheduled workflow GitHub has disabled) and the fingerprint check&rsquo;s result; a re-run that year comments on it while open. It holds no key material and asks for none</li>
     </ul>
 
     <h2 id="dependabot">Dependabot (<code>.github/dependabot.yml</code>)</h2>
@@ -614,7 +631,7 @@
     <ul>
       <li><strong>Scope:</strong> JenkinsAsService executable, MSI installer, CI workflows. Jenkins/JDK/OS/third-party packages are out of scope.</li>
       <li><strong>Supported versions:</strong> Latest release only. Older versions are not patched.</li>
-      <li><strong>Reporting:</strong> GitHub Private Vulnerability Reporting (preferred). No public issues for security bugs.</li>
+      <li><strong>Reporting:</strong> GitHub Private Vulnerability Reporting (preferred). No public issues for security bugs. The same contact is published at <code>/.well-known/security.txt</code> (<a href="#security-txt">renewed monthly as needed</a>).</li>
       <li><strong>Response timeline:</strong> Acknowledge in 3 business days, assess in 7, patch within 30 days (critical/high) or 90 days (medium/low).</li>
       <li><strong>Coordinated disclosure:</strong> 90-day window, reporter can self-disclose after. Credit offered if desired.</li>
       <li><strong>Bounties:</strong> None (volunteer project).</li>
