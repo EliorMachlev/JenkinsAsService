@@ -127,14 +127,20 @@
       <li><strong>Purpose:</strong> Automated tri-architecture release (x64, x86, ARM64) plus the self-selecting <code>.exe</code> bundle</li>
       <li><strong>Triggers:</strong>
         <ul>
-          <li><strong>Tag push only</strong> &mdash; a tag matching <code>v*</code> or <code>[0-9]*</code> (e.g. <code>1.16</code> or <code>v1.0.5</code>), pushed by the maintainer. The version is the tag name without a leading <code>v</code>. There is no manual run and no auto-bump: the workflow never creates a tag.</li>
+          <li><strong>Tag push</strong> &mdash; any tag matching <code>v*</code> (e.g. <code>v1.0.5</code>). Version is taken verbatim from the tag name.</li>
+          <li><strong>Manual (<code>workflow_dispatch</code>)</strong> &mdash; optional <code>version</code> input:
+            <ul>
+              <li>If provided (e.g. <code>1.05</code>): used verbatim as the release version.</li>
+              <li>If omitted: auto-bumps the latest published non-prerelease release by +1 on the final segment, preserving zero-padding (e.g. <code>1.03</code> &rarr; <code>1.04</code>).</li>
+            </ul>
+          </li>
         </ul>
       </li>
       <li><strong>Runner:</strong> <code>windows-2025</code></li>
       <li><strong>Steps:</strong>
         <ol>
           <li>Setup .NET (SDK from <code>global.json</code>) &rarr; <code>dotnet test</code></li>
-          <li>Resolve the version from the tag (must be dotted numeric)</li>
+          <li>Resolve version (from tag, explicit input, or auto-bump via <code>gh api</code>)</li>
           <li>Optimized publish for <strong>win-x64</strong> and <strong>win-x86</strong> via the <a href="#publish-action">shared publish action</a> (R2R, compression, embedded PDB, deterministic, speed-optimized, locked restore)</li>
           <li>Build MSI installers for all three architectures via <strong>WiX v5</strong>, and the Burn bundle that embeds them</li>
           <li>Create <code>.7z</code> archives (LZMA2, max compression) via 7-Zip</li>
@@ -143,9 +149,9 @@
           <li>Check that every asset exists, then upload them as one <code>release-assets</code> artifact</li>
         </ol>
       </li>
-      <li><strong>Two jobs:</strong> <code>build</code> (above) runs on Windows with a read-only token. <code>publish</code> (<code>ubuntu-24.04</code>, <code>environment: release</code>) has no checkout and no build step: it downloads <code>release-assets</code>, signs build provenance for every file with <a href="https://github.com/actions/attest-build-provenance">actions/attest-build-provenance</a> (Sigstore, stored in GitHub&rsquo;s attestation store) and creates the release with the runner&rsquo;s own <code>gh release create --generate-notes</code>. Only this job holds <code>contents: write</code>, <code>id-token: write</code> and <code>attestations: write</code>, and no third-party action sees that token. It releases the pushed tag with <code>--verify-tag</code>, so it can never create one.</li>
+      <li><strong>Two jobs:</strong> <code>build</code> (above) runs on Windows with a read-only token. <code>publish</code> (<code>ubuntu-24.04</code>, <code>environment: release</code>) has no checkout and no build step: it downloads <code>release-assets</code>, signs build provenance for every file with <a href="https://github.com/actions/attest-build-provenance">actions/attest-build-provenance</a> (Sigstore, stored in GitHub&rsquo;s attestation store) and creates the release with the runner&rsquo;s own <code>gh release create --generate-notes</code>. Only this job holds <code>contents: write</code>, <code>id-token: write</code> and <code>attestations: write</code>, and no third-party action sees that token. A manual run tags the commit it built (<code>--target</code>).</li>
       <li><strong>Signed checksums:</strong> before attesting, <code>publish</code> signs the checksums file (ECDSA P-256 / SHA-256, <code>openssl</code>) with the <code>RELEASE_SIGNING_KEY</code> secret of the <code>release</code> environment, piped to <code>openssl</code> and never written to disk. The step first checks that the secret&rsquo;s public key matches the fingerprint pinned in the workflow (<code>d43cf7b509316402&hellip;</code>, the key in <code>docs/release-signing-key.pem</code>), and verifies the signature it made; either failure stops the release before anything is published. The <code>.sig</code> is published and attested with the other assets, and is what the auto-update (#138) will check.</li>
-      <li><strong>Who can release (repository settings, not the workflow file):</strong> the <strong>Release tags</strong> ruleset blocks creating, moving or deleting any tag for everyone but the repository admin (the maintainer), and the <code>release</code> environment requires the maintainer&rsquo;s approval before <code>publish</code> runs and only deploys from a <code>v*</code> / <code>[0-9]*</code> tag. To release: <code>git tag 1.16 &amp;&amp; git push origin 1.16</code>, then approve the <code>release</code> deployment.</li>
+      <li><strong>Environment:</strong> the <code>release</code> environment is where a required reviewer and a tag/<code>main</code> deployment rule are configured (repository settings, not the workflow file).</li>
       <li><strong>Verifying a download:</strong> <code>gh attestation verify &lt;file&gt; --repo EliorMachlev/JenkinsAsService --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code> (see <a href="installation.html#verify-download">Verifying a Download</a>).</li>
       <li><strong>Concurrency:</strong> one release at a time, never cancelled halfway (a cancelled run can leave a tag with no release).</li>
       <li><strong>Naming:</strong> <code>JenkinsAsService_&lt;version&gt;_&lt;arch&gt;.&lt;ext&gt;</code></li>
