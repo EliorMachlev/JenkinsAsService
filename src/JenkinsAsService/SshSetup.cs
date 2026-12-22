@@ -289,14 +289,11 @@ internal static class SshSetup
         var ok = true;
         if (target.HasRule)
         {
-            // A lookup that failed counts as missing: setting the rule replaces it either way.
-            if (!current.Ports.SequenceEqual(target.Ports) || current.Remote != target.Remote
-                || host.FirewallRuleExists(FirewallRuleName, out _) != true)
-            {
-                host.SetFirewallRule(FirewallRuleName, target.Ports, target.Remote);
-                log($"Put back the Windows Firewall rule '{FirewallRuleName}' as it was: inbound TCP "
-                    + $"{string.Join(",", target.Ports)} from {target.Remote ?? "any address (Domain and Private profiles)"}.");
-            }
+            // Always set again: the state file records what setup-ssh meant, not what the rule is now, and a rule
+            // that exists may still be the unrestricted one a failed run left. Setting it replaces it either way.
+            host.SetFirewallRule(FirewallRuleName, target.Ports, target.Remote);
+            log($"Put back the Windows Firewall rule '{FirewallRuleName}' as it was: inbound TCP "
+                + $"{string.Join(",", target.Ports)} from {target.Remote ?? "any address (Domain and Private profiles)"}.");
 
             rule = target;
         }
@@ -471,13 +468,35 @@ internal static class SshSetup
             return (record, true);
         }
 
-        var left = new List<string>();
-        foreach (var user in record.CreatedAccounts)
+        var left = new List<SshCreatedAccount>();
+        foreach (var created in record.CreatedAccounts)
         {
+            var user = created.User;
+            if (created.Sid is null)
+            {
+                log($"Local user {user} not deleted: it was recorded without its SID, so it cannot be told from "
+                    + "another account given the same name since. Delete it by hand if it is the agent's.");
+                continue;
+            }
+
+            var current = host.LocalUserSid(user);
+            if (current is null)
+            {
+                log($"Local user {user} is already deleted.");
+                continue;
+            }
+
+            if (!string.Equals(current, created.Sid, StringComparison.OrdinalIgnoreCase))
+            {
+                log($"Local user {user} not deleted: it is another account ({current}) than the one setup-ssh created "
+                    + $"({created.Sid}).");
+                continue;
+            }
+
             if (host.DeleteLocalUser(user, out var warning) is { } error)
             {
                 log($"Error: the local user {user} could not be deleted: {error}");
-                left.Add(user);
+                left.Add(created);
                 continue;
             }
 
@@ -548,12 +567,22 @@ internal static class SshSetup
 
             log("OpenSSH Server installed.");
             installed = true;
+
+            // Recorded at once where %ProgramData%\ssh is there already, so a start that fails next still leaves it
+            // to remove-ssh (a later run finds the capability installed and cannot tell).
+            TryRecordInstalledServer(host);
         }
 
         // Started now so that a first start creates sshd_config and the host keys before the block is written.
         if (host.StartServer() is { } startError)
         {
             log($"Error: the sshd service could not be set to start automatically and started: {startError}");
+            if (installed && !TryRecordInstalledServer(host))
+            {
+                log($"Warning: this run added the OpenSSH Server capability, but {host.ConfigDirectory} does not exist "
+                    + "to record it in, so remove-ssh will not remove it. Remove it by hand if it is not wanted.");
+            }
+
             return false;
         }
 
@@ -561,6 +590,19 @@ internal static class SshSetup
         // Written once sshd has started, which creates %ProgramData%\ssh; every run writes it, so the MSI can tell.
         Record(host, r => installed ? r with { InstalledServer = true } : r);
         return true;
+    }
+
+    private static bool TryRecordInstalledServer(ISshHost host)
+    {
+        try
+        {
+            Record(host, r => r with { InstalledServer = true });
+            return true;
+        }
+        catch (Exception ex) when (ex is DirectoryNotFoundException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The account to set up, under the name sshd matches; null (with the reason logged) when it cannot be.</summary>
@@ -586,15 +628,27 @@ internal static class SshSetup
             return null;
         }
 
-        if (host.CreateLocalUser(account.User) is { } error)
+        var error = host.CreateLocalUser(account.User, out var sid);
+
+        // Only an account this call created is recorded (by its SID, so remove-ssh never deletes a namesake), and
+        // it is recorded even when a later step of the creation failed and it could not be deleted again.
+        if (sid is not null)
+        {
+            Record(host, r => r with
+            {
+                CreatedAccounts =
+                [
+                    .. r.CreatedAccounts.Where(a => !string.Equals(a.User, account.User, StringComparison.OrdinalIgnoreCase)),
+                    new SshCreatedAccount(account.User, sid),
+                ],
+            });
+        }
+
+        if (error is not null)
         {
             log($"Error: the local user {account.User} could not be created: {error}");
             return null;
         }
-
-        Record(host, r => r.CreatedAccounts.Contains(account.User, StringComparer.OrdinalIgnoreCase)
-            ? r
-            : r with { CreatedAccounts = [.. r.CreatedAccounts, account.User] });
 
         // The password is random and never shown: sshd logs a key-authenticated user on without one (S4U).
         log($"Created the local user {account.User} (member of Users, random password that is not stored; "
@@ -804,8 +858,15 @@ internal interface ISshHost
     /// <summary>Stops <c>sshd</c> and removes the OpenSSH Server capability. Null on success, else the reason.</summary>
     string? RemoveServer();
 
-    /// <summary>Creates a local user with a random password that never expires. Null on success, else the reason.</summary>
-    string? CreateLocalUser(string user);
+    /// <summary>
+    /// Creates a local user with a random password that never expires, in Users. Null on success, else the reason.
+    /// <paramref name="sid"/> is the new account's SID whenever this call created it and left it in place (also with
+    /// an error, when a later step failed and it could not be deleted again); null when it created none.
+    /// </summary>
+    string? CreateLocalUser(string user, out string? sid);
+
+    /// <summary>The local user's SID (<c>S-1-5-...</c>), or null when there is no such user.</summary>
+    string? LocalUserSid(string user);
 
     /// <summary>The file's text, or null when it does not exist.</summary>
     string? ReadText(string path);

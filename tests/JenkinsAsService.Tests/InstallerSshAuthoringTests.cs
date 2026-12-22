@@ -54,7 +54,8 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         rows["WriteSshConfig"].Should().EndWith("AND JENKINS_CONNECTION_MODE ~= \"Ssh\"");
         rows["SetupSsh"].Should().Be(rows["WriteSshConfig"]);
         rows["RollbackSetupSsh"].Should().Be(rows["WriteSshConfig"]);
-        rows["SnapshotSsh"].Should().Be(rows["WriteSshConfig"]);
+        rows["SnapshotSsh"].Should().Be(rows["WriteSshConfig"] + " AND NOT RollbackDisabled",
+            "with rollback disabled nothing restores a snapshot, so none is taken");
         rows["DiscardSshSnapshot"].Should().Be(rows["WriteSshConfig"]);
         rows["RemoveSsh"].Should().Contain("REMOVE=\"ALL\"").And.Contain("NOT UPGRADINGPRODUCTCODE");
     }

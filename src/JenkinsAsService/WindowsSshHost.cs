@@ -160,8 +160,21 @@ internal sealed class WindowsSshHost : ISshHost
         return null;
     }
 
-    public string? CreateLocalUser(string user)
+    public string? LocalUserSid(string user)
     {
+        try
+        {
+            return AccountSid.Resolve(".\\" + user).Value;
+        }
+        catch (IdentityNotMappedException)
+        {
+            return null;
+        }
+    }
+
+    public string? CreateLocalUser(string user, out string? sid)
+    {
+        sid = null;
         var info = new UserInfo1
         {
             Name = user,
@@ -173,7 +186,8 @@ internal sealed class WindowsSshHost : ISshHost
         var status = NativeMethods.NetUserAdd(null, 1, ref info, out _);
         if (status == NerrUserExists)
         {
-            return null; // created meanwhile; AccountExists asked first
+            // Created meanwhile by someone else (AccountExists asked first): used, but not this call's to record.
+            return null;
         }
 
         if (status != 0)
@@ -193,9 +207,23 @@ internal sealed class WindowsSshHost : ISshHost
         {
             var member = new LocalGroupMembersInfo0 { Sid = handle.AddrOfPinnedObject() };
             var added = NativeMethods.NetLocalGroupAddMembers(null, groupName, 0, ref member, 1);
-            return added is 0 or ErrorMemberInAlias
-                ? null
-                : $"the user was created, but adding it to {groupName} failed with {added} ({new Win32Exception(added).Message}).";
+            if (added is 0 or ErrorMemberInAlias)
+            {
+                sid = userSid.Value;
+                return null;
+            }
+
+            // Deleted again, so a retry creates it afresh and adds it then; kept (and recorded) only if that fails.
+            var reason = $"adding it to {groupName} failed with {added} ({new Win32Exception(added).Message})";
+            var deleted = NativeMethods.NetUserDel(null, user);
+            if (deleted is 0 or NerrUserNotFound)
+            {
+                return $"{reason}, so it was deleted again.";
+            }
+
+            sid = userSid.Value;
+            return $"the user was created, but {reason}, and deleting it again failed with {deleted} "
+                + $"({new Win32Exception(deleted).Message}). Add it to {groupName} by hand.";
         }
         finally
         {
@@ -264,7 +292,7 @@ internal sealed class WindowsSshHost : ISshHost
     public bool? FirewallRuleExists(string name, out string? error)
     {
         var (exit, output) = RunTool(WindowsPowerShell, EncodedPowerShell(
-            $"$n = '{name}'; @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object {{ $_.Name -eq $n }}).Count; '{EndMarker}'"),
+            $"$ErrorActionPreference = 'Stop'; $n = '{name}'; @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object {{ $_.Name -eq $n }}).Count; '{EndMarker}'"),
             ToolTimeout);
         var lines = ScriptLines(output);
         if (exit == 0 && lines is [.., var count] && int.TryParse(count, CultureInfo.InvariantCulture, out var found))

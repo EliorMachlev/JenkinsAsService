@@ -838,7 +838,7 @@
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork3" After="WriteNetwork2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="SnapshotSsh" After="WriteNetwork3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+      <Custom Action="SnapshotSsh" After="WriteNetwork3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot; AND NOT RollbackDisabled" />
       <Custom Action="RollbackSetupSsh" After="SnapshotSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
       <Custom Action="SetupSsh" After="RollbackSetupSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
       <Custom Action="DiscardSshSnapshot" After="SetupSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />

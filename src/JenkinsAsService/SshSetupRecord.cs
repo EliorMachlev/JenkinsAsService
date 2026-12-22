@@ -9,10 +9,10 @@ namespace JenkinsAsService;
 /// default shell it replaced. The MSI also looks for the file to offer those switches on its Remove page.
 /// </summary>
 /// <param name="InstalledServer">setup-ssh added the OpenSSH Server capability.</param>
-/// <param name="CreatedAccounts">The local accounts setup-ssh created.</param>
+/// <param name="CreatedAccounts">The local accounts setup-ssh created, each with the SID it was created with.</param>
 /// <param name="SetShell">The default shell setup-ssh wrote, or null when it never wrote one.</param>
 /// <param name="PreviousShell">The default shell before setup-ssh first wrote one (null: unset, i.e. cmd).</param>
-internal sealed record SshSetupRecord(bool InstalledServer, IReadOnlyList<string> CreatedAccounts, string? SetShell,
+internal sealed record SshSetupRecord(bool InstalledServer, IReadOnlyList<SshCreatedAccount> CreatedAccounts, string? SetShell,
     string? PreviousShell)
 {
     internal const string FileName = "jenkinsasservice_setup.txt";
@@ -39,8 +39,9 @@ internal sealed record SshSetupRecord(bool InstalledServer, IReadOnlyList<string
             record = line[..equals].Trim() switch
             {
                 "InstalledServer" => record with { InstalledServer = value == "1" },
-                "CreatedAccount" when value.Length > 0 && !record.CreatedAccounts.Contains(value, StringComparer.OrdinalIgnoreCase)
-                    => record with { CreatedAccounts = [.. record.CreatedAccounts, value] },
+                "CreatedAccount" when SshCreatedAccount.Parse(value) is { } created
+                    && !record.CreatedAccounts.Any(a => string.Equals(a.User, created.User, StringComparison.OrdinalIgnoreCase))
+                    => record with { CreatedAccounts = [.. record.CreatedAccounts, created] },
                 "SetShell" => record with { SetShell = value.Length > 0 ? value : null },
                 "PreviousShell" => record with { PreviousShell = value.Length > 0 ? value : null },
                 _ => record,
@@ -57,7 +58,7 @@ internal sealed record SshSetupRecord(bool InstalledServer, IReadOnlyList<string
             "# Written by JenkinsAsService setup-ssh: what remove-ssh may undo. Delete it to keep these on uninstall.",
             $"InstalledServer={(InstalledServer ? "1" : "0")}",
         };
-        lines.AddRange(CreatedAccounts.Select(a => $"CreatedAccount={a}"));
+        lines.AddRange(CreatedAccounts.Select(a => $"CreatedAccount={a.Format()}"));
         if (SetShell is not null)
         {
             lines.Add($"SetShell={SetShell}");
@@ -66,6 +67,23 @@ internal sealed record SshSetupRecord(bool InstalledServer, IReadOnlyList<string
 
         return string.Join("\n", lines) + "\n";
     }
+}
+
+/// <summary>
+/// A local account setup-ssh created: <c>user|S-1-5-...</c> in the record. <paramref name="Sid"/> is null for a line
+/// with the name only, which remove-ssh never deletes (it cannot tell that account from a later one of that name).
+/// </summary>
+internal sealed record SshCreatedAccount(string User, string? Sid)
+{
+    internal static SshCreatedAccount? Parse(string value)
+    {
+        var bar = value.IndexOf('|', StringComparison.Ordinal);
+        var user = (bar < 0 ? value : value[..bar]).Trim();
+        var sid = bar < 0 ? null : value[(bar + 1)..].Trim();
+        return user.Length == 0 ? null : new SshCreatedAccount(user, string.IsNullOrEmpty(sid) ? null : sid);
+    }
+
+    internal string Format() => Sid is null ? User : $"{User}|{Sid}";
 }
 
 /// <summary>What <c>remove-ssh</c> undoes beyond sshd's files, each only as far as <see cref="SshSetupRecord"/> allows.</summary>

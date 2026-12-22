@@ -939,6 +939,83 @@ public sealed class SshSetupTests
     private static readonly SshShell Pwsh = new(@"C:\Program Files\PowerShell\7\pwsh.exe", IsCmd: false);
     private static readonly SshRemoveOptions Everything = new(RemoveServer: true, RestoreShell: true, DeleteAccount: true);
 
+    private static SshCreatedAccount Created(string user) => new(user, FakeSshHost.SidOf(user));
+
+    [Fact]
+    public void Only_the_account_setup_created_is_deleted_not_a_namesake()
+    {
+        var host = new FakeSshHost();
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+        host.Sids["jenkins"] = "S-1-5-21-replaced";
+        var log = new List<string>();
+
+        SshSetup.Remove(host, log.Add, new SshRemoveOptions(DeleteAccount: true)).Should().BeTrue();
+
+        host.Accounts.Should().Contain("jenkins");
+        host.Calls.Should().NotContain(c => c.StartsWith("DeleteLocalUser", StringComparison.Ordinal));
+        log.Should().Contain(l => l.Contains("not deleted: it is another account (S-1-5-21-replaced)", StringComparison.Ordinal));
+        host.Files.Should().NotContainKey(host.Path(SshSetupRecord.FileName), "it is no longer setup-ssh's to delete");
+    }
+
+    [Fact]
+    public void An_account_recorded_by_name_only_is_never_deleted()
+    {
+        var host = new FakeSshHost();
+        host.Accounts.Add("jenkins");
+        host.Files[host.Path(SshSetupRecord.FileName)] = "InstalledServer=0\nCreatedAccount=jenkins\n";
+        var log = new List<string>();
+
+        SshSetup.Remove(host, log.Add, new SshRemoveOptions(DeleteAccount: true)).Should().BeTrue();
+
+        host.Accounts.Should().Contain("jenkins");
+        log.Should().Contain(l => l.Contains("recorded without its SID", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_account_created_meanwhile_by_someone_else_is_used_but_not_recorded()
+    {
+        var host = new FakeSshHost { CreateUserExisted = true };
+
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
+
+        host.Files.Should().NotContainKey(host.Path(SshSetupRecord.FileName));
+    }
+
+    [Fact]
+    public void An_account_created_but_left_half_set_up_is_still_recorded()
+    {
+        var host = new FakeSshHost { CreateUserError = "the user was created, but adding it to Users failed with 5." };
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeFalse();
+
+        RecordOf(host).CreatedAccounts.Should().BeEquivalentTo([Created("jenkins")]);
+        log[^1].Should().Contain("adding it to Users failed");
+    }
+
+    [Fact]
+    public void A_capability_installed_before_sshd_failed_to_start_is_recorded()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled, StartError = "1053" };
+
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeFalse();
+
+        RecordOf(host).InstalledServer.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_rollback_sets_the_recorded_rule_again_even_when_the_state_file_already_matches()
+    {
+        var host = new FakeSshHost();
+        var target = new SshFirewallState([2200], "10.0.0.0/24", DisabledStockRule: false);
+        SshFirewallState.Write(host, target);
+        host.FirewallRules[SshSetup.FirewallRuleName] = "2200";
+
+        SshSetup.RestoreFirewall(host, target, _ => { }).Should().BeTrue();
+
+        host.FirewallRules[SshSetup.FirewallRuleName].Should().Be("2200 10.0.0.0/24");
+    }
+
     private static SshSetupRecord RecordOf(FakeSshHost host) =>
         SshSetupRecord.Parse(host.ReadText(host.Path(SshSetupRecord.FileName)));
 
@@ -949,7 +1026,7 @@ public sealed class SshSetupTests
 
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
 
-        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, ["jenkins"], Pwsh.Path, @"C:\tools\bash.exe"));
+        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, [Created("jenkins")], Pwsh.Path, @"C:\tools\bash.exe"));
     }
 
     [Fact]
@@ -961,7 +1038,7 @@ public sealed class SshSetupTests
         SshSetup.Apply(Options(new SshShell(@"C:\Windows\System32\cmd.exe", IsCmd: true)), host, _ => { }).Should().BeTrue();
 
         // The server and account were there by then, but setup-ssh still added them; the shell to put back is the first.
-        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, ["jenkins"], @"C:\Windows\System32\cmd.exe", null));
+        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, [Created("jenkins")], @"C:\Windows\System32\cmd.exe", null));
     }
 
     [Fact]
@@ -985,7 +1062,7 @@ public sealed class SshSetupTests
 
         host.Calls.Should().NotContain(c => c.StartsWith("DeleteLocalUser", StringComparison.Ordinal)).And.NotContain("RemoveServer");
         host.DefaultShell.Should().Be(Pwsh.Path);
-        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, ["jenkins"], Pwsh.Path, null),
+        RecordOf(host).Should().BeEquivalentTo(new SshSetupRecord(true, [Created("jenkins")], Pwsh.Path, null),
             "what is still in place stays setup-ssh's to undo later");
     }
 
@@ -1089,7 +1166,7 @@ public sealed class SshSetupTests
 
         RecordOf(host).Should().BeEquivalentTo(serverFails
             ? new SshSetupRecord(true, [], null, null)
-            : new SshSetupRecord(false, ["jenkins"], null, null), "it lists only what is left");
+            : new SshSetupRecord(false, [Created("jenkins")], null, null), "it lists only what is left");
         host.Files[host.Path("sshd_config")].Should().NotContain(SshdConfigEditor.AuthorizedKeysFileName, "sshd's files are undone anyway");
         log.Should().Contain(l => l.Contains("still lists what could not be removed, so remove-ssh can be run again", StringComparison.Ordinal));
 
@@ -1116,11 +1193,11 @@ public sealed class SshSetupTests
     [Fact]
     public void The_record_round_trips_and_ignores_what_it_does_not_know()
     {
-        var record = new SshSetupRecord(true, ["jenkins", "builder"], Pwsh.Path, null);
+        var record = new SshSetupRecord(true, [Created("jenkins"), new SshCreatedAccount("builder", null)], Pwsh.Path, null);
 
         SshSetupRecord.Parse(record.Format()).Should().BeEquivalentTo(record);
-        SshSetupRecord.Parse("garbage\r\nCreatedAccount=a\r\nCreatedAccount=A\r\nFuture=1\r\n").Should()
-            .BeEquivalentTo(SshSetupRecord.Empty with { CreatedAccounts = ["a"] });
+        SshSetupRecord.Parse("garbage\r\nCreatedAccount=a|S-1-5-21-9\r\nCreatedAccount=A\r\nCreatedAccount=|S-1\r\nFuture=1\r\n")
+            .Should().BeEquivalentTo(SshSetupRecord.Empty with { CreatedAccounts = [new SshCreatedAccount("a", "S-1-5-21-9")] });
         SshSetupRecord.Parse(null).Should().BeEquivalentTo(SshSetupRecord.Empty);
     }
 
@@ -1537,11 +1614,17 @@ public sealed class SshSetupTests
             return InstallError;
         }
 
+        public string? StartError { get; set; }
+
         public string? StartServer()
         {
             Calls.Add("StartServer");
-            State = SshServerState.Running;
-            return null;
+            if (StartError is null)
+            {
+                State = SshServerState.Running;
+            }
+
+            return StartError;
         }
 
         /// <summary>RestartServer's answers in turn (null = success); once used up, success.</summary>
@@ -1564,12 +1647,27 @@ public sealed class SshSetupTests
 
         public Dictionary<string, string> WindowsNames { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public string? CreateLocalUser(string user)
+        /// <summary>The SID each account resolves to now; <see cref="SidOf"/> when not set.</summary>
+        public Dictionary<string, string> Sids { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public static string SidOf(string user) => $"S-1-5-21-{user.ToLowerInvariant()}";
+
+        /// <summary>NetUserAdd found the account there already (created meanwhile).</summary>
+        public bool CreateUserExisted { get; set; }
+
+        /// <summary>Created, then a later step failed and it could not be deleted again.</summary>
+        public string? CreateUserError { get; set; }
+
+        public string? CreateLocalUser(string user, out string? sid)
         {
             Calls.Add($"CreateLocalUser {user}");
             Accounts.Add(user);
-            return null;
+            sid = CreateUserExisted ? null : SidOf(user);
+            return CreateUserError;
         }
+
+        public string? LocalUserSid(string user) =>
+            Accounts.Contains(user) ? Sids.GetValueOrDefault(user) ?? SidOf(user) : null;
 
         public string? DeleteUserError { get; set; }
 

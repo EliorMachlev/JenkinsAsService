@@ -303,6 +303,19 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
+    public void A_silent_ssh_write_checks_its_impersonation_inputs_before_writing()
+    {
+        // Its protected values (a proxy password) are written as the --impersonate identity, so a run without one
+        // fails instead of protecting them as the caller.
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--cm", "Ssh", "--secret", "", "--url", "", "--mode", "", "--impersonate"],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1);
+        File.Exists(SecretWriter.ConfigPath(_tempDir)).Should().BeFalse();
+    }
+
+    [Fact]
     public void A_silent_inbound_write_still_needs_a_url()
     {
         var code = UpdateSecretCommand.Run(
