@@ -283,6 +283,11 @@
         "keywords": ["key review", "signing key", "fingerprint", "rotation", "release signing key", "signer_fingerprint"]
       },
       {
+        "title": "ClusterFuzzLite fuzzing",
+        "url": "ci-cd.html#clusterfuzzlite",
+        "keywords": ["fuzzing", "clusterfuzzlite", "atheris", "fuzz", "oss-fuzz", "fuzz-crashes", "scorecard fuzzing"]
+      },
+      {
         "title": "MSI install / upgrade / uninstall test",
         "url": "ci-cd.html#msi-lifecycle",
         "keywords": ["msi test", "upgrade test", "install test", "custom action", "wix_upgrade_detected", "lifecycle", "ci"]

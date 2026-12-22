@@ -314,7 +314,7 @@
     <h3 id="security-txt">Renew security.txt (<code>.github/workflows/renew-security-txt.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> keep <a href="https://jenkinsasservice.machlev.org/.well-known/security.txt"><code>/.well-known/security.txt</code></a> (<a href="https://www.rfc-editor.org/rfc/rfc9116">RFC 9116</a>, source <code>docs/.well-known/security.txt</code>) valid: its <code>Expires</code> must stay under a year ahead, so it is renewed about every eleven months. <code>docs/.nojekyll</code> makes GitHub Pages serve the <code>.well-known</code> folder</li>
-      <li><strong>Rule:</strong> <code>.github/scripts/security_txt.py</code>. <code>check</code> fails on a line that is not a comment or a field, no <code>Contact</code>, an <code>Expires</code> that is missing, repeated, not an RFC 3339 time, under 30 days or over a year away, a link that is not <code>https</code>, or no <code>Canonical</code> naming the site in <code>docs/CNAME</code>. <code>status</code> calls it due under 120 days; <code>renew</code> writes a date 335 days ahead</li>
+      <li><strong>Rule:</strong> <code>.github/scripts/security_txt.py</code>. <code>check</code> fails on a line that is not a comment or a field or that has a control character, no <code>Contact</code>, an <code>Expires</code> that is missing, repeated, not an RFC 3339 time, under 30 days or over a year away, a link that is not <code>https</code>, or no <code>Canonical</code> naming the site in <code>docs/CNAME</code>. <code>status</code> calls it due under 120 days; <code>renew</code> writes a date 335 days ahead</li>
       <li><strong>Trigger:</strong> the 1st of every month at 05:17 UTC and <code>workflow_dispatch</code>; on a pull request that touches the file, <code>docs/CNAME</code> or the script, only its tests and <code>check</code> run</li>
       <li><strong>Output:</strong> when due, opens (or comments on) the issue <em>Renew security.txt</em> with the commands to run and fails; the first run after the renewal closes it. Only that job holds <code>issues: write</code>. It cannot commit the renewal: the rulesets refuse any push made with <code>GITHUB_TOKEN</code></li>
     </ul>
@@ -325,6 +325,15 @@
       <li><strong>Rule:</strong> <code>.github/scripts/check_signing_key.py</code> computes the fingerprint from the PEM and fails, naming the file, when any of the others differs, so a rotation cannot leave one behind</li>
       <li><strong>Trigger:</strong> every pull request touching one of those files or the script; every 2 January at 08:17 UTC and <code>workflow_dispatch</code></li>
       <li><strong>Output:</strong> on the schedule, the issue <em>Key review &lt;year&gt;</em> with a checklist (no copy of the private key outside the secret, the secret&rsquo;s scope to the <code>release</code> environment, whether to rotate, the commit signing key, security.txt&rsquo;s contact, any scheduled workflow GitHub has disabled) and the fingerprint check&rsquo;s result; a re-run that year comments on it while open. It holds no key material and asks for none</li>
+    </ul>
+
+    <h3 id="clusterfuzzlite">ClusterFuzzLite (<code>.github/workflows/clusterfuzzlite.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> coverage-guided fuzzing of the Python in <code>.github/scripts</code> that reads text from outside the repository. The service is C#, which <a href="https://google.github.io/clusterfuzzlite/">ClusterFuzzLite</a> does not support; the xUnit suite covers its parsers</li>
+      <li><strong>Targets</strong> (<code>.clusterfuzzlite/</code>, <a href="https://github.com/google/atheris">Atheris</a>): <code>fuzz_security_txt.py</code> (the check never prints a multi-line message, <code>expires</code> refuses with its own message, <code>renew</code> changes only the one <code>Expires</code> line or refuses, seeded with the published file) and <code>fuzz_ci_parsers.py</code> (a pin replaced in a workflow reads back and leaves the others alone; a digest written into a workflow is 64 hex digits; a release version is ASCII; an audit issue&rsquo;s table cells carry no Markdown table or mention characters; a sign-off identity normalizes idempotently). Neither runs git or reaches the network</li>
+      <li><strong>Image:</strong> <code>gcr.io/oss-fuzz-base/base-builder-python</code>, pinned by digest in <code>.clusterfuzzlite/Dockerfile</code> (Dependabot <code>docker</code>)</li>
+      <li><strong>Trigger:</strong> 3 minutes (<code>code-change</code>) on a pull request or push to <code>main</code> touching the targets, the fuzzed scripts or <code>docs/.well-known/security.txt</code>; 10 minutes (<code>batch</code>) Thursdays at 04:41 UTC and <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> a crash fails the run and its input is uploaded as the artifact <code>fuzz-crashes</code> for 7 days. No <code>github-token</code> is passed to the actions, so there is no stored corpus and no pull request comment</li>
     </ul>
 
     <h2 id="dependabot">Dependabot (<code>.github/dependabot.yml</code>)</h2>
@@ -357,6 +366,11 @@
     <ul>
       <li><code>pip</code> covers <code>/.github/semgrep</code>, <code>/.github/zizmor</code>, <code>/.github/arbitre</code>, <code>/.github/betterleaks</code> and <code>/.github/html-lint</code>: each tool and its whole dependency tree, hash-pinned in a <code>requirements.txt</code>. Dependabot re-runs <code>pip-compile</code>, so the hashes are regenerated with the versions; the updates arrive as one grouped PR rather than one per package.</li>
       <li><code>npm</code> covers <code>/.github/html-lint</code> (Stylelint and its config, from <code>package-lock.json</code>), grouped as <code>stylelint</code>.</li>
+    </ul>
+
+    <h3 id="dependabot-docker">Fuzzing image (<code>docker</code>)</h3>
+    <ul>
+      <li>Covers <code>/.clusterfuzzlite</code>: the digest of the <a href="#clusterfuzzlite">ClusterFuzzLite</a> base image</li>
     </ul>
 
     <h3 id="dependabot-cooldown">Cooldown</h3>
@@ -447,6 +461,12 @@
             <td>Repository practices; published score and SARIF in code scanning</td>
           </tr>
           <tr>
+            <td>Fuzzing</td>
+            <td>ClusterFuzzLite (Atheris)</td>
+            <td>PR (fuzzed scripts)/weekly</td>
+            <td>Crashes and broken invariants in the Python CI scripts that read outside input</td>
+          </tr>
+          <tr>
             <td>Runner egress</td>
             <td>harden-runner</td>
             <td>Every job</td>
@@ -515,7 +535,7 @@
 
     <pre data-lang="powershell"><code>Select-String -Path .github/workflows/*.yml -Pattern 'uses:' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique</code></pre>
 
-    <p>The action set is small and deliberately so: <code>actions/checkout</code>, <code>actions/setup-dotnet</code>, <code>actions/setup-python</code> (Semgrep, zizmor, arbitre, Betterleaks, html5validator), <code>actions/upload-artifact</code>, <code>actions/download-artifact</code>, <code>actions/dependency-review-action</code>, <code>github/codeql-action/*</code> (init / analyze / upload-sarif, always pinned to one consistent SHA), <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code>, <code>step-security/harden-runner</code>, <code>actions/attest-build-provenance</code> and <code>ossf/scorecard-action</code>. The rules for changing it:</p>
+    <p>The action set is small and deliberately so: <code>actions/checkout</code>, <code>actions/setup-dotnet</code>, <code>actions/setup-python</code> (Semgrep, zizmor, arbitre, Betterleaks, html5validator), <code>actions/upload-artifact</code>, <code>actions/download-artifact</code>, <code>actions/dependency-review-action</code>, <code>github/codeql-action/*</code> (init / analyze / upload-sarif, always pinned to one consistent SHA), <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code>, <code>step-security/harden-runner</code>, <code>actions/attest-build-provenance</code>, <code>ossf/scorecard-action</code> and <code>google/clusterfuzzlite/actions/*</code> (build_fuzzers / run_fuzzers). The rules for changing it:</p>
     <ul>
       <li>Never replace a SHA pin with a floating tag, even temporarily.</li>
       <li>New tooling should run through <code>pip</code>/<code>npm</code>/<code>pwsh</code> in a <code>run:</code> step rather than adding an action, when that is practical &mdash; this is why HTML/CSS linting and PSScriptAnalyzer need no new pins.</li>
@@ -541,7 +561,7 @@
       <li><strong>Other Branches Security</strong> (every other branch): signed commits and the same code-scanning rule. Repository admins bypass it.</li>
       <li><strong>Branch Protection</strong> (every branch except <code>dependabot/**</code>): only admins may create, delete or force-push a branch.</li>
       <li><strong>Tag Protection</strong> (every tag): a tag cannot be deleted, moved or force-updated, and must point at a signed commit. Creating one is allowed, because <code>release.yml</code> creates the release tag. Admins bypass it, to remove a mistaken tag.</li>
-      <li><strong>Actions:</strong> every <code>uses:</code> must be a full commit SHA (GitHub refuses to start a workflow otherwise). Only GitHub-owned actions and five others may run: <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code> and the <code>aquasecurity/setup-trivy</code> it calls, <code>step-security/harden-runner</code>, <code>ossf/scorecard-action</code>. The <code>GITHUB_TOKEN</code> is read-only by default and cannot approve pull requests, and commits made on the web need a sign-off.</li>
+      <li><strong>Actions:</strong> every <code>uses:</code> must be a full commit SHA (GitHub refuses to start a workflow otherwise). Only GitHub-owned actions and six others may run: <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code> and the <code>aquasecurity/setup-trivy</code> it calls, <code>step-security/harden-runner</code>, <code>ossf/scorecard-action</code>, and <code>google/clusterfuzzlite</code>&rsquo;s actions. The <code>GITHUB_TOKEN</code> is read-only by default and cannot approve pull requests, and commits made on the web need a sign-off.</li>
     </ul>
     <p>A new required check must come from a job that runs on <strong>every</strong> pull request to <code>main</code> (no <code>paths</code> filter), or every pull request that skips it waits forever; the check&rsquo;s name is the job&rsquo;s <code>name:</code>. An action from a new owner must be added to the allow-list before the workflow that uses it is merged, or the workflow fails to start. Whether anything reached <code>main</code> past these rules anyway is checked daily by the <a href="#audit-main">audit of main</a>.</p>
 

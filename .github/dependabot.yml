@@ -107,3 +107,11 @@ updates:
       stylelint:
         patterns:
           - "*"
+
+  # The ClusterFuzzLite base image's digest (.clusterfuzzlite/Dockerfile).
+  - package-ecosystem: docker
+    directory: /.clusterfuzzlite
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
