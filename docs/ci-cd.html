@@ -195,7 +195,7 @@
       <li><strong>Tool:</strong> <a href="https://github.com/gitleaks/gitleaks-action">gitleaks/gitleaks-action@v3.0.0</a></li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 05:00 UTC</li>
       <li><strong>Coverage:</strong> <code>fetch-depth: 0</code> &mdash; scans all commits</li>
-      <li><strong>Scanner version:</strong> pinned with <code>GITLEAKS_VERSION</code> (the action&rsquo;s built-in default lags the gitleaks releases); bumped by hand</li>
+      <li><strong>Scanner version:</strong> pinned with <code>GITLEAKS_VERSION</code> (the action&rsquo;s built-in default lags the gitleaks releases); checked weekly by <a href="#pinned-tools">Pinned tools</a></li>
     </ul>
 
     <h3 id="betterleaks">Betterleaks (<code>.github/workflows/betterleaks.yml</code>)</h3>
@@ -210,7 +210,7 @@
     <h3 id="trufflehog">TruffleHog (<code>.github/workflows/trufflehog.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> a third secret scan of the full git history, with TruffleHog&rsquo;s provider-specific detectors</li>
-      <li><strong>Tool:</strong> <a href="https://github.com/trufflesecurity/trufflehog">TruffleHog</a> <code>trufflehog git file://. --no-verification --results=verified,unknown,unverified --json</code>, the release binary checked against the SHA-256 pinned in the workflow before it is unpacked (bumped by hand with the release&rsquo;s digest)</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/trufflesecurity/trufflehog">TruffleHog</a> <code>trufflehog git file://. --no-verification --results=verified,unknown,unverified --json</code>, the release binary checked against the SHA-256 pinned in the workflow before it is unpacked (version and digest checked weekly by <a href="#pinned-tools">Pinned tools</a>)</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 05:40 UTC, <code>workflow_dispatch</code></li>
       <li><strong>Coverage:</strong> <code>fetch-depth: 0</code> &mdash; every commit on every branch</li>
       <li><strong>Output:</strong> the JSON goes only to <code>.github/scripts/trufflehog_gate.py</code> (unit-tested in the same job), which skips values listed in <code>.github/trufflehog/ignore.txt</code> by SHA-256 (<code>EXCEPTIONS.md</code> #12: 10 reviewed non-secret URLs) and fails on anything else with an annotation naming detector, file, line, commit and value hash &mdash; never the value. No verification: candidates are never sent to their providers, and the job&rsquo;s egress allow-list would block it.</li>
@@ -240,7 +240,7 @@
     <ul>
       <li><strong>Trigger:</strong> <code>workflow_call</code> with inputs <code>scan-type</code> (default: <code>fs</code>) and <code>scan-ref</code> (default: <code>.</code>)</li>
       <li><strong>Steps:</strong> checkout &rarr; trivy &rarr; upload-sarif (<code>if: always()</code>)</li>
-      <li><strong>Scanner version:</strong> the trivy binary is pinned with the action&rsquo;s <code>version</code> input rather than left at the action&rsquo;s older default; bumped by hand</li>
+      <li><strong>Scanner version:</strong> the trivy binary is pinned with the action&rsquo;s <code>version</code> input rather than left at the action&rsquo;s older default; checked weekly by <a href="#pinned-tools">Pinned tools</a></li>
       <li><strong>Exceptions:</strong> <code>.trivyignore.yaml</code>, passed with the action&rsquo;s <code>trivyignores</code> input: one entry per advisory id, restricted to one file with <code>paths</code>, with a <code>statement</code> and an <code>expired_at</code> date after which the finding is reported again. Each entry is recorded in <code>EXCEPTIONS.md</code>.</li>
       <li><strong>Versioning:</strong> all actions SHA-pinned (see <a href="#action-versioning-policy">Action Versioning Policy</a> below)</li>
     </ul>
@@ -302,6 +302,14 @@
       <li><strong>Fix a failure:</strong> <code>git rebase --signoff origin/main</code>, then <code>git push --force-with-lease</code> (CONTRIBUTING.md, &ldquo;Developer Certificate of Origin&rdquo;)</li>
     </ul>
 
+    <h3 id="pinned-tools">Pinned tools (<code>.github/workflows/pinned-tools.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> Dependabot for the scanner pins no ecosystem covers: <code>GITLEAKS_VERSION</code> (<code>gitleaks.yml</code>), the trivy <code>version</code> input (<code>trivy-reusable.yml</code>), and <code>TRUFFLEHOG_VERSION</code> with <code>TRUFFLEHOG_SHA256</code> (<code>trufflehog.yml</code>)</li>
+      <li><strong>Rule:</strong> <code>.github/scripts/pinned_tools.py</code> finds each tool&rsquo;s newest stable GitHub release at least 7 days old (the cooldown <code>dependabot.yml</code> gives every ecosystem). A pinned SHA-256 comes from the digest GitHub records for the asset and must match the project&rsquo;s own checksums file; a release with neither fails that tool rather than trusting a hash of the download. It never downgrades</li>
+      <li><strong>Trigger:</strong> Mondays at 05:23 UTC and <code>workflow_dispatch</code>; on a pull request that touches a pin or the script, only the offline tests run, which also check that every pin the script names is still in its workflow, exactly once</li>
+      <li><strong>Output:</strong> a newer release opens (or comments on) the issue <em>Update pinned tools</em> and fails the run; the next run with nothing outdated closes it. Only that job holds <code>issues: write</code>. It cannot commit the bump: the rulesets refuse any push made with <code>GITHUB_TOKEN</code>, so the maintainer runs <code>python3 -I .github/scripts/pinned_tools.py --apply</code> on a branch and opens a pull request, whose scans show what the new scanner version finds</li>
+    </ul>
+
     <h2 id="dependabot">Dependabot (<code>.github/dependabot.yml</code>)</h2>
 
     <p>Weekly automated PRs using <strong>grouped updates</strong> to reduce noise:</p>
@@ -325,12 +333,12 @@
     <h3 id="dependabot-actions">GitHub Actions (<code>github-actions</code>)</h3>
     <ul>
       <li>All action version bumps grouped into a single weekly PR, covering the workflows <em>and</em> the local composite actions under <code>.github/actions/*</code></li>
-      <li>Not covered by any ecosystem, so bumped by hand: the trivy binary (<code>version</code> input) and the gitleaks binary (<code>GITLEAKS_VERSION</code>)</li>
+      <li>Not covered by any ecosystem: the trivy binary (<code>version</code> input), the gitleaks binary (<code>GITLEAKS_VERSION</code>) and the TruffleHog archive (<code>TRUFFLEHOG_VERSION</code>, <code>TRUFFLEHOG_SHA256</code>). <a href="#pinned-tools">Pinned tools</a> checks them weekly with the same cooldown</li>
     </ul>
 
     <h3 id="dependabot-pip">CI tools (<code>pip</code>, <code>npm</code>)</h3>
     <ul>
-      <li><code>pip</code> covers <code>/.github/semgrep</code>, <code>/.github/zizmor</code>, <code>/.github/arbitre</code> and <code>/.github/html-lint</code>: each tool and its whole dependency tree, hash-pinned in a <code>requirements.txt</code>. Dependabot re-runs <code>pip-compile</code>, so the hashes are regenerated with the versions; the updates arrive as one grouped PR rather than one per package.</li>
+      <li><code>pip</code> covers <code>/.github/semgrep</code>, <code>/.github/zizmor</code>, <code>/.github/arbitre</code>, <code>/.github/betterleaks</code> and <code>/.github/html-lint</code>: each tool and its whole dependency tree, hash-pinned in a <code>requirements.txt</code>. Dependabot re-runs <code>pip-compile</code>, so the hashes are regenerated with the versions; the updates arrive as one grouped PR rather than one per package.</li>
       <li><code>npm</code> covers <code>/.github/html-lint</code> (Stylelint and its config, from <code>package-lock.json</code>), grouped as <code>stylelint</code>.</li>
     </ul>
 

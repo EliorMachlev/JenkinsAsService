@@ -60,8 +60,9 @@ updates:
         update-types: ["version-update:semver-major"]
 
   # Workflows plus the local composite actions under .github/actions, which Dependabot only scans when
-  # their directories are listed. Not covered by any ecosystem, so bumped by hand: the trivy binary
-  # (trivy-reusable.yml) and the gitleaks binary (gitleaks.yml). Semgrep is the pip entry below.
+  # their directories are listed. Not covered by any ecosystem: the trivy binary (trivy-reusable.yml),
+  # the gitleaks binary (gitleaks.yml) and the TruffleHog archive (trufflehog.yml), which pinned-tools.yml
+  # checks weekly with the same cooldown. Semgrep is the pip entry below.
   - package-ecosystem: github-actions
     directories:
       - /
@@ -84,6 +85,7 @@ updates:
       - /.github/semgrep
       - /.github/zizmor
       - /.github/arbitre
+      - /.github/betterleaks
       - /.github/html-lint
     schedule:
       interval: weekly

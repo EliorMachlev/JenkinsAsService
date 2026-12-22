@@ -46,5 +46,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The action's built-in default is gitleaks 8.24.3; pin the scanner to the latest release explicitly
-          # (not "latest", which resolves at run time). Not tracked by Dependabot - re-check on action bumps.
+          # (not "latest", which resolves at run time). Not tracked by Dependabot: pinned-tools.yml checks it weekly.
           GITLEAKS_VERSION: 8.30.1

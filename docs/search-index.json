@@ -268,6 +268,11 @@
         "keywords": ["audit", "audit main", "unsigned commit", "signed commits", "web-flow", "baseline", "ruleset bypass", "detection"]
       },
       {
+        "title": "Pinned tools check",
+        "url": "ci-cd.html#pinned-tools",
+        "keywords": ["pinned tools", "gitleaks version", "trivy version", "trufflehog version", "sha256", "cooldown", "update pinned tools"]
+      },
+      {
         "title": "MSI install / upgrade / uninstall test",
         "url": "ci-cd.html#msi-lifecycle",
         "keywords": ["msi test", "upgrade test", "install test", "custom action", "wix_upgrade_detected", "lifecycle", "ci"]

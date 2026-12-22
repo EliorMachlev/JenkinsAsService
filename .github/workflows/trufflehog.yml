@@ -22,8 +22,8 @@ permissions:
 
 env:
   # The release binary, checked against the SHA-256 pinned here before it is unpacked: a moved tag or a
-  # replaced asset fails the job. Bump the version with its release's digest
-  # (gh release view v<version> -R trufflesecurity/trufflehog --json assets).
+  # replaced asset fails the job. pinned-tools.yml checks for a new release weekly;
+  # python3 -I .github/scripts/pinned_tools.py --apply bumps both lines.
   TRUFFLEHOG_VERSION: 3.100.2
   TRUFFLEHOG_SHA256: 95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6
 

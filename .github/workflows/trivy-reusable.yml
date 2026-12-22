@@ -57,8 +57,8 @@ jobs:
         with:
           # The action's own default binary is v0.70.0; pin the scanner itself to the latest release rather
           # than "latest", which resolves at run time and so is exactly the unpinned download the SHA pins
-          # exist to avoid. Not tracked by Dependabot: re-check on each trivy-action bump, and drop this line
-          # once the action's default catches up.
+          # exist to avoid. Not tracked by Dependabot: pinned-tools.yml checks it weekly; drop this line once
+          # the action's default catches up.
           version: v0.77.0
           # Per-advisory, per-file, expiring exceptions; each one is listed in EXCEPTIONS.md. The action
           # hands a single .yaml file to trivy as TRIVY_IGNOREFILE (YAML ignore files are not auto-loaded).
