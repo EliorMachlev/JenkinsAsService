@@ -757,6 +757,10 @@ sc.exe delete Jenkins</code></pre>
     --repo EliorMachlev/JenkinsAsService `
     --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code></pre>
     <p>It fails if the file was changed after the build, or was built anywhere other than this repository's release workflow. Releases published before attestations were added have none.</p>
+    <p>Releases are also <strong>immutable</strong>: once published, a release's assets cannot be replaced or added to, its tag cannot be moved to another commit, and the tag name is never reused, even if the release is deleted. GitHub signs a release attestation binding the tag to its commit and to the SHA-256 of every asset, so these check that a tag still names the commit and the files it was published with:</p>
+    <pre data-lang="powershell"><code>gh release verify 1.0.4 --repo EliorMachlev/JenkinsAsService
+gh release verify-asset 1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>
+    <p>The first prints the tag's commit and every asset's digest; the second fails unless the file is one of that release's assets, unchanged. A few of the earliest releases predate immutable releases and have no release attestation.</p>
     <h4 id="verify-signature">Without the GitHub CLI: the signed checksums</h4>
     <p>The checksums file lists the SHA-256 of every asset, and <code>JenkinsAsService_&lt;version&gt;_checksums.json.sig</code> is an ECDSA P-256 / SHA-256 signature over it, made by the release workflow with a key that never leaves the repository's <code>release</code> environment. The public key is <a href="release-signing-key.pem"><code>release-signing-key.pem</code></a> (also in the repository under <code>docs/</code>); its SHA-256 fingerprint (of the DER public key) is:</p>
     <pre><code>d43cf7b509316402ffb237ae755781af8af29c6dd9588196662728f28c61bbe1</code></pre>

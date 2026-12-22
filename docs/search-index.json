@@ -240,7 +240,7 @@
       {
         "title": "Release provenance (attestations)",
         "url": "ci-cd.html#release",
-        "keywords": ["provenance", "attestation", "slsa", "sigstore", "gh attestation verify", "release environment"]
+        "keywords": ["provenance", "attestation", "slsa", "sigstore", "gh attestation verify", "release environment", "immutable release", "gh release verify", "verify-asset", "signed tag"]
       },
       {
         "title": "Dependabot",
