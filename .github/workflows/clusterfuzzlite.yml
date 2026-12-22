@@ -11,14 +11,6 @@ name: ClusterFuzzLite
 
 on:
   pull_request:
-    paths:
-      - .clusterfuzzlite/**
-      - .github/scripts/security_txt.py
-      - .github/scripts/pinned_tools.py
-      - .github/scripts/audit_main_commits.py
-      - .github/scripts/check_dco.py
-      - .github/workflows/clusterfuzzlite.yml
-      - docs/.well-known/security.txt
   push:
     branches: [main]
     paths:
@@ -42,8 +34,29 @@ permissions:
   contents: read
 
 jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        .clusterfuzzlite/**
+        .github/scripts/security_txt.py
+        .github/scripts/pinned_tools.py
+        .github/scripts/audit_main_commits.py
+        .github/scripts/check_dco.py
+        .github/workflows/clusterfuzzlite.yml
+        docs/.well-known/security.txt
+        .github/workflows/changed-paths.yml
+
   fuzz:
     name: Fuzz (ClusterFuzzLite)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

@@ -6,7 +6,6 @@ on:
     paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py" ]
   pull_request:
     branches: [ "main" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py" ]
 
 # A newer push to the same PR supersedes a run still going; runs on main always finish.
 concurrency:
@@ -17,8 +16,26 @@ permissions:
   contents: read
 
 jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        docs/**
+        .github/workflows/html-lint.yml
+        .github/scripts/check_doc_links.py
+        .github/scripts/security_txt.py
+        .github/workflows/changed-paths.yml
+
   lint:
     name: Lint Docs
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

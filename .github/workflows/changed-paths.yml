@@ -1,0 +1,78 @@
+name: Changed paths
+# Called by the workflows whose checks only matter for some files (zizmor, arbitre, Lint Docs, ...). A
+# path filter on `pull_request` would keep them from reporting at all on other pull requests, so they
+# could not be required checks. Instead they run on every pull request, call this first, and skip their
+# real job when none of the pull request's files match: a skipped job counts as passed for a required
+# check, and the job still runs, and must pass, whenever it matters.
+#
+# Callers gate on `!cancelled() && (needs.<id>.result != 'success' || needs.<id>.outputs.changed == 'true')`,
+# so if this job fails the check runs anyway instead of being skipped (fail towards checking).
+# Any event other than a pull request (push, schedule, manual) counts as changed.
+
+on:
+  workflow_call:
+    inputs:
+      paths:
+        description: Newline-separated fnmatch patterns (`*` also matches `/`, so `docs/**` is every file under docs/).
+        required: true
+        type: string
+    outputs:
+      changed:
+        description: "'true' when the event is not a pull request or one of its files matches."
+        value: ${{ jobs.match.outputs.changed }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  match:
+    name: Match the changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    outputs:
+      changed: ${{ steps.match.outputs.changed }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+
+      # No checkout: the file list comes from the API (renames list their old path too).
+      - name: Match
+        id: match
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          PATTERNS: ${{ inputs.paths }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "Not a pull request ($EVENT): run the check."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
+          python3 -I - "$RUNNER_TEMP/files.txt" <<'PYEOF' >> "$GITHUB_OUTPUT"
+          import fnmatch, os, sys
+          patterns = [p.strip() for p in os.environ["PATTERNS"].splitlines() if p.strip()]
+          if not patterns:
+              sys.exit("no patterns given")
+          with open(sys.argv[1], encoding="utf-8") as f:
+              files = [line.rstrip("\n") for line in f if line.strip()]
+          hits = [f for f in files if any(fnmatch.fnmatchcase(f, p) for p in patterns)]
+          for f in hits:
+              print(f"matches: {f}", file=sys.stderr)
+          print(f"{len(hits)} of {len(files)} changed file(s) match", file=sys.stderr)
+          print(f"changed={'true' if hits else 'false'}")
+          PYEOF

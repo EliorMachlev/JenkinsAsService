@@ -17,12 +17,6 @@ on:
     - cron: '17 5 1 * *'
   workflow_dispatch:
   pull_request:
-    paths:
-      - docs/.well-known/**
-      - docs/CNAME
-      - .github/scripts/security_txt.py
-      - .github/scripts/test_security_txt.py
-      - .github/workflows/renew-security-txt.yml
 
 # Scheduled and manual runs queue rather than cancel (each may open or close the issue); a newer push to
 # the same pull request supersedes a run still going.
@@ -43,9 +37,27 @@ defaults:
     shell: bash
 
 jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        docs/.well-known/**
+        docs/CNAME
+        .github/scripts/security_txt.py
+        .github/scripts/test_security_txt.py
+        .github/workflows/renew-security-txt.yml
+        .github/workflows/changed-paths.yml
+
   check:
     name: Check security.txt
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -15,14 +15,6 @@ on:
     - cron: '17 8 2 1 *'
   workflow_dispatch:
   pull_request:
-    paths:
-      - docs/release-signing-key.pem
-      - docs/installation.html
-      - Security.md
-      - .github/workflows/release.yml
-      - .github/scripts/check_signing_key.py
-      - .github/scripts/test_security_txt.py
-      - .github/workflows/key-review.yml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -38,9 +30,29 @@ defaults:
     shell: bash
 
 jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        docs/release-signing-key.pem
+        docs/installation.html
+        Security.md
+        .github/workflows/release.yml
+        .github/scripts/check_signing_key.py
+        .github/scripts/test_security_txt.py
+        .github/workflows/key-review.yml
+        .github/workflows/changed-paths.yml
+
   fingerprints:
     name: Check the signing key fingerprints
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

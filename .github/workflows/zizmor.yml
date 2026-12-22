@@ -13,10 +13,6 @@ on:
       - '.github/zizmor/**'
   pull_request:
     branches: [ "main" ]
-    paths:
-      - '.github/workflows/**'
-      - '.github/actions/**'
-      - '.github/zizmor/**'
   schedule:
     - cron: '20 7 * * 1'
   workflow_dispatch:
@@ -36,8 +32,25 @@ env:
   SARIF_SHA: ${{ github.event.pull_request.head.sha || '' }}
 
 jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        .github/workflows/**
+        .github/actions/**
+        .github/zizmor/**
+        .github/workflows/changed-paths.yml
+
   zizmor:
     name: zizmor
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
