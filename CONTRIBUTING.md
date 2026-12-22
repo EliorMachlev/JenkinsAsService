@@ -97,6 +97,17 @@ Use a descriptive prefix:
 - Use [Conventional Commits](https://www.conventionalcommits.org/) format: `feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `test:`
 - Keep commits focused — one logical change per commit
 - Write clear commit messages that explain *what* and *why*
+- Sign off every commit (`git commit -s`): see below
+
+### Developer Certificate of Origin
+
+By signing off a commit you certify the [Developer Certificate of Origin](https://developercertificate.org/): you wrote the change, or have the right to submit it under the project's license. `git commit -s` adds the trailer, with the name and e-mail address of your git identity:
+
+```
+Signed-off-by: Ada Lovelace <ada@example.org>
+```
+
+The **DCO** check fails a pull request if any commit it adds has no `Signed-off-by:` trailer naming that commit's author (case and spaces ignored). Merge commits and Dependabot's own pull requests are exempt. To sign off commits you already made: `git rebase --signoff origin/main`, then `git push --force-with-lease`. A commit someone else wrote needs their own sign-off. Commits made on github.com get it automatically (the repository requires it).
 
 ### What Happens After You Submit
 
@@ -112,6 +123,7 @@ Every push and PR triggers:
 | Check | What it does |
 |---|---|
 | **Build** | Restore, build, and test on .NET 10 |
+| **DCO** | Every commit is signed off by its author (pull requests only) |
 | **CodeQL** | Static analysis for C# vulnerabilities |
 | **Semgrep** | Pattern-based SAST, secret detection and GitHub Actions checks; any finding fails the check |
 | **Gitleaks**, **Betterleaks**, **TruffleHog** | Three engines scan the whole git history for leaked secrets |

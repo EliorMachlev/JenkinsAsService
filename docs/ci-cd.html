@@ -294,6 +294,14 @@
       <li><strong>Output:</strong> findings open (or update) the issue <em>Unexpected commit on main</em> and fail the run; the next clean run closes it. An audit that cannot finish (an API error, a missing baseline) opens <em>The audit of main failed</em>. Only the reporting jobs hold <code>issues: write</code>; the audit itself reads. The checker is unit-tested in the same job</li>
     </ul>
 
+    <h3 id="dco">DCO (<code>.github/workflows/dco.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> the <a href="https://developercertificate.org/">Developer Certificate of Origin</a>: every commit a pull request adds carries a <code>Signed-off-by:</code> trailer naming its author, as <code>git commit -s</code> writes it (case and spaces ignored). Merge commits and Dependabot&rsquo;s own pull requests are exempt</li>
+      <li><strong>Trusted checker:</strong> <code>.github/scripts/check_dco.py</code> and its tests are taken from the pull request&rsquo;s <strong>base</strong> commit, so a pull request cannot replace the checker with one that always passes; only the pull request that first adds it runs its own copy</li>
+      <li><strong>Trigger:</strong> every pull request, with no path filter, so it can be a required check</li>
+      <li><strong>Fix a failure:</strong> <code>git rebase --signoff origin/main</code>, then <code>git push --force-with-lease</code> (CONTRIBUTING.md, &ldquo;Developer Certificate of Origin&rdquo;)</li>
+    </ul>
+
     <h2 id="dependabot">Dependabot (<code>.github/dependabot.yml</code>)</h2>
 
     <p>Weekly automated PRs using <strong>grouped updates</strong> to reduce noise:</p>
