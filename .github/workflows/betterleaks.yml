@@ -49,9 +49,9 @@ jobs:
 
       # Default rules, no validation (-v would send candidate secrets to their providers). --redact keeps
       # secret values out of the log and the report. Exit 1 = findings, 2 = an error or incomplete scan;
-      # both fail the job.
+      # both fail the job. --ignore-file skips reviewed non-secret values by hash (EXCEPTIONS.md #11).
       - name: Scan the git history
-        run: betterleaks git . --redact --output betterleaks.json
+        run: betterleaks git . --redact --ignore-file .github/betterleaks/.betterleaksignore --output betterleaks.json
 
       - name: Upload the report
         if: failure() && hashFiles('betterleaks.json') != ''

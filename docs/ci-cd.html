@@ -201,10 +201,10 @@
     <h3 id="betterleaks">Betterleaks (<code>.github/workflows/betterleaks.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> a second secret scan of the full git history, with another engine and rule set than gitleaks</li>
-      <li><strong>Tool:</strong> <a href="https://github.com/betterleaks/betterleaks">Betterleaks</a> <code>betterleaks git . --redact</code>, installed from PyPI (<code>betterleaks-cli</code>) with <code>--require-hashes</code> (<code>.github/betterleaks/requirements.txt</code>, kept current by Dependabot)</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/betterleaks/betterleaks">Betterleaks</a> <code>betterleaks git . --redact --ignore-file .github/betterleaks/.betterleaksignore</code>, installed from PyPI (<code>betterleaks-cli</code>) with <code>--require-hashes</code> (<code>.github/betterleaks/requirements.txt</code>, kept current by Dependabot)</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 05:20 UTC, <code>workflow_dispatch</code></li>
       <li><strong>Coverage:</strong> <code>fetch-depth: 0</code> &mdash; added lines of every commit on every branch and tag</li>
-      <li><strong>Output:</strong> any finding fails the job unless <code>EXCEPTIONS.md</code> lists it; findings are in the log and, on failure, a redacted <code>betterleaks-report</code> JSON artifact (v2 has no SARIF reporter). No validation: candidate secrets are never sent to their providers.</li>
+      <li><strong>Output:</strong> any finding fails the job unless <code>EXCEPTIONS.md</code> lists it (#11: 20 reviewed non-secret values, ignored by the SHA-256 of their exact bytes); findings are in the log and, on failure, a redacted <code>betterleaks-report</code> JSON artifact (v2 has no SARIF reporter). No validation: candidate secrets are never sent to their providers.</li>
     </ul>
 
     <h3 id="dependency-review">Dependency Review (<code>.github/workflows/dependency-review.yml</code>)</h3>

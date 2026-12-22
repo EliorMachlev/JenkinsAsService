@@ -28,6 +28,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 | [8](#8-dependabot-net-sdk-major-versions) | Dependabot `ignore` | .NET SDK major versions in `global.json` | `.github/dependabot.yml` (dotnet-sdk) | next target-framework change | none |
 | [9](#9-historical-dismissals-on-github) | GitHub code scanning: 118 dismissed alerts (Codacy PSScriptAnalyzer / Remark-lint, DevSkim) | the removed `JenkinsAsService.ps1` script, `README.md`, `.github/ISSUE_TEMPLATE/bug_report.md` | Dismissed on GitHub's Security tab | none (tools no longer run) | none |
 | [10](#10-semgrep-mutable-action-tag-on--local-actions) | Semgrep `yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag` | the whole scan (rule switched off) | `--exclude-rule` in [`.github/workflows/semgrep.yml`](.github/workflows/semgrep.yml) | when the rule understands `$/` | [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183) |
+| [11](#11-betterleaks-test-fixtures-and-doc-examples-in-the-history) | Betterleaks `generic-password`, `generic-credential-uri`, `generic-api-key` | 20 exact values (35 findings) in the git history: test fixtures, doc examples, config-key names | SHA-256 fingerprints in [`.github/betterleaks/.betterleaksignore`](.github/betterleaks/.betterleaksignore) | when a value is removed from the history (never: the history is not rewritten) | [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183) |
 
 ### 1. Semgrep's pinned `mcp` and `wcmatch` advisories
 
@@ -112,6 +113,13 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 - **Why it's acceptable:** it fires on every `uses: $/.github/actions/...` and `uses: $/.github/workflows/...` line (25 at the time). `$/` is GitHub's reference to the workflow's own repository at the commit being run, which zizmor's `self-repository` audit asks for because `./` means whatever is checked out in the workspace. There is no tag to pin: the reference is already the running commit. The rule's actual concern, third-party actions not pinned to a SHA, is still enforced by zizmor's `unpinned-uses` (fails `zizmor.yml` at medium and above) and by arbitre.
 - **What exactly is excluded:** this one rule, for the whole scan, with `--exclude-rule`. This is wider than "the narrowest exclusion" asks for: per-line `nosemgrep` markers on every local-action line were the alternative, and the maintainer chose the rule switch (as CurrenciX does). Every other `p/github-actions` rule still runs.
 - **When it goes:** when the rule recognises `$/`; then remove the `--exclude-rule` line and this row and section.
+
+### 11. Betterleaks: test fixtures and doc examples in the history
+
+- **What the rules say:** a string looks like a password, an API key, or a URL with a password in it (`user:pass@host`).
+- **Why it's acceptable:** the first full-history scan found 35 matches of 20 distinct values. Each was recovered from git and checked: test fixtures (`stored-http`, `pa55`, `SENTINEL-pw`, `s3cr3t-jnlp-token`, ...), documentation examples of the URL-credential refusal (`user:pass@host`), and identifiers the generic rules read as values (`HttpPassword`, `JAS_IMPERSONATE_PASSWORD`, `--basic-auth-password-env`). None is a credential, and most sit in old commits that cannot be changed without rewriting the history.
+- **What exactly is excluded:** only those 20 exact values, by the SHA-256 of their bytes, listed one per entry with the value and file in a comment above it. Every rule still runs over the whole history; any other value, including a real secret in the same files, still fails the job. No path, rule or commit is excluded.
+- **When it goes:** an entry can go when its value is no longer anywhere in the history, which in practice is never. Add an entry only after checking the value is not a secret, and copy its `match.fingerprint` from the redacted `betterleaks-report` artifact.
 
 ### Decided
 

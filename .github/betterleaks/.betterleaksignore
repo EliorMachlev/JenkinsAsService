@@ -1,0 +1,47 @@
+# Betterleaks ignore file (EXCEPTIONS.md #11). Passed with --ignore-file in betterleaks.yml.
+# Each entry is the SHA-256 of one exact flagged value; it suppresses that value only, anywhere
+# in the history, so any other value still fails the scan. Every value below is a test fixture,
+# a documentation example or an identifier (a config key, a variable name), never a credential.
+# Add an entry only after checking the value is not a secret; copy `match.fingerprint` from the
+# redacted betterleaks-report artifact and add the row's value and file in the comment above it.
+
+# generic-api-key: 's3cr3t-jnlp-token' in AgentSecretFileTests.cs
+5e80d2cbae368a9a91ecf670a3e38a20c37548cfd19d3a0088d2712e59efa462
+# generic-credential-uri: '8443?contact=a' in InstallerUrlPrecheckAuthoringTests.cs
+eb94cce396bef840b6a3e3e835261d6bfa38160f36cfa67c99b820965592dcc2
+# generic-credential-uri: 'pa55' in UpdateSecretVerificationTests.cs
+6fcb5c247e745f625b524676ff53a8280d309762f246385973f32830fe311a0a
+# generic-credential-uri: 'pass' in ControllerUrl.cs, Security.md, UpdateSecretVerificationTests.cs, configuration.html
+d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1
+# generic-credential-uri: 'pw' in UpdateSecretVerificationTests.cs
+30c952fab122c3f9759f02a6d95c3758b246b4fee239957b2d4fee46e26170c4
+# generic-credential-uri: 'SENTINEL-p' in UpdateSecretVerificationTests.cs
+70342036e3186b44ed36019852bb133a85808404e9bf2c2295a2ec17e4657f5b
+# generic-credential-uri: 'SENTINEL-pw' in UpdateSecretCommandTests.cs
+7ae25fd41281a1ddcfe0116f4c0322527482457ffed792846c2140e788ef48c6
+# generic-password: '--basic-auth-password-env' in UpdateSecretCommand.cs, UpdateSecretOptions.cs
+b66f4ad25a08d5a27bb0f8f8be8ef1200c8e684e707e265686bb2974d9c371fe
+# generic-password: 'AQAAblob' in SshModeTests.cs
+d7a74f669edc13797644b4724aeb384b2c42490694f3a6ce0f16c90dfc7a4b3f
+# generic-password: 'ciphertext' in configuration.html
+305531dcc50ebca31cf1d5b31e9fc76ed51f66b3b6dd5a030c6539ae6532f979
+# generic-password: 'http-password-sentinel' in AgentCommandLineTests.cs
+1e49e2041673f302b593bc4146eeab5bf7f7b661ca2252206fae3e9413122048
+# generic-password: 'HttpPassword' in ConfigKeys.cs
+860fdcad39456d09c0642eb6fcfe8fafe1903690c99c58ef87d8298adc51d68c
+# generic-password: 'JAS_IMPERSONATE_PASSWORD' in Package.wxs
+3c4aec572fe15609cf9cfe444c02974e95652b753367ade24e59861ff10d5d8c
+# generic-password: 'JENKINS_BASIC_AUTH_PASSWORD' in InstallerConnectionOptionsAuthoringTests.cs
+880dea9bad1fec7ffa6c6ac332f489ff79f57ad2dacd0a2b6a9e33124c6623ef
+# generic-password: 'not-valid-base64!!!' in ProxyCredentialTests.cs
+9121e104bf356b8df019ae49c978ad85b15f488ad32abbc42ae232e743f34a96
+# generic-password: 'ProxyPassword' in ConfigKeys.cs
+c3a6c7dddcfe7923052f0adbfcf143f593c72141949111b6878aeaa27c9f1aa4
+# generic-password: 'stored' in SupervisionLoopTests.cs
+87b04e58961f9a99d853d4046a0b5b793e7c3e4bbd21f5aca8fb17c20cdb1d8b
+# generic-password: 'stored-form' in SecretWriterPreviewTests.cs
+d648b3a6b2dec39f5145e3afe27d14d2e47e62e78e853ca5dcdb52779846436b
+# generic-password: 'stored-http' in CachingSecretResolverTests.cs
+0f261272b615b525f78b7ab1574568ef3feebc3ca91c0445f4bdd95713e8d455
+# generic-password: 'stored-proxy' in CachingSecretResolverTests.cs
+22f0656b48c3508683e31b8441ff8450397dfe98493205249169f4f364ee4660
