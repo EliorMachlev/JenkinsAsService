@@ -160,6 +160,35 @@ internal sealed class WindowsSshHost : ISshHost
         return null;
     }
 
+    /// <summary>
+    /// The security descriptor sshd gives <c>%ProgramData%\ssh</c> when its first start creates it
+    /// (<c>create_prgdata_ssh_folder</c> in Win32-OpenSSH's <c>wmain_sshd.c</c>); it checks a folder that exists already.
+    /// </summary>
+    internal const string ConfigDirectorySddl = "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)";
+
+    public string? CreateConfigDirectory()
+    {
+        if (Directory.Exists(ConfigDirectory))
+        {
+            return null;
+        }
+
+        try
+        {
+            var security = new DirectorySecurity();
+            security.SetSecurityDescriptorSddlForm(ConfigDirectorySddl);
+
+            // SeRestorePrivilege: the owner is the Administrators group, which SYSTEM may not otherwise assign.
+            SecurityPrivileges.Run(() => new DirectoryInfo(ConfigDirectory).Create(security));
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.Security.SecurityException)
+        {
+            return ex.Message;
+        }
+    }
+
     public string? LocalUserSid(string user)
     {
         try

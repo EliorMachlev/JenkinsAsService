@@ -554,6 +554,7 @@ internal static class SshSetup
     private static bool EnsureServer(ISshHost host, Action<string> log)
     {
         var installed = false;
+        var recorded = false;
         if (host.ServerState() == SshServerState.NotInstalled)
         {
             log("Installing the OpenSSH Server Windows capability (this can take several minutes)...");
@@ -568,16 +569,23 @@ internal static class SshSetup
             log("OpenSSH Server installed.");
             installed = true;
 
-            // Recorded at once where %ProgramData%\ssh is there already, so a start that fails next still leaves it
-            // to remove-ssh (a later run finds the capability installed and cannot tell).
-            TryRecordInstalledServer(host);
+            // Recorded at once, so a start that fails next still leaves it to remove-ssh (a later run finds the
+            // capability installed and cannot tell). sshd creates %ProgramData%\ssh on its first start; it is made
+            // here first, with exactly the owner and DACL sshd gives it (and checks when it finds it there).
+            if (host.CreateConfigDirectory() is { } directoryError)
+            {
+                log($"Warning: {host.ConfigDirectory} could not be created ahead of sshd ({directoryError}); the "
+                    + "install is recorded once sshd has started.");
+            }
+
+            recorded = TryRecordInstalledServer(host);
         }
 
         // Started now so that a first start creates sshd_config and the host keys before the block is written.
         if (host.StartServer() is { } startError)
         {
             log($"Error: the sshd service could not be set to start automatically and started: {startError}");
-            if (installed && !TryRecordInstalledServer(host))
+            if (installed && !recorded && !TryRecordInstalledServer(host))
             {
                 log($"Warning: this run added the OpenSSH Server capability, but {host.ConfigDirectory} does not exist "
                     + "to record it in, so remove-ssh will not remove it. Remove it by hand if it is not wanted.");
@@ -857,6 +865,12 @@ internal interface ISshHost
 
     /// <summary>Stops <c>sshd</c> and removes the OpenSSH Server capability. Null on success, else the reason.</summary>
     string? RemoveServer();
+
+    /// <summary>
+    /// Creates <see cref="ConfigDirectory"/> as sshd's first start would (owner Administrators; SYSTEM and Administrators
+    /// full, Authenticated Users read), when it is missing. Null on success or when it exists, else the reason.
+    /// </summary>
+    string? CreateConfigDirectory();
 
     /// <summary>
     /// Creates a local user with a random password that never expires, in Users. Null on success, else the reason.

@@ -394,7 +394,7 @@ public sealed class SshSetupTests
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
 
         host.Calls.Should().Equal(
-            "InstallServer", "StartServer", "AccountExists jenkins", "CreateLocalUser jenkins",
+            "InstallServer", "CreateConfigDirectory", "StartServer", "AccountExists jenkins", "CreateLocalUser jenkins",
             $"ValidateConfig {host.Path("sshd_config" + SshSetup.CandidateSuffix)}",
             "CopyFile sshd_config sshd_config.jenkinsasservice.undo",
             $"WriteAuthorizedKeys {host.Path(SshdConfigEditor.AuthorizedKeysFileName)} jenkins",
@@ -1001,6 +1001,58 @@ public sealed class SshSetupTests
         SshSetup.Apply(Options(), host, _ => { }).Should().BeFalse();
 
         RecordOf(host).InstalledServer.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_failed_first_start_with_no_ssh_folder_yet_is_recorded_and_a_retry_can_remove_the_server()
+    {
+        // A fresh install: %ProgramData%\ssh does not exist until something creates it.
+        var host = new FakeSshHost { State = SshServerState.NotInstalled, StartError = "1053", ConfigDirectoryExists = false };
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeFalse();
+
+        host.Calls.Should().StartWith(["InstallServer", "CreateConfigDirectory", "StartServer"]);
+        RecordOf(host).InstalledServer.Should().BeTrue("the folder was made before sshd's start failed");
+        log.Should().NotContain(l => l.Contains("will not remove it", StringComparison.Ordinal));
+
+        host.StartError = null;
+        SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue("the retry finds the capability installed");
+        RecordOf(host).InstalledServer.Should().BeTrue("the retry keeps what the first run recorded");
+
+        SshSetup.Remove(host, _ => { }, new SshRemoveOptions(RemoveServer: true)).Should().BeTrue();
+        host.State.Should().Be(SshServerState.NotInstalled);
+    }
+
+    [Fact]
+    public void An_ssh_folder_that_cannot_be_made_ahead_leaves_the_record_to_after_the_start()
+    {
+        var host = new FakeSshHost
+        {
+            State = SshServerState.NotInstalled, ConfigDirectoryExists = false, CreateDirectoryError = "Access is denied.",
+        };
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeTrue();
+
+        log.Should().Contain(l => l.Contains("could not be created ahead of sshd (Access is denied.)", StringComparison.Ordinal));
+        RecordOf(host).InstalledServer.Should().BeTrue("sshd's own start made the folder");
+    }
+
+    [Fact]
+    public void Both_a_folder_that_cannot_be_made_and_a_failed_start_are_warned_about()
+    {
+        var host = new FakeSshHost
+        {
+            State = SshServerState.NotInstalled, ConfigDirectoryExists = false, CreateDirectoryError = "Access is denied.",
+            StartError = "1053",
+        };
+        var log = new List<string>();
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.Contains("so remove-ssh will not remove it", StringComparison.Ordinal));
+        host.Files.Should().NotContainKey(host.Path(SshSetupRecord.FileName));
     }
 
     [Fact]
@@ -1616,12 +1668,25 @@ public sealed class SshSetupTests
 
         public string? StartError { get; set; }
 
+        /// <summary>Whether %ProgramData%\ssh exists: writes into it fail while it does not.</summary>
+        public bool ConfigDirectoryExists { get; set; } = true;
+
+        public string? CreateDirectoryError { get; set; }
+
+        public string? CreateConfigDirectory()
+        {
+            Calls.Add("CreateConfigDirectory");
+            ConfigDirectoryExists |= CreateDirectoryError is null;
+            return CreateDirectoryError;
+        }
+
         public string? StartServer()
         {
             Calls.Add("StartServer");
             if (StartError is null)
             {
                 State = SshServerState.Running;
+                ConfigDirectoryExists = true;
             }
 
             return StartError;
@@ -1700,7 +1765,15 @@ public sealed class SshSetupTests
 
         public string? ReadText(string path) => Files.GetValueOrDefault(path);
 
-        public void WriteText(string path, string text) => Files[path] = text;
+        public void WriteText(string path, string text)
+        {
+            if (!ConfigDirectoryExists && path.StartsWith(ConfigDirectory, StringComparison.Ordinal))
+            {
+                throw new DirectoryNotFoundException($"Could not find a part of the path '{path}'.");
+            }
+
+            Files[path] = text;
+        }
 
         public void WriteAuthorizedKeys(string path, string text, SshAgentAccount reader)
         {

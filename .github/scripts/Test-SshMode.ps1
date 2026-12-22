@@ -219,6 +219,9 @@ $capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
 Write-Host "  OpenSSH Server before the install: $($capability.State)"
 Write-Host "  sshd service: $((Get-Service sshd -ErrorAction SilentlyContinue)?.Status ?? 'not registered')"
 $serverBefore = $capability.State -eq 'Installed'
+# setup-ssh makes %ProgramData%\ssh itself on a fresh install (before sshd's first start), as sshd would.
+$sshDirBefore = Test-Path $sshDir
+Write-Host "  $sshDir before the install: $(if ($sshDirBefore) { 'exists' } else { 'missing' })"
 $shellBefore = (Get-ItemProperty -Path $shellKey -Name 'DefaultShell' -ErrorAction SilentlyContinue)?.DefaultShell
 Write-Host "  OpenSSH default shell before the install: $($shellBefore ?? '(unset: cmd)')"
 
@@ -393,6 +396,12 @@ if (Test-Path $keysFile) {
 }
 Assert-That (Test-BlockPresent) 'sshd_config has the agent block'
 Assert-That (Test-FirewallRule) "the firewall rule '$firewallRule' exists"
+if (-not $sshDirBefore) {
+    # Made by setup-ssh ahead of sshd: it must carry exactly what sshd's own first start would give it.
+    $dirSddl = (Get-Acl -Path $sshDir).GetSecurityDescriptorSddlForm('Owner, Access')
+    $sshdSddl = 'O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)'
+    Assert-That ($dirSddl -eq $sshdSddl) "$sshDir has sshd's own owner and DACL ($dirSddl)"
+}
 
 # The question the unit tests cannot answer: does the real sshd read the keys file through __PROGRAMDATA__?
 $effective = Invoke-AsSystem -CommandLine "`"$sshdExe`" -T -f `"$sshdConfig`" -C user=$account,host=localhost,addr=127.0.0.1"
