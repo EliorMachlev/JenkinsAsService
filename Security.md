@@ -141,7 +141,7 @@ Six security scans run on every push and pull request (Dependency Review is a pu
 | **Dependency Review** | CVE gate on pull requests (blocks known-vulnerable dependencies) |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV databases) |
 
-The workflows themselves are checked by **zizmor** (template injection, excessive permissions, persisted credentials, impostor or vulnerable actions; medium or above fails) and **arbitre** (workflow lint, ShellCheck), on every change to them. **OpenSSF Scorecard** scores the repository weekly and on every push to `main`.
+The workflows themselves are checked by **zizmor** (template injection, excessive permissions, persisted credentials, impostor or vulnerable actions; any finding fails, auditor persona) and **arbitre** (workflow lint, ShellCheck), on every change to them. **OpenSSF Scorecard** scores the repository weekly and on every push to `main`.
 
 ## Dependencies
 

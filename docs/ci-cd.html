@@ -248,7 +248,7 @@
       <li><strong>Purpose:</strong> security audit of the workflows and local actions: template injection, over-broad permissions, credentials a checkout leaves behind, cache poisoning, unpinned or impostor actions, actions with known vulnerabilities</li>
       <li><strong>Tool:</strong> <a href="https://github.com/zizmorcore/zizmor">zizmor</a>, installed with <code>pip install --require-hashes -r .github/zizmor/requirements.txt</code>; runs online with the job&rsquo;s read token, which the impostor-commit and known-vulnerable-actions audits need</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code> touching <code>.github/workflows</code>, <code>.github/actions</code> or <code>.github/zizmor</code>; Mondays at 07:20 UTC; <code>workflow_dispatch</code></li>
-      <li><strong>Output:</strong> every finding goes to code scanning (category <code>zizmor</code>, on the PR&rsquo;s head commit); a finding of medium severity or above fails the job</li>
+      <li><strong>Output:</strong> every finding goes to code scanning (category <code>zizmor</code>, on the PR&rsquo;s head commit); zizmor runs with <code>--persona=auditor</code>, and any finding, of any severity or confidence, fails the job unless <a href="https://github.com/EliorMachlev/JenkinsAsService/blob/main/EXCEPTIONS.md"><code>EXCEPTIONS.md</code></a> lists it</li>
     </ul>
 
     <h3 id="workflow-lint">Workflow lint (<code>.github/workflows/arbitre.yml</code>)</h3>

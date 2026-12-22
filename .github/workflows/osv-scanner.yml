@@ -22,4 +22,4 @@ jobs:
     uses: $/.github/workflows/trivy-reusable.yml
     permissions:
       contents: read
-      security-events: write
+      security-events: write  # the called job uploads its SARIF

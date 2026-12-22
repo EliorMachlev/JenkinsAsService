@@ -25,8 +25,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
-      actions: read
+      security-events: write  # upload the SARIF
+      actions: read           # upload-sarif reads the run's status
     steps:
       # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
       - name: Harden the runner

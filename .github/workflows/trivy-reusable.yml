@@ -20,11 +20,12 @@ permissions:
 
 jobs:
   trivy:
+    name: trivy
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: write  # upload the SARIF
     steps:
       # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
       - name: Harden the runner

@@ -1,8 +1,8 @@
 name: Zizmor
 # Audits the workflows and local actions for security problems arbitre does not look for: template
 # injection, over-broad permissions, credentials a checkout leaves behind, cache poisoning, unpinned or
-# impostor actions, actions with known vulnerabilities. Every finding goes to code scanning; one of medium
-# severity or above fails the job.
+# impostor actions, actions with known vulnerabilities. Every finding goes to code scanning, and
+# any finding (auditor persona: every severity and confidence) fails the job unless EXCEPTIONS.md lists it.
 
 on:
   push:
@@ -37,11 +37,12 @@ env:
 
 jobs:
   zizmor:
+    name: zizmor
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
+      security-events: write  # upload the SARIF
     steps:
       # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
       - name: Harden the runner
@@ -68,7 +69,7 @@ jobs:
       - name: Audit the workflows
         env:
           GH_TOKEN: ${{ github.token }}
-        run: zizmor --no-exit-codes --format sarif .github/workflows .github/actions > zizmor.sarif
+        run: zizmor --persona=auditor --no-exit-codes --format sarif .github/workflows .github/actions > zizmor.sarif
 
       - name: Upload SARIF to code scanning
         if: always() && hashFiles('zizmor.sarif') != ''
@@ -79,8 +80,9 @@ jobs:
           ref: ${{ env.SARIF_REF }}
           sha: ${{ env.SARIF_SHA }}
 
-      # Every finding is in the upload above; medium and above also fail here.
-      - name: Fail on medium or higher
+      # Every finding is in the upload above, and any finding fails here: every severity and confidence,
+      # including the auditor persona's informational ones. An accepted one goes in EXCEPTIONS.md.
+      - name: Fail on any finding
         env:
           GH_TOKEN: ${{ github.token }}
-        run: zizmor --min-severity medium .github/workflows .github/actions
+        run: zizmor --persona=auditor .github/workflows .github/actions

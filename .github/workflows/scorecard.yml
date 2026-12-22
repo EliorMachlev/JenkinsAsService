@@ -21,11 +21,12 @@ permissions:
 jobs:
   # publish_results allows only Scorecard's approved actions in this job.
   analysis:
+    name: analysis
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-      actions: read
+      actions: read           # Scorecard reads the workflow runs
       security-events: write  # upload the SARIF
       id-token: write         # sign the published result
     steps:
