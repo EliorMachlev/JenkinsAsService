@@ -224,6 +224,14 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
+    public void Every_launch_condition_message_fits_its_column()
+    {
+        // LaunchCondition.Description holds 255 characters too; a longer message is an ICE03 overflow.
+        Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Message")!)
+            .Should().OnlyContain(m => m.Length < 256);
+    }
+
+    [Fact]
     public void Every_launch_condition_fits_its_column()
     {
         // LaunchCondition.Condition holds 255 characters, as CustomAction.Target does.

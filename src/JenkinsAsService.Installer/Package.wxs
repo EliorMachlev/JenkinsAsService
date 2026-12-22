@@ -230,7 +230,7 @@
     <Launch Condition="Installed OR NOT JENKINS_SSH_PORT OR (JENKINS_SSH_PORT &gt;= 1 AND JENKINS_SSH_PORT &lt;= 65535)"
             Message="JENKINS_SSH_PORT must be a number from 1 to 65535 (empty: leave sshd's port as it is)." />
     <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_DPAPI_SCOPE OR JENKINS_DPAPI_SCOPE ~= &quot;Machine&quot;"
-            Message="JENKINS_DPAPI_SCOPE can only be Machine when set through the installer, which runs as SYSTEM. For User scope, install with Machine and then run, as an administrator: JenkinsAsService.exe update-secret --mode Dpapi --dpapi-scope User --impersonate --username ACCOUNT (password in JAS_IMPERSONATE_PASSWORD)." />
+            Message="JENKINS_DPAPI_SCOPE must be Machine in the installer. For User, install with Machine, then as an administrator run: JenkinsAsService.exe update-secret --mode Dpapi --dpapi-scope User --impersonate --username ACCOUNT (password: JAS_IMPERSONATE_PASSWORD)." />
     <Launch Condition="Installed OR NOT DATAFOLDER OR DATAFOLDER &gt;&lt; &quot;:\&quot; OR DATAFOLDER &lt;&lt; &quot;\\&quot;"
             Message="DATAFOLDER must be a full path, such as D:\JenkinsData, or a UNC path. A relative path cannot be used." />
     <Launch Condition="Installed OR NOT INSTALLFOLDER OR INSTALLFOLDER &gt;&lt; &quot;:\&quot; OR INSTALLFOLDER &lt;&lt; &quot;\\&quot;"
