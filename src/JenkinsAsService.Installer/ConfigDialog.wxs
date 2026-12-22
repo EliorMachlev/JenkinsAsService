@@ -83,7 +83,7 @@
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
 
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
-          <Publish Event="NewDialog" Value="InstallDirDlg" />
+          <Publish Event="NewDialog" Value="ConnectionModeDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
           <!-- A format pre-check of the URL, so the two commonest mistakes are caught HERE instead of failing
@@ -135,6 +135,145 @@
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
 
+      </Dialog>
+
+      <!-- ════════════════════════════════════════════════════════════════════
+           Page 0: Connection mode (#113), between the install folder and the Jenkins configuration page
+           ════════════════════════════════════════════════════════════════════ -->
+      <!-- Inbound goes on to the Jenkins configuration pages as before. Ssh goes to SshAgentDlg instead: there is no
+           URL or secret to ask for, and none of the inbound pages (security, advanced, network, agent folders)
+           applies to an agent this service does not run, so SshAgentDlg goes straight to BeforeStartDlg and the
+           execute sequence writes their defaults. -->
+      <Dialog Id="ConnectionModeDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Connection Mode" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="Choose how the Jenkins controller reaches this agent." />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="ModeGroup" Type="RadioButtonGroup" X="20" Y="56" Width="330" Height="76"
+                 Property="JENKINS_CONNECTION_MODE">
+          <RadioButtonGroup Property="JENKINS_CONNECTION_MODE">
+            <RadioButton Value="Inbound" X="0" Y="0" Width="330" Height="34"
+                         Text="Inbound (recommended): this service runs the agent, which connects to the controller with its URL and secret." />
+            <RadioButton Value="Ssh" X="0" Y="40" Width="330" Height="34"
+                         Text="SSH: the controller starts the agent over OpenSSH. Setup installs and configures OpenSSH Server here." />
+          </RadioButtonGroup>
+        </Control>
+
+        <Control Id="SshText" Type="Text" X="25" Y="140" Width="320" Height="80" NoPrefix="yes"
+                 Text="In SSH mode the agent runs as the SSH account instead of the service's virtual account, and the agent secret protection, DLL-load protection and automatic restart do not apply to it. This service then only checks that sshd is running and Java is found." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="InstallDirDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Event="NewDialog" Value="JenkinsConfigDlg" Order="1" Condition="NOT (JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;)" />
+          <Publish Event="NewDialog" Value="SshAgentDlg" Order="2" Condition="JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- ════════════════════════════════════════════════════════════════════
+           SSH agent page (#113): setup-ssh's options
+           ════════════════════════════════════════════════════════════════════ -->
+      <!-- The controller's public key (pasted, or a file of them), the account it logs on as, the OpenSSH default
+           shell and the firewall rule; the Java path is the one the SSH session's launch command runs. Next needs
+           exactly one key source, as the silent install's launch condition does; setup-ssh checks the key itself at
+           install time. The firewall box is the UI-only JAS_SSH_FIREWALL_BOX, seeded by Package.wxs and written back
+           as 1 or 0, for the same reason as the Security Options boxes: an empty forwarded property must keep its
+           default-on. A ticked box keeps remote addresses given on the command line (JENKINS_SSH_FIREWALL=10.0.0.5):
+           1 is written only over an off value. The port field is JENKINS_SSH_PORT itself (blank: leave sshd's port),
+           checked on Next like the launch condition does for a silent install. -->
+      <Dialog Id="SshAgentDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}SSH Agent" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="The controller's key and the account it logs on as. Fields marked * are required." />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="KeyLabel" Type="Text" X="15" Y="54" Width="120" Height="13" NoPrefix="yes"
+                 Text="* Controller public key:" />
+        <Control Id="KeyEdit" Type="Edit" X="135" Y="52" Width="220" Height="16" Property="JENKINS_SSH_KEY" />
+        <Control Id="KeyFileLabel" Type="Text" X="15" Y="78" Width="120" Height="13" NoPrefix="yes"
+                 Text="* or a file of public keys:" />
+        <Control Id="KeyFileEdit" Type="Edit" X="135" Y="76" Width="220" Height="16" Property="JENKINS_SSH_KEY_FILE" />
+
+        <Control Id="AccountLabel" Type="Text" X="15" Y="104" Width="120" Height="13" NoPrefix="yes"
+                 Text="Agent account:" />
+        <Control Id="AccountEdit" Type="Edit" X="135" Y="102" Width="220" Height="16" Property="JENKINS_SSH_ACCOUNT" />
+        <Control Id="AccountHint" Type="Text" X="135" Y="120" Width="220" Height="14" Transparent="yes" NoPrefix="yes"
+                 Text="Blank: jenkins, a local user setup creates." />
+
+        <Control Id="ShellLabel" Type="Text" X="15" Y="140" Width="115" Height="13" NoPrefix="yes"
+                 Text="Default shell:" />
+        <Control Id="ShellGroup" Type="RadioButtonGroup" X="133" Y="138" Width="222" Height="16"
+                 Property="JENKINS_SSH_SHELL">
+          <RadioButtonGroup Property="JENKINS_SSH_SHELL">
+            <RadioButton Value="cmd" X="0" Y="0" Width="52" Height="16" Text="cmd" />
+            <RadioButton Value="powershell" X="54" Y="0" Width="88" Height="16" Text="PowerShell" />
+            <RadioButton Value="pwsh" X="146" Y="0" Width="70" Height="16" Text="pwsh" />
+          </RadioButtonGroup>
+        </Control>
+
+        <Control Id="JavaLabel" Type="Text" X="15" Y="166" Width="115" Height="13" NoPrefix="yes"
+                 Text="Java Path:" />
+        <Control Id="JavaEdit" Type="Edit" X="135" Y="164" Width="220" Height="16" Property="JENKINS_JAVA_PATH" />
+        <Control Id="JavaHint" Type="Text" X="135" Y="182" Width="220" Height="14" Transparent="yes" NoPrefix="yes"
+                 Text="Optional. Leave blank to use JAVA_HOME." />
+
+        <Control Id="FirewallBox" Type="CheckBox" X="15" Y="204" Width="210" Height="17"
+                 Property="JAS_SSH_FIREWALL_BOX" CheckBoxValue="1"
+                 Text="Open the sshd port in Windows Firewall" />
+        <Control Id="PortLabel" Type="Text" X="235" Y="207" Width="48" Height="13" NoPrefix="yes"
+                 Text="sshd port:" />
+        <Control Id="PortEdit" Type="Edit" X="285" Y="204" Width="70" Height="16" Property="JENKINS_SSH_PORT" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="ConnectionModeDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Property="JENKINS_SSH_FIREWALL" Value="1" Order="1"
+                   Condition="JAS_SSH_FIREWALL_BOX AND (NOT JENKINS_SSH_FIREWALL OR JENKINS_SSH_FIREWALL ~= &quot;0&quot; OR JENKINS_SSH_FIREWALL ~= &quot;false&quot; OR JENKINS_SSH_FIREWALL ~= &quot;no&quot; OR JENKINS_SSH_FIREWALL ~= &quot;off&quot;)" />
+          <Publish Property="JENKINS_SSH_FIREWALL" Value="0" Order="2" Condition="NOT JAS_SSH_FIREWALL_BOX" />
+          <Publish Event="SpawnDialog" Value="SshKeyRequiredDlg" Order="3"
+                   Condition="NOT ((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY))" />
+          <Publish Event="SpawnDialog" Value="SshPortInvalidDlg" Order="4"
+                   Condition="((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY)) AND NOT (NOT JENKINS_SSH_PORT OR (JENKINS_SSH_PORT &gt;= 1 AND JENKINS_SSH_PORT &lt;= 65535))" />
+          <Publish Event="NewDialog" Value="BeforeStartDlg" Order="5"
+                   Condition="((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY)) AND (NOT JENKINS_SSH_PORT OR (JENKINS_SSH_PORT &gt;= 1 AND JENKINS_SSH_PORT &lt;= 65535))" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Modal shown when the SSH agent page's port is not blank or a number from 1 to 65535. -->
+      <Dialog Id="SshPortInvalidDlg" Width="260" Height="85" Title="[ProductName] Setup" NoMinimize="yes">
+        <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="40" NoPrefix="yes"
+                 Text="The sshd port must be a number from 1 to 65535. Leave it blank to keep sshd's port as it is (22 by default)." />
+        <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes"
+                 Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <!-- Modal shown when the SSH agent page has no key source, or both. -->
+      <Dialog Id="SshKeyRequiredDlg" Width="260" Height="85" Title="[ProductName] Setup" NoMinimize="yes">
+        <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="40" NoPrefix="yes"
+                 Text="Give the controller's public key in exactly one of the two fields: paste one line of its .pub file, or name a file of public keys." />
+        <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes"
+                 Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
       </Dialog>
 
       <!-- ════════════════════════════════════════════════════════════════════
@@ -610,6 +749,60 @@
       </Dialog>
 
       <!-- ════════════════════════════════════════════════════════════════════
+           Uninstall options for the SSH agent setup (#113)
+           ════════════════════════════════════════════════════════════════════ -->
+      <!-- Remove shows this page only where setup-ssh has run (JAS_SSH_RECORD, its record file, found by AppSearch).
+           Uninstall always removes the agent block, the keys file and the firewall rule; these boxes are the
+           opt-in rest, all cleared by default so an uninstall that is clicked through changes no more than before.
+           Each undoes only what setup-ssh itself added or changed (remove-ssh reads its record): an OpenSSH Server
+           or an account that was there before is never removed, and a shell changed since is left. The boxes set
+           the properties a silent uninstall is given on its command line (RemoveSsh passes them). -->
+      <Dialog Id="SshRemoveDlg" Width="370" Height="270" Title="[ProductName] Setup">
+
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}SSH Agent Setup" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="Advanced: choose what else to remove with the SSH agent." />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="IntroText" Type="Text" X="25" Y="52" Width="320" Height="40" NoPrefix="yes"
+                 Text="Uninstall removes the agent's block from sshd_config, its keys file and its firewall rule. Setup also left the items below, which other users or programs may rely on. Tick one to remove it too; only what setup added or changed is removed." />
+
+        <Control Id="RemoveServerCheck" Type="CheckBox" X="25" Y="98" Width="320" Height="16"
+                 Property="JENKINS_SSH_REMOVE_SERVER" CheckBoxValue="1"
+                 Text="Remove OpenSSH Server, if setup installed it" />
+        <Control Id="RemoveServerNote" Type="Text" X="40" Y="114" Width="305" Height="18" NoPrefix="yes"
+                 Text="Stops SSH for every user of this computer. Can take several minutes." />
+
+        <Control Id="RestoreShellCheck" Type="CheckBox" X="25" Y="136" Width="320" Height="16"
+                 Property="JENKINS_SSH_RESTORE_SHELL" CheckBoxValue="1"
+                 Text="Restore the OpenSSH default shell setup replaced" />
+        <Control Id="RestoreShellNote" Type="Text" X="40" Y="152" Width="305" Height="18" NoPrefix="yes"
+                 Text="Left as it is if it was changed after setup. Applies to every SSH user." />
+
+        <Control Id="DeleteAccountCheck" Type="CheckBox" X="25" Y="174" Width="320" Height="16"
+                 Property="JENKINS_SSH_DELETE_ACCOUNT" CheckBoxValue="1"
+                 Text="Delete the local agent account setup created" />
+        <Control Id="DeleteAccountNote" Type="Text" X="40" Y="190" Width="305" Height="28" NoPrefix="yes"
+                 Text="Deletes its profile folder too, with any workspaces and files in it. An account that existed before setup is never deleted." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Event="NewDialog" Value="BeforeStartDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+
+      </Dialog>
+
+      <!-- ════════════════════════════════════════════════════════════════════
            Before You Start: the page before the confirm page, on every path the wizard takes
            ════════════════════════════════════════════════════════════════════ -->
       <!-- Once it starts, setup cannot be cancelled (InstallProgressDlg below offers no cancel), so this is
@@ -617,8 +810,8 @@
            is not safe. MSI rollback only undoes what Windows Installer itself did: the custom actions that
            write the config, grant the data folder and, on uninstall, purge it are not all undoable, so a setup
            killed part-way (Task Manager, a forced restart, a power loss) can leave files behind.
-           Reached from: the Agent Folders page (fresh install), the install-folder page (upgrade - the
-           configuration pages are skipped) and the Repair / Remove buttons (maintenance). A patch goes from
+           Reached from: the Agent Folders page (fresh Inbound install), the SSH agent page (fresh Ssh install), the install-folder page (upgrade - the
+           configuration pages are skipped) and the Repair / Remove buttons (maintenance; Remove via SshRemoveDlg where setup-ssh has run). A patch goes from
            WelcomeDlg to the confirm page untouched; this product ships no patches. -->
       <Dialog Id="BeforeStartDlg" Width="370" Height="270" Title="[ProductName] Setup">
 
@@ -651,9 +844,11 @@
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
 
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
-          <Publish Event="NewDialog" Value="AgentFoldersDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+          <Publish Event="NewDialog" Value="AgentFoldersDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT (JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;)" />
+          <Publish Event="NewDialog" Value="SshAgentDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
           <Publish Event="NewDialog" Value="InstallDirDlg" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
-          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed" />
+          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed AND NOT (WixUI_InstallMode = &quot;Remove&quot; AND JAS_SSH_RECORD)" />
+          <Publish Event="NewDialog" Value="SshRemoveDlg" Condition="Installed AND WixUI_InstallMode = &quot;Remove&quot; AND JAS_SSH_RECORD" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next"
                  DisableCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT) AND NOT APPROVE_ACCOUNT_CHANGE"
@@ -745,14 +940,18 @@
            so WIX_UPGRADE_DETECTED is the only thing that distinguishes the two paths here, exactly as in the
            InstallExecuteSequence conditions. FindRelatedProducts is sequenced in the UI sequence too, so the
            property is set by the time any of these controls can be clicked. -->
-      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="JenkinsConfigDlg" Order="5"
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="ConnectionModeDlg" Order="5"
                Condition="WIXUI_INSTALLDIR_VALID = &quot;1&quot; AND NOT WIX_UPGRADE_DETECTED" />
       <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="BeforeStartDlg" Order="6"
                Condition="WIXUI_INSTALLDIR_VALID = &quot;1&quot; AND WIX_UPGRADE_DETECTED" />
       <!-- Repair and Remove go through BeforeStartDlg too. WixUI_InstallDir publishes their NewDialog to
            VerifyReadyDlg at the default Order 1; a higher Order wins, as on InstallDirDlg above. -->
       <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="BeforeStartDlg" Order="5" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="BeforeStartDlg" Order="5" />
+      <!-- Remove goes through SshRemoveDlg first where setup-ssh has run (its record exists). -->
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="BeforeStartDlg" Order="5"
+               Condition="NOT JAS_SSH_RECORD" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="SshRemoveDlg" Order="5"
+               Condition="JAS_SSH_RECORD" />
       <!-- Back from the confirm page returns to BeforeStartDlg on every path that came through it (fresh install,
            upgrade, repair, remove), and BeforeStartDlg's own Back picks the page before it: AgentFoldersDlg on a
            fresh install, InstallDirDlg on an upgrade (the config pages were never shown, and walking into them

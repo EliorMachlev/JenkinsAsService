@@ -179,7 +179,8 @@ function Assert-That {
 function Complete-AssertionReport {
     <#
     .SYNOPSIS
-        Reports the recorded failures and exits 1 if there were any. The last line of every suite.
+        Reports the recorded failures and exits 1 if there were any, else 0. The last line of every suite: the
+        explicit 0 keeps a native command's leftover $LASTEXITCODE (an ssh expected to fail) from failing the step.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Subject)
@@ -190,6 +191,7 @@ function Complete-AssertionReport {
         exit 1
     }
     Write-Host "All $Subject assertions passed."
+    exit 0
 }
 
 function Test-InstallerSuccess {

@@ -231,13 +231,18 @@ public class InstallerVerificationAuthoringTests
     {
         // A verbose MSI log (/l*v) records each deferred action's formatted target unless HideTarget is set;
         // the property's Hidden flag does not reach that line. Any command line with the agent secret or a
-        // password in it must hide its target, including one added later.
-        var carriers = RepoFiles.Installer("Package.wxs").Descendants(Wix + "CustomAction")
+        // password in it must hide its target, including one added later. "Secret" is any Hidden property (the
+        // agent secret, the passwords and the SSH key, #113), so a new Hidden property is covered without a change here.
+        var package = RepoFiles.Installer("Package.wxs");
+        var hidden = package.Descendants(Wix + "Property").Where(p => (string?)p.Attribute("Hidden") == "yes")
+            .Select(p => Regex.Escape((string)p.Attribute("Id")!)).ToList();
+        hidden.Should().HaveCountGreaterThan(3);
+        var carriers = package.Descendants(Wix + "CustomAction")
             .Where(c => Regex.IsMatch((string?)c.Attribute("ExeCommand") ?? string.Empty,
-                @"\[(JENKINS_SECRET|[A-Z_]*PASSWORD)\]"))
+                $@"\[({string.Join('|', hidden)}|[A-Z_]*PASSWORD)\]"))
             .ToList();
 
-        carriers.Select(c => Id(c)).Should().Contain(["WriteConfig", "UpgradeConfig", "WriteNetwork2", "WriteNetwork3"]);
+        carriers.Select(c => Id(c)).Should().Contain(["WriteConfig", "UpgradeConfig", "WriteNetwork2", "WriteNetwork3", "SetupSsh"]);
         carriers.Should().OnlyContain(c => (string?)c.Attribute("HideTarget") == "yes");
     }
 

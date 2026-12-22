@@ -43,7 +43,7 @@ public class CliCommandsTests
         // Package.wxs, where a rename on this side alone would go unnoticed until an install failed.
         CliCommands.All.Keys.Should().BeEquivalentTo(
             ["update-secret", "purge", "grant-data-access", "configure-recovery", "config-snapshot", "wait-for-exit",
-             "register-service", "unregister-service", "service-snapshot"]);
+             "register-service", "unregister-service", "service-snapshot", "setup-ssh", "remove-ssh"]);
     }
 
     [Fact]

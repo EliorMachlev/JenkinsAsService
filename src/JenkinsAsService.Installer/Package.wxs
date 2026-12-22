@@ -25,6 +25,8 @@
     <?define JasDefaultMaxRetries = "0" ?>
     <?define JasDefaultEdep = "All" ?>
     <?define JasDefaultServiceAccount = "NT SERVICE\Jenkins" ?>
+    <?define JasDefaultConnectionMode = "Inbound" ?>
+    <?define JasDefaultSshShell = "cmd" ?>
 
     <Icon Id="Logo.ico" SourceFile="$(var.ProjectDir)..\..\Resources\Logo.ico" />
     <Property Id="ARPPRODUCTICON" Value="Logo.ico" />
@@ -41,6 +43,44 @@
          stronger where hardware allows; both are offered on the Security Options page. -->
     <Property Id="JENKINS_SECRET_MODE" Value="$(var.JasDefaultSecretMode)" Secure="yes" />
     <Property Id="JENKINS_THUMBPRINT" Secure="yes" />
+
+    <!-- Connection:Mode (#113). Inbound runs agent.jar from this service; Ssh leaves the agent to the controller,
+         which starts it over OpenSSH, and the install then runs setup-ssh (SetupSsh below) instead of asking for a
+         URL and secret. The JENKINS_SSH_* properties are setup-ssh's options:
+           JENKINS_SSH_KEY / JENKINS_SSH_KEY_FILE  the controller's public key (one line of its .pub) or a file of
+                                                   them; exactly one, refused at launch otherwise.
+           JENKINS_SSH_ACCOUNT                     user, .\user or DOMAIN\user; empty = jenkins, a local user the
+                                                   install creates. A domain account must exist.
+           JENKINS_SSH_SHELL                       cmd (default), powershell, pwsh, an .exe path, or keep.
+           JENKINS_SSH_PORT                        the port sshd listens on, 1 to 65535; empty = leave it (22, or the
+                                                   one an earlier install set). It applies to every SSH user.
+           JENKINS_SSH_FIREWALL                    1 (default) opens the sshd port on the Domain and Private network
+                                                   profiles; 0 / false / no / off does not (and removes the rule an
+                                                   earlier install added); addresses (10.0.0.5, 10.0.0.0/24,
+                                                   10.0.0.5-10.0.0.9, LocalSubnet; comma-separated) open it on every
+                                                   profile, to those addresses only. -->
+    <Property Id="JENKINS_CONNECTION_MODE" Value="$(var.JasDefaultConnectionMode)" Secure="yes" />
+    <Property Id="JENKINS_SSH_KEY" Secure="yes" Hidden="yes" />
+    <Property Id="JENKINS_SSH_KEY_FILE" Secure="yes" />
+    <Property Id="JENKINS_SSH_ACCOUNT" Secure="yes" />
+    <Property Id="JENKINS_SSH_SHELL" Value="$(var.JasDefaultSshShell)" Secure="yes" />
+    <Property Id="JENKINS_SSH_FIREWALL" Value="1" Secure="yes" />
+    <Property Id="JENKINS_SSH_PORT" Secure="yes" />
+    <!-- Uninstall's opt-in choices (remove-ssh's switches, RemoveSsh below). Each is 1 to ask for it, and each undoes
+         only what setup-ssh itself added or changed, as recorded in %ProgramData%\ssh\jenkinsasservice_setup.txt;
+         empty (the default) keeps it, as before:
+           JENKINS_SSH_REMOVE_SERVER    remove the OpenSSH Server capability (stops sshd for every SSH user).
+           JENKINS_SSH_RESTORE_SHELL    put back the default shell setup-ssh replaced, unless changed since.
+           JENKINS_SSH_DELETE_ACCOUNT   delete the local agent account it created, with its profile. -->
+    <Property Id="JENKINS_SSH_REMOVE_SERVER" Secure="yes" />
+    <Property Id="JENKINS_SSH_RESTORE_SHELL" Secure="yes" />
+    <Property Id="JENKINS_SSH_DELETE_ACCOUNT" Secure="yes" />
+    <!-- setup-ssh's record: present once it has run here, so the Remove path shows SshRemoveDlg only then. -->
+    <Property Id="JAS_SSH_RECORD">
+      <DirectorySearch Id="SearchSshConfigDir" Path="[CommonAppDataFolder]ssh" Depth="0">
+        <FileSearch Id="SearchSshSetupRecord" Name="jenkinsasservice_setup.txt" />
+      </DirectorySearch>
+    </Property>
 
     <!-- Optional-field properties. Each carries its ServiceSettings default so an untouched field
          reproduces current behaviour. Bool fields use "1" (checked) / "" (unchecked) from checkboxes. -->
@@ -174,8 +214,23 @@
          service account's. The merge that once took the scope only relabelled the Machine-scope secret, which left
          it readable by any local process while the config claimed User. Refused; update-secret with its impersonate option does
          it as the service account. -->
+    <!-- Connection:Mode (#113), on a fresh install only: an upgrade keeps the mode its config already has. -->
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CONNECTION_MODE OR JENKINS_CONNECTION_MODE ~= &quot;Inbound&quot; OR JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;"
+            Message="JENKINS_CONNECTION_MODE must be Inbound or Ssh." />
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT (JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;) OR (JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY) OR UILevel &gt;= 5"
+            Message="JENKINS_CONNECTION_MODE=Ssh needs the controller's public key in exactly one of JENKINS_SSH_KEY (one line of its .pub file) and JENKINS_SSH_KEY_FILE (a file of public keys)." />
+    <!-- SetupSsh quotes each of these, so a double quote or a trailing backslash would end its value early, as for
+         the other quoted properties below. Two conditions, since one holding all four would pass the 255 characters a
+         LaunchCondition holds. -->
+    <Launch Condition="Installed OR NOT (JENKINS_SSH_KEY &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_KEY &gt;&gt; &quot;\&quot; OR JENKINS_SSH_KEY_FILE &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_KEY_FILE &gt;&gt; &quot;\&quot;)"
+            Message="JENKINS_SSH_KEY and JENKINS_SSH_KEY_FILE cannot contain a double quote or end with a backslash." />
+    <Launch Condition="Installed OR NOT (JENKINS_SSH_ACCOUNT &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_ACCOUNT &gt;&gt; &quot;\&quot; OR JENKINS_SSH_FIREWALL &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_SSH_FIREWALL &gt;&gt; &quot;\&quot;)"
+            Message="JENKINS_SSH_ACCOUNT and JENKINS_SSH_FIREWALL cannot contain a double quote or end with a backslash." />
+    <!-- An integer comparison is false for a value that is not one, so this also refuses text (and quotes). -->
+    <Launch Condition="Installed OR NOT JENKINS_SSH_PORT OR (JENKINS_SSH_PORT &gt;= 1 AND JENKINS_SSH_PORT &lt;= 65535)"
+            Message="JENKINS_SSH_PORT must be a number from 1 to 65535 (empty: leave sshd's port as it is)." />
     <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_DPAPI_SCOPE OR JENKINS_DPAPI_SCOPE ~= &quot;Machine&quot;"
-            Message="JENKINS_DPAPI_SCOPE can only be Machine when set through the installer, which runs as SYSTEM. For User scope, install with Machine and then run, as an administrator: JenkinsAsService.exe update-secret --mode Dpapi --dpapi-scope User --impersonate --username ACCOUNT (password in JAS_IMPERSONATE_PASSWORD)." />
+            Message="JENKINS_DPAPI_SCOPE must be Machine in the installer. For User, install with Machine, then as an administrator run: JenkinsAsService.exe update-secret --mode Dpapi --dpapi-scope User --impersonate --username ACCOUNT (password: JAS_IMPERSONATE_PASSWORD)." />
     <Launch Condition="Installed OR NOT DATAFOLDER OR DATAFOLDER &gt;&lt; &quot;:\&quot; OR DATAFOLDER &lt;&lt; &quot;\\&quot;"
             Message="DATAFOLDER must be a full path, such as D:\JenkinsData, or a UNC path. A relative path cannot be used." />
     <Launch Condition="Installed OR NOT INSTALLFOLDER OR INSTALLFOLDER &gt;&lt; &quot;:\&quot; OR INSTALLFOLDER &lt;&lt; &quot;\\&quot;"
@@ -260,6 +315,12 @@
          after InstallLocation.wxs has recovered a recorded account. -->
     <SetProperty Id="SERVICE_ACCOUNT" Value="$(var.JasDefaultServiceAccount)" Before="CostFinalize"
                  Sequence="both" Condition="NOT SERVICE_ACCOUNT" />
+    <SetProperty Id="JENKINS_CONNECTION_MODE" Value="$(var.JasDefaultConnectionMode)" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_CONNECTION_MODE" />
+    <SetProperty Id="JENKINS_SSH_SHELL" Value="$(var.JasDefaultSshShell)" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_SSH_SHELL" />
+    <SetProperty Id="JENKINS_SSH_FIREWALL" Value="1" Before="CostFinalize"
+                 Sequence="both" Condition="NOT JENKINS_SSH_FIREWALL" />
 
     <!-- ─── Seed the Advanced Options mitigation controls from an incoming JENKINS_EDEP ───
          Without these, a full-UI install with JENKINS_EDEP="BlockLowLabelDlls, PreferSystem32Dlls" on the
@@ -318,6 +379,8 @@
     <!-- The Security / Advanced Options boxes for the two default-on protections, seeded the same way. -->
     <SetProperty Id="JAS_VIA_FILE_BOX" Action="SeedViaFileBox" Value="1" Before="CostFinalize" Sequence="ui"
                  Condition="NOT (JENKINS_VIA_FILE ~= &quot;0&quot; OR JENKINS_VIA_FILE ~= &quot;false&quot; OR JENKINS_VIA_FILE ~= &quot;no&quot; OR JENKINS_VIA_FILE ~= &quot;off&quot;)" />
+    <SetProperty Id="JAS_SSH_FIREWALL_BOX" Action="SeedSshFirewallBox" Value="1" Before="CostFinalize" Sequence="ui"
+                 Condition="NOT (JENKINS_SSH_FIREWALL ~= &quot;0&quot; OR JENKINS_SSH_FIREWALL ~= &quot;false&quot; OR JENKINS_SSH_FIREWALL ~= &quot;no&quot; OR JENKINS_SSH_FIREWALL ~= &quot;off&quot;)" />
     <SetProperty Id="JAS_SANITIZE_ENV_BOX" Action="SeedSanitizeEnvBox" Value="1" Before="CostFinalize" Sequence="ui"
                  Condition="NOT (JENKINS_SANITIZE_ENV ~= &quot;0&quot; OR JENKINS_SANITIZE_ENV ~= &quot;false&quot; OR JENKINS_SANITIZE_ENV ~= &quot;no&quot; OR JENKINS_SANITIZE_ENV ~= &quot;off&quot;)" />
 
@@ -398,6 +461,15 @@
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent "[JasSkipVerificationArg]" --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" --thumbprint "[JENKINS_THUMBPRINT]" --service-account "[SERVICE_ACCOUNT]" --java-path "[JENKINS_JAVA_PATH]"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
+
+    <!-- WriteConfig's Ssh-mode twin (#113): the controller starts the agent over OpenSSH, so there is no URL or secret
+         to write, and WriteConfig has no room for the connection mode under the 255-character limit. update-secret
+         writes an Ssh config with a blank URL and an empty Unprotected secret; the Java path is still verified
+         (the SSH session runs java.exe from it), last for the same trailing-backslash reason as in WriteConfig. -->
+    <CustomAction Id="WriteSshConfig"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='update-secret --silent "[JasSkipVerificationArg]" --connection-mode Ssh --service-account "[SERVICE_ACCOUNT]" --java-path "[JENKINS_JAVA_PATH]"'
+                  Execute="deferred" Impersonate="no" />
 
     <!-- Second CA: persist the data directory. Kept separate because folding the data-dir flag into the
          command above would exceed the MSI 255-char custom-action Target limit. An EXE custom action's
@@ -529,6 +601,49 @@
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --upgrade --secret "[JENKINS_SECRET]" --url "[JENKINS_URL]" --mode "[JENKINS_SECRET_MODE]" --service-account "[SERVICE_ACCOUNT]" "[JasSkipVerificationArg]" --set-data-dir "[DATAFOLDER]\"'
                   Execute="deferred" Impersonate="no" HideTarget="yes" />
+
+    <!-- The machine side of an Ssh-mode install (#113): the OpenSSH Server capability, the agent account, the
+         controller's key, the agent-only sshd_config block, the firewall rule and the default shell. See
+         SetupSshCommand for what each step does. Return is the default (check): an Ssh agent the controller cannot
+         reach is not an install: setup-ssh ends by checking the result (SshSetupVerifier: sshd running, the keys file,
+         the firewall rule, sshd -T's effective config for the account, sshd's banner on its port, java.exe), and
+         JENKINS_SKIP_VERIFICATION=1 skips the port and java.exe checks as it skips WriteConfig's. Every value is quoted;
+         an empty one is treated as not given. The Java path goes LAST, as in WriteConfig: a trailing backslash can only
+         eat its closing quote. 242 of the 255 characters CustomAction.Target holds (ICE03), hence the short aliases
+         (setup-ssh's Aliases only ever grow at the end, so these stay), and the firewall's remote addresses travel in
+         JENKINS_SSH_FIREWALL rather than in a property of their own.
+         HideTarget, and JENKINS_SSH_KEY is Hidden and forwarded by the bundle as a secret: a public key is not secret,
+         but it is handled as one so it appears in no log, and the account and the key file are nobody else's business
+         in a verbose log either. SnapshotSsh first copies sshd_config, the keys file and the firewall state beside
+         them, and RollbackSetupSsh puts those copies back, so a failed install leaves a setup made earlier (by hand, or
+         by an install since removed with the files kept) as it was; with nothing to copy it removes the sshd_config
+         block, the keys file and the firewall rule. Either way it leaves the capability, a created account and the
+         shell, as remove-ssh on uninstall does by default. DiscardSshSnapshot deletes the copies once the install has
+         succeeded (a commit action). -->
+    <CustomAction Id="SnapshotSsh"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='remove-ssh --snapshot true'
+                  Execute="deferred" Impersonate="no" />
+    <CustomAction Id="SetupSsh"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='setup-ssh --key "[JENKINS_SSH_KEY]" --a "[JENKINS_SSH_ACCOUNT]" --s "[JENKINS_SSH_SHELL]" --f "[JENKINS_SSH_FIREWALL]" --kf "[JENKINS_SSH_KEY_FILE]" --p "[JENKINS_SSH_PORT]" --sk "[JENKINS_SKIP_VERIFICATION]" --java-path "[JENKINS_JAVA_PATH]"'
+                  Execute="deferred" Impersonate="no" HideTarget="yes" />
+    <CustomAction Id="RollbackSetupSsh"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='remove-ssh --rollback true'
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="DiscardSshSnapshot"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='remove-ssh --discard-snapshot true'
+                  Execute="commit" Impersonate="no" Return="ignore" />
+    <!-- Uninstall: whatever the mode, since remove-ssh is a no-op on a machine setup-ssh never changed. Return="ignore"
+         like PurgeInstallation: an sshd that will not restart must not fail an uninstall. The three switches are
+         uninstall's opt-in choices (SshRemoveDlg, or the properties on a silent uninstall); remove-ssh takes only 1 /
+         true / yes / on as yes, so an empty or stray value keeps the capability, the shell and the account. -->
+    <CustomAction Id="RemoveSsh"
+                  FileRef="JenkinsAsService.exe"
+                  ExeCommand='remove-ssh --remove-server "[JENKINS_SSH_REMOVE_SERVER]" --restore-shell "[JENKINS_SSH_RESTORE_SHELL]" --delete-account "[JENKINS_SSH_DELETE_ACCOUNT]"'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
 
     <!-- Replace util:PermissionEx and util:ServiceConfig, which are unusable across architectures - see
          the .wixproj. Return is left at the default (check) for both: the ACL is what lets the service
@@ -706,8 +821,9 @@
       <Custom Action="RollbackConfig" After="InstallFiles" Condition="NOT Installed" />
       <Custom Action="SnapshotConfig" After="RollbackConfig" Condition="NOT Installed AND NOT RollbackDisabled" />
       <Custom Action="DiscardConfigSnapshot" After="SnapshotConfig" Condition="NOT Installed" />
-      <Custom Action="WriteConfig" After="DiscardConfigSnapshot" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="WriteAdvanced1" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="WriteConfig" After="DiscardConfigSnapshot" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT (JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;)" />
+      <Custom Action="WriteSshConfig" After="WriteConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+      <Custom Action="WriteAdvanced1" After="WriteSshConfig" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced2" After="WriteAdvanced1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced3" After="WriteAdvanced2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteAdvanced4" After="WriteAdvanced3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
@@ -722,6 +838,10 @@
       <Custom Action="WriteNetwork1" After="SetDataDir" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork2" After="WriteNetwork1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="WriteNetwork3" After="WriteNetwork2" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="SnapshotSsh" After="WriteNetwork3" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot; AND NOT RollbackDisabled" />
+      <Custom Action="RollbackSetupSsh" After="SnapshotSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+      <Custom Action="SetupSsh" After="RollbackSetupSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
+      <Custom Action="DiscardSshSnapshot" After="SetupSsh" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;" />
       <!-- Upgrade path: run only the non-destructive reconcile. Still After InstallFiles (the exe must be on
            disk) and Before StartServices (so the full config exists before SCM launches the service). -->
       <Custom Action="UpgradeConfig" After="SetDataDir" Condition="WIX_UPGRADE_DETECTED" />
@@ -781,6 +901,7 @@
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND JAS_SERVICE_LOGON" />
       <Custom Action="UnregisterService" After="RollbackUnregisterService"
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveSsh" After="UnregisterService" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PurgeInstallation" Before="RemoveFiles"
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>

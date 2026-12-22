@@ -207,20 +207,24 @@ public static class UpdateSecretCommand
             return 1;
         }
 
+        // An Ssh agent (#113) needs neither: the controller starts it over OpenSSH, so the installer writes an Ssh
+        // config with a blank URL and secret.
+        var ssh = args.Fields.ConnectionMode == ConnectionMode.Ssh;
+
         // Also before it: a run missing its URL or mode fails without consuming a --secret-file.
-        if (string.IsNullOrWhiteSpace(args.Url))
+        if (!ssh && string.IsNullOrWhiteSpace(args.Url))
         {
             Console.Error.WriteLine("Error: --url is required in --silent mode.");
             return 1;
         }
 
-        if (args.Mode is null)
+        if (!ssh && args.Mode is null)
         {
             Console.Error.WriteLine("Error: --mode is required in --silent mode.");
             return 1;
         }
 
-        // And the impersonation inputs, for the same reason.
+        // And the impersonation inputs, for the same reason; the secretless Ssh write below honours them too.
         string? impersonatePassword = null;
         if (args.Impersonate)
         {
@@ -236,6 +240,17 @@ public static class UpdateSecretCommand
                 Console.Error.WriteLine($"Error: env var {ImpersonatePasswordEnv} must be set with --impersonate in --silent mode.");
                 return 1;
             }
+        }
+
+        if (ssh && (args.SecretArg is null || CliCommands.TrimQuoted(args.SecretArg).Length == 0) && args.SecretFile is null && args.SecretEnv is null)
+        {
+            return WriteSshConfig(basePath, args, verifier, impersonatePassword);
+        }
+
+        if (args.Mode is null)
+        {
+            Console.Error.WriteLine("Error: --mode is required with a secret in --silent mode.");
+            return 1;
         }
 
         var secret = ResolveSecretInput(args.SecretArg, args.SecretFile, args.SecretEnv);
@@ -267,6 +282,45 @@ public static class UpdateSecretCommand
         }
 
         return ReportConfigWritten(basePath, args.Mode.Value);
+    }
+
+    // A silent Ssh write with no secret. Secret:Mode stays what it was (--mode when given), so a secret and a proxy
+    // password already stored keep their protection and a later switch back to Inbound still finds the secret; a new
+    // config gets DPAPI (machine scope), which needs no store, so the values the installer merges next (the proxy
+    // password) are never written in plain text. An empty secret is never put in a store. --url is kept when given.
+    // With --impersonate, the protected values (proxy and HTTP passwords, WebSocket headers) are protected as that
+    // identity, exactly as a full write does: an identity-bound store must hold them under the account that reads them.
+    private static int WriteSshConfig(string basePath, ParseState args, UpdateSecretVerifier verifier,
+        string? impersonatePassword)
+    {
+        var (storedMode, storedScope) = SecretWriter.StoredProtection(basePath);
+        var mode = args.Mode ?? storedMode ?? SecretMode.Dpapi;
+        var scope = args.Fields.DpapiScope ?? storedScope ?? DpapiScope.Machine;
+        try
+        {
+            if (impersonatePassword is null)
+            {
+                SecretWriter.WriteConfig(basePath, secret: null, mode, args.Url ?? string.Empty,
+                    args.AgentName, args.JavaPath, scope, args.Thumbprint, args.ServiceAccount, args.Fields);
+            }
+            else
+            {
+                ImpersonationRunner.Run(args.Username!, impersonatePassword, asIdentity =>
+                    SecretWriter.WriteConfig(basePath, secret: null, mode, args.Url ?? string.Empty,
+                        args.AgentName, args.JavaPath, scope, args.Thumbprint, args.ServiceAccount, args.Fields,
+                        asIdentity));
+            }
+        }
+        catch (Exception ex) when (IsRefusedWrite(ex))
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            verifier.Record(ex.Message);
+            return 1;
+        }
+
+        Console.WriteLine($"Configuration written to {Path.Combine(basePath, ConfigFileName)} (connection mode: Ssh, "
+            + $"secret mode: {mode})");
+        return 0;
     }
 
     // The username and password were checked by RunSilent, before the secret was resolved.

@@ -390,3 +390,55 @@ jobs:
           name: msi-logs-arm64
           path: msi-logs/
           if-no-files-found: warn
+
+  # "SSH verification": an Ssh-mode install (#113) against a real OpenSSH Server. The unit tests drive SshSetup
+  # through a fake ISshHost, so only a real machine shows that the OpenSSH.Server capability installs from
+  # inside the MSI transaction, that sshd accepts the agent block and resolves __PROGRAMDATA__ to the installer's
+  # keys file, and that a controller can then log on with its key. The suite plays the controller itself with a
+  # key pair it generates; the runner image's JAVA_HOME is the agent's Java.
+  #
+  # Its own job, not a step of msi-lifecycle: it changes machine state the other suites never touch (sshd,
+  # a local account, a firewall rule), and the capability install alone can take minutes.
+  ssh-verification:
+    name: SSH verification
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json  # exact SDK; see the build job
+
+      # The shipped flags, as in msi-lifecycle: this job installs and runs the binary.
+      - name: Publish x64
+        uses: ./.github/actions/publish
+        with:
+          runtime: win-x64
+          output: publish/x64/
+
+      - name: Build MSI x64 ${{ env.BASELINE_VERSION }}
+        uses: ./.github/actions/build-msi
+        with:
+          publish-dir: ../../publish/x64/
+          platform: x64
+          version: ${{ env.BASELINE_VERSION }}
+          output: msi/ssh/
+
+      - name: Ssh-mode install, controller logon, uninstall
+        shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        # Two installs may each wait on the OpenSSH Server capability download.
+        timeout-minutes: 35
+        run: >-
+          .github/scripts/Test-SshMode.ps1
+          -Msi (Get-Item msi/ssh/*.msi).FullName
+
+      - name: Upload MSI logs on failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ssh-verification-logs
+          path: msi-logs/
+          if-no-files-found: warn
