@@ -189,6 +189,69 @@ internal sealed class WindowsSshHost : ISshHost
         }
     }
 
+    /// <summary>Rights that let a holder change the folder or what is in it.</summary>
+    private const FileSystemRights WriteRights = FileSystemRights.WriteData | FileSystemRights.AppendData
+        | FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes
+        | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.Delete | FileSystemRights.ChangePermissions
+        | FileSystemRights.TakeOwnership;
+
+    /// <summary>The owners and writers a safe %ProgramData%\ssh may have: SYSTEM, Administrators, TrustedInstaller.</summary>
+    private static readonly HashSet<string> TrustedSids = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+    };
+
+    public string? ConfigDirectoryProblem()
+    {
+        try
+        {
+            var info = new DirectoryInfo(ConfigDirectory);
+            if (!info.Exists)
+            {
+                return File.Exists(ConfigDirectory) ? "it is a file, not a folder." : null;
+            }
+
+            return DirectoryProblem(info.Attributes, info.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or PlatformNotSupportedException)
+        {
+            return $"its owner and permissions could not be read ({ex.Message}).";
+        }
+    }
+
+    /// <summary>The reason a folder with these attributes and security is not safe to write into, or null.</summary>
+    internal static string? DirectoryProblem(FileAttributes attributes, DirectorySecurity security)
+    {
+        if (attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            return "it is a link (reparse point), not a plain folder.";
+        }
+
+        var owner = security.GetOwner(typeof(SecurityIdentifier))?.Value;
+        if (owner is null || !TrustedSids.Contains(owner))
+        {
+            return $"it is owned by {owner ?? "no one"}, not by SYSTEM or Administrators.";
+        }
+
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            var sid = rule.IdentityReference.Value;
+            var inheritOnly = rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly);
+
+            // CREATOR OWNER applies only to what is created inside, which SYSTEM and Administrators then own.
+            if (rule.AccessControlType != AccessControlType.Allow || (rule.FileSystemRights & WriteRights) == 0
+                || TrustedSids.Contains(sid) || (inheritOnly && sid == "S-1-3-0"))
+            {
+                continue;
+            }
+
+            return $"{sid} may write to it ({rule.FileSystemRights}).";
+        }
+
+        return null;
+    }
+
     public string? LocalUserSid(string user)
     {
         try

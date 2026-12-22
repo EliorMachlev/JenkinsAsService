@@ -555,6 +555,11 @@ internal static class SshSetup
     {
         var installed = false;
         var recorded = false;
+        if (!TrustedConfigDirectory(host, log, installed))
+        {
+            return false;
+        }
+
         if (host.ServerState() == SshServerState.NotInstalled)
         {
             log("Installing the OpenSSH Server Windows capability (this can take several minutes)...");
@@ -578,6 +583,12 @@ internal static class SshSetup
                     + "install is recorded once sshd has started.");
             }
 
+            // Checked again: it may have been made by someone else between the first check and the creation.
+            if (!TrustedConfigDirectory(host, log, installed))
+            {
+                return false;
+            }
+
             recorded = TryRecordInstalledServer(host);
         }
 
@@ -595,9 +606,34 @@ internal static class SshSetup
         }
 
         log("sshd service: automatic start, running.");
+        if (!TrustedConfigDirectory(host, log, installed && !recorded))
+        {
+            return false;
+        }
+
         // Written once sshd has started, which creates %ProgramData%\ssh; every run writes it, so the MSI can tell.
         Record(host, r => installed ? r with { InstalledServer = true } : r);
         return true;
+    }
+
+    /// <summary>False (with the error logged) when %ProgramData%\ssh exists but is not safe to write into.</summary>
+    private static bool TrustedConfigDirectory(ISshHost host, Action<string> log, bool unrecordedInstall)
+    {
+        if (host.ConfigDirectoryProblem() is not { } problem)
+        {
+            return true;
+        }
+
+        log($"Error: {host.ConfigDirectory} is not safe to write into: {problem} sshd would read its configuration and "
+            + "keys from there too. Delete the folder (or give it to Administrators with SYSTEM and Administrators as "
+            + "its only writers) and run setup-ssh again.");
+        if (unrecordedInstall)
+        {
+            log("Warning: this run added the OpenSSH Server capability but did not record it, so remove-ssh will not "
+                + "remove it. Remove it by hand if it is not wanted.");
+        }
+
+        return false;
     }
 
     private static bool TryRecordInstalledServer(ISshHost host)
@@ -871,6 +907,13 @@ internal interface ISshHost
     /// full, Authenticated Users read), when it is missing. Null on success or when it exists, else the reason.
     /// </summary>
     string? CreateConfigDirectory();
+
+    /// <summary>
+    /// Null when <see cref="ConfigDirectory"/> is missing or safe to write into as SYSTEM: not a link, owned by SYSTEM,
+    /// Administrators or TrustedInstaller, and writable by no one else. Otherwise the reason (a local user can create
+    /// folders in %ProgramData%, so one may have made it before OpenSSH was installed).
+    /// </summary>
+    string? ConfigDirectoryProblem();
 
     /// <summary>
     /// Creates a local user with a random password that never expires, in Users. Null on success, else the reason.

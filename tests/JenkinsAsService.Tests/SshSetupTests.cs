@@ -1056,6 +1056,96 @@ public sealed class SshSetupTests
     }
 
     [Fact]
+    public void An_untrusted_ssh_folder_made_before_the_install_stops_setup_before_anything_is_installed_or_written()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotInstalled };
+        host.DirectoryProblems.Enqueue("S-1-5-21-1-2-3-1001 may write to it (FullControl).");
+        var log = new List<string>();
+        var before = new Dictionary<string, string>(host.Files);
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeFalse();
+
+        host.Calls.Should().NotContain("InstallServer");
+        host.Files.Should().Equal(before, "nothing is written into the folder");
+        log.Should().Contain(l => l.Contains("is not safe to write into: S-1-5-21-1-2-3-1001 may write", StringComparison.Ordinal));
+        log.Should().NotContain(l => l.Contains("did not record it", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_ssh_folder_made_by_someone_else_during_the_install_is_not_written_into()
+    {
+        // Missing at the first check, then made by a local user before setup-ssh could create it.
+        var host = new FakeSshHost { State = SshServerState.NotInstalled, ConfigDirectoryExists = false };
+        host.DirectoryProblems.Enqueue("it is owned by S-1-5-21-1-2-3-1001, not by SYSTEM or Administrators.");
+        var log = new List<string>();
+        var before = new Dictionary<string, string>(host.Files);
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeFalse();
+
+        host.Calls.Should().Equal("InstallServer", "CreateConfigDirectory");
+        host.Files.Should().Equal(before, "nothing is written into the folder");
+        log.Should().Contain(l => l.Contains("did not record it, so remove-ssh will not remove it", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_ssh_folder_left_untrusted_after_sshd_starts_is_not_written_into()
+    {
+        var host = new FakeSshHost { State = SshServerState.NotRunning, ConfigDirectoryExists = false };
+        var log = new List<string>();
+        var before = new Dictionary<string, string>(host.Files);
+        host.DirectoryProblems.Enqueue("it is a link (reparse point), not a plain folder.");
+
+        SshSetup.Apply(Options(), host, log.Add).Should().BeFalse();
+
+        host.Calls.Should().Equal("StartServer");
+        host.Files.Should().Equal(before, "nothing is written into the folder");
+        log[^1].Should().Contain("it is a link (reparse point)");
+    }
+
+    [Theory]
+    [InlineData("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)", null)]
+    [InlineData("O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;CIIO;FA;;;CO)(A;OICI;0x1200a9;;;BU)", null)]
+    [InlineData("O:BUD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", "owned by S-1-5-32-545")]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;CI;0x100116;;;BU)", "S-1-5-32-545 may write")]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;FA;;;AU)", "S-1-5-11 may write")]
+    public void The_ssh_folder_check_accepts_only_system_and_administrators_as_owner_and_writers(string sddl, string? problem)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var security = new System.Security.AccessControl.DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm(sddl);
+
+        var found = WindowsSshHost.DirectoryProblem(FileAttributes.Directory, security);
+
+        if (problem is null)
+        {
+            found.Should().BeNull();
+        }
+        else
+        {
+            found.Should().Contain(problem);
+        }
+    }
+
+    [Fact]
+    public void The_ssh_folder_check_rejects_a_link()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var security = new System.Security.AccessControl.DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm(WindowsSshHost.ConfigDirectorySddl);
+
+        WindowsSshHost.DirectoryProblem(FileAttributes.Directory | FileAttributes.ReparsePoint, security)
+            .Should().Contain("link");
+    }
+
+    [Fact]
     public void A_rollback_sets_the_recorded_rule_again_even_when_the_state_file_already_matches()
     {
         var host = new FakeSshHost();
@@ -1679,6 +1769,12 @@ public sealed class SshSetupTests
             ConfigDirectoryExists |= CreateDirectoryError is null;
             return CreateDirectoryError;
         }
+
+        /// <summary>ConfigDirectoryProblem's answers in turn while the folder exists (null = safe); once used up, safe.</summary>
+        public Queue<string?> DirectoryProblems { get; } = new();
+
+        public string? ConfigDirectoryProblem() =>
+            ConfigDirectoryExists && DirectoryProblems.TryDequeue(out var problem) ? problem : null;
 
         public string? StartServer()
         {
