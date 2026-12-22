@@ -414,9 +414,17 @@ Assert-That (Test-BlockPresent) 'sshd_config has the agent block'
 Assert-That (Test-FirewallRule) "the firewall rule '$firewallRule' exists"
 if (-not $sshDirBefore) {
     # Made by setup-ssh ahead of sshd: it must carry exactly what sshd's own first start would give it.
+    # Compared by meaning: the owner, whether inheritance is blocked (P), and the set of ACEs. .NET writes the ACEs in
+    # canonical order and drops AI (auto-inherited), which means nothing once P blocks inheritance.
     $dirSddl = (Get-Acl -Path $sshDir).GetSecurityDescriptorSddlForm('Owner, Access')
     $sshdSddl = 'O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)'
-    Assert-That ($dirSddl -eq $sshdSddl) "$sshDir has sshd's own owner and DACL ($dirSddl)"
+    $shape = {
+        param([string] $sddl)
+        if ($sddl -notmatch '^O:(?<owner>.+?)D:(?<flags>[A-Z]*)(?<aces>\(.*\))$') { return $sddl }
+        $aces = @([regex]::Matches($Matches.aces, '\([^)]*\)') | ForEach-Object Value | Sort-Object) -join ''
+        "O:$($Matches.owner) protected=$($Matches.flags.Contains('P')) $aces"
+    }
+    Assert-That ((& $shape $dirSddl) -eq (& $shape $sshdSddl)) "$sshDir has sshd's own owner and DACL ($dirSddl)"
 }
 
 # The question the unit tests cannot answer: does the real sshd read the keys file through __PROGRAMDATA__?
