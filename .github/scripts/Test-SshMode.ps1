@@ -298,7 +298,7 @@ Assert-That ((Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $heldPort
 Assert-That (-not (Test-Path $keysFile)) 'rollback removed the keys file'
 Assert-That (-not (Test-FirewallRule)) 'rollback left no firewall rule'
 Assert-That ((Get-Content -Path $log -Raw) -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded (see $log)"
-$left = Get-SnapshotCopy
+$left = @(Get-SnapshotCopy)
 Assert-That ($left.Count -eq 0) ('rollback left no snapshot copies' + $(if ($left.Count) { ": $($left -join ', ')" }))
 
 # --------------------------------------------------------------------------------------------------
@@ -364,7 +364,7 @@ if ($null -ne $configBefore) {
 }
 Assert-That (-not (Test-Path $keysFile)) 'MSI rollback removed the keys file'
 Assert-That (-not (Test-FirewallRule)) 'MSI rollback removed the firewall rule'
-$left = Get-SnapshotCopy
+$left = @(Get-SnapshotCopy)
 Assert-That ($left.Count -eq 0) ('no snapshot copies are left' + $(if ($left.Count) { ": $($left -join ', ')" }))
 
 # --------------------------------------------------------------------------------------------------
