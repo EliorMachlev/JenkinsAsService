@@ -253,6 +253,11 @@
         "keywords": ["action versioning", "sha pinning", "supply chain", "tag mutation", "pinned actions"]
       },
       {
+        "title": "Repository rulesets and Actions settings",
+        "url": "ci-cd.html#repository-rulesets",
+        "keywords": ["rulesets", "branch protection", "tag protection", "required checks", "signed commits", "sha pinning", "allowed actions"]
+      },
+      {
         "title": "MSI install / upgrade / uninstall test",
         "url": "ci-cd.html#msi-lifecycle",
         "keywords": ["msi test", "upgrade test", "install test", "custom action", "wix_upgrade_detected", "lifecycle", "ci"]

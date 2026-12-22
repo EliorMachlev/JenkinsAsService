@@ -491,6 +491,18 @@
       </ul>
     </div>
 
+    <h2 id="repository-rulesets">Repository Rulesets and Actions Settings</h2>
+
+    <p>These live in the repository&rsquo;s settings on GitHub, not in any file, so a pull request cannot weaken them. Read them back with <code>gh api repos/EliorMachlev/JenkinsAsService/rulesets</code> and <code>gh api repos/EliorMachlev/JenkinsAsService/actions/permissions</code>.</p>
+    <ul>
+      <li><strong>Main Security</strong> (the default branch; <strong>no bypass</strong>, the maintainer included): no deletion, creation or force-push; every commit signed; changes only through a pull request, merged with a merge commit or a rebase (squash is off for <code>main</code>); code scanning may report no alert of any severity from CodeQL, PSScriptAnalyzer or Trivy; and 13 checks must pass on a branch that is up to date with <code>main</code>: <code>CodeQL</code>, <code>Analyze (actions)</code>, <code>Analyze (csharp)</code>, <code>semgrep</code>, <code>gitleaks</code>, <code>betterleaks</code>, <code>trufflehog</code>, <code>PSScriptAnalyzer</code>, <code>dependency-review</code>, <code>trivy / trivy</code>, <code>Build &amp; Test</code>, <code>MSI Install / Upgrade / Uninstall / Arch Migration</code> and <code>SSH verification</code>. The ARM64 lifecycle job is not required: its runner can queue for a long time.</li>
+      <li><strong>Other Branches Security</strong> (every other branch): signed commits and the same code-scanning rule. Repository admins bypass it.</li>
+      <li><strong>Branch Protection</strong> (every branch except <code>dependabot/**</code>): only admins may create, delete or force-push a branch.</li>
+      <li><strong>Tag Protection</strong> (every tag): a tag cannot be deleted, moved or force-updated, and must point at a signed commit. Creating one is allowed, because <code>release.yml</code> creates the release tag. Admins bypass it, to remove a mistaken tag.</li>
+      <li><strong>Actions:</strong> every <code>uses:</code> must be a full commit SHA (GitHub refuses to start a workflow otherwise). Only GitHub-owned actions and five others may run: <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code> and the <code>aquasecurity/setup-trivy</code> it calls, <code>step-security/harden-runner</code>, <code>ossf/scorecard-action</code>. The <code>GITHUB_TOKEN</code> is read-only by default and cannot approve pull requests, and commits made on the web need a sign-off.</li>
+    </ul>
+    <p>A new required check must come from a job that runs on <strong>every</strong> pull request to <code>main</code> (no <code>paths</code> filter), or every pull request that skips it waits forever; the check&rsquo;s name is the job&rsquo;s <code>name:</code>. An action from a new owner must be added to the allow-list before the workflow that uses it is merged, or the workflow fails to start.</p>
+
     <h2 id="codacy-sonarsharp-alert-resolution">Codacy / SonarSharp Alert Resolution (Historical)</h2>
 
     <h3 id="pr-13">PR #13 &mdash; 211 alerts to 0</h3>

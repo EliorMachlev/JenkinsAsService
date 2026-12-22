@@ -100,10 +100,10 @@ Use a descriptive prefix:
 
 ### What Happens After You Submit
 
-1. CI runs automatically — build, tests, and 6 security scans must pass
+1. CI runs automatically — the build, tests, MSI install tests and security scans listed below must pass (the exact list: [Repository Rulesets](https://jenkinsasservice.machlev.org/ci-cd.html#repository-rulesets))
 2. The maintainer reviews the PR (usually within a few days)
 3. You may be asked for changes — this is normal, not a rejection
-4. Once approved, the PR is squash-merged into `main`
+4. Once approved, the PR is merged into `main` (merge commit or rebase; every commit must be signed)
 
 ## CI Pipeline
 
@@ -114,7 +114,7 @@ Every push and PR triggers:
 | **Build** | Restore, build, and test on .NET 10 |
 | **CodeQL** | Static analysis for C# vulnerabilities |
 | **Semgrep** | Pattern-based SAST, secret detection and GitHub Actions checks; any finding fails the check |
-| **Gitleaks** | Scans git history for leaked secrets |
+| **Gitleaks**, **Betterleaks**, **TruffleHog** | Three engines scan the whole git history for leaked secrets |
 | **PSScriptAnalyzer** | PowerShell script linting |
 | **Dependency Review** | Blocks PRs that introduce known CVEs |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV) |
@@ -122,7 +122,7 @@ Every push and PR triggers:
 
 All checks must pass before merge.
 
-Changing a workflow or a composite action under `.github/actions`: never write a `${{ }}` expression inside a `run:` script. Pass the value through `env:` and read the variable instead (`$env:NAME` in pwsh) — an expression is pasted into the script before the shell parses it, so a crafted input or tag would run as code, and Semgrep fails the build on it. Scanner pins: Semgrep is hash-pinned in `.github/semgrep/requirements.txt` and updated by Dependabot; the trivy and gitleaks binaries are bumped by hand (see `docs/ci-cd.html`).
+Changing a workflow or a composite action under `.github/actions`: never write a `${{ }}` expression inside a `run:` script. Pass the value through `env:` and read the variable instead (`$env:NAME` in pwsh) — an expression is pasted into the script before the shell parses it, so a crafted input or tag would run as code, and Semgrep fails the build on it. Scanner pins: Semgrep is hash-pinned in `.github/semgrep/requirements.txt` and updated by Dependabot; the trivy, gitleaks and TruffleHog binaries are bumped by hand (see `docs/ci-cd.html`).
 
 No suppressions without an entry in [EXCEPTIONS.md](EXCEPTIONS.md): a `nosemgrep`, `SuppressMessage`, `NOSONAR`, ignore-file or allow-list entry, Dependabot `ignore` or alert dismissal that is not listed there is not allowed. Fix the finding, or leave it visible and say so in the PR.
 
