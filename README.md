@@ -33,7 +33,7 @@ JenkinsAsService replaces all of that with a proper Windows Service built on .NE
 - **Binary/data separation** — read-only binaries in `Program Files`, writable runtime data in `ProgramData`; the cached `agent.jar` is isolated from the build workspace so a build step can't swap the binary the watchdog launches
 - **Non-destructive upgrades** — an in-place MSI upgrade reconciles `appsettings.json` to the new schema, preserving your values and secret (detected without decrypting it)
 - **Unit-tested** — xUnit + NSubstitute + FluentAssertions (incl. an end-to-end watchdog harness driven by a fake process), CI on every push
-- **6 security scans** — CodeQL (C# + Actions YAML), Semgrep, Gitleaks, PSScriptAnalyzer, Dependency Review, Trivy; all actions SHA-pinned
+- **7 security scans** — CodeQL (C# + Actions YAML), Semgrep, Gitleaks, Betterleaks, PSScriptAnalyzer, Dependency Review, Trivy; all actions SHA-pinned
 - **Single-file deploy** — self-contained `.exe` with R2R, compression, and embedded PDB symbols
 - **Tri-arch releases** — x64, x86 and native ARM64 MSI installers behind one self-selecting `.exe`, plus 7z archives and SHA256 checksums
 
@@ -320,7 +320,7 @@ dotnet build src/JenkinsAsService.Installer -c Release `
 - Deterministic builds with locked NuGet restore and embedded PDB symbols
 - CycloneDX **SBOM** generated in CI and attached to every release (with SHA-256 checksum)
 - Unit tests run on every push and PR
-- 6 security scans: **CodeQL** (C# SAST + Actions YAML), **Semgrep** (pattern SAST + secrets), **Gitleaks** (git history), **PSScriptAnalyzer** (PowerShell, via direct `pwsh` step), **Dependency Review** (CVE gate), **Trivy** (SCA, NVD + GHSA + OSV); all actions SHA-pinned against tag mutation
+- 7 security scans: **CodeQL** (C# SAST + Actions YAML), **Semgrep** (pattern SAST + secrets), **Gitleaks** and **Betterleaks** (git history), **PSScriptAnalyzer** (PowerShell, via direct `pwsh` step), **Dependency Review** (CVE gate), **Trivy** (SCA, NVD + GHSA + OSV); all actions SHA-pinned against tag mutation
 - Automated tri-arch release pipeline with signed SHA256 checksums (ECDSA, pinned key) and signed build provenance (`gh attestation verify`)
 - Hardened workflows: egress auditing (harden-runner), read-only tokens by default, no persisted checkout credentials, checked by **zizmor**, **arbitre** and **OpenSSF Scorecard**
 

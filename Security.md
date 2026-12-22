@@ -137,6 +137,7 @@ Six security scans run on every push and pull request (Dependency Review is a pu
 | **CodeQL** | Static application security testing (SAST) for C# and GitHub Actions workflow YAML |
 | **Semgrep** | Pattern-based SAST and secret detection |
 | **Gitleaks** | Git history scanning for leaked secrets |
+| **Betterleaks** | A second git history secret scan (another engine and rule set) |
 | **PSScriptAnalyzer** | PowerShell script security rules |
 | **Dependency Review** | CVE gate on pull requests (blocks known-vulnerable dependencies) |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV databases) |
