@@ -207,6 +207,15 @@
       <li><strong>Output:</strong> any finding fails the job unless <code>EXCEPTIONS.md</code> lists it (#11: 20 reviewed non-secret values, ignored by the SHA-256 of their exact bytes); findings are in the log and, on failure, a redacted <code>betterleaks-report</code> JSON artifact (v2 has no SARIF reporter). No validation: candidate secrets are never sent to their providers.</li>
     </ul>
 
+    <h3 id="trufflehog">TruffleHog (<code>.github/workflows/trufflehog.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> a third secret scan of the full git history, with TruffleHog&rsquo;s provider-specific detectors</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/trufflesecurity/trufflehog">TruffleHog</a> <code>trufflehog git file://. --no-verification --results=verified,unknown,unverified --json</code>, the release binary checked against the SHA-256 pinned in the workflow before it is unpacked (bumped by hand with the release&rsquo;s digest)</li>
+      <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 05:40 UTC, <code>workflow_dispatch</code></li>
+      <li><strong>Coverage:</strong> <code>fetch-depth: 0</code> &mdash; every commit on every branch</li>
+      <li><strong>Output:</strong> the JSON goes only to <code>.github/scripts/trufflehog_gate.py</code> (unit-tested in the same job), which skips values listed in <code>.github/trufflehog/ignore.txt</code> by SHA-256 (<code>EXCEPTIONS.md</code> #12: 10 reviewed non-secret URLs) and fails on anything else with an annotation naming detector, file, line, commit and value hash &mdash; never the value. No verification: candidates are never sent to their providers, and the job&rsquo;s egress allow-list would block it.</li>
+    </ul>
+
     <h3 id="dependency-review">Dependency Review (<code>.github/workflows/dependency-review.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> Block PRs that introduce NuGet packages with known CVEs</li>
@@ -352,6 +361,12 @@
             <td>Betterleaks</td>
             <td>Push/PR/weekly</td>
             <td>Second engine and rule set over the full git history</td>
+          </tr>
+          <tr>
+            <td>Secret scanning</td>
+            <td>TruffleHog</td>
+            <td>Push/PR/weekly</td>
+            <td>Third engine (provider-specific detectors) over the full git history</td>
           </tr>
           <tr>
             <td>SAST (PS)</td>

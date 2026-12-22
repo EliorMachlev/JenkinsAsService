@@ -225,7 +225,7 @@
       {
         "title": "Security scanning stack",
         "url": "ci-cd.html#security-scanning-stack-summary",
-        "keywords": ["security", "scanning", "semgrep", "gitleaks", "betterleaks", "trivy", "codeql", "psscriptanalyzer", "sast", "secrets", "vulnerabilities", "dependency review"]
+        "keywords": ["security", "scanning", "semgrep", "gitleaks", "betterleaks", "trufflehog", "trivy", "codeql", "psscriptanalyzer", "sast", "secrets", "vulnerabilities", "dependency review"]
       },
       {
         "title": "SBOM (CycloneDX) & signing",

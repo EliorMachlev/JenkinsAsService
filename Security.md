@@ -130,7 +130,7 @@ Agent secrets are scrubbed from all log output (file and Event Log) before being
 
 ### Automated Security Scanning
 
-Six security scans run on every push and pull request (Dependency Review is a pull-request gate only), each also on a weekly schedule:
+Eight security scans run on every push and pull request (Dependency Review is a pull-request gate only), each also on a weekly schedule:
 
 | Scanner | What it checks |
 |---|---|
@@ -138,6 +138,7 @@ Six security scans run on every push and pull request (Dependency Review is a pu
 | **Semgrep** | Pattern-based SAST and secret detection |
 | **Gitleaks** | Git history scanning for leaked secrets |
 | **Betterleaks** | A second git history secret scan (another engine and rule set) |
+| **TruffleHog** | A third git history secret scan (provider-specific detectors; no live verification) |
 | **PSScriptAnalyzer** | PowerShell script security rules |
 | **Dependency Review** | CVE gate on pull requests (blocks known-vulnerable dependencies) |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV databases) |
