@@ -70,6 +70,10 @@ class Problems(unittest.TestCase):
             ),
             "repeated": (GOOD + "Expires: 2027-10-01T00:00:00Z\n", "expected one Expires"),
             "not RFC 3339": (with_expires("2027-11-22"), "not an RFC 3339 time"),
+            "hour 24": (with_expires("2027-06-01T24:00:00Z"), "not an RFC 3339 time"),
+            "offset of a day": (with_expires("2027-06-01T00:00:00+24:00"), "not an RFC 3339 time"),
+            "February 30": (with_expires("2027-02-30T00:00:00Z"), "not an RFC 3339 time"),
+            "other digits": (with_expires("\u0662\u0660\u0662\u0667-06-01T00:00:00Z"), "not an RFC 3339 time"),
             "past": (with_expires("2026-12-01T00:00:00Z"), "renew it"),
             "under 30 days": (with_expires("2027-01-10T00:00:00Z"), "under 30"),
             "over a year": (with_expires("2028-01-01T00:00:00Z"), "more than a year away"),
@@ -106,6 +110,12 @@ class Renew(unittest.TestCase):
             st.renew(GOOD + "expires: 2027-01-01T00:00:00Z\n", NOW)
         lower = GOOD.replace("Expires:", "expires:")
         self.assertIn("Expires: 2027-11-22T00:00:00.000Z", st.renew(lower, NOW))
+
+    def test_control_character_in_expires_hides_it_from_both(self):
+        text = GOOD.replace("Expires: 2027-11-22T00:00:00.000Z", "Expires: 2027-11-22T00:00:00.000Z\x0b")
+        self.assertIn("expected one Expires, found 0", st.problems(text, SITE, NOW))
+        with self.assertRaisesRegex(ValueError, "found 0"):
+            st.renew(text, NOW)
 
     def test_only_lf_ends_a_line(self):
         # A form feed is not a line end for either side: renew sees one Expires, as check does, and check
@@ -166,6 +176,12 @@ class Cli(unittest.TestCase):
         lines = output.read_text().splitlines()
         self.assertIn("due=true", lines)
         self.assertIn("current=2027-11-22T00:00:00.000Z", lines)
+
+    def test_status_reports_an_offset_time_in_utc(self):
+        (self.root / st.SECURITY_TXT).write_text(with_expires("2027-06-01T02:00:00+03:00"))
+        output = self.root / "out.txt"
+        self.run_cli("status", env={"GITHUB_OUTPUT": str(output)})
+        self.assertIn("current=2027-05-31T23:00:00.000Z", output.read_text().splitlines())
 
     def test_renew_rewrites_the_file(self):
         status, out = self.run_cli("renew", now=NOW + datetime.timedelta(days=250))

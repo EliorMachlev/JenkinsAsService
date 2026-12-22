@@ -64,7 +64,8 @@ TOOLS = [
     ),
 ]
 
-STABLE = re.compile(r"\d+(?:\.\d+)*")
+# ASCII digits (\d also matches other scripts' digits), and short enough for int() and for a sane version.
+STABLE = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 

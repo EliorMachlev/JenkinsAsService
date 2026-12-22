@@ -91,6 +91,11 @@ class LatestRelease(unittest.TestCase):
         )
         self.assertEqual(found[0], "1.10.0")
 
+    def test_skips_versions_int_or_ascii_cannot_hold(self):
+        # \\d would take other scripts' digits, and int() refuses over 4300 digits.
+        found = self.latest([[release("\u0663.0"), release("1" * 5000), release("1.2.3")]])
+        self.assertEqual(found[0], "1.2.3")
+
     def test_follows_pages_until_a_short_one(self):
         full = [release(f"9.{i}", published=NEW) for i in range(pt.PAGE_SIZE)]
         fake = FakeGet({"o/r": [full, full, [release("1.2.3")]]})

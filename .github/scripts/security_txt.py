@@ -27,8 +27,15 @@ DUE_DAYS = 120  # status opens the renewal issue below this
 RENEW_DAYS = 335  # renew writes a date this far ahead: under RFC 9116's year, on a midnight
 MAX_DAYS = 366
 
-FIELD = re.compile(r"^(?P<name>[A-Za-z0-9-]+): (?P<value>\S.*)$")
-RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
+FIELD = re.compile(r"(?P<name>[A-Za-z0-9-]+): (?P<value>\S.*)")
+# ASCII digits only (\d also matches other scripts' digits), hours 00-23, offsets under a day.
+RFC3339 = re.compile(
+    r"[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+    r"(?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+# C0 and C1 controls but tab, and the Unicode line and paragraph separators: a viewer may break a line
+# on any of them, showing a field that check and renew read as part of the line before.
+CONTROL = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def lines(text: str) -> list[str]:
@@ -38,42 +45,39 @@ def lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")]
 
 
-def field(line: str) -> tuple[str, str] | None:
-    """(lower-case name, value) for a 'Field: value' line, else None."""
-    match = FIELD.match(line)
-    return None if match is None else (match["name"].lower(), match["value"].strip())
-
-
-def fields(text: str) -> tuple[list[tuple[str, str]], list[str]]:
-    """([(lower-case name, value)], problems) for every line that is not blank or a comment."""
+def entries(text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """([(line index, lower-case name, value)], problems): a field for each 'Field: value' line, a problem
+    for each line with a control character or that is not blank, a comment or a field. check and renew
+    both read through this, so they agree on which line is the Expires."""
     found, problems = [], []
-    for number, line in enumerate(lines(text), 1):
-        if any(c < " " and c != "\t" or c == "\x7f" for c in line):
-            problems.append(f"line {number} has a control character")
-            continue
-        if not line.strip() or line.startswith("#"):
-            continue
-        parsed = field(line)
-        if parsed is None:
-            problems.append(f"line {number} is not a comment or a 'Field: value' line")
-        else:
-            found.append(parsed)
+    for index, line in enumerate(lines(text)):
+        if CONTROL.search(line):
+            problems.append(f"line {index + 1} has a control character")
+        elif line.strip() and not line.startswith("#"):
+            match = FIELD.fullmatch(line)
+            if match is None:
+                problems.append(f"line {index + 1} is not a comment or a 'Field: value' line")
+            else:
+                found.append((index, match["name"].lower(), match["value"].strip()))
     return found, problems
 
 
 def expires(text: str) -> datetime.datetime:
-    values = [v for n, v in fields(text)[0] if n == "expires"]
+    values = [value for _, name, value in entries(text)[0] if name == "expires"]
     if len(values) != 1:
         raise ValueError(f"expected one Expires, found {len(values)}")
-    if not RFC3339.match(values[0]):
-        raise ValueError(f"Expires {values[0]!r} is not an RFC 3339 time")
-    return datetime.datetime.fromisoformat(values[0])
+    try:
+        if not RFC3339.fullmatch(values[0]):
+            raise ValueError
+        return datetime.datetime.fromisoformat(values[0])  # also refuses dates like February 30
+    except ValueError:
+        raise ValueError(f"Expires {values[0]!r} is not an RFC 3339 time") from None
 
 
 def problems(text: str, site: str, now: datetime.datetime) -> list[str]:
-    found, issues = fields(text)
+    found, issues = entries(text)
     by_name: dict[str, list[str]] = {}
-    for name, value in found:
+    for _, name, value in found:
         by_name.setdefault(name, []).append(value)
     contacts = by_name.get("contact", [])
     if not contacts:
@@ -110,7 +114,7 @@ def renewed(now: datetime.datetime) -> str:
 def renew(text: str, now: datetime.datetime) -> str:
     """text with its one Expires line (any case) replaced, every other byte kept, CRLF included."""
     raw = text.split("\n")
-    found = [i for i, line in enumerate(lines(text)) if (parsed := field(line)) and parsed[0] == "expires"]
+    found = [index for index, name, _ in entries(text)[0] if name == "expires"]
     if len(found) != 1:
         raise ValueError(f"expected one Expires line, found {len(found)}")
     index = found[0]
@@ -140,7 +144,10 @@ def main(argv: list[str], now: datetime.datetime | None = None) -> int:
     when = expires(text)
     left = (when - now).days
     due = when - now < datetime.timedelta(days=DUE_DAYS)
-    current = when.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    try:
+        current = when.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    except OverflowError:  # a year-1 or year-9999 time its offset pushes off the calendar
+        current = when.isoformat()
     print(f"Expires {current}: {left} days left; " + (f"renew to {renewed(now)}" if due else "nothing to do"))
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
