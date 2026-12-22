@@ -24,7 +24,7 @@ runs:
       shell: pwsh
       # Inputs reach the script through env, never as ${{ }} expressions inside run: an expression is pasted
       # into the script text before the shell parses it, so a crafted value (release.yml feeds the version
-      # from a tag or a workflow_dispatch input) would run as code. As env values they are only ever data,
+      # from the pushed tag) would run as code. As env values they are only ever data,
       # and each is passed to dotnet as one argument.
       env:
         PUBLISH_RUNTIME: ${{ inputs.runtime }}

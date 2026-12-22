@@ -1,16 +1,13 @@
 name: Release
 
+# Only a tag the maintainer pushes starts a release (e.g. 1.16 or v1.0.5). The "Release tags" ruleset lets
+# only the repository admin create, move or delete a tag, so this workflow never creates one: there is no
+# manual run, and publish uses --verify-tag. The `release` environment also waits for the maintainer.
 on:
   push:
-    tags: [ "v*" ]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Optional explicit version (e.g. 1.05). Leave blank to auto-bump the latest published non-prerelease release by +1.'
-        required: false
-        type: string
+    tags: [ "v*", "[0-9]*" ]
 
-# One release at a time, and never cancelled halfway: a cancelled run can leave a tag with no release.
+# One release at a time, and never cancelled halfway: a cancelled run leaves a tag with no release.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -61,40 +58,13 @@ jobs:
       - name: Set version
         id: version
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ github.event.inputs.version }}
           REF_NAME: ${{ github.ref_name }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if ($env:EVENT_NAME -eq 'push') {
-            # Triggered by a pushed tag (e.g. v1.0.5 or 1.04) — use it verbatim.
-            $version = $env:REF_NAME.TrimStart('v')
-            $tag = $env:REF_NAME
-          }
-          elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
-            # Manual run with an explicit version override.
-            $version = $env:INPUT_VERSION.TrimStart('v')
-            $tag = $version
-          }
-          else {
-            # Manual run, no version given — bump the latest published non-prerelease release by +1.
-            $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
-            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($latest)) {
-              throw "Could not determine the latest published release. Provide an explicit 'version' input."
-            }
-            $parts = $latest.TrimStart('v').Split('.')
-            $last = $parts[-1]
-            if ($last -notmatch '^\d+$') {
-              throw "Latest release tag '$latest' does not end in a numeric segment; provide an explicit 'version' input."
-            }
-            # Increment the final segment, preserving zero-padding width (e.g. 1.03 -> 1.04).
-            $parts[-1] = ([int]$last + 1).ToString().PadLeft($last.Length, '0')
-            $version = $parts -join '.'
-            $tag = $version
-            Write-Host "Auto-bumped latest release '$latest' -> '$version'"
-          }
+          # The pushed tag (e.g. 1.16 or v1.0.5), used verbatim; the version drops a leading v.
+          $version = $env:REF_NAME.TrimStart('v')
+          $tag = $env:REF_NAME
           # Every later step builds file names, MSBuild properties and a release URL from this value, so it
-          # must be a plain dotted version (MSI ProductVersion is numeric anyway): a tag or input carrying
+          # must be a plain dotted version (MSI ProductVersion is numeric anyway): a tag carrying
           # anything else fails here, by name, instead of somewhere downstream.
           if ($version -notmatch '^\d+(\.\d+){1,3}$') {
             throw "Version '$version' is not a dotted numeric version (e.g. 1.15 or 1.0.5)."
@@ -288,7 +258,7 @@ jobs:
 
   # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
   # the release. No checkout and no build step: it only handles the files the build job produced. The
-  # `release` environment gates it (required reviewer, tag/main deployment rule). Users verify a download
+  # `release` environment gates it (the maintainer approves; v* / [0-9]* tags only). Users verify a download
   # with: gh attestation verify <file> --repo EliorMachlev/JenkinsAsService
   #   --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml
   publish:
@@ -345,15 +315,14 @@ jobs:
         with:
           subject-path: assets/JenkinsAsService_*
 
-      # gh is on the runner, so no third-party action holds the write token. --target: a manual run creates
-      # its tag on the commit it built, not on whatever the default branch points at by now; a pushed tag
-      # already exists and keeps its commit. Every asset the build job uploaded is published, nothing else.
+      # gh is on the runner, so no third-party action holds the write token. --verify-tag: the release is
+      # made on the tag the maintainer pushed and never creates one (the ruleset would refuse it anyway).
+      # Every asset the build job uploaded is published, nothing else.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
-          SHA: ${{ github.sha }}
         run: |
           shopt -s failglob
-          gh release create "$TAG" --target "$SHA" --generate-notes assets/JenkinsAsService_*
+          gh release create "$TAG" --verify-tag --generate-notes assets/JenkinsAsService_*

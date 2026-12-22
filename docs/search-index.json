@@ -220,7 +220,7 @@
       {
         "title": "GitHub Actions workflows",
         "url": "ci-cd.html#github-actions-workflows",
-        "keywords": ["ci", "cd", "cicd", "pipeline", "github actions", "build", "release", "workflow dispatch", "manual release", "auto bump"]
+        "keywords": ["ci", "cd", "cicd", "pipeline", "github actions", "build", "release", "tag", "release tags", "ruleset", "approval"]
       },
       {
         "title": "Security scanning stack",
