@@ -396,9 +396,8 @@ jobs:
             -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             tag -s -m "JenkinsAsService $TAG" "$TAG" "$SHA"
           verify
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q "$repo" "refs/tags/$TAG"
+          # gh hands git the token from GH_TOKEN as a credential; no header is built, so nothing needs masking.
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' push -q "$repo" "refs/tags/$TAG"
           echo "pushed $TAG, signed with the release key"
 
       # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists
