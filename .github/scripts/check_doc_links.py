@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Validate internal links across the documentation site.
 
 The W3C Nu checker validates markup and Stylelint validates CSS, but neither notices that
@@ -30,7 +29,7 @@ HREF = re.compile(r'href="([^"]+)"')
 ID = re.compile(r'id="([^"]+)"')
 EXTERNAL = ("http://", "https://", "mailto:", "//")
 # Referenced by the pages but not part of the checked set (assets, not documents).
-NON_DOCUMENTS = (".css", ".js", ".json", ".png", ".svg", ".ico")
+NON_DOCUMENTS = (".css", ".js", ".json", ".png", ".svg", ".ico", ".pem", ".txt")
 
 
 def collect_ids(pages: dict[str, str]) -> tuple[dict[str, set[str]], list[str]]:

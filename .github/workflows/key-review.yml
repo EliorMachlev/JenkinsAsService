@@ -1,0 +1,151 @@
+name: Key review
+# The release checksums and the release tags the workflow creates are signed with one ECDSA P-256 key
+# (release.yml, "Sign the checksums" and "Create the signed tag"): its private half exists only as the
+# `release` environment's RELEASE_SIGNING_KEY secret, with no other copy (a lost key is replaced, not
+# recovered), and its public half is docs/release-signing-key.pem, whose SHA-256 fingerprint is pinned in
+# release.yml and published in Security.md and docs/installation.html; docs/release-allowed-signers.txt
+# carries it in OpenSSH form for `git verify-tag`.
+#
+# On every pull request that touches one of those files, .github/scripts/check_signing_key.py checks that
+# they all agree, so a rotation cannot leave one behind. Every 2 January this opens the issue
+# "Key review <year>" with a checklist for the maintainer (secret scope, rotation, the commit signing key,
+# the schedules that keep the other checks running) and the result of the same check; a re-run that year
+# comments on the issue if it is still open. It holds no key material and asks for none.
+
+on:
+  schedule:
+    - cron: '17 8 2 1 *'
+  workflow_dispatch:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        docs/release-signing-key.pem
+        docs/release-allowed-signers.txt
+        docs/installation.html
+        Security.md
+        .github/workflows/release.yml
+        .github/scripts/check_signing_key.py
+        .github/scripts/test_security_txt.py
+        .github/workflows/key-review.yml
+        .github/workflows/changed-paths.yml
+
+  fingerprints:
+    name: Check the signing key fingerprints
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the checker
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_security_txt.py'
+
+      - name: Check the fingerprints
+        run: python3 -I .github/scripts/check_signing_key.py
+
+  remind:
+    name: Open the yearly key review issue
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read            # list the workflows, to name any scheduled one GitHub has disabled
+      issues: write            # open (or comment on) the review issue
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open the review issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          ISSUE_TITLE="Key review $(date -u +%Y)"
+          export ISSUE_TITLE
+          status=0
+          check=$(python3 -I .github/scripts/check_signing_key.py 2>&1) || status=$?
+          echo "$check"
+          # GitHub disables a public repository's scheduled workflows after 60 days without activity.
+          disabled=$(gh workflow list --all --json name,state \
+            --jq '[.[] | select(.state != "active") | "\(.name) (\(.state))"] | join(", ")')
+          {
+            echo "A yearly reminder. Nothing here needs, or should ever contain, key material: write only \"done\" (or a problem, without secrets) in this issue."
+            echo
+            echo "- [ ] **No other copy.** The release signing private key still exists only as the \`RELEASE_SIGNING_KEY\` secret, by design: a lost key is replaced by a rotation, not recovered. If a copy was ever made outside GitHub, destroy it or rotate."
+            echo "- [ ] **Secret scope.** \`RELEASE_SIGNING_KEY\` exists only as a secret of the \`release\` environment, not of the repository (\`gh secret list --env release\` and \`gh secret list\`), and the environment still requires the maintainer's review and deploys only from \`main\` and \`v*\` tags."
+            echo "- [ ] **Rotation.** Decide whether the key is rotated this year, and rotate at once if it may have leaked. A rotation replaces the secret and changes, together, docs/release-signing-key.pem, \`SIGNER_FINGERPRINT\` in release.yml, Security.md, docs/installation.html and docs/release-allowed-signers.txt (check_signing_key.py fails if one is left behind); keep the old public key published for the releases it signed, and its line in release-allowed-signers.txt (with a valid-before date) for their tags."
+            echo "- [ ] **Commit signing.** The SSH key that signs the commits on \`main\` is still the one on the maintainer's account (the Audit main workflow checks every commit daily)."
+            echo "- [ ] **security.txt.** Contact and Policy in docs/.well-known/security.txt are still right (its date is renewed through the \"Renew security.txt\" issue)."
+            echo "- [ ] **Schedules.** Every scheduled workflow is enabled and green. Not active now: ${disabled:-none}."
+            echo
+            echo "Fingerprint check (check_signing_key.py):"
+            echo
+            echo '```'
+            echo "$check"
+            echo '```'
+            echo
+            echo "Run: $RUN_URL"
+          } > "$RUNNER_TEMP/body.md"
+          found=$(gh issue list --state all --limit 100 --search "in:title \"$ISSUE_TITLE\"" \
+            --json number,title,state --jq 'first(.[] | select(.title == env.ISSUE_TITLE) | "\(.number) \(.state)")')
+          number=${found%% *} state=${found#* }
+          if [ -z "$found" ]; then
+            gh issue create --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/body.md"
+          elif [ "$state" = OPEN ]; then
+            gh issue comment "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            echo "This year's review (#$number) is already closed."
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::the published fingerprints of the release signing key disagree"
+            exit 1
+          fi

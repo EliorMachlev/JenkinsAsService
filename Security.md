@@ -37,6 +37,8 @@ Only the **latest release** receives security fixes. Older versions are not patc
 
 GitHub will create a private advisory visible only to you and the maintainers.
 
+The same contact is published for automated tools at [`/.well-known/security.txt`](https://jenkinsasservice.machlev.org/.well-known/security.txt) (RFC 9116).
+
 ### Alternative: Email
 
 If you prefer email, contact the maintainer directly. You can find contact information on the [GitHub profile](https://github.com/EliorMachlev).
@@ -122,20 +124,29 @@ Agent secrets are scrubbed from all log output (file and Event Log) before being
 - Deterministic builds with locked NuGet restore (`packages.lock.json`)
 - Embedded PDB symbols (no separate symbol files to tamper with)
 - SHA256 checksums published for all release artifacts
+- Build provenance for every release artifact: a Sigstore-signed [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) that ties the file to the commit and the `release.yml` run that built it. Check a download with `gh attestation verify <file> --repo EliorMachlev/JenkinsAsService --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml`
+- Immutable releases: a published release's assets cannot be changed, its tag cannot be moved, and the tag name is never reused, even if the release is deleted. GitHub signs a release attestation tying the tag to its commit and every asset's SHA-256. Check one with `gh release verify <tag> --repo EliorMachlev/JenkinsAsService`, and a downloaded file with `gh release verify-asset <tag> <file> --repo EliorMachlev/JenkinsAsService`. Release tags made by the workflow are annotated and signed with the release key below (check with `git -c gpg.ssh.allowedSignersFile=docs/release-allowed-signers.txt verify-tag <tag>`); a tag pushed by hand must carry a signature GitHub verifies
+- Hardened CI: every job starts with `step-security/harden-runner` (outbound traffic audited on every job, and blocked outside a per-job allow-list on the Ubuntu jobs except Scorecard and the release's publish job, which stay in audit mode), checkouts keep no token, workflows are read-only by default, and the release is built by a job with no write token; only the separate publish job, gated by the `release` environment, can create the release
+- The checksums file is signed (ECDSA P-256 / SHA-256, `JenkinsAsService_<version>_checksums.json.sig`) by the release workflow with a key held only in the `release` environment; public key [`docs/release-signing-key.pem`](docs/release-signing-key.pem), fingerprint (SHA-256 of the DER public key) `d43cf7b509316402ffb237ae755781af8af29c6dd9588196662728f28c61bbe1`. How to verify: [Verifying a Download](https://jenkinsasservice.machlev.org/installation.html#verify-signature)
+- Release artifacts are not yet Authenticode-signed (tracked in #183)
 - Single-file self-contained deployment (no external DLLs to substitute)
 
 ### Automated Security Scanning
 
-Six security scans run on every push and pull request (Dependency Review is a pull-request gate only), each also on a weekly schedule:
+Eight security scans run on every push and pull request (Dependency Review is a pull-request gate only), each also on a weekly schedule:
 
 | Scanner | What it checks |
 |---|---|
 | **CodeQL** | Static application security testing (SAST) for C# and GitHub Actions workflow YAML |
 | **Semgrep** | Pattern-based SAST and secret detection |
 | **Gitleaks** | Git history scanning for leaked secrets |
+| **Betterleaks** | A second git history secret scan (another engine and rule set) |
+| **TruffleHog** | A third git history secret scan (provider-specific detectors; no live verification) |
 | **PSScriptAnalyzer** | PowerShell script security rules |
 | **Dependency Review** | CVE gate on pull requests (blocks known-vulnerable dependencies) |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV databases) |
+
+The workflows themselves are checked by **zizmor** (template injection, excessive permissions, persisted credentials, impostor or vulnerable actions; any finding fails, auditor persona) and **arbitre** (workflow lint, ShellCheck), on every change to them. **OpenSSF Scorecard** scores the repository weekly and on every push to `main`. An **audit of `main`** runs on every push to it and daily over recent commits (the last 90 days and the newest 50 after a baseline, plus the pushed range; [scope](https://jenkinsasservice.machlev.org/ci-cd.html#audit-main)): each must be signed by the maintainer, or signed by GitHub as part of a merged pull request; anything else opens an issue.
 
 ## Dependencies
 

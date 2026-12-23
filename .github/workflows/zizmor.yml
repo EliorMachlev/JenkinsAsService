@@ -1,0 +1,108 @@
+name: Zizmor
+# Audits the workflows and local actions for security problems arbitre does not look for: template
+# injection, over-broad permissions, credentials a checkout leaves behind, cache poisoning, unpinned or
+# impostor actions, actions with known vulnerabilities. Every finding goes to code scanning, and
+# any finding (auditor persona: every severity and confidence) fails the job unless EXCEPTIONS.md lists it.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - '.github/workflows/**'
+      - '.github/actions/**'
+      - '.github/zizmor/**'
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '20 7 * * 1'
+  workflow_dispatch:
+
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only by default; each job adds what it needs.
+permissions:
+  contents: read
+
+env:
+  # A PR's results go on its head commit, not GitHub's test merge with main (see semgrep.yml).
+  SARIF_REF: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+  SARIF_SHA: ${{ github.event.pull_request.head.sha || '' }}
+
+jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        .github/workflows/**
+        .github/actions/**
+        .github/zizmor/**
+        .github/workflows/changed-paths.yml
+
+  zizmor:
+    name: zizmor
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write  # upload the SARIF
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the hash-pinned pip install. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            pypi.org:443
+            files.pythonhosted.org:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # zizmor pinned by hash (.github/zizmor/requirements.txt, compiled for this Python). Dependabot updates it.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install zizmor
+        run: python -m pip install --quiet --require-hashes -r .github/zizmor/requirements.txt
+
+      # Online, with the job's read token: the impostor-commit and known-vulnerable-actions audits ask GitHub.
+      # --no-exit-codes: this run only records; the step below decides pass or fail. A run that fails for
+      # any other reason writes no SARIF, so nothing is uploaded that would close the existing alerts.
+      - name: Audit the workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor --persona=auditor --no-exit-codes --format sarif .github/workflows .github/actions > zizmor.sarif
+
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('zizmor.sarif') != ''
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor
+          ref: ${{ env.SARIF_REF }}
+          sha: ${{ env.SARIF_SHA }}
+
+      # Every finding is in the upload above, and any finding fails here: every severity and confidence,
+      # including the auditor persona's informational ones. An accepted one goes in EXCEPTIONS.md.
+      - name: Fail on any finding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor --persona=auditor .github/workflows .github/actions

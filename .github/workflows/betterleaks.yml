@@ -1,0 +1,71 @@
+name: Betterleaks
+# Secret scan of the whole git history with Betterleaks (github.com/betterleaks/betterleaks), next to
+# gitleaks: a second rule set and engine. Every branch and tag is scanned, added lines of every commit.
+# Any finding fails the job unless EXCEPTIONS.md lists it. Betterleaks v2 has no SARIF reporter, so
+# findings go to the log and a redacted JSON artifact, as with gitleaks.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '20 5 * * 0'
+  workflow_dispatch:
+
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  betterleaks:
+    name: betterleaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the hash-pinned pip install; blob storage for the report artifact on failure. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            pypi.org:443
+            files.pythonhosted.org:443
+            *.blob.core.windows.net:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Betterleaks pinned by hash (.github/betterleaks/requirements.txt, compiled for this Python).
+      # Dependabot updates it.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install Betterleaks
+        run: python -m pip install --quiet --require-hashes -r .github/betterleaks/requirements.txt
+
+      # Default rules, no validation (-v would send candidate secrets to their providers). --redact keeps
+      # secret values out of the log and the report. Exit 1 = findings, 2 = an error or incomplete scan;
+      # both fail the job. --ignore-file skips reviewed non-secret values by hash (EXCEPTIONS.md #11).
+      # --include merges: a merge's own patch (a conflict resolution) is skipped by default.
+      - name: Scan the git history
+        run: betterleaks git . --include merges --redact --ignore-file .github/betterleaks/.betterleaksignore --output betterleaks.json
+
+      - name: Upload the report
+        if: failure() && hashFiles('betterleaks.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: betterleaks-report
+          path: betterleaks.json
+          retention-days: 7

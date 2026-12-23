@@ -27,6 +27,9 @@
     <GenerateAssemblyComVisibleAttribute>false</GenerateAssemblyComVisibleAttribute>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
+    <!-- In CI, source paths are mapped to /_/ so the binaries do not depend on where the runner checked out
+         the repository; SourceLink (in the SDK) records the commit. Local builds keep real paths for debugging. -->
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
   <ItemGroup>

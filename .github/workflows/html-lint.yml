@@ -3,32 +3,85 @@ name: HTML & CSS Lint
 on:
   push:
     branches: [ "main" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py" ]
+    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py", ".github/html-lint/**" ]
   pull_request:
     branches: [ "main" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py" ]
+
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        docs/**
+        .github/workflows/html-lint.yml
+        .github/scripts/check_doc_links.py
+        .github/scripts/security_txt.py
+        .github/html-lint/**
+        .github/workflows/changed-paths.yml
+
   lint:
     name: Lint Docs
-    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the pinned pip and npm installs. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            pypi.org:443
+            files.pythonhosted.org:443
+            registry.npmjs.org:443
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Both linters are pinned with their whole dependency tree under .github/html-lint (pip hashes and an
+      # npm lock file), which Dependabot updates. Nothing is installed unpinned.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
 
       - name: Validate HTML (W3C Nu Checker)
         run: |
-          pip install html5validator --quiet
+          python -m pip install --quiet --require-hashes -r .github/html-lint/requirements.txt
           html5validator --root docs/ --match "*.html" --log INFO
 
+      # --config-basedir: stylelint-config-standard resolves from the lock file's node_modules, not the root.
       - name: Lint CSS (Stylelint)
         run: |
-          npm install --no-save stylelint stylelint-config-standard --silent
-          npx stylelint "docs/*.css"
+          (cd .github/html-lint && npm ci --ignore-scripts --no-audit --no-fund)
+          .github/html-lint/node_modules/.bin/stylelint --config-basedir .github/html-lint "docs/*.css"
 
       # Nu validates markup and Stylelint validates CSS; neither notices a link pointing at a section that
       # no longer exists. Uses only the standard library, so there is nothing to install and no new action pin.
       - name: Check internal links and search index
         run: python .github/scripts/check_doc_links.py
+
+      # docs/.well-known/security.txt (RFC 9116): valid, and more than 30 days from its Expires. The monthly
+      # "Renew security.txt" workflow asks for the renewal four months ahead; this stops docs changes once
+      # it is overdue.
+      - name: Check security.txt
+        run: python .github/scripts/security_txt.py check

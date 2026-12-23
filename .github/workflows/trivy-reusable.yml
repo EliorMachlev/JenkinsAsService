@@ -14,23 +14,52 @@ on:
         type: string
         default: '.'
 
+# Read-only by default; each job adds what it needs.
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   trivy:
-    runs-on: ubuntu-latest
+    name: trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write  # upload the SARIF
     steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the trivy binary (get.trivy.dev when it is not cached), the actions cache, and the vulnerability DB (mirror.gcr.io, ghcr.io fallback). A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            get.trivy.dev:443
+            mirror.gcr.io:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        # No call home: the version check and telemetry go to check.trivy.dev, which the egress list leaves out.
+        env:
+          TRIVY_SKIP_VERSION_CHECK: "true"
+          TRIVY_DISABLE_TELEMETRY: "true"
         with:
           # The action's own default binary is v0.70.0; pin the scanner itself to the latest release rather
           # than "latest", which resolves at run time and so is exactly the unpinned download the SHA pins
-          # exist to avoid. Not tracked by Dependabot: re-check on each trivy-action bump, and drop this line
-          # once the action's default catches up.
+          # exist to avoid. Not tracked by Dependabot: pinned-tools.yml checks it weekly; drop this line once
+          # the action's default catches up.
           version: v0.77.0
           # Per-advisory, per-file, expiring exceptions; each one is listed in EXCEPTIONS.md. The action
           # hands a single .yaml file to trivy as TRIVY_IGNOREFILE (YAML ignore files are not auto-loaded).

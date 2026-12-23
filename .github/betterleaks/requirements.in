@@ -1,0 +1,6 @@
+# Betterleaks for the Betterleaks workflow (.github/workflows/betterleaks.yml), installed with --require-hashes.
+# requirements.txt is compiled from this file with Python 3.14 (what the workflow sets up):
+#   pip-compile --allow-unsafe --generate-hashes --strip-extras requirements.in
+# betterleaks-cli ships the Go binary inside its wheels and has no dependencies. Dependabot (pip ecosystem,
+# this directory) recompiles it on a new release.
+betterleaks-cli==2.0.3

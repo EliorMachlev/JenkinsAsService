@@ -1,0 +1,79 @@
+name: DCO
+# The Developer Certificate of Origin on every pull request: each commit the pull request adds carries a
+# Signed-off-by trailer naming its author (.github/scripts/check_dco.py; CONTRIBUTING.md, "Developer
+# Certificate of Origin"). The pull request's commits are checked, not its description.
+
+on:
+  # Every pull request, whatever it changes: a workflow a path filter skips never reports, which would
+  # leave the pull request unmergeable once this is a required check.
+  pull_request:
+
+# A newer push to the same PR supersedes a run still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dco:
+    name: DCO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io): the job only talks to
+      # GitHub.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      # The whole history, so the pull request's base and head commits and the base branch are all here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The checker and its tests come from the base commit, not from the pull request: a pull request's
+      # own copy could be replaced by one that always succeeds, and its tests would share that trust. A
+      # pull request that changes the checker is judged by the base's checker. Until the checker first
+      # reaches the base (the pull request that adds it) there is no base copy and the pull request's own
+      # is used; after that the base always has it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .dco-trusted
+          persist-credentials: false
+
+      - name: Choose the trusted checker
+        run: |
+          if [ -f .dco-trusted/.github/scripts/check_dco.py ] && [ -f .dco-trusted/.github/scripts/test_check_dco.py ]; then
+            echo "DCO_SCRIPTS=.dco-trusted/.github/scripts" >> "$GITHUB_ENV"
+          else
+            echo "DCO_SCRIPTS=.github/scripts" >> "$GITHUB_ENV"
+          fi
+
+      # The checker itself, on local repositories, before it is trusted.
+      - name: Test the DCO check
+        run: python3 -I -m unittest discover -s "$DCO_SCRIPTS" -p 'test_check_dco.py'
+
+      # Commits in the head that neither the base commit nor the base branch (as fetched, which may have
+      # moved on since) has.
+      - name: Every commit is signed off
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: python3 -I "$DCO_SCRIPTS/check_dco.py" "$PR_AUTHOR" "$HEAD_SHA" "$BASE_SHA" "refs/remotes/origin/$BASE_REF"

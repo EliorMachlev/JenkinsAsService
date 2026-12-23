@@ -1,0 +1,4 @@
+# ClusterFuzzLite (.github/workflows/clusterfuzzlite.yml): coverage-guided fuzzing (Atheris) of the Python
+# in .github/scripts that reads text from outside the repository. The service itself is C#, which
+# ClusterFuzzLite does not support; its parsers are covered by the xUnit suite.
+language: python

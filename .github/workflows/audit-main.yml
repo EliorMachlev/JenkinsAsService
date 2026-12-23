@@ -1,0 +1,146 @@
+name: Audit main
+# Detection behind the "Main Security" ruleset (signed commits, a pull request, no bypass): an admin can
+# still edit or turn off a ruleset, so every commit on main after the baseline is checked
+# (.github/scripts/audit_main_commits.py). It must be signed and verified by the owner, or signed by
+# GitHub (web-flow) and part of a merged pull request into main. Anything else opens (or updates) the
+# issue "Unexpected commit on main", which closes on the next clean run; the job then fails. If the audit
+# itself fails (an API error, a rewritten main), the `failed` job opens (or comments on) the issue "The
+# audit of main failed", which the next audit that finishes closes. On a push it also checks the pushed
+# range; daily and by hand, the last 90 days and the newest 50 commits. Not prevention: whoever can push
+# to main can change this file too.
+
+on:
+  push:
+    branches: [ "main" ]
+  schedule:
+    - cron: '53 6 * * *'
+  workflow_dispatch:
+
+# Never cancelled. A push run gets a group of its own: in a shared group a newer pending run replaces an
+# older one, whose pushed range (and a rewrite of main in it) would then go unchecked. Push runs may thus
+# finish out of order, so `report` lets only the run of main's current tip close an issue or rewrite its
+# list (AUDITED_SHA); an older run can only open the issue or add a comment. A close is undone if main moved
+# meanwhile, and a run with findings reopens an issue closed under it. Scheduled and manual runs
+# audit the whole window and share a group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  audit:
+    name: Audit the commits on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read           # the commits and their signature verification
+      pull-requests: read      # the merged pull request of each web-flow commit
+    outputs:
+      findings: ${{ steps.audit.outputs.findings }}
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io): the job only talks to
+      # GitHub.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0       # the whole history: the baseline and the pushed range
+
+      - name: Test the audit
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_audit_main_commits.py'
+
+      # The findings go to the reporting job base64-encoded, as one line.
+      - name: Audit the commits on main
+        id: audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          range=()
+          if [ -n "$PUSH_BEFORE" ] && [ -n "$PUSH_AFTER" ]; then range=("$PUSH_BEFORE" "$PUSH_AFTER"); fi
+          findings=$(python3 -I .github/scripts/audit_main_commits.py audit "${range[@]}")
+          if [ -n "$findings" ]; then printf '%s\n' "$findings"; fi
+          echo "findings=$(printf '%s' "$findings" | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+  report:
+    name: Report the findings in an issue
+    needs: audit
+    # Only main's own audit may open or close main's issues; a manual run on a branch just prints.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write            # open, update and close the audit issues
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FINDINGS: ${{ needs.audit.outputs.findings }}
+          AUDITED_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: printf '%s' "$FINDINGS" | base64 -d | python3 -I .github/scripts/audit_main_commits.py report
+
+  # The audit job failed, so nothing was checked: say so in an issue rather than only in a red run nobody
+  # may look at.
+  failed:
+    name: Report a failed audit in an issue
+    needs: audit
+    if: ${{ always() && needs.audit.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write            # open or comment on "The audit of main failed"
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I .github/scripts/audit_main_commits.py failed

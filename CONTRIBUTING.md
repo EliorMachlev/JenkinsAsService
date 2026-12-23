@@ -97,13 +97,24 @@ Use a descriptive prefix:
 - Use [Conventional Commits](https://www.conventionalcommits.org/) format: `feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `test:`
 - Keep commits focused — one logical change per commit
 - Write clear commit messages that explain *what* and *why*
+- Sign off every commit (`git commit -s`): see below
+
+### Developer Certificate of Origin
+
+By signing off a commit you certify the [Developer Certificate of Origin](https://developercertificate.org/): you wrote the change, or have the right to submit it under the project's license. `git commit -s` adds the trailer, with the name and e-mail address of your git identity:
+
+```
+Signed-off-by: Ada Lovelace <ada@example.org>
+```
+
+The **DCO** check fails a pull request if any commit it adds has no `Signed-off-by:` trailer naming that commit's author (case and spaces ignored). Merge commits and Dependabot's own pull requests are exempt. To sign off commits you already made: `git rebase --signoff origin/main`, then `git push --force-with-lease`. A commit someone else wrote needs their own sign-off. Commits made on github.com get it automatically (the repository requires it).
 
 ### What Happens After You Submit
 
-1. CI runs automatically — build, tests, and 6 security scans must pass
+1. CI runs automatically — the build, tests, MSI install tests and security scans listed below must pass (the exact list: [Repository Rulesets](https://jenkinsasservice.machlev.org/ci-cd.html#repository-rulesets))
 2. The maintainer reviews the PR (usually within a few days)
 3. You may be asked for changes — this is normal, not a rejection
-4. Once approved, the PR is squash-merged into `main`
+4. Once approved, the PR is merged into `main` with a merge commit or **Rebase and merge** (squash merging is off for the repository). Every commit must carry a signature GitHub verifies (`main` requires it); the daily audit of `main` accepts a signed commit that is part of a merged pull request, whoever committed it
 
 ## CI Pipeline
 
@@ -112,9 +123,10 @@ Every push and PR triggers:
 | Check | What it does |
 |---|---|
 | **Build** | Restore, build, and test on .NET 10 |
+| **DCO** | Every commit is signed off by its author (pull requests only) |
 | **CodeQL** | Static analysis for C# vulnerabilities |
 | **Semgrep** | Pattern-based SAST, secret detection and GitHub Actions checks; any finding fails the check |
-| **Gitleaks** | Scans git history for leaked secrets |
+| **Gitleaks**, **Betterleaks**, **TruffleHog** | Three engines scan the whole git history for leaked secrets |
 | **PSScriptAnalyzer** | PowerShell script linting |
 | **Dependency Review** | Blocks PRs that introduce known CVEs |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV) |
@@ -122,7 +134,7 @@ Every push and PR triggers:
 
 All checks must pass before merge.
 
-Changing a workflow or a composite action under `.github/actions`: never write a `${{ }}` expression inside a `run:` script. Pass the value through `env:` and read the variable instead (`$env:NAME` in pwsh) — an expression is pasted into the script before the shell parses it, so a crafted input or tag would run as code, and Semgrep fails the build on it. Scanner pins: Semgrep is hash-pinned in `.github/semgrep/requirements.txt` and updated by Dependabot; the trivy and gitleaks binaries are bumped by hand (see `docs/ci-cd.html`).
+Changing a workflow or a composite action under `.github/actions`: never write a `${{ }}` expression inside a `run:` script. Pass the value through `env:` and read the variable instead (`$env:NAME` in pwsh) — an expression is pasted into the script before the shell parses it, so a crafted input or tag would run as code, and Semgrep fails the build on it. Scanner pins: Semgrep is hash-pinned in `.github/semgrep/requirements.txt` and updated by Dependabot; the trivy, gitleaks and TruffleHog binaries are bumped by hand (see `docs/ci-cd.html`).
 
 No suppressions without an entry in [EXCEPTIONS.md](EXCEPTIONS.md): a `nosemgrep`, `SuppressMessage`, `NOSONAR`, ignore-file or allow-list entry, Dependabot `ignore` or alert dismissal that is not listed there is not allowed. Fix the finding, or leave it visible and say so in the PR.
 

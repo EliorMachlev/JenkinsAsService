@@ -34,3 +34,8 @@ vulnerabilities:
       - .github/semgrep/requirements.txt
     statement: "EXCEPTIONS.md #1, issue #111: Semgrep's own pin (wcmatch~=8.3, fix is 11.2); in CI it matches only this repository's own paths."
     expired_at: 2027-02-09
+  - id: CVE-2026-141598 # GHSA-5fhc-4v76-7q52, wcmatch (ReDoS on untrusted paths against several-** patterns)
+    paths:
+      - .github/semgrep/requirements.txt
+    statement: "EXCEPTIONS.md #1, issue #111: Semgrep's own pin (wcmatch~=8.3, fix is 13.0.0); in CI it matches only this repository's own paths."
+    expired_at: 2027-02-09

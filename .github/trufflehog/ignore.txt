@@ -1,0 +1,16 @@
+# TruffleHog findings reviewed as non-secrets: EXCEPTIONS.md #12. One SHA-256 per line, of the exact
+# value TruffleHog reports (RawV2, else Raw); .github/scripts/trufflehog_gate.py skips these and fails
+# on anything else. All ten are user:password URLs from the tests and docs of the refusal of credentials
+# in Connection:Url / Connection:Proxy. The comments name each value without its scheme, so this file
+# does not match TruffleHog's URI detector itself.
+
+a2833599e2b89241559223f76ce70fcddfe54e1d6abe825b32aafeeddf58d848  # SENTINEL-u:SENTINEL-p@jenkins:8443 - UpdateSecretVerificationTests.cs
+570f9272b89a20f14459976a43b999254cff7cccdf87f608eec8110289d86b92  # ops:SENTINEL-pw@jenkins:8443 - UpdateSecretCommandTests.cs
+2920d4e9e9a67b2e9b76f18d99bae1cc5cf33d1c2d389cd24c529b4a74d442a4  # user:p%40ss@jenkins.example.com:8443 - UpdateSecretVerificationTests.cs
+2364129f81369dc99e1ae83b8d80c4d28e1c4b006b113bf78d29ccba1d4e4412  # user:pa55@jenkins:8443/x - UpdateSecretVerificationTests.cs
+ae7c9f95165aff0b836da5283e9c119d1c8d7ad9d169aba95874044b1b03fd55  # user:pass@host - ControllerUrl.cs
+cc3753f464932e439aa97a03f3986632b253f7a3199b5ad702a115d618e52788  # user:pass@host:8443 - ControllerUrl.cs, Security.md, configuration.html
+4689e2c221fd3dd4650526b00cca073a18359c994a0766f7952ce8721905469d  # user:pass@jenkins.example.com - UpdateSecretVerificationTests.cs
+258716b666865df97264ac63361ba83f013c2a6ee48565df9018a5c87ff8e64f  # user:pass@jenkins.example.com:8443 - InstallerUrlPrecheckAuthoringTests.cs, UpdateSecretVerificationTests.cs
+6dc81be28354c865f03e17b0ac00283083f027f76b832c553c40ad80cf4d059c  # user:pass@jenkins:8443 - UpdateSecretVerificationTests.cs
+fd73a17568798cf91bb8eb66cac520c44f15018594616b1e19f8342f11deb808  # user:pass@proxy:8080 - configuration.html

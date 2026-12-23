@@ -1,0 +1,168 @@
+name: Pinned tools
+# The scanner binaries pinned by hand (the gitleaks and trivy versions the actions download, and the
+# TruffleHog release archive with its SHA-256) have no Dependabot ecosystem. Every Monday this runs
+# .github/scripts/pinned_tools.py, which lists the releases past the 7-day cooldown dependabot.yml gives
+# every ecosystem, and opens the issue "Update pinned tools" (or comments on it if already open) with the
+# list and the command to apply it, and fails; once nothing is outdated it closes the issue. A tool the
+# script cannot check also fails the run. On a pull request that touches a pin or the script, only the
+# offline tests run: they also check that every pin the script names is still in its workflow.
+#
+# It cannot make the change itself: the "Main Security" ruleset (signed commits, a pull request, no
+# bypass) refuses any push made with GITHUB_TOKEN, so the maintainer commits the result, signed and
+# signed off, through a pull request.
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+
+# Scheduled and manual runs queue rather than cancel (each may open or close the issue); a newer push to
+# the same pull request supersedes a run still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  ISSUE_TITLE: Update pinned tools
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        .github/scripts/pinned_tools.py
+        .github/scripts/test_pinned_tools.py
+        .github/workflows/pinned-tools.yml
+        .github/workflows/gitleaks.yml
+        .github/workflows/trivy-reusable.yml
+        .github/workflows/trufflehog.yml
+        .github/workflows/changed-paths.yml
+
+  test:
+    name: Test the pinned-tools checker
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the checker
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_pinned_tools.py'
+
+  check:
+    name: Check the pinned tools for new releases
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write            # open, comment on and close "Update pinned tools"
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io): the job only talks to
+      # GitHub, and fetches a checksums file from the release assets host.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The token only lifts the API rate limit; the script reads nothing private.
+      - name: List the tools with a newer release
+        id: list
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          python3 -I .github/scripts/pinned_tools.py > "$RUNNER_TEMP/list.txt" 2> "$RUNNER_TEMP/list.err" || status=$?
+          cat "$RUNNER_TEMP/list.txt" "$RUNNER_TEMP/list.err"
+          outdated=false
+          if grep -q -- ' -> ' "$RUNNER_TEMP/list.txt"; then outdated=true; fi
+          echo "outdated=$outdated" >> "$GITHUB_OUTPUT"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OUTDATED: ${{ steps.list.outputs.outdated }}
+          STATUS: ${{ steps.list.outputs.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          existing=$(gh issue list --state open --limit 100 --search "in:title \"$ISSUE_TITLE\"" \
+            --json number,title --jq 'first(.[] | select(.title == env.ISSUE_TITLE) | .number)')
+          if [ "$OUTDATED" != true ]; then
+            # Close the issue only when every tool was checked and none is outdated.
+            if [ "$STATUS" -ne 0 ]; then
+              echo "::error::pinned_tools.py could not check every tool"
+              exit 1
+            fi
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "Nothing is outdated now ($RUN_URL)"
+            fi
+            exit 0
+          fi
+          {
+            echo "These pinned tools have a release past the cooldown:"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/list.txt" "$RUNNER_TEMP/list.err"
+            echo '```'
+            echo
+            echo "From a branch off \`main\`:"
+            echo
+            echo '```bash'
+            echo 'python3 -I .github/scripts/pinned_tools.py --apply'
+            echo 'git commit -s -S -am "ci: bump the pinned scanners"'
+            echo '```'
+            echo
+            echo "Read each release's notes first. A new scanner version can report findings the old one did not: the pull request's scans show them, and each one is fixed or listed in EXCEPTIONS.md. The next Monday's run closes this issue. This workflow cannot make the commit itself: the rulesets refuse any push made with \`GITHUB_TOKEN\`."
+            echo
+            echo "Run: $RUN_URL"
+          } > "$RUNNER_TEMP/body.md"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          echo "::error::pinned tools have newer releases (issue \"$ISSUE_TITLE\")"
+          exit 1

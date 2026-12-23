@@ -1,0 +1,103 @@
+name: ClusterFuzzLite
+# Coverage-guided fuzzing (Atheris) of the Python in .github/scripts that reads text from outside the
+# repository: security_txt.py (the published security.txt) and the pin, checksum, audit and sign-off
+# parsers (.clusterfuzzlite/). Three minutes on a pull request that touches them, ten every Thursday. The
+# service is C#, which ClusterFuzzLite does not support; the xUnit suite covers its parsers. This is also
+# what OpenSSF Scorecard's Fuzzing check looks for.
+#
+# No secret reaches the third-party actions. run_fuzzers requires a github-token and gets this job's,
+# which can only read contents; no corpus storage is configured. A crash fails the run; the input that caused it is uploaded
+# as the artifact fuzz-crashes (out/artifacts) for a week.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - .clusterfuzzlite/**
+      - .github/scripts/security_txt.py
+      - .github/scripts/pinned_tools.py
+      - .github/scripts/audit_main_commits.py
+      - .github/scripts/check_dco.py
+      - .github/workflows/clusterfuzzlite.yml
+      - docs/.well-known/security.txt
+  schedule:
+    - cron: '41 4 * * 4'
+  workflow_dispatch:
+
+# A newer push to the same pull request supersedes a run still going; runs on main queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        .clusterfuzzlite/**
+        .github/scripts/security_txt.py
+        .github/scripts/pinned_tools.py
+        .github/scripts/audit_main_commits.py
+        .github/scripts/check_dco.py
+        .github/workflows/clusterfuzzlite.yml
+        docs/.well-known/security.txt
+        .github/workflows/changed-paths.yml
+
+  fuzz:
+    name: Fuzz (ClusterFuzzLite)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # Blocked except what cloning the repository, pulling the two ClusterFuzzLite images and the base
+      # image (.clusterfuzzlite/Dockerfile, pinned by digest), and uploading a crash need.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            gcr.io:443
+            *.gcr.io:443
+            storage.googleapis.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+
+      - name: Build the fuzzers
+        id: build
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+
+      - name: Run the fuzzers
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ github.token }}   # required input; this job's token only reads contents
+          fuzz-seconds: ${{ github.event_name == 'pull_request' && 180 || 600 }}
+          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+          language: python     # the runner defaults to c++, which gives reproduction a shorter deadline
+          sanitizer: address
+
+      - name: Upload the crashing inputs
+        if: failure() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes
+          path: out/artifacts
+          if-no-files-found: ignore
+          retention-days: 7

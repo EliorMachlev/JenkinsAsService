@@ -225,12 +225,22 @@
       {
         "title": "Security scanning stack",
         "url": "ci-cd.html#security-scanning-stack-summary",
-        "keywords": ["security", "scanning", "semgrep", "gitleaks", "trivy", "codeql", "psscriptanalyzer", "sast", "secrets", "vulnerabilities", "dependency review"]
+        "keywords": ["security", "scanning", "semgrep", "gitleaks", "betterleaks", "trufflehog", "trivy", "codeql", "psscriptanalyzer", "sast", "secrets", "vulnerabilities", "dependency review"]
       },
       {
         "title": "SBOM (CycloneDX) & signing",
         "url": "ci-cd.html#sbom",
         "keywords": ["sbom", "cyclonedx", "software bill of materials", "supply chain", "code signing", "authenticode", "signpath", "azure trusted signing"]
+      },
+      {
+        "title": "Workflow hardening",
+        "url": "ci-cd.html#workflow-hardening",
+        "keywords": ["harden-runner", "egress", "persist-credentials", "permissions", "least privilege", "timeout", "concurrency", "zizmor", "arbitre", "actionlint", "scorecard"]
+      },
+      {
+        "title": "Release provenance (attestations)",
+        "url": "ci-cd.html#release",
+        "keywords": ["provenance", "attestation", "slsa", "sigstore", "gh attestation verify", "release environment", "immutable release", "gh release verify", "verify-asset", "signed tag"]
       },
       {
         "title": "Dependabot",
@@ -241,6 +251,41 @@
         "title": "Action versioning policy",
         "url": "ci-cd.html#action-versioning-policy",
         "keywords": ["action versioning", "sha pinning", "supply chain", "tag mutation", "pinned actions"]
+      },
+      {
+        "title": "Repository rulesets and Actions settings",
+        "url": "ci-cd.html#repository-rulesets",
+        "keywords": ["rulesets", "branch protection", "tag protection", "required checks", "signed commits", "sha pinning", "allowed actions"]
+      },
+      {
+        "title": "DCO sign-off check",
+        "url": "ci-cd.html#dco",
+        "keywords": ["dco", "developer certificate of origin", "sign-off", "signed-off-by", "git commit -s", "rebase --signoff"]
+      },
+      {
+        "title": "Audit of main",
+        "url": "ci-cd.html#audit-main",
+        "keywords": ["audit", "audit main", "unsigned commit", "signed commits", "web-flow", "baseline", "ruleset bypass", "detection"]
+      },
+      {
+        "title": "Pinned tools check",
+        "url": "ci-cd.html#pinned-tools",
+        "keywords": ["pinned tools", "gitleaks version", "trivy version", "trufflehog version", "sha256", "cooldown", "update pinned tools"]
+      },
+      {
+        "title": "Renew security.txt",
+        "url": "ci-cd.html#security-txt",
+        "keywords": ["security.txt", "rfc 9116", "well-known", "expires", "renew security.txt", "vulnerability contact"]
+      },
+      {
+        "title": "Key review",
+        "url": "ci-cd.html#key-review",
+        "keywords": ["key review", "signing key", "fingerprint", "rotation", "release signing key", "signer_fingerprint"]
+      },
+      {
+        "title": "ClusterFuzzLite fuzzing",
+        "url": "ci-cd.html#clusterfuzzlite",
+        "keywords": ["fuzzing", "clusterfuzzlite", "atheris", "fuzz", "oss-fuzz", "fuzz-crashes", "scorecard fuzzing"]
       },
       {
         "title": "MSI install / upgrade / uninstall test",

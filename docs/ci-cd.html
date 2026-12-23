@@ -51,12 +51,23 @@
 
     <h2 id="github-actions-workflows">GitHub Actions Workflows</h2>
 
-    <p>The repository has ten workflows covering build, test, docs quality, security scanning, and release automation.</p>
+    <p>The repository's workflow files cover build, test, docs quality, security scanning, workflow auditing and release automation.</p>
+
+    <h3 id="workflow-hardening">Workflow hardening (#183)</h3>
+    <p>Every workflow follows the same rules, and zizmor plus arbitre (below) fail a PR that breaks one:</p>
+    <ul>
+      <li><strong>harden-runner first:</strong> every job starts with <a href="https://github.com/step-security/harden-runner">step-security/harden-runner</a> (Insights on step-security.io). Every Ubuntu job except <code>scorecard</code> and <code>release.yml</code>'s <code>publish</code> runs <code>egress-policy: block</code> with an <code>allowed-endpoints</code> list built from the hosts its audited runs reached, so a compromised tool cannot send data anywhere else; a blocked host fails the step and is named in the job summary. The Windows jobs, <code>scorecard</code> (Sigstore and OIDC endpoints) and the rarely run release jobs stay in <code>egress-policy: audit</code>: harden-runner's block mode is Linux-only, and a release blocked halfway is worse than one audited. Semgrep runs with <code>--metrics=off</code> and Trivy with its version check and telemetry off, so neither phones home.</li>
+      <li><strong>No persisted token:</strong> every <code>actions/checkout</code> sets <code>persist-credentials: false</code>, so later steps cannot read the job token from <code>.git/config</code>.</li>
+      <li><strong>Least privilege:</strong> the workflow default is <code>permissions: contents: read</code>; a job that writes (SARIF upload, the release) grants itself only that.</li>
+      <li><strong>Bounded runs:</strong> every job has a <code>timeout-minutes</code> set from its measured duration, and every workflow a <code>concurrency</code> group. A newer push to a PR cancels the run still going; runs on <code>main</code> always finish, and a release is never cancelled.</li>
+      <li><strong>Pinned runners:</strong> <code>windows-2025</code>, <code>ubuntu-24.04</code> and <code>windows-11-arm</code>, never a <code>-latest</code> label, so an image switch is a reviewed change.</li>
+      <li><strong>Locked tool installs:</strong> anything installed with <code>pip</code> or <code>npm</code> comes from a hash-pinned <code>requirements.txt</code> or a <code>package-lock.json</code> under <code>.github/</code>, which Dependabot keeps current.</li>
+    </ul>
 
     <h3 id="net-build">.NET Build (<code>.github/workflows/build.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> Full end-to-end build validation on every push/PR to <code>main</code></li>
-      <li><strong>Runner:</strong> <code>windows-latest</code></li>
+      <li><strong>Runner:</strong> <code>windows-2025</code></li>
       <li><strong>Steps:</strong> Setup .NET (the exact SDK pinned in <code>global.json</code> &mdash; the lock files depend on it, see <a href="#sdk-pin">SDK pin</a>) &rarr; <code>dotnet restore -p:RestoreLockedMode=true</code> &rarr; <code>dotnet test</code> &rarr; CycloneDX SBOM (uploaded as artifact) &rarr; optimized publish (win-x64 + win-x86 + win-arm64, all cross-compiled from the x64 runner) &rarr; the wizard-check DLL (C++, Visual Studio's MSBuild, one per architecture) &rarr; WiX v5 MSI build (all three architectures, <code>Version=0.0.0</code>)</li>
       <li><strong>Package checks</strong> (<code>Test-MsiPlatform.ps1</code>, no installing): each package's Summary Information <code>Template</code> really names the architecture it claims; no two packages are byte-identical (a released x86 MSI was once a copy of the x64 one, because MSBuild's up-to-date check ignores property changes); the service is registered by <code>RegisterService</code> after its rollback and snapshot rows, the <code>GrantDataAccess</code> and <code>ConfigureRecovery</code> actions are sequenced strictly between <code>RegisterService</code> and <code>StartServices</code>, and <code>UnregisterService</code> is skipped when an upgrade removes the old product; every <code>[PROPERTY]</code> in a custom-action command line is quoted, since an empty one otherwise lets its flag swallow the next flag as a value (private, mixed-case properties included); and <code>JENKINS_SKIP_VERIFICATION</code> reaches the two custom actions that write a URL (<code>WriteConfig</code>, <code>UpgradeConfig</code>) through the quoted <code>JasSkipVerificationArg</code>, set in the execute sequence before either is formatted; and the wizard's native check action (<code>JasCheckWizardInputs</code>) is in no sequence table, is an immediate DLL action that ignores its result, runs only from the config page's Next, and embeds a DLL of the package's own architecture.</li>
       <li><strong>Wizard check</strong> (<code>Test-WizardCheck.ps1</code>, no installing): opens the x64 and x86 packages as installer sessions, runs the check the Next button runs, and asserts its finding for a loopback port that answers, a released one, a folder without <code>java.exe</code> and a proxy. The ARM64 job does the same for the arm64 and x64 packages on ARM64 hardware, the only place the arm64 DLL can load.</li>
@@ -106,7 +117,7 @@
     <h3 id="ssh-verification">SSH verification (<code>build.yml</code>, fourth job)</h3>
     <ul>
       <li><strong>Purpose:</strong> prove an SSH-mode install (<code>JENKINS_CONNECTION_MODE=Ssh</code>, #113) against a real OpenSSH Server. The unit tests drive <code>SshSetup</code> through a fake <code>ISshHost</code>, so only a real machine shows that the <code>OpenSSH.Server</code> capability installs from inside the MSI transaction, that <code>sshd</code> accepts the agent block and resolves <code>__PROGRAMDATA__</code> to the installer's keys file, and that a controller can then log on.</li>
-      <li><strong>Runner:</strong> <code>windows-latest</code> (administrator, so it can add the capability). It builds its own x64 MSI and runs <code>.github/scripts/Test-SshMode.ps1</code>, which plays the controller with an ed25519 key pair it generates. The runner image's <code>JAVA_HOME</code> is the agent's Java.</li>
+      <li><strong>Runner:</strong> <code>windows-2025</code> (administrator, so it can add the capability). It builds its own x64 MSI and runs <code>.github/scripts/Test-SshMode.ps1</code>, which plays the controller with an ed25519 key pair it generates. The runner image's <code>JAVA_HOME</code> is the agent's Java.</li>
       <li><strong>Asserted:</strong> a <code>setup-ssh</code> failure (a domain account that does not exist) fails the install and rolls back, with the reason in the Application event log and without the key; a fresh install (<code>sshd</code> automatic and running, the <code>jenkins</code> account, the keys file and its ACL, the agent block, <code>sshd -T</code> naming the keys file with public-key logon only, the firewall rule, <code>Connection:Mode = Ssh</code>, the service running, the key absent from the verbose MSI log); <code>ssh</code> as <code>jenkins</code> runs <code>whoami</code> and <code>java -version</code>, and <code>sshd</code> offers public-key logon only; <code>setup-ssh</code> re-run by hand is idempotent and its verification passes (banner, <code>java.exe</code>), while a <code>--java-path</code> without <code>java.exe</code> fails it; uninstall removes the block, the keys file and the firewall rule and the key no longer logs on, while the account and OpenSSH Server stay.</li>
       <li><strong>Its own job</strong> rather than a step of <code>msi-lifecycle</code>: it changes machine state the other suites never touch, and the capability install can take minutes. MSI logs are uploaded as <code>ssh-verification-logs</code> on failure.</li>
     </ul>
@@ -125,7 +136,7 @@
           </li>
         </ul>
       </li>
-      <li><strong>Runner:</strong> <code>windows-latest</code></li>
+      <li><strong>Runner:</strong> <code>windows-2025</code></li>
       <li><strong>Steps:</strong>
         <ol>
           <li>Setup .NET (SDK from <code>global.json</code>) &rarr; <code>dotnet test</code></li>
@@ -135,10 +146,16 @@
           <li>Create <code>.7z</code> archives (LZMA2, max compression) via 7-Zip</li>
           <li>Generate a CycloneDX SBOM (<code>JenkinsAsService_&lt;version&gt;_sbom.json</code>) and attach it to the release</li>
           <li>Generate <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOM included)</li>
-          <li>Create GitHub Release with all artifacts and auto-generated release notes</li>
+          <li>Check that every asset exists, then upload them as one <code>release-assets</code> artifact</li>
         </ol>
       </li>
-      <li><strong>Tool:</strong> <a href="https://github.com/softprops/action-gh-release">softprops/action-gh-release</a></li>
+      <li><strong>Two jobs:</strong> <code>build</code> (above) runs on Windows with a read-only token. <code>publish</code> (<code>ubuntu-24.04</code>, <code>environment: release</code>) has no checkout and no build step: it downloads <code>release-assets</code>, signs build provenance for every file with <a href="https://github.com/actions/attest-build-provenance">actions/attest-build-provenance</a> (Sigstore, stored in GitHub&rsquo;s attestation store) and creates the release with the runner&rsquo;s own <code>gh release create --generate-notes</code>. Only this job holds <code>contents: write</code>, <code>id-token: write</code> and <code>attestations: write</code>. The tag and the release are made with <code>git</code> and <code>gh</code> on the runner, not by a third-party release action; the two actions that do run in the job, and so can reach its token, are GitHub&rsquo;s <code>actions/attest-build-provenance</code> and <code>step-security/harden-runner</code> (in <code>egress-policy: audit</code> here), both pinned by commit SHA.</li>
+      <li><strong>Signed tags:</strong> a manual run creates an annotated tag on the commit it built, signed (SSH signature format) with the same <code>RELEASE_SIGNING_KEY</code> as the checksums, after the fingerprint check below; the key goes to an <code>ssh-agent</code> through a pipe and never to disk. Users check it with <code>git -c gpg.ssh.allowedSignersFile=docs/release-allowed-signers.txt verify-tag &lt;tag&gt;</code>. A re-run finds the tag already pushed and only verifies it; a tag pushed by hand (the <code>v*</code> trigger) must be annotated and carry a signature GitHub verifies. The release is then created with <code>--verify-tag</code>, so it can never make an unsigned tag itself. GitHub shows a workflow-signed tag as <em>Unverified</em>, as the key is on no account.</li>
+      <li><strong>Signed checksums:</strong> before attesting, <code>publish</code> signs the checksums file (ECDSA P-256 / SHA-256, <code>openssl</code>) with the <code>RELEASE_SIGNING_KEY</code> secret of the <code>release</code> environment, piped to <code>openssl</code> and never written to disk. The step first checks that the secret&rsquo;s public key matches the fingerprint pinned in the workflow (<code>d43cf7b509316402&hellip;</code>, the key in <code>docs/release-signing-key.pem</code>), and verifies the signature it made; either failure stops the release before anything is published. The <code>.sig</code> is published and attested with the other assets, and is what the auto-update (#138) will check.</li>
+      <li><strong>Environment:</strong> the <code>release</code> environment is where a required reviewer and a tag/<code>main</code> deployment rule are configured (repository settings, not the workflow file).</li>
+      <li><strong>Verifying a download:</strong> <code>gh attestation verify &lt;file&gt; --repo EliorMachlev/JenkinsAsService --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code> (see <a href="installation.html#verify-download">Verifying a Download</a>).</li>
+      <li><strong>Immutable releases:</strong> enabled in the repository settings, so a published release&rsquo;s assets cannot be replaced, its tag cannot be moved, and the tag name is never reused, even if the release is deleted. GitHub signs a release attestation binding the tag to its commit and every asset&rsquo;s SHA-256: <code>gh release verify &lt;tag&gt;</code> checks it, <code>gh release verify-asset &lt;tag&gt; &lt;file&gt;</code> checks one download. Together with the signed tag and the signed checksums, a release can be checked with GitHub (the attestations) or without it (the release key).</li>
+      <li><strong>Concurrency:</strong> one release at a time, never cancelled halfway (a cancelled run can leave a tag with no release).</li>
       <li><strong>Naming:</strong> <code>JenkinsAsService_&lt;version&gt;_&lt;arch&gt;.&lt;ext&gt;</code></li>
     </ul>
 
@@ -158,7 +175,7 @@
     <h3 id="psscriptanalyzer">PSScriptAnalyzer (<code>.github/workflows/powershell.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> Static analysis of PowerShell code (full ruleset)</li>
-      <li><strong>Implementation:</strong> Direct <code>pwsh</code> <code>run:</code> step &mdash; no action wrapper, no external modules. <code>PSScriptAnalyzer</code> is pre-installed on <code>ubuntu-latest</code> runners; SARIF 2.1.0 output is serialised inline in PowerShell using <code>ConvertTo-Json</code> and written to <code>results.sarif</code>, then uploaded via <code>github/codeql-action/upload-sarif</code>.</li>
+      <li><strong>Implementation:</strong> Direct <code>pwsh</code> <code>run:</code> step &mdash; no action wrapper, no external modules. <code>PSScriptAnalyzer</code> is pre-installed on the <code>ubuntu-24.04</code> runner; SARIF 2.1.0 output is serialised inline in PowerShell using <code>ConvertTo-Json</code> and written to <code>results.sarif</code>, then uploaded via <code>github/codeql-action/upload-sarif</code>.</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 23:23 UTC, <code>workflow_dispatch</code> (manual)</li>
       <li><strong>Output:</strong> SARIF uploaded to GitHub Security &rarr; Code scanning results (category: <code>psscriptanalyzer</code>)</li>
       <li><strong>Note:</strong> Replaces the unmaintained <code>microsoft/action-psscriptanalyzer</code> (last updated 2023; Microsoft&rsquo;s <code>ConvertToSARIF</code> repo archived June 2026). No PSGallery dependency required.</li>
@@ -169,7 +186,7 @@
       <li><strong>Purpose:</strong> Pattern-based SAST &mdash; vulnerable code patterns, deprecated APIs, common weaknesses</li>
       <li><strong>Tool:</strong> <code>semgrep scan</code>, installed from PyPI on <code>actions/setup-python</code> (Python 3.14) with <code>pip install --require-hashes -r .github/semgrep/requirements.txt</code>: Semgrep <em>and every package it pulls in</em> are pinned by version and SHA-256 hash, so a re-published or tampered wheel fails the install instead of running. <code>requirements.txt</code> is compiled from <code>.github/semgrep/requirements.in</code> with <code>pip-compile --allow-unsafe --generate-hashes --strip-extras requirements.in</code> on Python 3.14, the version the workflow runs. This replaced the <code>semgrep/semgrep</code> container image pinned by digest, which no Dependabot ecosystem tracks. Before that, <code>semgrep/semgrep-action@v1</code> was archived: its bundled engine could no longer parse the registry rules (<code>invalid rule severity value: MEDIUM</code>) and exited 0, so the job stayed green while scanning nothing.</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 04:38 UTC, <code>workflow_dispatch</code> (manual). A newer push to the same PR cancels the run still going; runs on <code>main</code> always finish.</li>
-      <li><strong>Rules:</strong> <code>p/default</code> + <code>p/csharp</code> + <code>p/secrets</code> + <code>p/github-actions</code> (community rulesets, no token required). No rule is excluded and no path is left out.</li>
+      <li><strong>Rules:</strong> <code>p/default</code> + <code>p/csharp</code> + <code>p/secrets</code> + <code>p/github-actions</code> (community rulesets, no token required). No path is left out; one rule, <code>github-actions-mutable-action-tag</code>, is switched off because it reads the <code>$/</code> local-action prefix as a mutable tag (zizmor&rsquo;s <code>unpinned-uses</code> checks the same pins; <code>EXCEPTIONS.md</code> #10).</li>
       <li><strong>Output:</strong> every finding is printed in the job log and the job fails on any finding (<code>--error</code>); the SARIF is uploaded to GitHub Security &rarr; Code scanning (category: <code>semgrep</code>) even when it does (<code>if: always()</code>). On a PR the results are attached to the PR&rsquo;s <strong>head commit</strong> (<code>refs/pull/N/head</code>), not GitHub&rsquo;s test merge commit, which GitHub can rebuild after the run starts. <code>security-events: write</code> is granted to the job only; the workflow default is <code>contents: read</code>.</li>
       <li><strong>Updates:</strong> Dependabot&rsquo;s <code>pip</code> ecosystem for <code>/.github/semgrep</code> re-runs <code>pip-compile</code> and opens one grouped PR</li>
     </ul>
@@ -180,7 +197,25 @@
       <li><strong>Tool:</strong> <a href="https://github.com/gitleaks/gitleaks-action">gitleaks/gitleaks-action@v3.0.0</a></li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 05:00 UTC</li>
       <li><strong>Coverage:</strong> <code>fetch-depth: 0</code> &mdash; scans all commits</li>
-      <li><strong>Scanner version:</strong> pinned with <code>GITLEAKS_VERSION</code> (the action&rsquo;s built-in default lags the gitleaks releases); bumped by hand</li>
+      <li><strong>Scanner version:</strong> pinned with <code>GITLEAKS_VERSION</code> (the action&rsquo;s built-in default lags the gitleaks releases); checked weekly by <a href="#pinned-tools">Pinned tools</a></li>
+    </ul>
+
+    <h3 id="betterleaks">Betterleaks (<code>.github/workflows/betterleaks.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> a second secret scan of the full git history, with another engine and rule set than gitleaks</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/betterleaks/betterleaks">Betterleaks</a> <code>betterleaks git . --redact --ignore-file .github/betterleaks/.betterleaksignore</code>, installed from PyPI (<code>betterleaks-cli</code>) with <code>--require-hashes</code> (<code>.github/betterleaks/requirements.txt</code>, kept current by Dependabot)</li>
+      <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 05:20 UTC, <code>workflow_dispatch</code></li>
+      <li><strong>Coverage:</strong> <code>fetch-depth: 0</code> &mdash; added lines of every commit on every branch and tag</li>
+      <li><strong>Output:</strong> any finding fails the job unless <code>EXCEPTIONS.md</code> lists it (#11: 21 reviewed non-secret values, ignored by the SHA-256 of their exact bytes); findings are in the log and, on failure, a redacted <code>betterleaks-report</code> JSON artifact (v2 has no SARIF reporter). No validation: candidate secrets are never sent to their providers.</li>
+    </ul>
+
+    <h3 id="trufflehog">TruffleHog (<code>.github/workflows/trufflehog.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> a third secret scan of the full git history, with TruffleHog&rsquo;s provider-specific detectors</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/trufflesecurity/trufflehog">TruffleHog</a> <code>trufflehog git file://. --no-verification --results=verified,unknown,unverified --json</code>, the release binary checked against the SHA-256 pinned in the workflow before it is unpacked (version and digest checked weekly by <a href="#pinned-tools">Pinned tools</a>)</li>
+      <li><strong>Trigger:</strong> Push/PR to <code>main</code>, Sundays at 05:40 UTC, <code>workflow_dispatch</code></li>
+      <li><strong>Coverage:</strong> <code>fetch-depth: 0</code>, and each fetched remote branch made a local ref before the scan (TruffleHog clones the checkout and walks <code>--all</code> there, which would otherwise see only the checked-out branch and the tags) &mdash; every commit on every branch and tag</li>
+      <li><strong>Output:</strong> the JSON goes only to <code>.github/scripts/trufflehog_gate.py</code> (unit-tested in the same job), which skips values listed in <code>.github/trufflehog/ignore.txt</code> by SHA-256 (<code>EXCEPTIONS.md</code> #12: 10 reviewed non-secret URLs) and fails on anything else with an annotation naming detector, file, line, commit and value hash &mdash; never the value. No verification: candidates are never sent to their providers, and the job&rsquo;s egress allow-list would block it.</li>
     </ul>
 
     <h3 id="dependency-review">Dependency Review (<code>.github/workflows/dependency-review.yml</code>)</h3>
@@ -207,7 +242,7 @@
     <ul>
       <li><strong>Trigger:</strong> <code>workflow_call</code> with inputs <code>scan-type</code> (default: <code>fs</code>) and <code>scan-ref</code> (default: <code>.</code>)</li>
       <li><strong>Steps:</strong> checkout &rarr; trivy &rarr; upload-sarif (<code>if: always()</code>)</li>
-      <li><strong>Scanner version:</strong> the trivy binary is pinned with the action&rsquo;s <code>version</code> input rather than left at the action&rsquo;s older default; bumped by hand</li>
+      <li><strong>Scanner version:</strong> the trivy binary is pinned with the action&rsquo;s <code>version</code> input rather than left at the action&rsquo;s older default; checked weekly by <a href="#pinned-tools">Pinned tools</a></li>
       <li><strong>Exceptions:</strong> <code>.trivyignore.yaml</code>, passed with the action&rsquo;s <code>trivyignores</code> input: one entry per advisory id, restricted to one file with <code>paths</code>, with a <code>statement</code> and an <code>expired_at</code> date after which the finding is reported again. Each entry is recorded in <code>EXCEPTIONS.md</code>.</li>
       <li><strong>Versioning:</strong> all actions SHA-pinned (see <a href="#action-versioning-policy">Action Versioning Policy</a> below)</li>
     </ul>
@@ -215,17 +250,92 @@
     <h3 id="html-css-lint">HTML &amp; CSS Lint (<code>.github/workflows/html-lint.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> Validate documentation HTML and CSS quality on every docs change</li>
-      <li><strong>Trigger:</strong> Push/PR to <code>main</code> when any file under <code>docs/</code> changes (path filter)</li>
-      <li><strong>Runner:</strong> <code>ubuntu-latest</code></li>
+      <li><strong>Trigger:</strong> Push to <code>main</code> when any file under <code>docs/</code> changes; every PR to <code>main</code>, where the job skips unless a <code>docs/</code> file changed (<code>changed-paths.yml</code>)</li>
+      <li><strong>Runner:</strong> <code>ubuntu-24.04</code></li>
       <li><strong>Steps:</strong>
         <ol>
-          <li><strong>W3C Nu HTML Checker</strong> &mdash; <code>pip install html5validator</code>, then <code>html5validator --root docs/ --match "*.html"</code>. Wraps the official vnu.jar validator; catches malformed markup, invalid nesting, and missing attributes.</li>
-          <li><strong>Stylelint</strong> &mdash; <code>npm install stylelint stylelint-config-standard</code>, then <code>npx stylelint "docs/*.css"</code>. Enforces modern CSS standards: no vendor-prefix shortcuts, modern <code>rgb()</code>/<code>hsl()</code> notation, range media queries (<code>width &lt;= N</code>), no deprecated <code>page-break-*</code>, consistent selector specificity ordering, and kebab-case class naming.</li>
+          <li><strong>W3C Nu HTML Checker</strong> &mdash; <code>pip install --require-hashes -r .github/html-lint/requirements.txt</code>, then <code>html5validator --root docs/ --match "*.html"</code>. Wraps the official vnu.jar validator; catches malformed markup, invalid nesting, and missing attributes.</li>
+          <li><strong>Stylelint</strong> &mdash; <code>npm ci</code> from <code>.github/html-lint/package-lock.json</code>, then, from the repository root, <code>.github/html-lint/node_modules/.bin/stylelint --config-basedir .github/html-lint "docs/*.css"</code>. Enforces modern CSS standards: no vendor-prefix shortcuts, modern <code>rgb()</code>/<code>hsl()</code> notation, range media queries (<code>width &lt;= N</code>), no deprecated <code>page-break-*</code>, consistent selector specificity ordering, and kebab-case class naming.</li>
           <li><strong>Internal link check</strong> &mdash; <code>.github/scripts/check_doc_links.py</code> (standard library only, no install, no new action pin). Nu validates markup and Stylelint validates CSS; neither notices an <code>href</code> pointing at a section that no longer exists. Verifies every internal link and every <code>search-index.json</code> URL resolves to a real page <em>and</em> a real <code>id</code>, and that no page defines the same <code>id</code> twice.</li>
+          <li><strong>security.txt check</strong> &mdash; <code>.github/scripts/security_txt.py check</code>: <code>docs/.well-known/security.txt</code> is valid and more than 30 days from its <code>Expires</code> (<a href="#security-txt">Renew security.txt</a>), so an overdue renewal stops every docs change.</li>
         </ol>
       </li>
       <li><strong>Config:</strong> <code>.stylelintrc.json</code> at repo root extends <code>stylelint-config-standard</code> with <code>alpha-value-notation: number</code> (keep <code>.4</code> instead of <code>40%</code>)</li>
-      <li><strong>No new actions</strong> &mdash; uses only <code>actions/checkout</code> (already SHA-pinned); HTML and CSS tooling run via <code>pip</code> and <code>npm</code> directly, so no allowlist changes required</li>
+      <li><strong>No new actions</strong> &mdash; uses only <code>actions/checkout</code> (already SHA-pinned); HTML and CSS tooling run via <code>pip</code> and <code>npm</code> directly, both from lock files under <code>.github/html-lint</code> that Dependabot updates</li>
+    </ul>
+
+    <h3 id="zizmor">Zizmor (<code>.github/workflows/zizmor.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> security audit of the workflows and local actions: template injection, over-broad permissions, credentials a checkout leaves behind, cache poisoning, unpinned or impostor actions, actions with known vulnerabilities</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/zizmorcore/zizmor">zizmor</a>, installed with <code>pip install --require-hashes -r .github/zizmor/requirements.txt</code>; runs online with the job&rsquo;s read token, which the impostor-commit and known-vulnerable-actions audits need</li>
+      <li><strong>Trigger:</strong> Push to <code>main</code> or PR (every PR runs it; the job skips on others) touching <code>.github/workflows</code>, <code>.github/actions</code> or <code>.github/zizmor</code>; Mondays at 07:20 UTC; <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> every finding goes to code scanning (category <code>zizmor</code>, on the PR&rsquo;s head commit); zizmor runs with <code>--persona=auditor</code>, and any finding, of any severity or confidence, fails the job unless <a href="https://github.com/EliorMachlev/JenkinsAsService/blob/main/EXCEPTIONS.md"><code>EXCEPTIONS.md</code></a> lists it</li>
+    </ul>
+
+    <h3 id="workflow-lint">Workflow lint (<code>.github/workflows/arbitre.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> lint the workflows, local actions (<code>.github/actions/</code>, and any <code>action.yml</code>/<code>action.yaml</code> at the root or in a subfolder) and <code>dependabot.yml</code>/<code>.yaml</code>: syntax, expressions, runner labels, action inputs, ShellCheck on every <code>bash</code> script, plus the default profile&rsquo;s rules (timeouts, concurrency, unused outputs, packages installed outside a lock file)</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/jdx/arbitre">arbitre</a>, the maintained successor of actionlint, installed with <code>pip install --require-hashes -r .github/arbitre/requirements.txt</code></li>
+      <li><strong>Strictness:</strong> <code>--profile default --strict-exit --no-ignores --config-file=/dev/null</code>: a warning or note fails the job, and no ignore comment, baseline or config file can hide a finding without editing that line</li>
+      <li><strong>Trigger:</strong> Push to <code>main</code> or PR (every PR runs it; the job skips on others) touching <code>.github/workflows</code>, <code>.github/actions</code>, <code>.github/arbitre</code> or <code>dependabot.yml</code>; <code>workflow_dispatch</code></li>
+    </ul>
+
+    <h3 id="scorecard">OpenSSF Scorecard (<code>.github/workflows/scorecard.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> score the repository&rsquo;s supply-chain practices (<a href="https://scorecard.dev">scorecard.dev</a>): pinned dependencies, token permissions, branch protection, signed releases and more</li>
+      <li><strong>Tool:</strong> <a href="https://github.com/ossf/scorecard-action">ossf/scorecard-action</a> with <code>publish_results: true</code>, which feeds the README badge; <code>id-token: write</code> signs the published result</li>
+      <li><strong>Trigger:</strong> push to <code>main</code>, Mondays at 06:00 UTC, <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> SARIF to code scanning (category <code>scorecard</code>)</li>
+    </ul>
+
+    <h3 id="audit-main">Audit of main (<code>.github/workflows/audit-main.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> detect a commit that reached <code>main</code> past the <a href="#repository-rulesets">Main Security</a> ruleset, which an admin could edit or turn off. Detection, not prevention: whoever can push to <code>main</code> can change this workflow too</li>
+      <li><strong>Rule:</strong> every commit after the baseline (<code>BASELINE_COMMIT</code> in <code>.github/scripts/audit_main_commits.py</code>, the newest commit without a verified signature, from July 2026) must carry a signature GitHub verifies, and be committed by the owner <strong>or</strong> be part of a merged pull request into <code>main</code>, whoever committed it (GitHub&rsquo;s <code>web-flow</code> for merges, rebases, Dependabot and edits on github.com, or a contributor whose signed commits a merge commit brought in). A commit pushed or made on github.com straight onto <code>main</code> is a finding</li>
+      <li><strong>Scope:</strong> the commits of the last 90 days and the newest 50 whatever their dates; on a push also the pushed range, and a push that does not contain the previous tip is reported as a rewritten <code>main</code></li>
+      <li><strong>Trigger:</strong> push to <code>main</code>, daily at 06:53 UTC, <code>workflow_dispatch</code>. Never cancelled, and each push run has its own concurrency group: in a shared group a newer pending run would replace an older one and its pushed range would go unchecked. Push runs can therefore finish out of order, so only the run whose commit is still <code>main</code>'s tip closes an issue or rewrites its list; an older run can only open the issue or comment on it. As <code>main</code> can move while a run reports, a run that closes an issue checks the tip again afterwards and reopens it if <code>main</code> moved, and a run with findings reopens the issue if another run closed it meanwhile: a race leaves the issue open, never wrongly closed. Runs on other branches never touch the issues</li>
+      <li><strong>Output:</strong> findings open (or update) the issue <em>Unexpected commit on main</em> and fail the run; the next clean run closes it. An audit that cannot finish (an API error, a missing baseline) opens <em>The audit of main failed</em>. Only the reporting jobs hold <code>issues: write</code>; the audit itself reads. The checker is unit-tested in the same job</li>
+    </ul>
+
+    <h3 id="dco">DCO (<code>.github/workflows/dco.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> the <a href="https://developercertificate.org/">Developer Certificate of Origin</a>: every commit a pull request adds carries a <code>Signed-off-by:</code> trailer naming its author, as <code>git commit -s</code> writes it (case and spaces ignored). Merge commits and Dependabot&rsquo;s own pull requests are exempt</li>
+      <li><strong>Trusted checker:</strong> <code>.github/scripts/check_dco.py</code> and its tests are taken from the pull request&rsquo;s <strong>base</strong> commit, so a pull request cannot replace the checker with one that always passes; only the pull request that first adds it runs its own copy</li>
+      <li><strong>Trigger:</strong> every pull request, with no path filter, so it can be a required check</li>
+      <li><strong>Fix a failure:</strong> <code>git rebase --signoff origin/main</code>, then <code>git push --force-with-lease</code> (CONTRIBUTING.md, &ldquo;Developer Certificate of Origin&rdquo;)</li>
+    </ul>
+
+    <h3 id="pinned-tools">Pinned tools (<code>.github/workflows/pinned-tools.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> Dependabot for the scanner pins no ecosystem covers: <code>GITLEAKS_VERSION</code> (<code>gitleaks.yml</code>), the trivy <code>version</code> input (<code>trivy-reusable.yml</code>), and <code>TRUFFLEHOG_VERSION</code> with <code>TRUFFLEHOG_SHA256</code> (<code>trufflehog.yml</code>)</li>
+      <li><strong>Rule:</strong> <code>.github/scripts/pinned_tools.py</code> finds each tool&rsquo;s newest stable GitHub release at least 7 days old (the cooldown <code>dependabot.yml</code> gives every ecosystem). A pinned SHA-256 comes from the digest GitHub records for the asset or, failing that, from the project&rsquo;s own checksums file; when both exist they must match; a release with neither fails that tool rather than trusting a hash of the download. It never downgrades</li>
+      <li><strong>Trigger:</strong> Mondays at 05:23 UTC and <code>workflow_dispatch</code>; on a pull request that touches a pin or the script, only the offline tests run, which also check that every pin the script names is still in its workflow, exactly once</li>
+      <li><strong>Output:</strong> a newer release opens (or comments on) the issue <em>Update pinned tools</em> and fails the run; the next run with nothing outdated closes it. Only that job holds <code>issues: write</code>. It cannot commit the bump: the rulesets refuse any push made with <code>GITHUB_TOKEN</code>, so the maintainer runs <code>python3 -I .github/scripts/pinned_tools.py --apply</code> on a branch and opens a pull request, whose scans show what the new scanner version finds</li>
+    </ul>
+
+    <h3 id="security-txt">Renew security.txt (<code>.github/workflows/renew-security-txt.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> keep <a href="https://jenkinsasservice.machlev.org/.well-known/security.txt"><code>/.well-known/security.txt</code></a> (<a href="https://www.rfc-editor.org/rfc/rfc9116">RFC 9116</a>, source <code>docs/.well-known/security.txt</code>) valid: its <code>Expires</code> must stay under a year ahead, so it is renewed about every eleven months. <code>docs/.nojekyll</code> makes GitHub Pages serve the <code>.well-known</code> folder</li>
+      <li><strong>Rule:</strong> <code>.github/scripts/security_txt.py</code>. <code>check</code> fails on a line that is not a comment or a field or that has a control character, no <code>Contact</code>, an <code>Expires</code> that is missing, repeated, not an RFC 3339 time, under 30 days or over a year away, a link that is not <code>https</code>, or no <code>Canonical</code> naming the site in <code>docs/CNAME</code>. <code>status</code> calls it due under 120 days; <code>renew</code> writes a date 335 days ahead</li>
+      <li><strong>Trigger:</strong> the 1st of every month at 05:17 UTC and <code>workflow_dispatch</code>; on a pull request that touches the file, <code>docs/CNAME</code> or the script, only its tests and <code>check</code> run</li>
+      <li><strong>Output:</strong> when due, opens (or comments on) the issue <em>Renew security.txt</em> with the commands to run and fails; the first run after the renewal closes it. Only that job holds <code>issues: write</code>. It cannot commit the renewal: the rulesets refuse any push made with <code>GITHUB_TOKEN</code></li>
+    </ul>
+
+    <h3 id="key-review">Key review (<code>.github/workflows/key-review.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> keep the <a href="#release">release signing key</a>&rsquo;s fingerprint consistent and its handling reviewed. The SHA-256 of <code>docs/release-signing-key.pem</code> appears in four places: the PEM itself, <code>SIGNER_FINGERPRINT</code> in <code>release.yml</code>, <code>Security.md</code> and <code>docs/installation.html</code> (twice: the text and the verification script)</li>
+      <li><strong>Rule:</strong> <code>.github/scripts/check_signing_key.py</code> computes the fingerprint from the PEM and fails, naming the file, when any of the others differs, so a rotation cannot leave one behind</li>
+      <li><strong>Trigger:</strong> every pull request (the check skips unless one of those files or the script changed); every 2 January at 08:17 UTC and <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> on the schedule, the issue <em>Key review &lt;year&gt;</em> with a checklist (no copy of the private key outside the secret, the secret&rsquo;s scope to the <code>release</code> environment, whether to rotate, the commit signing key, security.txt&rsquo;s contact, any scheduled workflow GitHub has disabled) and the fingerprint check&rsquo;s result; a re-run that year comments on it while open. It holds no key material and asks for none</li>
+    </ul>
+
+    <h3 id="clusterfuzzlite">ClusterFuzzLite (<code>.github/workflows/clusterfuzzlite.yml</code>)</h3>
+    <ul>
+      <li><strong>Purpose:</strong> coverage-guided fuzzing of the Python in <code>.github/scripts</code> that reads text from outside the repository. The service is C#, which <a href="https://google.github.io/clusterfuzzlite/">ClusterFuzzLite</a> does not support; the xUnit suite covers its parsers</li>
+      <li><strong>Targets</strong> (<code>.clusterfuzzlite/</code>, <a href="https://github.com/google/atheris">Atheris</a>): <code>fuzz_security_txt.py</code> (the check never prints a multi-line message, <code>expires</code> refuses with its own message, <code>renew</code> changes only the one <code>Expires</code> line or refuses, seeded with the published file) and <code>fuzz_ci_parsers.py</code> (a pin replaced in a workflow reads back and leaves the others alone; a digest written into a workflow is 64 hex digits; a release version is ASCII; an audit issue&rsquo;s table cells carry no Markdown table or mention characters; a sign-off identity normalizes idempotently). Neither runs git or reaches the network</li>
+      <li><strong>Image:</strong> <code>gcr.io/oss-fuzz-base/base-builder-python</code>, pinned by digest in <code>.clusterfuzzlite/Dockerfile</code> (Dependabot <code>docker</code>)</li>
+      <li><strong>Trigger:</strong> 3 minutes (<code>code-change</code>) on every pull request (skipped unless it touches the targets, the fuzzed scripts or security.txt) or a push to <code>main</code> touching the targets, the fuzzed scripts or <code>docs/.well-known/security.txt</code>; 10 minutes (<code>batch</code>) Thursdays at 04:41 UTC and <code>workflow_dispatch</code></li>
+      <li><strong>Output:</strong> a crash fails the run and its input is uploaded as the artifact <code>fuzz-crashes</code> for 7 days. <code>run_fuzzers</code> requires a <code>github-token</code> and gets this job&rsquo;s, which can only read the repository&rsquo;s contents; no corpus storage is configured</li>
     </ul>
 
     <h2 id="dependabot">Dependabot (<code>.github/dependabot.yml</code>)</h2>
@@ -251,12 +361,18 @@
     <h3 id="dependabot-actions">GitHub Actions (<code>github-actions</code>)</h3>
     <ul>
       <li>All action version bumps grouped into a single weekly PR, covering the workflows <em>and</em> the local composite actions under <code>.github/actions/*</code></li>
-      <li>Not covered by any ecosystem, so bumped by hand: the trivy binary (<code>version</code> input) and the gitleaks binary (<code>GITLEAKS_VERSION</code>)</li>
+      <li>Not covered by any ecosystem: the trivy binary (<code>version</code> input), the gitleaks binary (<code>GITLEAKS_VERSION</code>) and the TruffleHog archive (<code>TRUFFLEHOG_VERSION</code>, <code>TRUFFLEHOG_SHA256</code>). <a href="#pinned-tools">Pinned tools</a> checks them weekly with the same cooldown</li>
     </ul>
 
-    <h3 id="dependabot-pip">Semgrep (<code>pip</code>)</h3>
+    <h3 id="dependabot-pip">CI tools (<code>pip</code>, <code>npm</code>)</h3>
     <ul>
-      <li>Covers <code>/.github/semgrep</code>: Semgrep and its whole dependency tree, hash-pinned in <code>requirements.txt</code>. Dependabot re-runs <code>pip-compile</code>, so the hashes are regenerated with the versions; all updates arrive as one grouped PR (<code>semgrep</code>) rather than one per package.</li>
+      <li><code>pip</code> covers <code>/.github/semgrep</code>, <code>/.github/zizmor</code>, <code>/.github/arbitre</code>, <code>/.github/betterleaks</code> and <code>/.github/html-lint</code>: each tool and its whole dependency tree, hash-pinned in a <code>requirements.txt</code>. Dependabot re-runs <code>pip-compile</code>, so the hashes are regenerated with the versions; the updates arrive as one grouped PR rather than one per package.</li>
+      <li><code>npm</code> covers <code>/.github/html-lint</code> (Stylelint and its config, from <code>package-lock.json</code>), grouped as <code>stylelint</code>.</li>
+    </ul>
+
+    <h3 id="dependabot-docker">Fuzzing image (<code>docker</code>)</h3>
+    <ul>
+      <li>Covers <code>/.clusterfuzzlite</code>: the digest of the <a href="#clusterfuzzlite">ClusterFuzzLite</a> base image</li>
     </ul>
 
     <h3 id="dependabot-cooldown">Cooldown</h3>
@@ -299,6 +415,18 @@
             <td>Secrets/credentials across full git history</td>
           </tr>
           <tr>
+            <td>Secret scanning</td>
+            <td>Betterleaks</td>
+            <td>Push/PR/weekly</td>
+            <td>Second engine and rule set over the full git history</td>
+          </tr>
+          <tr>
+            <td>Secret scanning</td>
+            <td>TruffleHog</td>
+            <td>Push/PR/weekly</td>
+            <td>Third engine (provider-specific detectors) over the full git history</td>
+          </tr>
+          <tr>
             <td>SAST (PS)</td>
             <td>PSScriptAnalyzer</td>
             <td>Push/PR/weekly/manual</td>
@@ -315,6 +443,42 @@
             <td>Trivy</td>
             <td>Push/PR/weekly</td>
             <td>All NuGet deps, multi-DB (NVD + GHSA + OSV)</td>
+          </tr>
+          <tr>
+            <td>Workflow security</td>
+            <td>zizmor</td>
+            <td>Push/PR (workflow changes)/weekly</td>
+            <td>Template injection, permissions, persisted credentials, impostor or vulnerable actions; SARIF in code scanning</td>
+          </tr>
+          <tr>
+            <td>Workflow lint</td>
+            <td>arbitre</td>
+            <td>Push/PR (workflow changes)</td>
+            <td>Syntax, expressions, ShellCheck, timeouts, concurrency, lock-file installs</td>
+          </tr>
+          <tr>
+            <td>Supply-chain posture</td>
+            <td>OpenSSF Scorecard</td>
+            <td>Push to main/weekly</td>
+            <td>Repository practices; published score and SARIF in code scanning</td>
+          </tr>
+          <tr>
+            <td>Fuzzing</td>
+            <td>ClusterFuzzLite (Atheris)</td>
+            <td>PR (fuzzed scripts)/weekly</td>
+            <td>Crashes and broken invariants in the Python CI scripts that read outside input</td>
+          </tr>
+          <tr>
+            <td>Runner egress</td>
+            <td>harden-runner</td>
+            <td>Every job</td>
+            <td>Outbound connections, processes and file writes of each job; Ubuntu jobs block every host not on their allow-list, except <code>scorecard</code> and the release <code>publish</code> job, which only audit (as do the Windows jobs)</td>
+          </tr>
+          <tr>
+            <td>Release provenance</td>
+            <td>attest-build-provenance</td>
+            <td>Every release</td>
+            <td>Sigstore-signed SLSA provenance for every asset, checked with <code>gh attestation verify</code></td>
           </tr>
           <tr>
             <td>Docs quality</td>
@@ -346,12 +510,14 @@
 
     <h2 id="code-scanning-results">Code Scanning Results (Security Tab)</h2>
 
-    <p>Four workflows upload SARIF and contribute findings to GitHub Security &rarr; Code scanning:</p>
+    <p>Six workflows upload SARIF and contribute findings to GitHub Security &rarr; Code scanning:</p>
     <ul>
       <li><strong>CodeQL Advanced</strong> &mdash; two matrix jobs: <code>language: actions</code> (workflow YAML) and <code>language: csharp</code> (C# source via autobuild)</li>
       <li><strong>PSScriptAnalyzer</strong> &mdash; static analysis of the repository&rsquo;s PowerShell scripts (category <code>psscriptanalyzer</code>)</li>
       <li><strong>Semgrep</strong> &mdash; pattern SAST and secrets (category <code>semgrep</code>)</li>
       <li><strong>Trivy</strong> &mdash; dependency vulnerabilities</li>
+      <li><strong>Zizmor</strong> &mdash; workflow and action security (category <code>zizmor</code>)</li>
+      <li><strong>OpenSSF Scorecard</strong> &mdash; repository supply-chain checks (category <code>scorecard</code>)</li>
     </ul>
 
     <h2 id="sbom">Software Bill of Materials (SBOM)</h2>
@@ -371,7 +537,7 @@
 
     <pre data-lang="powershell"><code>Select-String -Path .github/workflows/*.yml -Pattern 'uses:' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique</code></pre>
 
-    <p>The action set is small and deliberately so: <code>actions/checkout</code>, <code>actions/setup-dotnet</code>, <code>actions/setup-python</code> (Semgrep), <code>actions/upload-artifact</code>, <code>actions/download-artifact</code>, <code>actions/dependency-review-action</code>, <code>github/codeql-action/*</code> (init / analyze / upload-sarif, always pinned to one consistent SHA), <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code> and <code>softprops/action-gh-release</code>. The rules for changing it:</p>
+    <p>The action set is small and deliberately so: <code>actions/checkout</code>, <code>actions/setup-dotnet</code>, <code>actions/setup-python</code> (Semgrep, zizmor, arbitre, Betterleaks, html5validator), <code>actions/upload-artifact</code>, <code>actions/download-artifact</code>, <code>actions/dependency-review-action</code>, <code>github/codeql-action/*</code> (init / analyze / upload-sarif, always pinned to one consistent SHA), <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code>, <code>step-security/harden-runner</code>, <code>actions/attest-build-provenance</code>, <code>ossf/scorecard-action</code> and <code>google/clusterfuzzlite/actions/*</code> (build_fuzzers / run_fuzzers). The rules for changing it:</p>
     <ul>
       <li>Never replace a SHA pin with a floating tag, even temporarily.</li>
       <li>New tooling should run through <code>pip</code>/<code>npm</code>/<code>pwsh</code> in a <code>run:</code> step rather than adding an action, when that is practical &mdash; this is why HTML/CSS linting and PSScriptAnalyzer need no new pins.</li>
@@ -384,9 +550,22 @@
       <ul>
         <li><strong>Codacy</strong> (<code>codacy.yml</code>) &mdash; removed. The native Codacy GitHub App ("SonarSharp reported by Codacy") is separate.</li>
         <li><strong>DevSkim</strong> &mdash; removed. Docker/MCR rate-limit issues; unmaintained. Replaced by Semgrep + Gitleaks.</li>
+        <li><strong><code>softprops/action-gh-release</code></strong> &mdash; replaced by <code>gh release create</code> in the release&rsquo;s <code>publish</code> job, so no third-party release action is handed the write token (#183).</li>
         <li><strong><code>semgrep/semgrep-action</code></strong> &mdash; replaced by <code>semgrep scan</code> (first in the <code>semgrep/semgrep</code> image, now a hash-pinned <code>pip</code> install). The action is archived and had silently stopped scanning (see <a href="#semgrep">Semgrep</a>).</li>
       </ul>
     </div>
+
+    <h2 id="repository-rulesets">Repository Rulesets and Actions Settings</h2>
+
+    <p>These live in the repository&rsquo;s settings on GitHub, not in any file, so a pull request cannot weaken them. Read them back with <code>gh api repos/EliorMachlev/JenkinsAsService/rulesets</code> and <code>gh api repos/EliorMachlev/JenkinsAsService/actions/permissions</code>.</p>
+    <ul>
+      <li><strong>Main Security</strong> (the default branch; <strong>no bypass</strong>, the maintainer included): no deletion, creation or force-push; every commit signed; changes only through a pull request, merged with a merge commit or a rebase (squash merging is off for the whole repository); code scanning may report no alert of any severity from CodeQL, PSScriptAnalyzer or Trivy; and 25 checks must pass on a branch that is up to date with <code>main</code>: <code>CodeQL</code>, <code>Analyze (actions)</code>, <code>Analyze (csharp)</code>, <code>semgrep</code>, <code>Semgrep OSS</code>, <code>gitleaks</code>, <code>betterleaks</code>, <code>trufflehog</code>, <code>PSScriptAnalyzer</code> (the workflow's job and the code-scanning result), <code>dependency-review</code>, <code>trivy / trivy</code>, <code>Trivy</code> (code-scanning result), <code>Build &amp; Test</code>, <code>MSI Install / Upgrade / Uninstall / Arch Migration</code>, <code>ARM64 Install / Upgrade / Migration</code>, <code>SSH verification</code>, <code>DCO</code>, <code>zizmor</code>, <code>arbitre</code>, <code>Lint Docs</code>, <code>Fuzz (ClusterFuzzLite)</code>, <code>Check security.txt</code>, <code>Check the signing key fingerprints</code> and <code>Test the pinned-tools checker</code>. Rule: every check that runs on every pull request is required. The workflows that only matter for some files have no <code>paths</code> filter on <code>pull_request</code>: they call <code>changed-paths.yml</code> first and skip their job when no matching file changed, and a skipped job counts as passed. If that helper fails, the check runs anyway. Not required: the helper itself (<code>Changed paths / Match the changed files</code>, one per calling workflow) and jobs that never run on a pull request.</li>
+      <li><strong>Other Branches Security</strong> (every other branch): signed commits and the same code-scanning rule. Repository admins bypass it.</li>
+      <li><strong>Branch Protection</strong> (every branch except <code>dependabot/**</code>): only admins may create, delete or force-push a branch.</li>
+      <li><strong>Tag Protection</strong> (every tag): a tag cannot be deleted, moved or force-updated, and must point at a signed commit. Immutable releases lock a published release&rsquo;s tag as well, admins included: it cannot be moved, and its name is never reused (see <a href="#release">Release</a>). Creating one is allowed, because <code>release.yml</code> creates the release tag. Nobody bypasses it, admins included: a mistaken tag stays until the ruleset is edited.</li>
+      <li><strong>Actions:</strong> every <code>uses:</code> must be a full commit SHA (GitHub refuses to start a workflow otherwise). Only GitHub-owned actions and six others may run: <code>gitleaks/gitleaks-action</code>, <code>aquasecurity/trivy-action</code> and the <code>aquasecurity/setup-trivy</code> it calls, <code>step-security/harden-runner</code>, <code>ossf/scorecard-action</code>, and <code>google/clusterfuzzlite</code>&rsquo;s actions. The <code>GITHUB_TOKEN</code> is read-only by default and cannot approve pull requests, and commits made on the web need a sign-off.</li>
+    </ul>
+    <p>A new required check must come from a job that runs on <strong>every</strong> pull request to <code>main</code> (no <code>paths</code> filter), or every pull request that skips it waits forever; the check&rsquo;s name is the job&rsquo;s <code>name:</code>. An action from a new owner must be added to the allow-list before the workflow that uses it is merged, or the workflow fails to start. Whether anything reached <code>main</code> past these rules anyway is checked daily by the <a href="#audit-main">audit of main</a>.</p>
 
     <h2 id="codacy-sonarsharp-alert-resolution">Codacy / SonarSharp Alert Resolution (Historical)</h2>
 
@@ -474,7 +653,7 @@
     <ul>
       <li><strong>Scope:</strong> JenkinsAsService executable, MSI installer, CI workflows. Jenkins/JDK/OS/third-party packages are out of scope.</li>
       <li><strong>Supported versions:</strong> Latest release only. Older versions are not patched.</li>
-      <li><strong>Reporting:</strong> GitHub Private Vulnerability Reporting (preferred). No public issues for security bugs.</li>
+      <li><strong>Reporting:</strong> GitHub Private Vulnerability Reporting (preferred). No public issues for security bugs. The same contact is published at <code>/.well-known/security.txt</code> (<a href="#security-txt">renewed monthly as needed</a>).</li>
       <li><strong>Response timeline:</strong> Acknowledge in 3 business days, assess in 7, patch within 30 days (critical/high) or 90 days (medium/low).</li>
       <li><strong>Coordinated disclosure:</strong> 90-day window, reporter can self-disclose after. Credit offered if desired.</li>
       <li><strong>Bounties:</strong> None (volunteer project).</li>

@@ -1,0 +1,96 @@
+name: TruffleHog
+# Secret scan of the whole git history with TruffleHog (github.com/trufflesecurity/trufflehog), next to
+# gitleaks and Betterleaks: a third engine with ~800 provider-specific detectors. Every commit of every
+# branch and tag is scanned (each remote branch is made local first, see below). Any finding fails the job unless EXCEPTIONS.md #12 lists its value.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '40 5 * * 0'
+  workflow_dispatch:
+
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The release binary, checked against the SHA-256 pinned here before it is unpacked: a moved tag or a
+  # replaced asset fails the job. pinned-tools.yml checks for a new release weekly;
+  # python3 -I .github/scripts/pinned_tools.py --apply bumps both lines.
+  TRUFFLEHOG_VERSION: 3.100.2
+  TRUFFLEHOG_SHA256: 95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# (TruffleHog itself or the gate) fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  trufflehog:
+    name: trufflehog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the release download. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test the gate
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_trufflehog_gate.py'
+
+      - name: Install TruffleHog
+        run: |
+          tgz="trufflehog_${TRUFFLEHOG_VERSION}_linux_amd64.tar.gz"
+          for attempt in 1 2 3 4 5; do
+            gh release download "v$TRUFFLEHOG_VERSION" -R trufflesecurity/trufflehog -p "$tgz" -D "$RUNNER_TEMP" --clobber && break
+            [ "$attempt" = 5 ] && exit 1
+            echo "download failed (attempt $attempt)"; sleep $((attempt * 10))
+          done
+          echo "$TRUFFLEHOG_SHA256  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP/bin" trufflehog
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # TruffleHog clones file://. and walks `--all` in that clone, which holds only this checkout's local
+      # branches and its tags: the fetched remote branches (refs/remotes/origin/*) would not be scanned.
+      # A local ref for each one (under scan/, so none collides with the checked-out branch) makes the
+      # scan cover every branch.
+      - name: Make every branch local
+        run: |
+          git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | while read -r name; do
+            [ "$name" = HEAD ] && continue
+            git update-ref "refs/heads/scan/$name" "refs/remotes/origin/$name"
+          done
+          echo "$(git for-each-ref refs/heads | wc -l) local branch(es), $(git tag | wc -l) tag(s)"
+
+      # No verification: it would send each candidate to the service that issued it, and the job may reach
+      # only GitHub. Every candidate counts (--results lists unverified ones too). The gate skips values
+      # reviewed as non-secrets by hash (EXCEPTIONS.md #12), fails on anything else, and never prints a
+      # value: the JSON goes only to the gate, not to the log.
+      - name: Scan the git history
+        run: >-
+          "$RUNNER_TEMP/bin/trufflehog" git file://. --no-update --no-color --fail-on-scan-errors
+          --no-verification --results=verified,unknown,unverified --json
+          | python3 -I .github/scripts/trufflehog_gate.py .github/trufflehog/ignore.txt

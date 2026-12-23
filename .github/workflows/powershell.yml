@@ -9,16 +9,39 @@ on:
     - cron: '23 23 * * 0'
   workflow_dispatch:
 
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only by default; each job adds what it needs.
+permissions:
+  contents: read
+
 jobs:
   analyze:
     name: PSScriptAnalyzer
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
-      actions: read
+      security-events: write  # upload the SARIF
+      actions: read           # upload-sarif reads the run's status
     steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers nothing beyond GitHub: PSScriptAnalyzer ships with the runner image. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The scan logic lives in the script, not here: it is the one piece of PowerShell in the repository
       # that this job could not analyze while it was an inline run: block, and it could not be run locally

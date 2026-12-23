@@ -8,16 +8,37 @@ on:
   schedule:
     - cron: '00 5 * * 0'
 
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only: the action reports findings in the log and an artifact, not to code scanning.
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   gitleaks:
-    runs-on: ubuntu-latest
+    name: gitleaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the gitleaks binary download and its cache. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            *.blob.core.windows.net:443
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Run Gitleaks
@@ -25,5 +46,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The action's built-in default is gitleaks 8.24.3; pin the scanner to the latest release explicitly
-          # (not "latest", which resolves at run time). Not tracked by Dependabot - re-check on action bumps.
+          # (not "latest", which resolves at run time). Not tracked by Dependabot: pinned-tools.yml checks it weekly.
           GITLEAKS_VERSION: 8.30.1

@@ -1,0 +1,91 @@
+name: Workflow lint
+# arbitre (jdx's maintained successor of actionlint, https://github.com/jdx/arbitre) lints the workflows, the
+# local actions and the Dependabot configuration: syntax, expressions, runner labels, action inputs,
+# ShellCheck on every bash run: script, and its default profile's rules on top (timeouts, concurrency,
+# unused outputs, packages installed outside a lock file, actions the runner makes superfluous).
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - '.github/workflows/**'
+      - '.github/actions/**'
+      - '.github/arbitre/**'
+      - '.github/dependabot.yml'
+      - '.github/dependabot.yaml'
+      - 'action.yml'
+      - 'action.yaml'
+      - '**/action.yml'
+      - '**/action.yaml'
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Every pull request runs this workflow, so its check can be required; the job below skips when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        .github/workflows/**
+        .github/actions/**
+        .github/arbitre/**
+        .github/dependabot.yml
+        .github/dependabot.yaml
+        action.yml
+        action.yaml
+        */action.yml
+        */action.yaml
+        .github/workflows/changed-paths.yml
+
+  arbitre:
+    name: arbitre
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers setup-python's cached 3.14 and the hash-pinned pip install. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            pypi.org:443
+            files.pythonhosted.org:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # arbitre pinned by hash (.github/arbitre/requirements.txt). Dependabot updates it. ShellCheck comes
+      # with the runner image.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install arbitre
+        run: python -m pip install --quiet --require-hashes -r .github/arbitre/requirements.txt
+
+      # The profile is named so no config file can change it unseen. --strict-exit: a warning or a note fails
+      # the job too. --no-ignores and --config-file=/dev/null: no ignore comment, baseline or config file can
+      # hide a finding, so nothing is silenced without editing this line. Findings annotate the PR.
+      - name: Lint the workflows
+        run: arbitre --profile default --strict-exit --no-ignores --config-file=/dev/null --format github

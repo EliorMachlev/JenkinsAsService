@@ -4,6 +4,7 @@ Run a Jenkins inbound (JNLP) agent as a native Windows Service — no login sess
 
 [![Build](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/build.yml/badge.svg)](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/build.yml)
 [![CodeQL](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/codeql.yml/badge.svg)](https://github.com/EliorMachlev/JenkinsAsService/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/EliorMachlev/JenkinsAsService/badge)](https://scorecard.dev/viewer/?uri=github.com/EliorMachlev/JenkinsAsService)
 [![License](misc/badges/license.svg)](LICENSE)
 [![.NET](misc/badges/dotnet.svg)](https://dotnet.microsoft.com/)
 ![Platform](misc/badges/platform.svg)
@@ -32,7 +33,7 @@ JenkinsAsService replaces all of that with a proper Windows Service built on .NE
 - **Binary/data separation** — read-only binaries in `Program Files`, writable runtime data in `ProgramData`; the cached `agent.jar` is isolated from the build workspace so a build step can't swap the binary the watchdog launches
 - **Non-destructive upgrades** — an in-place MSI upgrade reconciles `appsettings.json` to the new schema, preserving your values and secret (detected without decrypting it)
 - **Unit-tested** — xUnit + NSubstitute + FluentAssertions (incl. an end-to-end watchdog harness driven by a fake process), CI on every push
-- **6 security scans** — CodeQL (C# + Actions YAML), Semgrep, Gitleaks, PSScriptAnalyzer, Dependency Review, Trivy; all actions SHA-pinned
+- **8 security scans** — CodeQL (C# + Actions YAML), Semgrep, Gitleaks, Betterleaks, TruffleHog, PSScriptAnalyzer, Dependency Review, Trivy; all actions SHA-pinned
 - **Single-file deploy** — self-contained `.exe` with R2R, compression, and embedded PDB symbols
 - **Tri-arch releases** — x64, x86 and native ARM64 MSI installers behind one self-selecting `.exe`, plus 7z archives and SHA256 checksums
 
@@ -319,8 +320,9 @@ dotnet build src/JenkinsAsService.Installer -c Release `
 - Deterministic builds with locked NuGet restore and embedded PDB symbols
 - CycloneDX **SBOM** generated in CI and attached to every release (with SHA-256 checksum)
 - Unit tests run on every push and PR
-- 6 security scans: **CodeQL** (C# SAST + Actions YAML), **Semgrep** (pattern SAST + secrets), **Gitleaks** (git history), **PSScriptAnalyzer** (PowerShell, via direct `pwsh` step), **Dependency Review** (CVE gate), **Trivy** (SCA, NVD + GHSA + OSV); all actions SHA-pinned against tag mutation
-- Automated dual-arch release pipeline with SHA256 checksums
+- 8 security scans: **CodeQL** (C# SAST + Actions YAML), **Semgrep** (pattern SAST + secrets), **Gitleaks**, **Betterleaks** and **TruffleHog** (git history), **PSScriptAnalyzer** (PowerShell, via direct `pwsh` step), **Dependency Review** (CVE gate), **Trivy** (SCA, NVD + GHSA + OSV); all actions SHA-pinned against tag mutation
+- Automated tri-arch release pipeline with signed SHA256 checksums (ECDSA, pinned key), signed release tags (same key), immutable releases and signed build provenance (`gh attestation verify`)
+- Hardened workflows: egress blocked to an allow-list on Ubuntu jobs (harden-runner; Scorecard and the release's publish job only audit it, as do the Windows jobs), read-only tokens by default, no persisted checkout credentials, checked by **zizmor**, **arbitre** and **OpenSSF Scorecard**; a daily audit flags recent commits on `main` (the last 90 days and the newest 50, after a baseline; [scope](https://jenkinsasservice.machlev.org/ci-cd.html#audit-main)) that are not signed by the maintainer or a merged pull request
 
 See [Security Policy](Security.md) for vulnerability reporting.
 

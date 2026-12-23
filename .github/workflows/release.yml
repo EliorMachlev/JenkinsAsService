@@ -10,13 +10,23 @@ on:
         required: false
         type: string
 
+# One release at a time, and never cancelled halfway: a cancelled run can leave a tag with no release.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+# Read-only by default. Only the publish job can write, and it builds nothing: the build job, which runs
+# every build tool and test, never holds a token that can change the repository or sign provenance.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: Build & Publish
-    runs-on: windows-latest
+  build:
+    name: Build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.TAG }}
     # The architectures a release ships, in one place. The publish and build-msi steps below are still
     # written out per architecture - a `uses:` step cannot be looped - but everything that only manipulates
     # the RESULTING FILES is driven from this list, so an architecture cannot ship with no 7z archive or go
@@ -24,7 +34,15 @@ jobs:
     env:
       ARCHITECTURES: x64 x86 arm64
     steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -85,14 +103,14 @@ jobs:
           echo "TAG=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Publish x64
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-x64
           output: publish/x64/
           version: ${{ steps.version.outputs.VERSION }}
 
       - name: Publish x86
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-x86
           output: publish/x86/
@@ -101,14 +119,14 @@ jobs:
       # Cross-compiled from the x64 runner - crossgen2 targets win-arm64 from an x64 host, so the native
       # ARM64 build needs no ARM64 runner.
       - name: Publish arm64
-        uses: ./.github/actions/publish
+        uses: $/.github/actions/publish
         with:
           runtime: win-arm64
           output: publish/arm64/
           version: ${{ steps.version.outputs.VERSION }}
 
       - name: Build MSI x64
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x64/
           platform: x64
@@ -116,7 +134,7 @@ jobs:
           output: msi/x64/
 
       - name: Build MSI x86
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x86/
           platform: x86
@@ -124,7 +142,7 @@ jobs:
           output: msi/x86/
 
       - name: Build MSI arm64
-        uses: ./.github/actions/build-msi
+        uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/arm64/
           platform: arm64
@@ -152,7 +170,7 @@ jobs:
       # The single self-selecting installer, built from the three packages just verified above. Built BEFORE
       # the rename, because the bundle project takes the paths the build-msi action produced.
       - name: Build bundle
-        uses: ./.github/actions/build-bundle
+        uses: $/.github/actions/build-bundle
         with:
           x64-msi: ../../msi/x64/JenkinsAsService.Installer.msi
           x86-msi: ../../msi/x86/JenkinsAsService.Installer.msi
@@ -193,6 +211,19 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "7z failed for $arch" }
           }
 
+      # Generated from the artifact itself, so the SHA256 in the manifest cannot disagree with the file that
+      # ships. Attached to the release rather than submitted: opening the winget-pkgs PR stays a deliberate act.
+      - name: Generate winget manifests
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          TAG: ${{ steps.version.outputs.TAG }}
+        run: |
+          $v = $env:VERSION
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/JenkinsAsService_${v}.exe"
+          .github/scripts/New-WingetManifest.ps1 -Version $v -BundlePath "JenkinsAsService_${v}.exe" -InstallerUrl $url -OutputDirectory winget/
+          Compress-Archive -Path winget/* -DestinationPath "JenkinsAsService_${v}_winget-manifests.zip"
+
       - name: Generate checksums
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
@@ -203,7 +234,7 @@ jobs:
           # table was fourteen rows of which twelve differed only in an arch token, and the failure mode of
           # missing one is a release whose checksum file quietly does not cover an artifact that shipped.
           $files = [ordered]@{}
-          foreach ($name in "JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json") {
+          foreach ($name in "JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json", "JenkinsAsService_${v}_winget-manifests.zip") {
             $files[$name] = $name          # released from the repo root; name and path are the same
           }
           foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
@@ -223,25 +254,27 @@ jobs:
           }
           $checksums | ConvertTo-Json -Depth 3 | Set-Content "JenkinsAsService_${v}_checksums.json" -Encoding utf8
 
-      # Generated from the artifact itself, so the SHA256 in the manifest cannot disagree with the file that
-      # ships. Attached to the release rather than submitted: opening the winget-pkgs PR stays a deliberate act.
-      - name: Generate winget manifests
+      # upload-artifact fails only when *no* path matches, so each asset is checked by name first.
+      - name: Check release assets
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
-          TAG: ${{ steps.version.outputs.TAG }}
         run: |
           $v = $env:VERSION
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/JenkinsAsService_${v}.exe"
-          .github/scripts/New-WingetManifest.ps1 -Version $v -BundlePath "JenkinsAsService_${v}.exe" -InstallerUrl $url -OutputDirectory winget/
-          Compress-Archive -Path winget/* -DestinationPath "JenkinsAsService_${v}_winget-manifests.zip"
+          $names = @("JenkinsAsService_$v.exe", "JenkinsAsService_${v}_winget-manifests.zip") +
+            @('x64', 'x86', 'arm64' | ForEach-Object { "JenkinsAsService_${v}_$_.msi", "JenkinsAsService_${v}_$_.7z" }) +
+            @("JenkinsAsService_${v}_sbom.json", "JenkinsAsService_${v}_checksums.json")
+          $missing = @($names | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+          if ($missing) { throw "Missing release assets: $($missing -join ', ')" }
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      # Exactly the files the release publishes, handed to the publish job.
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ steps.version.outputs.TAG }}
-          generate_release_notes: true
-          files: |
+          name: release-assets
+          if-no-files-found: error
+          retention-days: 7
+          path: |
             JenkinsAsService_${{ steps.version.outputs.VERSION }}.exe
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_winget-manifests.zip
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_x64.msi
@@ -252,3 +285,129 @@ jobs:
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_arm64.7z
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_sbom.json
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_checksums.json
+
+  # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
+  # the release. No checkout and no build step: it only handles the files the build job produced. The
+  # `release` environment gates it (required reviewer, tag/main deployment rule). Users verify a download
+  # with: gh attestation verify <file> --repo EliorMachlev/JenkinsAsService
+  #   --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml
+  publish:
+    name: Attest & Publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write      # push the signed tag and create the release
+      id-token: write      # Sigstore signing identity for the attestations
+      attestations: write  # store the attestations
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: assets
+
+      # ECDSA P-256 / SHA-256 signature over the checksums file, which carries every asset's SHA-256, so one
+      # signature covers the release. Unlike the attestations it needs no GitHub account or gh to check, and
+      # it is what the service's auto-update (#138) will verify against the public key it is built with.
+      # Public key: docs/release-signing-key.pem. The private key exists only as this environment's secret,
+      # handed to openssl through a pipe, never written to disk. Before anything is published, the key in
+      # the secret must match the pinned fingerprint and the signature must verify.
+      - name: Sign the checksums
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          # SHA-256 of the DER public key, the same value docs/installation.html and Security.md give.
+          SIGNER_FINGERPRINT: d43cf7b509316402ffb237ae755781af8af29c6dd9588196662728f28c61bbe1
+        shell: bash
+        run: |
+          shopt -s failglob
+          if [ -z "$SIGNING_KEY" ]; then echo "::error::RELEASE_SIGNING_KEY is not set"; exit 1; fi
+          sums=(assets/JenkinsAsService_*_checksums.json)
+          if [ "${#sums[@]}" -ne 1 ]; then echo "::error::expected one checksums file, found ${#sums[@]}"; exit 1; fi
+          pub="$RUNNER_TEMP/release-signing-key.pem"
+          openssl pkey -pubout -out "$pub" -in <(printf '%s\n' "$SIGNING_KEY")
+          actual=$(openssl pkey -pubin -in "$pub" -outform DER | sha256sum | cut -d' ' -f1)
+          if [ "$actual" != "$SIGNER_FINGERPRINT" ]; then
+            echo "::error::RELEASE_SIGNING_KEY does not match the pinned public key ($actual)"; exit 1
+          fi
+          openssl dgst -sha256 -sign <(printf '%s\n' "$SIGNING_KEY") -out "${sums[0]}.sig" "${sums[0]}"
+          openssl dgst -sha256 -verify "$pub" -signature "${sums[0]}.sig" "${sums[0]}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: assets/JenkinsAsService_*
+
+      # Signed release tags. A manual run creates an annotated tag on the commit it built (not on whatever
+      # main points at by now), signed (SSH signature format) with the same release key as the checksums,
+      # whose fingerprint the step above checked; users verify it with docs/release-allowed-signers.txt. The
+      # key goes into an ssh-agent through a pipe, never to disk, and the agent is killed on exit. A re-run
+      # after a failed publish finds the tag already pushed (Tag Protection refuses to move it) and only
+      # checks it. A tag pushed by hand (the `v*` trigger) must be an annotated tag GitHub verifies as
+      # signed by the maintainer's account. GitHub shows a workflow-signed tag as "Unverified" (the key is
+      # on no account); the immutable release's attestation is what GitHub itself checks (gh release verify).
+      - name: Create the signed tag
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
+            --jq "map(select(.ref == \"refs/tags/$TAG\")) | .[0].object | select(.) | \"\(.type) \(.sha)\"")
+          if [ "$EVENT" = push ]; then
+            read -r type obj <<<"$ref"
+            if [ "$type" != tag ]; then echo "::error::$TAG is not an annotated tag; push it with git tag -s"; exit 1; fi
+            verified=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$obj" --jq '.verification.verified')
+            if [ "$verified" != true ]; then echo "::error::GitHub does not verify the signature of tag $TAG"; exit 1; fi
+            echo "$TAG: annotated, signature verified by GitHub"
+            exit 0
+          fi
+          git init -q "$RUNNER_TEMP/tag"
+          cd "$RUNNER_TEMP/tag"
+          printf 'release %s\n' "$(ssh-keygen -i -m PKCS8 -f "$RUNNER_TEMP/release-signing-key.pem")" > allowed_signers
+          verify() {
+            git -c gpg.ssh.allowedSignersFile=allowed_signers verify-tag "$TAG"
+            if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$SHA" ]; then
+              echo "::error::tag $TAG does not point at $SHA"; exit 1
+            fi
+          }
+          if [ -n "$ref" ]; then
+            git fetch -q --depth=1 --filter=tree:0 "$repo" "refs/tags/$TAG:refs/tags/$TAG"
+            verify
+            echo "$TAG already exists, signed with the release key: kept"
+            exit 0
+          fi
+          git fetch -q --depth=1 --filter=tree:0 "$repo" "$SHA"
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null' EXIT
+          printf '%s\n' "$SIGNING_KEY" | ssh-add -q -
+          git -c gpg.format=ssh -c user.signingkey="key::$(ssh-add -L)" \
+            -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -s -m "JenkinsAsService $TAG" "$TAG" "$SHA"
+          verify
+          # gh hands git the token from GH_TOKEN as a credential; no header is built, so nothing needs masking.
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' push -q "$repo" "refs/tags/$TAG"
+          echo "pushed $TAG, signed with the release key"
+
+      # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists
+      # by now (step above), so the release cannot create an unsigned one. Every asset the build job
+      # uploaded is published, nothing else.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          shopt -s failglob
+          gh release create "$TAG" --verify-tag --generate-notes assets/JenkinsAsService_*

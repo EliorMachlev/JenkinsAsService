@@ -1,0 +1,1 @@
+release-signing-key@jenkinsasservice.machlev.org namespaces="git" ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC/UChIBfZCUCBoxndQrveIl4zhBArPFjGKlzn1+jhXITbdFzm3SSijad8HaDxLw6aC8ZZFKjETayPYrjsmBPG0=
