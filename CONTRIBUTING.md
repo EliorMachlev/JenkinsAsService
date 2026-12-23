@@ -114,7 +114,7 @@ The **DCO** check fails a pull request if any commit it adds has no `Signed-off-
 1. CI runs automatically — the build, tests, MSI install tests and security scans listed below must pass (the exact list: [Repository Rulesets](https://jenkinsasservice.machlev.org/ci-cd.html#repository-rulesets))
 2. The maintainer reviews the PR (usually within a few days)
 3. You may be asked for changes — this is normal, not a rejection
-4. Once approved, the PR is merged into `main` with a merge commit or **Rebase and merge** (squash is off for `main`). Every commit must carry a signature GitHub verifies (`main` requires it); the daily audit of `main` accepts a signed commit that is part of a merged pull request, whoever committed it
+4. Once approved, the PR is merged into `main` with a merge commit or **Rebase and merge** (squash merging is off for the repository). Every commit must carry a signature GitHub verifies (`main` requires it); the daily audit of `main` accepts a signed commit that is part of a merged pull request, whoever committed it
 
 ## CI Pipeline
 
