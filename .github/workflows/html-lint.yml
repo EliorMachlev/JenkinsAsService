@@ -3,7 +3,7 @@ name: HTML & CSS Lint
 on:
   push:
     branches: [ "main" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py" ]
+    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py", ".github/html-lint/**" ]
   pull_request:
     branches: [ "main" ]
 
@@ -30,6 +30,7 @@ jobs:
         .github/workflows/html-lint.yml
         .github/scripts/check_doc_links.py
         .github/scripts/security_txt.py
+        .github/html-lint/**
         .github/workflows/changed-paths.yml
 
   lint:

@@ -78,6 +78,8 @@ jobs:
   report:
     name: Report the findings in an issue
     needs: audit
+    # Only main's own audit may open or close main's issues; a manual run on a branch just prints.
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -110,7 +112,7 @@ jobs:
   failed:
     name: Report a failed audit in an issue
     needs: audit
-    if: ${{ always() && needs.audit.result == 'failure' }}
+    if: ${{ always() && needs.audit.result == 'failure' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

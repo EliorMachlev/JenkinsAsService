@@ -79,6 +79,6 @@ jobs:
       # value: the JSON goes only to the gate, not to the log.
       - name: Scan the git history
         run: >-
-          "$RUNNER_TEMP/bin/trufflehog" git file://. --no-update --no-color
+          "$RUNNER_TEMP/bin/trufflehog" git file://. --no-update --no-color --fail-on-scan-errors
           --no-verification --results=verified,unknown,unverified --json
           | python3 -I .github/scripts/trufflehog_gate.py .github/trufflehog/ignore.txt

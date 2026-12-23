@@ -80,6 +80,7 @@ jobs:
         run: python3 -I -m unittest discover -s .github/scripts -p 'test_security_txt.py'
 
       - name: Check the file
+        if: ${{ !cancelled() }}     # also after the reminder fails, so other errors still show
         run: python3 -I .github/scripts/security_txt.py check
 
   renew:

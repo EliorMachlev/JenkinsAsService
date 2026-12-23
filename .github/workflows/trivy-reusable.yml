@@ -28,7 +28,7 @@ jobs:
       security-events: write  # upload the SARIF
     steps:
       # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
-      # list covers the trivy binary, the actions cache, and the vulnerability DB (mirror.gcr.io, ghcr.io fallback). A blocked host fails the step and is named in the job summary.
+      # list covers the trivy binary (get.trivy.dev when it is not cached), the actions cache, and the vulnerability DB (mirror.gcr.io, ghcr.io fallback). A blocked host fails the step and is named in the job summary.
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -40,6 +40,7 @@ jobs:
             release-assets.githubusercontent.com:443
             objects.githubusercontent.com:443
             *.blob.core.windows.net:443
+            get.trivy.dev:443
             mirror.gcr.io:443
             ghcr.io:443
             pkg-containers.githubusercontent.com:443

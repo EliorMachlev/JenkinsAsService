@@ -211,6 +211,19 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "7z failed for $arch" }
           }
 
+      # Generated from the artifact itself, so the SHA256 in the manifest cannot disagree with the file that
+      # ships. Attached to the release rather than submitted: opening the winget-pkgs PR stays a deliberate act.
+      - name: Generate winget manifests
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          TAG: ${{ steps.version.outputs.TAG }}
+        run: |
+          $v = $env:VERSION
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/JenkinsAsService_${v}.exe"
+          .github/scripts/New-WingetManifest.ps1 -Version $v -BundlePath "JenkinsAsService_${v}.exe" -InstallerUrl $url -OutputDirectory winget/
+          Compress-Archive -Path winget/* -DestinationPath "JenkinsAsService_${v}_winget-manifests.zip"
+
       - name: Generate checksums
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
@@ -221,7 +234,7 @@ jobs:
           # table was fourteen rows of which twelve differed only in an arch token, and the failure mode of
           # missing one is a release whose checksum file quietly does not cover an artifact that shipped.
           $files = [ordered]@{}
-          foreach ($name in "JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json") {
+          foreach ($name in "JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json", "JenkinsAsService_${v}_winget-manifests.zip") {
             $files[$name] = $name          # released from the repo root; name and path are the same
           }
           foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
@@ -240,19 +253,6 @@ jobs:
             $checksums.files[$entry.Key] = $hash
           }
           $checksums | ConvertTo-Json -Depth 3 | Set-Content "JenkinsAsService_${v}_checksums.json" -Encoding utf8
-
-      # Generated from the artifact itself, so the SHA256 in the manifest cannot disagree with the file that
-      # ships. Attached to the release rather than submitted: opening the winget-pkgs PR stays a deliberate act.
-      - name: Generate winget manifests
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
-          TAG: ${{ steps.version.outputs.TAG }}
-        run: |
-          $v = $env:VERSION
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/JenkinsAsService_${v}.exe"
-          .github/scripts/New-WingetManifest.ps1 -Version $v -BundlePath "JenkinsAsService_${v}.exe" -InstallerUrl $url -OutputDirectory winget/
-          Compress-Archive -Path winget/* -DestinationPath "JenkinsAsService_${v}_winget-manifests.zip"
 
       # upload-artifact fails only when *no* path matches, so each asset is checked by name first.
       - name: Check release assets

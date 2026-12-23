@@ -55,6 +55,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
           PATTERNS: ${{ inputs.paths }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           if [ "$EVENT" != pull_request ]; then
             echo "Not a pull request ($EVENT): run the check."
@@ -62,14 +63,23 @@ jobs:
             exit 0
           fi
           gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
-            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
+            --jq '.[] | "F\t" + .filename, (.previous_filename // empty | "P\t" + .)' > "$RUNNER_TEMP/files.txt"
           python3 -I - "$RUNNER_TEMP/files.txt" <<'PYEOF' >> "$GITHUB_OUTPUT"
           import fnmatch, os, sys
           patterns = [p.strip() for p in os.environ["PATTERNS"].splitlines() if p.strip()]
           if not patterns:
               sys.exit("no patterns given")
           with open(sys.argv[1], encoding="utf-8") as f:
-              files = [line.rstrip("\n") for line in f if line.strip()]
+              rows = [line.rstrip("\n").split("\t", 1) for line in f if line.strip()]
+          files = [name for _, name in rows]
+          # The endpoint lists at most 3,000 files. If it listed fewer than the pull request changed, an
+          # unlisted file might match: run the check rather than skip it.
+          listed = sum(1 for kind, _ in rows if kind == "F")
+          expected = int(os.environ.get("CHANGED_FILES") or 0)
+          if listed < expected or listed >= 3000:
+              print(f"only {listed} of {expected} changed files listed: run the check", file=sys.stderr)
+              print("changed=true")
+              sys.exit(0)
           hits = [f for f in files if any(fnmatch.fnmatchcase(f, p) for p in patterns)]
           for f in hits:
               print(f"matches: {f}", file=sys.stderr)

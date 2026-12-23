@@ -257,9 +257,11 @@ class Failed(unittest.TestCase):
 
 class Main(unittest.TestCase):
     def test_unknown_command_exits_2(self):
-        with redirect_stdout(io.StringIO()) as out:
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
             self.assertEqual(a.main(["x", "nope"], ENV), 2)
-        self.assertIn("::error::usage", out.getvalue())
+        # stderr, not stdout: the workflow captures stdout as the findings.
+        self.assertIn("::error::usage", err.getvalue())
+        self.assertEqual(out.getvalue(), "")
 
     def test_report_needs_a_repo(self):
         with redirect_stdout(io.StringIO()):

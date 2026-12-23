@@ -89,6 +89,7 @@ jobs:
         with:
           fuzz-seconds: ${{ github.event_name == 'pull_request' && 180 || 600 }}
           mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+          language: python     # the runner defaults to c++, which gives reproduction a shorter deadline
           sanitizer: address
 
       - name: Upload the crashing inputs

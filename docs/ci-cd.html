@@ -51,7 +51,7 @@
 
     <h2 id="github-actions-workflows">GitHub Actions Workflows</h2>
 
-    <p>The repository has fourteen workflow files covering build, test, docs quality, security scanning, workflow auditing and release automation.</p>
+    <p>The repository's workflow files cover build, test, docs quality, security scanning, workflow auditing and release automation.</p>
 
     <h3 id="workflow-hardening">Workflow hardening (#183)</h3>
     <p>Every workflow follows the same rules, and zizmor plus arbitre (below) fail a PR that breaks one:</p>
@@ -254,7 +254,7 @@
       <li><strong>Steps:</strong>
         <ol>
           <li><strong>W3C Nu HTML Checker</strong> &mdash; <code>pip install --require-hashes -r .github/html-lint/requirements.txt</code>, then <code>html5validator --root docs/ --match "*.html"</code>. Wraps the official vnu.jar validator; catches malformed markup, invalid nesting, and missing attributes.</li>
-          <li><strong>Stylelint</strong> &mdash; <code>npm ci</code> from <code>.github/html-lint/package-lock.json</code>, then <code>stylelint "docs/*.css"</code>. Enforces modern CSS standards: no vendor-prefix shortcuts, modern <code>rgb()</code>/<code>hsl()</code> notation, range media queries (<code>width &lt;= N</code>), no deprecated <code>page-break-*</code>, consistent selector specificity ordering, and kebab-case class naming.</li>
+          <li><strong>Stylelint</strong> &mdash; <code>npm ci</code> from <code>.github/html-lint/package-lock.json</code>, then, from the repository root, <code>.github/html-lint/node_modules/.bin/stylelint --config-basedir .github/html-lint "docs/*.css"</code>. Enforces modern CSS standards: no vendor-prefix shortcuts, modern <code>rgb()</code>/<code>hsl()</code> notation, range media queries (<code>width &lt;= N</code>), no deprecated <code>page-break-*</code>, consistent selector specificity ordering, and kebab-case class naming.</li>
           <li><strong>Internal link check</strong> &mdash; <code>.github/scripts/check_doc_links.py</code> (standard library only, no install, no new action pin). Nu validates markup and Stylelint validates CSS; neither notices an <code>href</code> pointing at a section that no longer exists. Verifies every internal link and every <code>search-index.json</code> URL resolves to a real page <em>and</em> a real <code>id</code>, and that no page defines the same <code>id</code> twice.</li>
           <li><strong>security.txt check</strong> &mdash; <code>.github/scripts/security_txt.py check</code>: <code>docs/.well-known/security.txt</code> is valid and more than 30 days from its <code>Expires</code> (<a href="#security-txt">Renew security.txt</a>), so an overdue renewal stops every docs change.</li>
         </ol>
@@ -471,7 +471,7 @@
             <td>Runner egress</td>
             <td>harden-runner</td>
             <td>Every job</td>
-            <td>Outbound connections, processes and file writes of each job; Ubuntu jobs block every host not on their allow-list</td>
+            <td>Outbound connections, processes and file writes of each job; Ubuntu jobs block every host not on their allow-list, except <code>scorecard</code> and the release <code>publish</code> job, which only audit (as do the Windows jobs)</td>
           </tr>
           <tr>
             <td>Release provenance</td>

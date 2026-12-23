@@ -269,7 +269,8 @@ def main(argv, env=None, stdin=None):
             return 0
         raise AuditError("usage: audit_main_commits.py audit [BEFORE AFTER] | report | failed")
     except AuditError as error:
-        print(f"::error::{error}")
+        # stderr: the workflow captures stdout as the findings, which would swallow this.
+        print(f"::error::{error}", file=sys.stderr)
         return 2
 
 
