@@ -68,7 +68,7 @@ public class InstallerServiceLifecycleAuthoringTests
         parsed.Should().NotBeNull();
         parsed!.Merge.Should().BeTrue("it must not touch the secret WriteConfig wrote");
         parsed.Fields.DelayedAutoStart.Should().BeTrue();
-        parsed.Fields.Dependencies.Should().Be("Tcpip;Dnscache");
+        parsed.Fields.Dependencies.Should().Equal("Tcpip", "Dnscache");
     }
 
     [Fact]

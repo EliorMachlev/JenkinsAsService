@@ -21,7 +21,7 @@ public sealed class ServiceFolderAclTests : IDisposable
         var path = Path.Join(_dir, "logging.properties");
         File.WriteAllText(path, ".level=INFO\n");
 
-        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Agent.LoggingConfigPath, path).Should().BeNull();
+        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Remoting.LoggingConfigPath, path).Should().BeNull();
     }
 
     [Fact]
@@ -34,8 +34,8 @@ public sealed class ServiceFolderAclTests : IDisposable
 
         var path = Path.Join(_dir, "missing.pem");
 
-        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Connection.CaCertificatePath, path).Should()
-            .Contain(ConfigKeys.Connection.CaCertificatePath).And.Contain(path).And.Contain("owner");
+        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.CaCertificate, path).Should()
+            .Contain(ConfigKeys.CaCertificate).And.Contain(path).And.Contain("owner");
     }
 
     [Fact]
@@ -48,8 +48,8 @@ public sealed class ServiceFolderAclTests : IDisposable
             return; // handing ownership to another principal needs elevation
         }
 
-        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Agent.LoggingConfigPath, path).Should()
-            .Contain(ConfigKeys.Agent.LoggingConfigPath).And.Contain(path).And.Contain("not owned by");
+        ServiceFolderAcl.UntrustedOwnerProblem(ConfigKeys.Remoting.LoggingConfigPath, path).Should()
+            .Contain(ConfigKeys.Remoting.LoggingConfigPath).And.Contain(path).And.Contain("not owned by");
         ServiceFolderAcl.IsOwnedByService(new FileInfo(path)).Should().BeFalse();
     }
 

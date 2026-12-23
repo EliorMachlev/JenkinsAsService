@@ -148,7 +148,10 @@ Assert-That ((Get-PeMachine -Path $agentExe) -eq $BaselineArchitecture) `
 # An operator edit and a data-folder sentinel: these are what prove the migration PRESERVED rather than
 # recreated. Without them a purge-then-reinstall would look identical to a clean migration.
 $raw = Get-Content $configPath -Raw | ConvertFrom-Json
-$raw.Jenkins.Logging.RetainedLogs = 5
+if ($null -eq $raw.PSObject.Properties['Logging']) {
+    $raw | Add-Member -NotePropertyName 'Logging' -NotePropertyValue ([pscustomobject]@{})
+}
+$raw.Logging | Add-Member -NotePropertyName 'Retained' -NotePropertyValue 5 -Force
 $raw | ConvertTo-Json -Depth 8 | Set-Content $configPath -Encoding utf8
 $sentinel = Join-Path $dataFolder 'operator-data.txt'
 Set-Content -Path $sentinel -Value 'must survive the architecture migration' -Encoding utf8
@@ -175,9 +178,9 @@ Assert-That ((Get-PeMachine -Path $agentExe) -eq $ExpectedArchitecture) `
 # MSI's MajorUpgrade replace it, PurgeInstallation would have run and taken all four of these with it.
 Assert-That (Test-Path $configPath) "appsettings.json survives the migration"
 $cfg = Get-InstalledConfig -Path $configPath
-Assert-That ($null -ne $cfg -and $cfg.Jenkins.Secret.Value -eq 'bundle-smoke-secret') `
+Assert-That ($null -ne $cfg -and $cfg.Secret -eq 'bundle-smoke-secret') `
     "the agent secret survives the migration"
-Assert-That ($null -ne $cfg -and $cfg.Jenkins.Logging.RetainedLogs -eq 5) `
+Assert-That ($null -ne $cfg -and $cfg.Logging.Retained -eq 5) `
     "the operator's edit survives - the config was preserved, not rewritten"
 Assert-That (Test-Path $sentinel) "the data folder survives the migration with its contents"
 
@@ -214,7 +217,7 @@ $code = Invoke-InstallerProcess -FilePath $BundleExe -Arguments @(
     '-quiet', '-norestart', '-log', (Get-MsiLogPath -Name 'bundle-repeat'))
 Assert-That (Test-InstallerSuccess -ExitCode $code) "re-running the bundle succeeds (exit code $code)"
 $cfg = Get-InstalledConfig -Path $configPath
-Assert-That ($null -ne $cfg -and $cfg.Jenkins.Secret.Value -eq 'bundle-smoke-secret') `
+Assert-That ($null -ne $cfg -and $cfg.Secret -eq 'bundle-smoke-secret') `
     "the secret survives re-running the bundle over an identical install"
 
 # --------------------------------------------------------------------------------------------------

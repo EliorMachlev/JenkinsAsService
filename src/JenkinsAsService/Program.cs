@@ -13,11 +13,10 @@ using Serilog.Formatting.Compact;
 
 const string ConfigFileName = ConfigKeys.FileName;
 const string ConfigSectionName = ConfigKeys.Section;
-const string DataDirectoryKey = ConfigKeys.Agent.DataDirectoryPath;
-const string EdepKey = ConfigKeys.Hardening.ExternalDllExeProtectionPath;
-const string ControllerCertThumbprintKey = ConfigKeys.Connection.ControllerCertThumbprintPath;
-const string ProxyKey = ConfigKeys.Connection.ProxyPath;
-const string ProxyBypassKey = ConfigKeys.Connection.ProxyBypassPath;
+const string DataDirectoryKey = ConfigKeys.Folders.DataPath;
+const string EdepKey = ConfigKeys.ExternalDllExeProtection;
+const string ControllerCertThumbprintKey = ConfigKeys.ControllerCertThumbprint;
+const string ProxyKey = ConfigKeys.Proxy.UrlPath;
 const string ServiceName = ServiceLifecycle.ServiceName;
 const string JarDownloaderClientName = HttpJarDownloader.ClientName;
 const string EventLogSource = EventLogSourceInstaller.DefaultSource;
@@ -49,10 +48,9 @@ var basePath = AppContext.BaseDirectory;
 // environment variables and command line, then the file, which wins. Otherwise a mistyped Jenkins__... variable
 // would pass the type check below and throw in the binder instead, before the service lifetime could report it.
 var bootConfig = new ConfigurationBuilder()
-    .SetBasePath(basePath)
     .AddEnvironmentVariables()
     .AddCommandLine(args)
-    .AddJsonFile(ConfigFileName, optional: true)
+    .AddJenkinsConfigFile(Path.Combine(basePath, ConfigFileName), optional: true)
     .Build();
 
 var jenkinsSection = bootConfig.GetSection(ConfigSectionName);
@@ -82,12 +80,7 @@ foreach (var problem in typeProblems)
 // extension-point injection. Best-effort - never blocks startup. These policies are INHERITED by the
 // Java child and everything the build spawns beneath it, which is why they are configurable at all;
 // see ExternalDllExeProtection for the measurement and ExternalDllExeProtectionMask for what each switch costs.
-var edepSetting = ExternalDllExeProtection.Setting(jenkinsSection, out var legacyEdepKey);
-if (legacyEdepKey)
-{
-    Log.Warning("{Old} has been renamed {Key}; rename it in appsettings.json.",
-        ConfigKeys.Hardening.LegacyProcessMitigationsPath, EdepKey);
-}
+var edepSetting = ExternalDllExeProtection.Setting(jenkinsSection);
 
 var edepMask = ExternalDllExeProtection.Resolve(edepSetting.Value, msg => Log.Warning("{Warning}", msg));
 ExternalDllExeProtection.Apply(edepMask, msg => Log.Warning("{Warning}", msg));
@@ -140,7 +133,7 @@ finally
 static Serilog.Core.Logger BuildLogger(bool debugMode, bool compactLog, int retainedLogs, string logDirectory)
 {
     // Level comes from a switch, not a fixed value, so LogLevelController can re-point it when
-    // Logging:DebugMode changes on disk — no service restart, no dropped agent, mid-investigation.
+    // Logging:Level changes on disk — no service restart, no dropped agent, mid-investigation.
     LogLevelController.Switch.MinimumLevel = LogLevelController.LevelFor(debugMode);
 
     var logConfig = new LoggerConfiguration()
@@ -203,10 +196,10 @@ static IHost BuildHost(string[] args, string basePath, IEnumerable<KeyValuePair<
 
     // Pin configuration to the INSTALL folder, not the current directory. The host's default content root is
     // the process working directory, which for a service started by SCM is %SystemRoot%\system32 — so without
-    // this the bound settings come back empty and the service dies claiming Connection:Url is missing while
-    // naming a config file that is fully populated. reloadOnChange also makes Logging:DebugMode live-toggleable
+    // this the bound settings come back empty and the service dies claiming Url is missing while
+    // naming a config file that is fully populated. reloadOnChange also makes Logging:Level live-toggleable
     // (see LogLevelController); it is added last so it wins over the default source.
-    builder.Configuration.AddJsonFile(
+    builder.Configuration.AddJenkinsConfigFile(
         Path.Combine(basePath, ConfigFileName), optional: true, reloadOnChange: true);
 
     // Defaults in place of values ConfigValueTypes refused (the start fails on those), after the file so they win.
@@ -233,24 +226,24 @@ static IHost BuildHost(string[] args, string basePath, IEnumerable<KeyValuePair<
     return builder.Build();
 }
 
-// Service:StopTimeoutSeconds bounds the worker's graceful stop (signal, wait, kill). The host must wait longer
+// Service:StopTimeout bounds the worker's graceful stop (signal, wait, kill). The host must wait longer
 // than that: HostOptions.ShutdownTimeout bounds every hosted service's StopAsync, and the service lifetime reports
 // STOPPED once it elapses - after which the process may exit mid-wait and orphan the agent tree instead of killing
 // it. Read here, not from the bound options, because HostOptions is fixed when the host is built. A malformed or
 // out-of-range value only gets a usable number here; ConfigValueTypes and validation fail the start on it.
 static void ConfigureServiceLifetime(HostApplicationBuilder builder, IConfigurationSection jenkinsConfig)
 {
-    int? configured;
+    Duration? configured;
     try
     {
-        configured = jenkinsConfig.GetValue<int?>(ConfigKeys.Service.StopTimeoutSecondsPath);
+        configured = jenkinsConfig.GetValue<Duration?>(ConfigKeys.Service.StopTimeoutPath);
     }
     catch (InvalidOperationException)
     {
         configured = null;
     }
 
-    var stopTimeout = ServiceLifecycle.ClampStopTimeoutSeconds(configured ?? ServiceLifecycle.DefaultStopTimeoutSeconds);
+    var stopTimeout = ServiceLifecycle.StopTimeoutSeconds(configured ?? ServiceLifecycle.DefaultStopTimeout);
     builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = ServiceLifecycle.HostShutdownTimeout(stopTimeout));
 
     // Replaces the lifetime AddWindowsService registered (the last registration wins), adding pre-shutdown so a
@@ -298,7 +291,7 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
     // before ValidateBoundSettings, so under SCM the process would exit before connecting (a start failure, and
     // no recovery). Validation refuses the setting by name instead.
     var proxy = JarDownloadTrust.Optional(() => ProxyResolver.Create(
-        jenkinsConfig[ProxyKey], jenkinsConfig[ProxyBypassKey],
+        jenkinsConfig[ProxyKey], settings.Proxy.Bypass,
         JarDownloadTrust.Optional(() => ResolveProxyCredentials(settings, proxyMode, secretResolver), WarnJarInput)),
         WarnJarInput);
     LogProxySelection(proxyMode, (proxy as WebProxy)?.Address, proxy?.Credentials is not null);
@@ -311,20 +304,20 @@ static void ConfigureJarDownloadClient(HostApplicationBuilder builder, IConfigur
 
 static void WarnJarInput(string message) => Log.Warning("{Warning}", message);
 
-// Connection:CaCertificate (#121) for the jar download too, so it trusts the controller exactly as the agent's
+// CaCertificate (#121) for the jar download too, so it trusts the controller exactly as the agent's
 // -cert does. Pinning replaces chain trust altogether, so the caller skips this when a thumbprint is set. A value
 // the validator will refuse is left to it (it runs right after the host is built and names the problem).
 static LoadedCaCertificate? LoadJarCaCertificate(ServiceSettings settings)
 {
-    var value = settings.Connection.CaCertificate;
+    var value = settings.CaCertificate;
     if (string.IsNullOrWhiteSpace(value) || !AgentDirectories.IsValid(value)
-        || DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is not null)
+        || DataPaths.DataDirectoryProblem(settings.Folders.Data) is not null)
     {
         return null;
     }
 
     // Compute, not Resolve: the same path the worker resolves, but reading a file in it needs no folder created.
-    var path = AgentDirectories.Resolve(DataPaths.ComputeDataDirectory(settings.Agent.DataDirectory), value);
+    var path = AgentDirectories.Resolve(DataPaths.ComputeDataDirectory(settings.Folders.Data), value);
     if (path is null)
     {
         return null;
@@ -332,16 +325,16 @@ static LoadedCaCertificate? LoadJarCaCertificate(ServiceSettings settings)
 
     var certificate = CaCertificateFile.Load(path, out var extra);
     Log.Information("{Setting}: the {Jar} download also trusts {Subject}",
-        ConfigKeys.Connection.CaCertificatePath, JarFileName, certificate.Subject);
+        ConfigKeys.CaCertificate, JarFileName, certificate.Subject);
     return new LoadedCaCertificate(path, certificate, extra);
 }
 
-// Connection:HttpUsername/HttpPassword (#127) for the jar download, scoped to the controller's origin. The
+// HttpAuth:Username/HttpPassword (#127) for the jar download, scoped to the controller's origin. The
 // password is unprotected with the agent secret's mode and lives only in the credential; it is never logged.
 static ICredentials? ResolveHttpCredentials(ServiceSettings settings, ISecretResolver secretResolver)
 {
-    if (string.IsNullOrWhiteSpace(settings.Connection.HttpUsername)
-        || !Uri.TryCreate(settings.Connection.Url, UriKind.Absolute, out var controller))
+    if (string.IsNullOrWhiteSpace(settings.HttpAuth.Username)
+        || !Uri.TryCreate(settings.Url, UriKind.Absolute, out var controller))
     {
         return null;
     }
@@ -353,24 +346,24 @@ static ICredentials? ResolveHttpCredentials(ServiceSettings settings, ISecretRes
     }
 
     Log.Information("{Setting} set: the {Jar} download authenticates to the controller with HTTP Basic",
-        ConfigKeys.Connection.HttpUsernamePath, JarFileName);
-    return JarDownloadTrust.ControllerCredentials(controller, settings.Connection.HttpUsername, password);
+        ConfigKeys.HttpAuth.UsernamePath, JarFileName);
+    return JarDownloadTrust.ControllerCredentials(controller, settings.HttpAuth.Username, password);
 }
 
-// Connection:ProxyUsername/ProxyPassword for the jar download, so it authenticates to the proxy exactly as the
+// Proxy:Username/ProxyPassword for the jar download, so it authenticates to the proxy exactly as the
 // agent does. Only for an explicit proxy - anything else is a configuration ValidateBoundSettings rejects right
 // after the host is built, so it is not second-guessed here. The password is unprotected with the agent
 // secret's mode and lives only in the NetworkCredential; it is never logged.
 static NetworkCredential? ResolveProxyCredentials(ServiceSettings settings, ProxyMode proxyMode,
     ISecretResolver secretResolver)
 {
-    if (proxyMode != ProxyMode.Explicit || string.IsNullOrEmpty(settings.Connection.ProxyUsername)
-        || string.IsNullOrWhiteSpace(settings.Connection.ProxyPassword))
+    if (proxyMode != ProxyMode.Explicit || string.IsNullOrEmpty(settings.Proxy.Username)
+        || string.IsNullOrWhiteSpace(settings.Proxy.Password))
     {
         return null;
     }
 
-    return new NetworkCredential(settings.Connection.ProxyUsername,
+    return new NetworkCredential(settings.Proxy.Username,
         ResolveOrExplain(settings, ProtectedSetting.ProxyPassword, secretResolver));
 }
 
@@ -386,7 +379,7 @@ static string ResolveOrExplain(ServiceSettings settings, ProtectedSetting settin
                                    or System.ComponentModel.Win32Exception)
     {
         throw new InvalidOperationException(
-            $"{setting.Path} could not be resolved with the current {ConfigKeys.Secret.ModePath}. "
+            $"{setting.Path} could not be resolved. "
             + $"Supply it again with update-secret {setting.SupplyOption}.");
     }
 }
@@ -452,13 +445,13 @@ static void RegisterCoreServices(HostApplicationBuilder builder, ISecretResolver
     builder.Services.AddSerilog();
 }
 
-// Connection:Mode as bound. A value that is no member was replaced by its default (ConfigValueTypes overrides) and
+// Mode as bound. A value that is no member was replaced by its default (ConfigValueTypes overrides) and
 // fails the start in validation, so Inbound here only decides which worker reports that failure.
 static ConnectionMode ConfiguredMode(IConfigurationSection jenkinsConfig)
 {
     try
     {
-        return jenkinsConfig.GetValue<ConnectionMode?>(ConfigKeys.Connection.ModePath) ?? ConnectionMode.Inbound;
+        return jenkinsConfig.GetValue<ConnectionMode?>(ConfigKeys.Mode) ?? ConnectionMode.Inbound;
     }
     catch (InvalidOperationException)
     {
@@ -516,7 +509,7 @@ static void LogProxySelection(ProxyMode mode, Uri? address, bool authenticated)
     switch (mode)
     {
         case ProxyMode.Direct:
-            Log.Information($"Proxy: bypassed for the {{Jar}} download ({ConfigKeys.Connection.ProxyPath} = direct)", JarFileName);
+            Log.Information($"Proxy: bypassed for the {{Jar}} download ({ConfigKeys.Proxy.UrlPath} = direct)", JarFileName);
             break;
         case ProxyMode.Explicit when address is not null:
             // Whether credentials are in use, never what they are. The address cannot carry userinfo: it is rejected.

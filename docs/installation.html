@@ -220,7 +220,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
       <div class="callout-title">Where the previous version was installed</div>
       <p>Each install records its own locations under <code>HKLM\SOFTWARE\JenkinsAsService\x64</code>, <code>&hellip;\x86</code> or <code>&hellip;\arm64</code> (values <code>InstallPath</code>, <code>DataPath</code> and <code>ServiceAccount</code>), and the next package reads all three keys back &mdash; which key holds a path is itself the record of which architecture is installed. An upgrade therefore keeps a non-default install folder and a non-default <code>DATAFOLDER</code> instead of resetting them to the defaults. That matters more than it sounds: <code>appsettings.json</code> is written by a custom action rather than installed as a tracked file, so an upgrade that relocated the install folder would leave the only copy of your secret behind at the old path.</p>
       <p>The service account is recovered the same way, on upgrade <em>and</em> repair, so a gMSA or domain account is not silently swapped for <code>NT SERVICE\Jenkins</code> (which also re-granted the data folder to that account). The service itself is registered by the installed exe (<code>register-service</code>) rather than by Windows Installer, and updated in place: an upgrade or repair keeps the service and the password Windows stored for its account, so <code>SERVICE_PASSWORD</code> is not needed again. It is needed on a fresh install, on a repair that changes to a password-based account, and once on the first upgrade from 1.15 or earlier, whose removal deletes the service (refused up front without it). Only a real uninstall deletes the service. An upgrade never changes the account: one given a <code>SERVICE_ACCOUNT</code> other than the installed one is refused before anything changes &mdash; change it first with an approved repair of the installed version, then upgrade. A version that predates the <code>ServiceAccount</code> value has nothing to recover, so the first upgrade from it still needs <code>SERVICE_ACCOUNT</code> passed again.</p>
-      <p>Passing <code>INSTALLFOLDER=</code>, <code>DATAFOLDER=</code> or <code>SERVICE_ACCOUNT=</code> explicitly still wins &mdash; the recovery only fills in what you did not specify. A <strong>repair</strong> given a different <code>SERVICE_ACCOUNT</code> moves the service, its data folder and <code>appsettings.json</code> (and a Tpm secret&rsquo;s key) to the new account alone: the old account loses access to all of them. It needs approval: the wizard asks for it before the start, and a silent repair (or a repair through the <code>.exe</code>) is refused unless given <code>APPROVE_ACCOUNT_CHANGE=1</code>. If the repair fails, the config, the key and the data folder go back to the old account. An upgrade given a <code>DATAFOLDER</code> other than the recorded one writes it to <code>Agent:DataDirectory</code> as well; the old folder's contents are not moved, and it is left in place. If an install or upgrade fails and rolls back, <code>appsettings.json</code> is put back as it was before (or removed, when there was none). For a product installed by a version that predates these keys, the install folder is instead recovered from Windows Installer's own component registration, and the data folder falls back to the default.</p>
+      <p>Passing <code>INSTALLFOLDER=</code>, <code>DATAFOLDER=</code> or <code>SERVICE_ACCOUNT=</code> explicitly still wins &mdash; the recovery only fills in what you did not specify. A <strong>repair</strong> given a different <code>SERVICE_ACCOUNT</code> moves the service, its data folder and <code>appsettings.json</code> (and a Tpm secret&rsquo;s key) to the new account alone: the old account loses access to all of them. It needs approval: the wizard asks for it before the start, and a silent repair (or a repair through the <code>.exe</code>) is refused unless given <code>APPROVE_ACCOUNT_CHANGE=1</code>. If the repair fails, the config, the key and the data folder go back to the old account. An upgrade given a <code>DATAFOLDER</code> other than the recorded one writes it to <code>Folders:Data</code> as well; the old folder's contents are not moved, and it is left in place. If an install or upgrade fails and rolls back, <code>appsettings.json</code> is put back as it was before (or removed, when there was none). For a product installed by a version that predates these keys, the install folder is instead recovered from Windows Installer's own component registration, and the data folder falls back to the default.</p>
     </div>
 
     <div class="callout callout-note">
@@ -252,7 +252,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
     <h3 id="msi-dialog-flow">MSI Dialog Flow</h3>
     <p><code>LicenseAgreementDlg</code> &rarr; <code>InstallDirDlg</code> &rarr; <code>ConnectionModeDlg</code> &rarr; <code>JenkinsConfigDlg</code> &rarr; <code>SecurityOptionsDlg</code> &rarr; <code>AdvancedOptionsDlg</code> &rarr; <code>NetworkOptionsDlg</code> &rarr; <code>AgentFoldersDlg</code> &rarr; <code>VerifyReadyDlg</code></p>
     <p>Choosing <em>SSH</em> on <code>ConnectionModeDlg</code> goes to <code>SshAgentDlg</code> (controller key, agent account, default shell, Java path, firewall, port) and from there straight on; the inbound pages do not apply. See <a href="#ssh-mode">SSH mode</a>.</p>
-    <p><code>RequiredFieldDlg</code> interrupts the flow when a mandatory field (URL, secret) is left empty. The Advanced Options page covers transport, certificate pin, <code>Secret:ViaFile</code>, environment sanitization, logging and recovery &mdash; applied after the main config write by deferred <code>update-secret --merge</code> custom actions (split only to stay under the MSI 255-character command-line limit), which run before the service starts.</p>
+    <p><code>RequiredFieldDlg</code> interrupts the flow when a mandatory field (URL, secret) is left empty. The Advanced Options page covers transport, certificate pin, <code>Inbound:SecretViaFile</code>, environment sanitization, logging and recovery &mdash; applied after the main config write by deferred <code>update-secret --merge</code> custom actions (split only to stay under the MSI 255-character command-line limit), which run before the service starts.</p>
 
     <h3 id="msi-structure">MSI Structure</h3>
     <div class="table-wrap">
@@ -343,7 +343,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
             <td><code>DATAFOLDER</code></td>
             <td>No</td>
             <td><code>C:\ProgramData\JenkinsAsService</code></td>
-            <td>Writable data directory root (logs + secret file at the root, cached <code>agent.jar</code> under <code>agent\</code>, agent <code>-workDir</code> under <code>work\</code>). The service account is granted write here, so it may not be the install folder or a folder containing it (the install is refused); persisted to <code>Agent:DataDirectory</code> in <code>appsettings.json</code>. Name it by its real path: a path through a junction, mounted folder, 8.3 short name or <code>SUBST</code> drive is refused when the folder is secured (install, upgrade, repair), because the access rights would land wherever it points. An existing install on such a path is moved to its real path with <code>update-secret --set-data-dir</code> before upgrading</td>
+            <td>Writable data directory root (logs + secret file at the root, cached <code>agent.jar</code> under <code>agent\</code>, agent <code>-workDir</code> under <code>work\</code>). The service account is granted write here, so it may not be the install folder or a folder containing it (the install is refused); persisted to <code>Folders:Data</code> in <code>appsettings.json</code>. Name it by its real path: a path through a junction, mounted folder, 8.3 short name or <code>SUBST</code> drive is refused when the folder is secured (install, upgrade, repair), because the access rights would land wherever it points. An existing install on such a path is moved to its real path with <code>update-secret --set-data-dir</code> before upgrading</td>
           </tr>
           <tr>
             <td><code>JENKINS_URL</code></td>
@@ -465,7 +465,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
 
     <div class="callout callout-warning">
       <div class="callout-title">Breaking: an unreachable controller now fails the install</div>
-      <p>The install verifies the URL and Java path it writes: the URL must be absolute with an explicit port and answer a TCP connect within 5&nbsp;s, and an explicit Java path must contain <code>java.exe</code>. Any failure exits the <code>WriteConfig</code> custom action with 1, so the install rolls back, silent installs included. The reason is in the <strong>Application event log</strong> (source <code>JenkinsAsService</code>); the MSI log only records that <code>WriteConfig</code> returned 1. The check runs as SYSTEM and goes through the proxy <code>Connection:Proxy</code> already holds (an upgrade keeps it), else the system proxy. On a <em>fresh</em> install with a proxy (<code>JENKINS_PROXY</code>) the TCP check moves to <code>WriteNetwork1</code>, the custom action that writes the proxy, and goes through it; that is the action that returns 1 if the controller does not answer through it. The controller may also be down for maintenance, so add <code>JENKINS_SKIP_VERIFICATION=1</code> (or tick <em>Skip verifying the URL and Java path</em> on the Advanced Options page) to install as before. The wizard runs the same checks when you press <em>Next</em> on the Jenkins Configuration page and offers <em>Back</em> or <em>Skip</em> on a failure, so most problems surface before the install starts.</p>
+      <p>The install verifies the URL and Java path it writes: the URL must be absolute with an explicit port and answer a TCP connect within 5&nbsp;s, and an explicit Java path must contain <code>java.exe</code>. Any failure exits the <code>WriteConfig</code> custom action with 1, so the install rolls back, silent installs included. The reason is in the <strong>Application event log</strong> (source <code>JenkinsAsService</code>); the MSI log only records that <code>WriteConfig</code> returned 1. The check runs as SYSTEM and goes through the proxy <code>Proxy:Url</code> already holds (an upgrade keeps it), else the system proxy. On a <em>fresh</em> install with a proxy (<code>JENKINS_PROXY</code>) the TCP check moves to <code>WriteNetwork1</code>, the custom action that writes the proxy, and goes through it; that is the action that returns 1 if the controller does not answer through it. The controller may also be down for maintenance, so add <code>JENKINS_SKIP_VERIFICATION=1</code> (or tick <em>Skip verifying the URL and Java path</em> on the Advanced Options page) to install as before. The wizard runs the same checks when you press <em>Next</em> on the Jenkins Configuration page and offers <em>Back</em> or <em>Skip</em> on a failure, so most problems surface before the install starts.</p>
     </div>
 
     <p>The Advanced Options page is equally scriptable &mdash; each field maps to a public property:</p>
@@ -480,20 +480,20 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>JENKINS_METHOD</code></td><td><code>Auto</code></td><td><code>Connection:Method</code> &mdash; <code>Auto</code> / <code>WebSocket</code> / <code>Https</code></td></tr>
-          <tr><td><code>JENKINS_DPAPI_SCOPE</code></td><td><code>Machine</code></td><td><code>Secret:DpapiScope</code> &mdash; <code>Machine</code> only; <code>User</code> is refused (the installer runs as SYSTEM). Set User scope afterwards with <code>update-secret --dpapi-scope User --impersonate</code></td></tr>
-          <tr><td><code>JENKINS_VIA_FILE</code></td><td><code>1</code></td><td><code>Secret:ViaFile</code> &mdash; keep the secret off the process table. <code>0</code> turns it off; an empty value keeps the default</td></tr>
-          <tr><td><code>JENKINS_CUSTOM_ARGS</code></td><td>&mdash;</td><td><code>Agent:CustomArguments</code> &mdash; no double quote or trailing backslash (refused); set quoted arguments afterwards with <code>update-secret --merge --custom-args</code></td></tr>
-          <tr><td><code>JENKINS_SANITIZE_ENV</code></td><td><code>1</code></td><td><code>Hardening:SanitizeEnvironment</code>. <code>0</code> turns it off; an empty value keeps the default</td></tr>
-          <tr><td><code>JENKINS_ALLOWED_ENV</code></td><td>&mdash;</td><td><code>Hardening:AllowedEnvironmentVariables</code> &mdash; no double quote or trailing backslash (refused)</td></tr>
-          <tr><td><code>JENKINS_EDEP</code></td><td><code>All</code></td><td><code>Hardening:ExternalDllExeProtection</code> &mdash; <code>All</code>, <code>Off</code>, or a comma-separated list of <code>BlockRemoteDlls</code>, <code>BlockLowLabelDlls</code>, <code>PreferSystem32Dlls</code></td></tr>
-          <tr><td><code>JENKINS_DEBUG</code></td><td>&mdash;</td><td><code>Logging:DebugMode</code></td></tr>
-          <tr><td><code>JENKINS_COMPACT_LOG</code></td><td>&mdash;</td><td><code>Logging:CompactLog</code> &mdash; CLEF JSON output</td></tr>
-          <tr><td><code>JENKINS_RETAINED_LOGS</code></td><td><code>3</code></td><td><code>Logging:RetainedLogs</code></td></tr>
+          <tr><td><code>JENKINS_METHOD</code></td><td><code>Auto</code></td><td><code>Inbound:Method</code> &mdash; <code>Auto</code> / <code>WebSocket</code> / <code>Https</code></td></tr>
+          <tr><td><code>JENKINS_DPAPI_SCOPE</code></td><td><code>Machine</code></td><td>The <code>dpapi:</code> scheme (machine scope) &mdash; <code>Machine</code> only; <code>User</code> is refused (the installer runs as SYSTEM). Set User scope afterwards with <code>update-secret --dpapi-scope User --impersonate</code></td></tr>
+          <tr><td><code>JENKINS_VIA_FILE</code></td><td><code>1</code></td><td><code>Inbound:SecretViaFile</code> &mdash; keep the secret off the process table. <code>0</code> turns it off; an empty value keeps the default</td></tr>
+          <tr><td><code>JENKINS_CUSTOM_ARGS</code></td><td>&mdash;</td><td><code>Remoting:Arguments</code> &mdash; no double quote or trailing backslash (refused); set quoted arguments afterwards with <code>update-secret --merge --custom-args</code></td></tr>
+          <tr><td><code>JENKINS_SANITIZE_ENV</code></td><td><code>1</code></td><td><code>Environment:Sanitize</code>. <code>0</code> turns it off; an empty value keeps the default</td></tr>
+          <tr><td><code>JENKINS_ALLOWED_ENV</code></td><td>&mdash;</td><td><code>Environment:Allowed</code> &mdash; no double quote or trailing backslash (refused)</td></tr>
+          <tr><td><code>JENKINS_EDEP</code></td><td><code>All</code></td><td><code>ExternalDllExeProtection</code> &mdash; <code>All</code>, <code>Off</code>, or a comma-separated list of <code>BlockRemoteDlls</code>, <code>BlockLowLabelDlls</code>, <code>PreferSystem32Dlls</code></td></tr>
+          <tr><td><code>JENKINS_DEBUG</code></td><td>&mdash;</td><td><code>Logging:Level</code></td></tr>
+          <tr><td><code>JENKINS_COMPACT_LOG</code></td><td>&mdash;</td><td><code>Logging:Compact</code> &mdash; CLEF JSON output</td></tr>
+          <tr><td><code>JENKINS_RETAINED_LOGS</code></td><td><code>3</code></td><td><code>Logging:Retained</code></td></tr>
           <tr><td><code>JENKINS_MAX_RETRIES</code></td><td><code>0</code></td><td><code>Recovery:MaxRetries</code> (0 = infinite)</td></tr>
-          <tr><td><code>JENKINS_MAX_HEAP</code></td><td>&mdash;</td><td><code>Agent:MaxHeap</code> &mdash; maximum JVM heap, e.g. <code>1g</code> (empty = JVM default; a malformed size fails the install)</td></tr>
-          <tr><td><code>JENKINS_EXIT_ON_OOM</code></td><td>&mdash;</td><td><code>Agent:ExitOnOutOfMemory</code> &mdash; end the JVM on <code>OutOfMemoryError</code> so the watchdog restarts it</td></tr>
-          <tr><td><code>JENKINS_HEAP_DUMP_ON_OOM</code></td><td>&mdash;</td><td><code>Agent:HeapDumpOnOutOfMemory</code> &mdash; heap dump into the data folder's <code>heapdumps\</code></td></tr>
+          <tr><td><code>JENKINS_MAX_HEAP</code></td><td>&mdash;</td><td><code>Jvm:MaxHeap</code> &mdash; maximum JVM heap, e.g. <code>1g</code> (empty = JVM default; a malformed size fails the install)</td></tr>
+          <tr><td><code>JENKINS_EXIT_ON_OOM</code></td><td>&mdash;</td><td><code>Jvm:OnOutOfMemory</code> &mdash; end the JVM on <code>OutOfMemoryError</code> so the watchdog restarts it</td></tr>
+          <tr><td><code>JENKINS_HEAP_DUMP_ON_OOM</code></td><td>&mdash;</td><td><code>Jvm:OnOutOfMemory</code> &mdash; heap dump into the data folder's <code>heapdumps\</code></td></tr>
           <tr><td><code>JENKINS_DELAYED_AUTO_START</code></td><td>&mdash;</td><td><code>Service:DelayedAutoStart</code> &mdash; <code>1</code> = delayed automatic start (fresh install; applied to the service by <a href="configuration.html#cli-configure-recovery"><code>configure-recovery</code></a>)</td></tr>
           <tr><td><code>JENKINS_SERVICE_DEPENDENCIES</code></td><td>&mdash;</td><td><code>Service:Dependencies</code> &mdash; services to start first, <code>;</code> or <code>,</code> separated. Each must exist, or the install fails naming it (reason in the Application event log)</td></tr>
         </tbody>
@@ -512,13 +512,13 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>JENKINS_PROXY</code></td><td>&mdash; (system proxy)</td><td><code>Connection:Proxy</code> &mdash; <code>host:port</code>, a URL without credentials, <code>system</code> or <code>direct</code></td></tr>
-          <tr><td><code>JENKINS_PROXY_BYPASS</code></td><td>&mdash;</td><td><code>Connection:ProxyBypass</code></td></tr>
-          <tr><td><code>JENKINS_PROXY_USERNAME</code></td><td>&mdash;</td><td><code>Connection:ProxyUsername</code>; needs an explicit proxy and a password, or the install fails</td></tr>
-          <tr><td><code>JENKINS_PROXY_PASSWORD</code></td><td>&mdash;</td><td><code>Connection:ProxyPassword</code>, protected with <code>JENKINS_SECRET_MODE</code>. Hidden, like <code>JENKINS_SECRET</code>, with the same command-line trade-off</td></tr>
-          <tr><td><code>JENKINS_WINDOWS_TRUST_STORE</code></td><td>&mdash; (on)</td><td><code>Agent:UseWindowsTrustStore</code>; <code>0</code> turns it off</td></tr>
-          <tr><td><code>JENKINS_USE_CONNECTION_PROXY</code></td><td>&mdash; (on)</td><td><code>Agent:UseConnectionProxy</code>; <code>0</code> turns it off</td></tr>
-          <tr><td><code>JENKINS_PASS_PROXY_CREDENTIALS</code></td><td>&mdash; (off)</td><td><code>Agent:PassProxyCredentials</code>; <code>1</code> opts in. See <a href="configuration.html#proxy-credentials">Proxy credentials</a> for what that exposes</td></tr>
+          <tr><td><code>JENKINS_PROXY</code></td><td>&mdash; (system proxy)</td><td><code>Proxy:Url</code> &mdash; <code>host:port</code>, a URL without credentials, <code>system</code> or <code>direct</code></td></tr>
+          <tr><td><code>JENKINS_PROXY_BYPASS</code></td><td>&mdash;</td><td><code>Proxy:Bypass</code></td></tr>
+          <tr><td><code>JENKINS_PROXY_USERNAME</code></td><td>&mdash;</td><td><code>Proxy:Username</code>; needs an explicit proxy and a password, or the install fails</td></tr>
+          <tr><td><code>JENKINS_PROXY_PASSWORD</code></td><td>&mdash;</td><td><code>Proxy:Password</code>, protected with <code>JENKINS_SECRET_MODE</code>. Hidden, like <code>JENKINS_SECRET</code>, with the same command-line trade-off</td></tr>
+          <tr><td><code>JENKINS_TRUST_STORE</code></td><td>&mdash; (<code>Windows-ROOT-LOCALMACHINE</code>)</td><td><code>TrustStore:Type</code>: a KeyStore type such as <code>Windows-ROOT</code>, <code>Windows-MY</code>, <code>PKCS12</code> or <code>JKS</code>; <code>Off</code> uses the JDK's own cacerts</td></tr>
+          <tr><td><code>JENKINS_USE_CONNECTION_PROXY</code></td><td>&mdash; (on)</td><td><code>Proxy:ForAgent</code>; <code>0</code> turns it off</td></tr>
+          <tr><td><code>JENKINS_PASS_PROXY_CREDENTIALS</code></td><td>&mdash; (off)</td><td><code>Proxy:PassCredentials</code>; <code>1</code> opts in. See <a href="configuration.html#proxy-credentials">Proxy credentials</a> for what that exposes</td></tr>
         </tbody>
       </table>
     </div>
@@ -535,18 +535,18 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>JENKINS_INTERNAL_DIR</code></td><td>&mdash;</td><td><code>Agent:InternalDir</code> &mdash; remoting's metadata folder name</td></tr>
-          <tr><td><code>JENKINS_FAIL_IF_WORKDIR_MISSING</code></td><td>&mdash; (off)</td><td><code>Agent:FailIfWorkDirIsMissing</code>; <code>1</code> turns it on</td></tr>
-          <tr><td><code>JENKINS_NO_RECONNECT_AFTER</code></td><td>&mdash;</td><td><code>Agent:NoReconnectAfter</code> &mdash; e.g. <code>12h</code> (fixed method only)</td></tr>
-          <tr><td><code>JENKINS_TUNNEL</code></td><td>&mdash;</td><td><code>Connection:Tunnel</code> &mdash; <code>HOST:PORT</code>; fails the install with <code>JENKINS_METHOD=WebSocket</code></td></tr>
-          <tr><td><code>JENKINS_JAR_CACHE</code></td><td>&mdash;</td><td><code>Agent:JarCacheDirectory</code></td></tr>
-          <tr><td><code>JENKINS_TEMP_DIR</code></td><td>&mdash;</td><td><code>Agent:TempDirectory</code></td></tr>
-          <tr><td><code>JENKINS_HOME_DIR</code></td><td>&mdash;</td><td><code>Agent:HomeDirectory</code></td></tr>
+          <tr><td><code>JENKINS_INTERNAL_DIR</code></td><td>&mdash;</td><td><code>Folders:Internal</code> &mdash; remoting's metadata folder name</td></tr>
+          <tr><td><code>JENKINS_FAIL_IF_WORKDIR_MISSING</code></td><td>&mdash; (off)</td><td><code>Remoting:FailIfWorkDirIsMissing</code>; <code>1</code> turns it on</td></tr>
+          <tr><td><code>JENKINS_NO_RECONNECT_AFTER</code></td><td>&mdash;</td><td><code>Remoting:NoReconnectAfter</code> &mdash; e.g. <code>12h</code> (fixed method only)</td></tr>
+          <tr><td><code>JENKINS_TUNNEL</code></td><td>&mdash;</td><td><code>Inbound:Tunnel</code> &mdash; <code>HOST:PORT</code>; fails the install with <code>JENKINS_METHOD=WebSocket</code></td></tr>
+          <tr><td><code>JENKINS_JAR_CACHE</code></td><td>&mdash;</td><td><code>Folders:JarCache</code></td></tr>
+          <tr><td><code>JENKINS_TEMP_DIR</code></td><td>&mdash;</td><td><code>Folders:Temp</code></td></tr>
+          <tr><td><code>JENKINS_HOME_DIR</code></td><td>&mdash;</td><td><code>Folders:Home</code></td></tr>
         </tbody>
       </table>
     </div>
 
-    <p id="connection-properties">The connection, logging, resource and remoting settings have no wizard page: set these on the <code>msiexec</code> or bundle command line. <code>WriteAdvanced8</code>&ndash;<code>11</code> apply them, and <code>WriteNetwork3</code> the HTTP Basic pair. All are empty by default, which leaves the setting at its default. A path, user name or password containing <code>"</code> or ending in <code>\</code> is refused before the install starts; a value the service would refuse fails the install. <code>Connection:WebSocketHeaders</code> has no property, because it is a multi-line secret: set it afterwards with <code>update-secret --merge --websocket-headers-file</code>. See <a href="configuration.html#connection-options">Connection, logging and resource options</a>.</p>
+    <p id="connection-properties">The connection, logging, resource and remoting settings have no wizard page: set these on the <code>msiexec</code> or bundle command line. <code>WriteAdvanced8</code>&ndash;<code>11</code> apply them, and <code>WriteNetwork3</code> the HTTP Basic pair. All are empty by default, which leaves the setting at its default. A path, user name or password containing <code>"</code> or ending in <code>\</code> is refused before the install starts; a value the service would refuse fails the install. <code>Inbound:WebSocketHeaders</code> has no property, because it is a multi-line secret: set it afterwards with <code>update-secret --merge --websocket-headers-file</code>. See <a href="configuration.html#connection-options">Connection, logging and resource options</a>.</p>
 
     <div class="table-wrap">
       <table>
@@ -558,18 +558,18 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>JENKINS_CA_CERTIFICATE</code></td><td>&mdash;</td><td><code>Connection:CaCertificate</code> &mdash; certificate file the agent trusts besides the JVM trust store; also set <code>JENKINS_WINDOWS_TRUST_STORE=0</code>, or the install is refused before it starts (or instead import the CA into the Windows trust store and leave this empty)</td></tr>
-          <tr><td><code>JENKINS_DIRECT</code></td><td>&mdash;</td><td><code>Connection:Direct</code> &mdash; <code>HOST:PORT</code> of the controller's TCP agent port; needs <code>JENKINS_INSTANCE_IDENTITY</code></td></tr>
-          <tr><td><code>JENKINS_INSTANCE_IDENTITY</code></td><td>&mdash;</td><td><code>Connection:InstanceIdentity</code> &mdash; the controller's base64 RSA public key</td></tr>
-          <tr><td><code>JENKINS_JNLP_URL</code></td><td>&mdash;</td><td><code>Connection:JnlpUrl</code> &mdash; legacy <code>-jnlpUrl</code></td></tr>
-          <tr><td><code>JENKINS_BASIC_AUTH_USER</code></td><td>&mdash;</td><td><code>Connection:HttpUsername</code> &mdash; HTTP Basic user for the controller (direct TCP only)</td></tr>
-          <tr><td><code>JENKINS_BASIC_AUTH_PASSWORD</code></td><td>&mdash;</td><td><code>Connection:HttpPassword</code>, protected with <code>JENKINS_SECRET_MODE</code>. Hidden, like <code>JENKINS_SECRET</code>, with the same command-line trade-off</td></tr>
-          <tr><td><code>JENKINS_REMOTING_LOG</code></td><td>&mdash;</td><td><code>Agent:RemotingLogFile</code> &mdash; remoting's own log (<code>-agentLog</code>)</td></tr>
-          <tr><td><code>JENKINS_LOGGING_CONFIG</code></td><td>&mdash;</td><td><code>Agent:LoggingConfig</code> &mdash; <code>java.util.logging</code> properties file</td></tr>
-          <tr><td><code>JENKINS_PRIORITY_CLASS</code></td><td>&mdash; (Normal)</td><td><code>Agent:PriorityClass</code> &mdash; <code>Normal</code>, <code>BelowNormal</code> or <code>Idle</code></td></tr>
-          <tr><td><code>JENKINS_JOB_MEMORY_LIMIT_MB</code></td><td>&mdash; (none)</td><td><code>Agent:JobMemoryLimitMb</code> &mdash; MB, at least 64 (at most 4095 with the x86 package)</td></tr>
-          <tr><td><code>JENKINS_CPU_RATE_PERCENT</code></td><td>&mdash; (none)</td><td><code>Agent:CpuRatePercent</code> &mdash; 1&ndash;100</td></tr>
-          <tr><td><code>JENKINS_SOCKET_TIMEOUT_MS</code></td><td>&mdash; (1800000)</td><td><code>Remoting:SocketTimeoutMs</code></td></tr>
+          <tr><td><code>JENKINS_CA_CERTIFICATE</code></td><td>&mdash;</td><td><code>CaCertificate</code> &mdash; certificate file the agent trusts besides the JVM trust store; also set <code>JENKINS_TRUST_STORE=Off</code>, or the install is refused before it starts (or instead import the CA into the Windows trust store and leave this empty)</td></tr>
+          <tr><td><code>JENKINS_DIRECT</code></td><td>&mdash;</td><td><code>Inbound:Direct</code> &mdash; <code>HOST:PORT</code> of the controller's TCP agent port; needs <code>JENKINS_INSTANCE_IDENTITY</code></td></tr>
+          <tr><td><code>JENKINS_INSTANCE_IDENTITY</code></td><td>&mdash;</td><td><code>Inbound:InstanceIdentity</code> &mdash; the controller's base64 RSA public key</td></tr>
+          <tr><td><code>JENKINS_JNLP_URL</code></td><td>&mdash;</td><td><code>Inbound:JnlpUrl</code> &mdash; legacy <code>-jnlpUrl</code></td></tr>
+          <tr><td><code>JENKINS_BASIC_AUTH_USER</code></td><td>&mdash;</td><td><code>HttpAuth:Username</code> &mdash; HTTP Basic user for the controller (direct TCP only)</td></tr>
+          <tr><td><code>JENKINS_BASIC_AUTH_PASSWORD</code></td><td>&mdash;</td><td><code>HttpAuth:Password</code>, protected with <code>JENKINS_SECRET_MODE</code>. Hidden, like <code>JENKINS_SECRET</code>, with the same command-line trade-off</td></tr>
+          <tr><td><code>JENKINS_REMOTING_LOG</code></td><td>&mdash;</td><td><code>Remoting:LogFile</code> &mdash; remoting's own log (<code>-agentLog</code>)</td></tr>
+          <tr><td><code>JENKINS_LOGGING_CONFIG</code></td><td>&mdash;</td><td><code>Remoting:LoggingConfig</code> &mdash; <code>java.util.logging</code> properties file</td></tr>
+          <tr><td><code>JENKINS_PRIORITY_CLASS</code></td><td>&mdash; (Normal)</td><td><code>Limits:Priority</code> &mdash; <code>Normal</code>, <code>BelowNormal</code> or <code>Idle</code></td></tr>
+          <tr><td><code>JENKINS_JOB_MEMORY_LIMIT_MB</code></td><td>&mdash; (none)</td><td><code>Limits:MemoryMb</code> &mdash; MB, at least 64 (at most 4095 with the x86 package)</td></tr>
+          <tr><td><code>JENKINS_CPU_RATE_PERCENT</code></td><td>&mdash; (none)</td><td><code>Limits:CpuPercent</code> &mdash; 1&ndash;100</td></tr>
+          <tr><td><code>JENKINS_SOCKET_TIMEOUT_MS</code></td><td>&mdash; (1800000)</td><td><code>Remoting:SocketTimeout</code></td></tr>
           <tr><td><code>JENKINS_FAIL_ON_SOCKET_TIMEOUT</code></td><td>&mdash; (off)</td><td><code>Remoting:FailOnSocketTimeout</code>; <code>1</code> turns it on</td></tr>
           <tr><td><code>JENKINS_DISABLE_NIO_HUB</code></td><td>&mdash; (off)</td><td><code>Remoting:DisableNioChannelHub</code>; <code>1</code> turns it on</td></tr>
         </tbody>
@@ -614,7 +614,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
     <p>For environments where MSI installation isn't possible, download the <code>.7z</code> archive from <a href="https://github.com/EliorMachlev/JenkinsAsService/releases">Releases</a>:</p>
     <ol>
       <li>Extract to a folder of your choice (e.g. <code>D:\Jenkins</code>)</li>
-      <li>Edit <code>appsettings.json</code> &mdash; fill in <code>Connection:Url</code>, <code>Secret:Value</code>, and any other settings</li>
+      <li>Edit <code>appsettings.json</code> &mdash; fill in <code>Url</code>, <code>Secret</code>, and any other settings</li>
       <li>Register and start the service:</li>
     </ol>
     <pre data-lang="powershell"><code># Least-privilege virtual service account (matches the MSI default). Use obj= LocalSystem only if required.
@@ -652,7 +652,7 @@ sc.exe delete Jenkins</code></pre>
             <td>Standard <code>ServiceControl</code> behaviour</td>
           </tr>
           <tr>
-            <td>The <strong>secret</strong>, in whichever store <code>Secret:Mode</code> used</td>
+            <td>The <strong>secret</strong>, in whichever store the scheme of <code>Secret</code> names</td>
             <td><strong>Removed</strong> &mdash; TPM key, Credential Manager entry, or machine environment variable</td>
             <td><code>Unprotected</code> and <code>Dpapi</code> keep the material in the config, which goes with the install folder. The other modes store only a <em>pointer</em> there, so deleting the file alone would leave a working agent credential on the machine</td>
           </tr>
@@ -672,8 +672,8 @@ sc.exe delete Jenkins</code></pre>
       <div class="callout-title">How this works, and why an upgrade is safe</div>
       <p>Neither the config nor the data folder is a tracked MSI file &mdash; <code>appsettings.json</code> is written by a custom action and the data tree is created at runtime &mdash; so Windows Installer alone removes neither. A deferred custom action sequenced just before <code>RemoveFiles</code> runs the <code>purge</code> command to delete both.</p>
       <p>It is conditioned on <code>REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</code>. That second clause is what keeps an <strong>upgrade</strong> safe: a major upgrade removes the old product <em>first</em>, and without the gate that removal would delete the config the upgrade is meant to reconcile, along with your logs and cached <code>agent.jar</code>. An in-place upgrade therefore preserves the data folder in full; only a genuine uninstall clears it. Both behaviours are asserted on every CI run &mdash; see <a href="ci-cd.html#msi-lifecycle">CI/CD &rarr; MSI install / upgrade / uninstall</a>.</p>
-      <p>A relocated <code>Agent:DataDirectory</code> is honoured: the purge reads the configured path and removes <em>that</em> tree. It refuses to delete a drive root or a well-known system directory, so a mistyped path leaves data behind rather than taking the machine with it. It also refuses a data directory that is a junction or symbolic link, and a link anywhere inside the tree is removed without touching what it points to.</p>
-      <p>The same read happens for the secret: <code>Secret:Mode</code> and <code>Secret:Value</code> are read <em>before</em> the config is deleted, because for the pointer modes that value names the environment variable or credential target to remove.</p>
+      <p>A relocated <code>Folders:Data</code> is honoured: the purge reads the configured path and removes <em>that</em> tree. It refuses to delete a drive root or a well-known system directory, so a mistyped path leaves data behind rather than taking the machine with it. It also refuses a data directory that is a junction or symbolic link, and a link anywhere inside the tree is removed without touching what it points to.</p>
+      <p>The same read happens for the secret: <code>Secret</code> (its scheme and value) is read <em>before</em> the config is deleted, because for the pointer modes that value names the environment variable or credential target to remove.</p>
     </div>
     <div class="callout callout-warning">
       <div class="callout-title">One case the uninstall cannot finish for you</div>

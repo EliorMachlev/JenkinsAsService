@@ -44,7 +44,7 @@
     <Property Id="JENKINS_SECRET_MODE" Value="$(var.JasDefaultSecretMode)" Secure="yes" />
     <Property Id="JENKINS_THUMBPRINT" Secure="yes" />
 
-    <!-- Connection:Mode (#113). Inbound runs agent.jar from this service; Ssh leaves the agent to the controller,
+    <!-- Mode (#113). Inbound runs agent.jar from this service; Ssh leaves the agent to the controller,
          which starts it over OpenSSH, and the install then runs setup-ssh (SetupSsh below) instead of asking for a
          URL and secret. The JENKINS_SSH_* properties are setup-ssh's options:
            JENKINS_SSH_KEY / JENKINS_SSH_KEY_FILE  the controller's public key (one line of its .pub) or a file of
@@ -116,16 +116,16 @@
          restore, empty is "unchecked". JENKINS_SERVICE_DEPENDENCIES has no default either: empty is "none". -->
     <Property Id="JENKINS_DELAYED_AUTO_START" Secure="yes" />
     <Property Id="JENKINS_SERVICE_DEPENDENCIES" Secure="yes" />
-    <!-- Agent JVM runtime (Agent:MaxHeap / ExitOnOutOfMemory / HeapDumpOnOutOfMemory), applied by
+    <!-- Agent JVM runtime (Jvm:MaxHeap / Jvm:OnOutOfMemory), applied by
          WriteAdvanced4. All three default to "not set": MaxHeap empty is the JVM's own default heap, and the
          two checkboxes are opt-in, so empty is both "unchecked" and the ServiceSettings default - which is why
          none of them has a Property value or an empty-value restore below. -->
     <Property Id="JENKINS_MAX_HEAP" Secure="yes" />
     <Property Id="JENKINS_EXIT_ON_OOM" Secure="yes" />
     <Property Id="JENKINS_HEAP_DUMP_ON_OOM" Secure="yes" />
-    <!-- Agent folders and remoting options (Agent Folders page; WriteAdvanced6/7): Agent:InternalDir,
+    <!-- Agent folders and remoting options (Agent Folders page; WriteAdvanced6/7): Folders:Internal,
          FailIfWorkDirIsMissing, NoReconnectAfter, JarCacheDirectory, TempDirectory, HomeDirectory and
-         Connection:Tunnel. All default to "not set" - empty is remoting's or the JVM's own default, and the
+         Inbound:Tunnel. All default to "not set" - empty is remoting's or the JVM's own default, and the
          checkbox is opt-in - so, like the JVM settings above, none has a Property value or an empty-value restore. -->
     <Property Id="JENKINS_INTERNAL_DIR" Secure="yes" />
     <Property Id="JENKINS_FAIL_IF_WORKDIR_MISSING" Secure="yes" />
@@ -135,11 +135,11 @@
     <Property Id="JENKINS_TEMP_DIR" Secure="yes" />
     <Property Id="JENKINS_HOME_DIR" Secure="yes" />
     <!-- Connection endpoint, agent logging, resource limits and remoting properties (WriteAdvanced8-11; no wizard
-         page: set them on the msiexec or bundle command line). Connection:CaCertificate, Direct, InstanceIdentity,
-         JnlpUrl; Agent:RemotingLogFile, LoggingConfig, PriorityClass, JobMemoryLimitMb, CpuRatePercent;
-         Remoting:SocketTimeoutMs, FailOnSocketTimeout, DisableNioChannelHub. Empty means "not specified" (an
+         page: set them on the msiexec or bundle command line). CaCertificate, Direct, InstanceIdentity,
+         JnlpUrl; Remoting:LogFile, LoggingConfig, PriorityClass, JobMemoryLimitMb, CpuRatePercent;
+         Remoting:SocketTimeout, FailOnSocketTimeout, DisableNioChannelHub. Empty means "not specified" (an
          empty switch writes false, its default), so like the settings above none has a value or a restore.
-         Connection:WebSocketHeaders has no property: it is a multi-line secret, set with the update-secret
+         Inbound:WebSocketHeaders has no property: it is a multi-line secret, set with the update-secret
          websocket-headers-file or websocket-headers-env option. -->
     <Property Id="JENKINS_CA_CERTIFICATE" Secure="yes" />
     <Property Id="JENKINS_DIRECT" Secure="yes" />
@@ -153,7 +153,7 @@
     <Property Id="JENKINS_SOCKET_TIMEOUT_MS" Secure="yes" />
     <Property Id="JENKINS_FAIL_ON_SOCKET_TIMEOUT" Secure="yes" />
     <Property Id="JENKINS_DISABLE_NIO_HUB" Secure="yes" />
-    <!-- Connection:HttpUsername / HttpPassword (HTTP Basic to the controller, WriteNetwork3). The password is Hidden
+    <!-- HttpAuth:Username / HttpPassword (HTTP Basic to the controller, WriteNetwork3). The password is Hidden
          and carried like JENKINS_PROXY_PASSWORD, with the same launch condition below. -->
     <Property Id="JENKINS_BASIC_AUTH_USER" Secure="yes" />
     <Property Id="JENKINS_BASIC_AUTH_PASSWORD" Secure="yes" Hidden="yes" />
@@ -184,17 +184,18 @@
     <Property Id="JENKINS_SKIP_VERIFICATION" Secure="yes" />
 
     <!-- ─── Agent network settings (Network Options page; WriteNetwork1/2) ───
-         JENKINS_PROXY / JENKINS_PROXY_BYPASS are Connection:Proxy / ProxyBypass: empty leaves the written value
+         JENKINS_PROXY / JENKINS_PROXY_BYPASS are Proxy:Url / ProxyBypass: empty leaves the written value
          alone (the system proxy on a fresh install); "system" or "direct" may be given explicitly. The proxy
-         credentials are Connection:ProxyUsername / ProxyPassword and need an explicit proxy, or update-secret
+         credentials are Proxy:Username / ProxyPassword and need an explicit proxy, or update-secret
          fails the install. The password is Hidden, like the agent secret, and reaches update-secret on the
          WriteNetwork2 command line (HideTarget) - the same handling as WriteConfig (see below);
          update-secret protects it with the agent secret's mode before it is written.
-         JENKINS_WINDOWS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY are Agent:UseWindowsTrustStore /
-         UseConnectionProxy. NO default and no empty-value restore: empty means "not specified", which keeps the
-         fresh-install default (on) that WriteConfig writes; 0 / false turns one off. They are not checkbox
+         JENKINS_TRUST_STORE is TrustStore:Type: a KeyStore type (Windows-ROOT-LOCALMACHINE, Windows-ROOT, ...)
+         or Off for the JVM's own cacerts. Empty means "not specified", which keeps the release default
+         (Windows-ROOT-LOCALMACHINE). JENKINS_USE_CONNECTION_PROXY is Proxy:ForAgent: empty keeps the default (on),
+         0 / false turns it off. NO default and no empty-value restore for either. They are not checkbox
          properties themselves - the wizard's boxes are JAS_TRUST_STORE_BOX / JAS_AGENT_PROXY_BOX (UI-only, seeded
-         below), and Next writes 1 or 0 here - because for a checkbox empty means "unchecked", and an unset
+         below), and Next writes the real properties - because for a checkbox empty means "unchecked", and an unset
          property on a silent install must not switch a default-on setting off. -->
     <Property Id="JENKINS_PROXY" Secure="yes" />
     <Property Id="JENKINS_PROXY_BYPASS" Secure="yes" />
@@ -214,7 +215,7 @@
          service account's. The merge that once took the scope only relabelled the Machine-scope secret, which left
          it readable by any local process while the config claimed User. Refused; update-secret with its impersonate option does
          it as the service account. -->
-    <!-- Connection:Mode (#113), on a fresh install only: an upgrade keeps the mode its config already has. -->
+    <!-- Mode (#113), on a fresh install only: an upgrade keeps the mode its config already has. -->
     <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CONNECTION_MODE OR JENKINS_CONNECTION_MODE ~= &quot;Inbound&quot; OR JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;"
             Message="JENKINS_CONNECTION_MODE must be Inbound or Ssh." />
     <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT (JENKINS_CONNECTION_MODE ~= &quot;Ssh&quot;) OR (JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY) OR UILevel &gt;= 5"
@@ -260,18 +261,18 @@
          '\' swallows the options after them, and a quote splits the value into stray tokens that fail the install. -->
     <Launch Condition="Installed OR NOT (JENKINS_CUSTOM_ARGS &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_CUSTOM_ARGS &gt;&gt; &quot;\&quot; OR JENKINS_ALLOWED_ENV &gt;&lt; JAS_DOUBLE_QUOTE OR JENKINS_ALLOWED_ENV &gt;&gt; &quot;\&quot;)"
             Message="The custom Java arguments and allowed environment variables cannot contain a double quote or end with a backslash when set through the installer. Set quoted arguments afterwards with: JenkinsAsService.exe update-secret --merge --custom-args VALUE." />
-    <Property Id="JENKINS_WINDOWS_TRUST_STORE" Secure="yes" />
+    <Property Id="JENKINS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
     <!-- update-secret refuses a CA certificate while the Windows trust store is on, and a fresh install writes the
          store on unless told otherwise, so JENKINS_CA_CERTIFICATE alone used to fail at WriteAdvanced8 and roll the
-         whole install back. Refuse it up front instead. The off values are the ones the wizard seed above reads as
-         off (and update-secret as false). Not on an upgrade: WriteAdvanced8 does not run there, so the property is
+         whole install back. Refuse it up front instead, unless JENKINS_TRUST_STORE is Off (any case), the value
+         the wizard seed reads as unticked. Not on an upgrade: WriteAdvanced8 does not run there, so the property is
          ignored. In the wizard the property comes from the command line (no page sets it), so this refuses before
          the first page; ticking the box afterwards trips the same condition in the execute sequence, still before
          anything is changed. -->
-    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CA_CERTIFICATE OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;0&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;false&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;no&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;off&quot;"
-            Message="JENKINS_CA_CERTIFICATE needs the agent's Windows trust store off: also set JENKINS_WINDOWS_TRUST_STORE=0 (and leave that box unticked in the wizard), or import the CA into the Windows trust store instead." />
-    <!-- Agent:PassProxyCredentials: opt-in, off by default on every install, so an ordinary checkbox property
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CA_CERTIFICATE OR JENKINS_TRUST_STORE ~= &quot;Off&quot;"
+            Message="JENKINS_CA_CERTIFICATE needs the agent's Windows trust store off: also set JENKINS_TRUST_STORE=Off (and leave that box unticked in the wizard), or import the CA into the Windows trust store instead." />
+    <!-- Proxy:PassCredentials: opt-in, off by default on every install, so an ordinary checkbox property
          (empty = unchecked = off). Ticked, the proxy credentials are also handed to the agent JVM, where they are
          a system property; see AgentSettings.PassProxyCredentials for the exposure that opt-in accepts. -->
     <Property Id="JENKINS_PASS_PROXY_CREDENTIALS" Secure="yes" />
@@ -373,7 +374,7 @@
          update-secret reads as false. UI sequence only, like the mitigation seeds: a silent install never draws
          the page and hands the property straight to WriteNetwork1. -->
     <SetProperty Id="JAS_TRUST_STORE_BOX" Action="SeedTrustStoreBox" Value="1" Before="CostFinalize" Sequence="ui"
-                 Condition="NOT (JENKINS_WINDOWS_TRUST_STORE ~= &quot;0&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;false&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;no&quot; OR JENKINS_WINDOWS_TRUST_STORE ~= &quot;off&quot;)" />
+                 Condition="NOT (JENKINS_TRUST_STORE ~= &quot;Off&quot;)" />
     <SetProperty Id="JAS_AGENT_PROXY_BOX" Action="SeedAgentProxyBox" Value="1" Before="CostFinalize" Sequence="ui"
                  Condition="NOT (JENKINS_USE_CONNECTION_PROXY ~= &quot;0&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;false&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;no&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;off&quot;)" />
     <!-- The Security / Advanced Options boxes for the two default-on protections, seeded the same way. -->
@@ -387,7 +388,7 @@
     <!-- Prefill the Java Path field from JAVA_HOME so the wizard shows the detected JDK and how it was found.
          UI sequence only and gated on an empty value, so a silent install that sets no explicit java path
          still defers to the runtime resolver instead of pinning JAVA_HOME. The user can clear or override it.
-         Agent:JavaPath is the folder that CONTAINS java.exe, and JAVA_HOME is the JDK root, so the prefill is
+         Jvm:Path is the folder that CONTAINS java.exe, and JAVA_HOME is the JDK root, so the prefill is
          its bin folder. It used to be the root itself, which only ever worked because the runtime resolver
          falls back to JAVA_HOME; now that WriteConfig verifies the path it writes, the root would fail every
          wizard install on a machine with JAVA_HOME set. Gated on JAVA_HOME as well, or an unset one would
@@ -485,7 +486,7 @@
 
     <!-- SetDataDir's twin for an upgrade given a different DATAFOLDER, scheduled AFTER UpgradeConfig: run before it,
          the Jenkins section it creates in a missing config made UpgradeConfig's repair write take the config for an
-         existing one, and drop the fresh-install defaults (UseWindowsTrustStore, UseConnectionProxy). -->
+         existing one, and drop the fresh-install values (TrustStore:Type, Proxy:ForAgent). -->
     <CustomAction Id="MoveDataDir"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --set-data-dir "[DATAFOLDER]\"'
@@ -530,7 +531,7 @@
                   Execute="deferred" Impersonate="no" />
     <!-- The remoting options and the agent folders (Agent Folders page): a sixth and seventh merge, for the same
          255-character reason. Unset text fields arrive as "" and are not applied; an unticked box writes false.
-         WriteAdvanced6 also checks Connection:Tunnel against the Connection:Method WriteAdvanced1 wrote (remoting
+         WriteAdvanced6 also checks Inbound:Tunnel against the Inbound:Method WriteAdvanced1 wrote (remoting
          refuses -tunnel with -webSocket), so that pair fails here, naming both, instead of at service start.
          WriteAdvanced7 quotes each folder; the jar cache / temp / home Launch Condition near the top of this file
          (not the CA certificate / trust store one) keeps a double quote and a trailing backslash out of them. -->
@@ -544,12 +545,12 @@
                   Execute="deferred" Impersonate="no" />
     <!-- The connection endpoint, agent logging, resource limits and remoting properties: four more merges, for the
          same 255-character reason. Direct and InstanceIdentity share WriteAdvanced8 because update-secret refuses
-         one without the other; the endpoint is checked there against the Connection:Method WriteAdvanced1 wrote.
-         WriteAdvanced8 also carries JENKINS_WINDOWS_TRUST_STORE (WriteNetwork1 writes it again, later): update-secret
-         refuses a CA certificate while the Windows trust store is on, so the override must be in the same write. -->
+         one without the other; the endpoint is checked there against the Inbound:Method WriteAdvanced1 wrote.
+         WriteAdvanced8 also carries JENKINS_TRUST_STORE (WriteNetwork1 writes it again, later): update-secret
+         refuses a CA certificate while a Windows trust store is in use, so the override must be in the same write. -->
     <CustomAction Id="WriteAdvanced8"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --merge --ca-certificate "[JENKINS_CA_CERTIFICATE]" --direct "[JENKINS_DIRECT]" --instance-identity "[JENKINS_INSTANCE_IDENTITY]" --jnlp-url "[JENKINS_JNLP_URL]" --windows-trust-store "[JENKINS_WINDOWS_TRUST_STORE]"'
+                  ExeCommand='update-secret --silent --merge --ca-certificate "[JENKINS_CA_CERTIFICATE]" --direct "[JENKINS_DIRECT]" --instance-identity "[JENKINS_INSTANCE_IDENTITY]" --jnlp-url "[JENKINS_JNLP_URL]" --trust-store "[JENKINS_TRUST_STORE]"'
                   Execute="deferred" Impersonate="no" />
     <CustomAction Id="WriteAdvanced9"
                   FileRef="JenkinsAsService.exe"
@@ -569,11 +570,11 @@
          credentials: update-secret refuses credentials without an explicit proxy, and checks that against the
          file as it will be after the merge. WriteNetwork2 carries the proxy password: the property is Hidden
          and the custom action hides its formatted target from the log (HideTarget); update-secret protects the
-         password with the Secret:Mode WriteConfig just wrote. WriteNetwork1 is also where a fresh install with a
+         password with the secret protection WriteConfig just wrote. WriteNetwork1 is also where a fresh install with a
          proxy checks that the controller answers through it (see SetJasDeferReachabilityArg). -->
     <CustomAction Id="WriteNetwork1"
                   FileRef="JenkinsAsService.exe"
-                  ExeCommand='update-secret --silent --merge "[JasSkipNetworkVerificationArg]" --proxy "[JENKINS_PROXY]" --proxy-bypass "[JENKINS_PROXY_BYPASS]" --use-connection-proxy "[JENKINS_USE_CONNECTION_PROXY]" --windows-trust-store "[JENKINS_WINDOWS_TRUST_STORE]"'
+                  ExeCommand='update-secret --silent --merge "[JasSkipNetworkVerificationArg]" --proxy "[JENKINS_PROXY]" --proxy-bypass "[JENKINS_PROXY_BYPASS]" --use-connection-proxy "[JENKINS_USE_CONNECTION_PROXY]" --trust-store "[JENKINS_TRUST_STORE]"'
                   Execute="deferred" Impersonate="no" />
     <CustomAction Id="WriteNetwork2"
                   FileRef="JenkinsAsService.exe"
@@ -589,7 +590,7 @@
          not a tracked MSI file). This reconciles it to the current schema (adds new settings at their defaults,
          prunes settings the schema no longer defines) and preserves existing values and the secret. Runs as
          SYSTEM (Impersonate="no") so it can write the read-only Program Files config regardless of the service
-         identity, and inspects only the raw Secret:Value string (no decryption). Core args only, to stay under
+         identity, and inspects only the raw Secret string (no decryption). Core args only, to stay under
          the MSI 255-char CA Target limit; they are used only if no secret is present (repair path), which is
          also the only time the URL is verified here: a preserved config writes nothing new, so checks nothing.
          HideTarget for the same reason as WriteConfig: the formatted command line carries JENKINS_SECRET.

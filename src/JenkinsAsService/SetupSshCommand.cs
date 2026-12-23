@@ -4,7 +4,7 @@ namespace JenkinsAsService;
 
 /// <summary>
 /// The <c>setup-ssh</c> CLI command (#113): prepares this machine for an agent the controller starts over SSH
-/// (<c>Connection:Mode = Ssh</c>). The MSI runs it as an EXE custom action on an Ssh-mode install; an operator re-runs it
+/// (<c>Mode = Ssh</c>). The MSI runs it as an EXE custom action on an Ssh-mode install; an operator re-runs it
 /// to change the key, the account or the shell. It does not touch appsettings.json: <c>update-secret --merge --cm Ssh</c>
 /// does that.
 /// </summary>
@@ -18,7 +18,7 @@ internal static class SetupSshCommand
                                           [--firewall true|false|<addresses>] [--java-path <folder>]
                                           [--skip-verification true|false]
 
-        Sets this machine up for a Jenkins agent the controller starts over SSH (Connection:Mode = Ssh):
+        Sets this machine up for a Jenkins agent the controller starts over SSH (Mode = Ssh):
 
           1. Installs the OpenSSH Server Windows capability if it is missing, sets the sshd service to
              start automatically and starts it.

@@ -4,7 +4,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-/// <summary><c>Connection:Mode = Ssh</c> (issue #113), phase 2: the pieces of <c>setup-ssh</c> that run off Windows.</summary>
+/// <summary><c>Mode = Ssh</c> (issue #113), phase 2: the pieces of <c>setup-ssh</c> that run off Windows.</summary>
 [Collection(ConsoleCollection.Name)]
 public sealed class SshSetupTests
 {

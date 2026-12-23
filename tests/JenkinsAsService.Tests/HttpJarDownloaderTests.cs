@@ -279,7 +279,7 @@ public class HttpJarDownloaderTests : IDisposable
         File.ReadAllText(HashPath).Should().Be(Sha256Hex(serverJar));
     }
 
-    // Agent:AutoUpdateJar's check: the same comparison as a start, and never the body.
+    // JarUpdate:Enabled's check: the same comparison as a start, and never the body.
     [Theory]
     [InlineData(LastModified, "OLDJAR", false)]
     [InlineData("Fri, 01 Aug 2025 00:00:00 GMT", "OLDJAR", true)]

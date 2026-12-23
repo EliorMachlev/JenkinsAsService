@@ -92,7 +92,7 @@ function Assert-RefusalWasInert {
     Assert-That ($null -ne $service -and $service.Status -eq 'Running') `
         "$What : the service is still Running - a blocked install must not disturb the installed one"
     $cfg = Get-InstalledConfig -Path $ConfigPath
-    Assert-That ($null -ne $cfg -and $cfg.Jenkins.Secret.Value -eq 'arch-smoke-secret') `
+    Assert-That ($null -ne $cfg -and $cfg.Secret -eq 'arch-smoke-secret') `
         "$What : the config and secret are untouched"
 }
 
@@ -167,7 +167,10 @@ Assert-That ((Get-RecordedLocation -Platform 'x86' -Name 'InstallPath') -eq "$x8
 # An operator edit, so "the config survived" means the real file survived rather than an identical one having
 # been rewritten from the properties below (which are deliberately not supplied to either attempt).
 $raw = Get-Content $x86ConfigPath -Raw | ConvertFrom-Json
-$raw.Jenkins.Logging.RetainedLogs = 7
+if ($null -eq $raw.PSObject.Properties['Logging']) {
+    $raw | Add-Member -NotePropertyName 'Logging' -NotePropertyValue ([pscustomobject]@{})
+}
+$raw.Logging | Add-Member -NotePropertyName 'Retained' -NotePropertyValue 7 -Force
 $raw | ConvertTo-Json -Depth 8 | Set-Content $x86ConfigPath -Encoding utf8
 
 Write-Host "`n=== 5. x64 $targetVersion WITHOUT FORCE_UPGRADE must be refused ==="
@@ -205,10 +208,10 @@ Assert-That ((Get-PeMachine -Path (Join-Path $x86InstallFolder 'JenkinsAsService
 
 $cfg = Get-InstalledConfig -Path $x86ConfigPath
 Assert-That ($null -ne $cfg) 'appsettings.json still exists after the migration'
-Assert-That ($cfg.Jenkins.Secret.Value -eq 'arch-smoke-secret') `
+Assert-That ($cfg.Secret -eq 'arch-smoke-secret') `
     'the secret survives a migration that was never given JENKINS_SECRET'
-Assert-That ($cfg.Jenkins.Logging.RetainedLogs -eq 7) "the operator's edit survives the migration"
-Assert-That ($cfg.Jenkins.Connection.AgentName -eq 'arch-node') 'an unrelated value survives the migration'
+Assert-That ($cfg.Logging.Retained -eq 7) "the operator's edit survives the migration"
+Assert-That ($cfg.AgentName -eq 'arch-node') 'an unrelated value survives the migration'
 
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 Assert-That ($null -ne $service -and $service.Status -eq 'Running') 'the service is Running after the migration'

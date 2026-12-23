@@ -18,13 +18,13 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
 
     private string ConfigPath => Path.Combine(_tempDir, "appsettings.json");
 
-    private JsonElement Jenkins() =>
-        JsonDocument.Parse(File.ReadAllText(ConfigPath)).RootElement.GetProperty("Jenkins");
+    private JsonElement Config() =>
+        JsonDocument.Parse(File.ReadAllText(ConfigPath)).RootElement;
 
-    private void SeedDpapiConfig(string connectionExtra = "") =>
+    private void SeedDpapiConfig(string proxy = "") =>
         File.WriteAllText(ConfigPath,
-            "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins:8443\"" + connectionExtra + "},"
-            + "\"Secret\":{\"Value\":\"pre-written\",\"Mode\":\"Dpapi\",\"DpapiScope\":\"Machine\"}}}");
+            "{\"Version\":2,\"Url\":\"https://jenkins:8443\",\"Secret\":\"dpapi:cHJlLXdyaXR0ZW4=\""
+            + (proxy.Length == 0 ? "" : ",\"Proxy\":{" + proxy + "}") + "}");
 
     private int Run(params string[] args) =>
         UpdateSecretCommand.Run(["update-secret", .. args], _tempDir, TestVerifiers.AlwaysReachable());
@@ -51,7 +51,8 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     // ─── Parsing ────────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData("--windows-trust-store", "--w")]
+    [InlineData("--trust-store", "--ts")]
+    [InlineData("--trust-store-path", "--tsp")]
     [InlineData("--use-connection-proxy", "--ucp")]
     [InlineData("--proxy", "--px")]
     [InlineData("--proxy-bypass", "--pb")]
@@ -136,22 +137,23 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("NONE")]
     public void The_bypass_list_is_emptied_by_none(string clear)
     {
-        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\",\"ProxyBypass\":\"*.corp\"");
+        SeedDpapiConfig("\"Url\":\"proxy:3128\",\"Bypass\":[\"*.corp\"]");
 
         Run("--silent", "--merge", "--proxy-bypass", clear).Should().Be(0);
 
-        Jenkins().GetProperty("Connection").GetProperty("ProxyBypass").GetString().Should().BeEmpty();
+        var j = Config();
+        (j.Has("Proxy:Bypass") ? j.Strings("Proxy:Bypass") : []).Should().BeEmpty();
     }
 
     [Fact]
     public void An_empty_bypass_value_leaves_the_list_unchanged()
     {
         // The installer passes [JENKINS_PROXY_BYPASS] even when the property is unset.
-        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\",\"ProxyBypass\":\"*.corp\"");
+        SeedDpapiConfig("\"Url\":\"proxy:3128\",\"Bypass\":[\"*.corp\"]");
 
         Run("--silent", "--merge", "--proxy-bypass", "").Should().Be(0);
 
-        Jenkins().GetProperty("Connection").GetProperty("ProxyBypass").GetString().Should().Be("*.corp");
+        Config().Strings("Proxy:Bypass").Should().Equal("*.corp");
     }
 
     [Fact]
@@ -160,13 +162,13 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
         SeedDpapiConfig();
 
         Run("--silent", "--merge", "--proxy", "proxy:3128", "--proxy-bypass", "*.corp",
-            "--windows-trust-store", "0", "--use-connection-proxy", "1").Should().Be(0);
+            "--trust-store", "off", "--use-connection-proxy", "0").Should().Be(0);
 
-        var j = Jenkins();
-        j.GetProperty("Connection").GetProperty("Proxy").GetString().Should().Be("proxy:3128");
-        j.GetProperty("Connection").GetProperty("ProxyBypass").GetString().Should().Be("*.corp");
-        j.GetProperty("Agent").GetProperty("UseWindowsTrustStore").GetBoolean().Should().BeFalse();
-        j.GetProperty("Agent").GetProperty("UseConnectionProxy").GetBoolean().Should().BeTrue();
+        var j = Config();
+        j.At("Proxy:Url").GetString().Should().Be("proxy:3128");
+        j.Strings("Proxy:Bypass").Should().Equal("*.corp");
+        j.At("TrustStore:Type").GetString().Should().BeEquivalentTo("Off");
+        j.At("Proxy:ForAgent").GetBoolean().Should().BeFalse();
     }
 
     [Fact]
@@ -174,35 +176,35 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     {
         // What WriteNetwork1/2 pass when every network property is unset.
         File.WriteAllText(ConfigPath,
-            "{\"Jenkins\":{\"Connection\":{\"Proxy\":\"keep:1\"},\"Agent\":{\"UseWindowsTrustStore\":true,\"UseConnectionProxy\":true},"
-            + "\"Secret\":{\"Value\":\"x\",\"Mode\":\"Dpapi\"}}}");
+            "{\"Version\":2,\"Proxy\":{\"Url\":\"keep:1\",\"ForAgent\":false},\"TrustStore\":{\"Type\":\"Off\"},"
+            + "\"Secret\":\"dpapi:eA==\"}");
 
         Run("--silent", "--merge", "--proxy", "", "--proxy-bypass", "", "--use-connection-proxy", "",
-            "--windows-trust-store", "", "--proxy-username", "", "--proxy-password", "").Should().Be(0);
+            "--trust-store", "", "--proxy-username", "", "--proxy-password", "").Should().Be(0);
 
-        var j = Jenkins();
-        j.GetProperty("Connection").GetProperty("Proxy").GetString().Should().Be("keep:1");
-        j.GetProperty("Agent").GetProperty("UseWindowsTrustStore").GetBoolean().Should().BeTrue("empty is unset, not false");
-        j.GetProperty("Agent").GetProperty("UseConnectionProxy").GetBoolean().Should().BeTrue();
-        j.GetProperty("Connection").TryGetProperty("ProxyPassword", out _).Should().BeFalse();
+        var j = Config();
+        j.At("Proxy:Url").GetString().Should().Be("keep:1");
+        j.At("TrustStore:Type").GetString().Should().Be("Off", "empty is unset, not the default");
+        j.At("Proxy:ForAgent").GetBoolean().Should().BeFalse("empty is unset, not true");
+        j.Has("Proxy:Password").Should().BeFalse();
     }
 
     [Fact]
     public void Merge_protects_the_proxy_password_with_the_configs_mode()
     {
-        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\"");
+        SeedDpapiConfig("\"Url\":\"proxy:3128\"");
 
         Run("--silent", "--merge", "--proxy-username", "svc", "--proxy-password", Sentinel).Should().Be(0);
 
         File.ReadAllText(ConfigPath).Should().NotContain(Sentinel);
-        var stored = Jenkins().GetProperty("Connection").GetProperty("ProxyPassword").GetString()!;
-        SecretResolver.ResolveValue(stored, SecretMode.Dpapi, DpapiScope.Machine, "test").Should().Be(Sentinel);
+        var stored = Config().At("Proxy:Password").GetString()!;
+        SecretResolver.ResolveStored(stored, "test").Should().Be(Sentinel);
     }
 
     [Fact]
     public void Password_from_an_environment_variable()
     {
-        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\"");
+        SeedDpapiConfig("\"Url\":\"proxy:3128\"");
         var name = "JAS_TEST_PROXY_PW_" + Guid.NewGuid().ToString("N")[..8];
         Environment.SetEnvironmentVariable(name, Sentinel);
         try
@@ -214,14 +216,14 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
             Environment.SetEnvironmentVariable(name, null);
         }
 
-        var stored = Jenkins().GetProperty("Connection").GetProperty("ProxyPassword").GetString()!;
-        SecretResolver.ResolveValue(stored, SecretMode.Dpapi, DpapiScope.Machine, "test").Should().Be(Sentinel);
+        var stored = Config().At("Proxy:Password").GetString()!;
+        SecretResolver.ResolveStored(stored, "test").Should().Be(Sentinel);
     }
 
     [Fact]
     public void An_empty_password_variable_fails_without_naming_it()
     {
-        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\"");
+        SeedDpapiConfig("\"Url\":\"proxy:3128\"");
         var name = "JAS_TEST_UNSET_" + Guid.NewGuid().ToString("N")[..8];
 
         var (code, output) = Capture(() => Run("--silent", "--merge", "--proxy-username", "svc", "--proxy-password-env", name));
@@ -234,7 +236,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     public void Password_and_password_env_together_are_refused()
     {
         // Everything else valid (proxy, user name, a set variable), so only the conflict can fail the run.
-        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\"");
+        SeedDpapiConfig("\"Url\":\"proxy:3128\"");
         var before = File.ReadAllText(ConfigPath);
         var name = "JAS_TEST_PW_" + Guid.NewGuid().ToString("N")[..8];
         Environment.SetEnvironmentVariable(name, "Valid-Pa55");
@@ -263,14 +265,14 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
         var (code, output) = Capture(() => Run("--silent", "--merge", "--proxy-username", "svc", "--proxy-password", Sentinel));
 
         code.Should().Be(1);
-        output.Should().Contain("explicit Connection:Proxy").And.NotContain(Sentinel);
+        output.Should().Contain("explicit Proxy:Url").And.NotContain(Sentinel);
         File.ReadAllText(ConfigPath).Should().Be(before);
     }
 
     [Fact]
     public void A_user_name_without_a_password_is_refused()
     {
-        SeedDpapiConfig(",\"Proxy\":\"proxy:3128\"");
+        SeedDpapiConfig("\"Url\":\"proxy:3128\"");
 
         var (code, output) = Capture(() => Run("--silent", "--merge", "--proxy-username", "svc"));
 
@@ -286,7 +288,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
         Run("--silent", "--merge", "--proxy", "proxy:3128", "--proxy-username", "svc", "--proxy-password", Sentinel)
             .Should().Be(0);
 
-        Jenkins().GetProperty("Connection").GetProperty("ProxyUsername").GetString().Should().Be("svc");
+        Config().At("Proxy:Username").GetString().Should().Be("svc");
     }
 
     [Theory]
@@ -298,7 +300,8 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
 
         Run("--silent", "--merge", "--pass-proxy-credentials", raw).Should().Be(0);
 
-        Jenkins().GetProperty("Agent").GetProperty("PassProxyCredentials").GetBoolean().Should().Be(expected);
+        var j = Config();
+        (j.Has("Proxy:PassCredentials") && j.At("Proxy:PassCredentials").GetBoolean()).Should().Be(expected);
     }
 
     // ─── Full silent write ──────────────────────────────────────────────
@@ -308,11 +311,11 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     {
         Run("--silent", "--secret", "agent-secret", "--mode", "Dpapi", "--url", "https://jenkins:8443",
             "--proxy", "proxy:3128", "--proxy-username", "svc", "--proxy-password", Sentinel,
-            "--windows-trust-store", "false").Should().Be(0);
+            "--trust-store", "Off").Should().Be(0);
 
-        var j = Jenkins();
-        j.GetProperty("Agent").GetProperty("UseWindowsTrustStore").GetBoolean().Should().BeFalse();
-        j.GetProperty("Agent").GetProperty("UseConnectionProxy").GetBoolean().Should().BeTrue("fresh-install default");
+        var j = Config();
+        j.At("TrustStore:Type").GetString().Should().Be("Off");
+        j.Has("Proxy:ForAgent").Should().BeFalse("unset keys are left out and read as the release default");
         File.ReadAllText(ConfigPath).Should().NotContain(Sentinel);
     }
 }

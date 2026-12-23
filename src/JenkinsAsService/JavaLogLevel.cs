@@ -19,7 +19,7 @@ internal enum JavaLogSeverity
 /// Information and the SEVERE counter never moved (#166). The names are what OpenJDK 21 prints, measured across 17
 /// locales: only de, ja and zh_CN translate them. A JVM that translates for another locale still falls back to
 /// Information, as before. The levels below INFO (CONFIG and the FINE family, which the generated remoting debug
-/// configuration logs at) are matched in English only, and route to Debug: Logging:DebugMode is live, but the JVM keeps
+/// configuration logs at) are matched in English only, and route to Debug: Logging:Level is live, but the JVM keeps
 /// the logging configuration it started with, so turning debug off must not move its FINE trace to Information.
 /// </summary>
 internal static class JavaLogLevel

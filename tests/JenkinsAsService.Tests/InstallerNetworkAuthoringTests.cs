@@ -40,7 +40,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("JENKINS_PROXY")]
     [InlineData("JENKINS_PROXY_BYPASS")]
     [InlineData("JENKINS_PROXY_USERNAME")]
-    [InlineData("JENKINS_WINDOWS_TRUST_STORE")]
+    [InlineData("JENKINS_TRUST_STORE")]
     [InlineData("JENKINS_USE_CONNECTION_PROXY")]
     [InlineData("JENKINS_PASS_PROXY_CREDENTIALS")]
     public void Network_properties_are_secure_with_no_default_and_no_empty_value_restore(string name)
@@ -98,7 +98,7 @@ public class InstallerNetworkAuthoringTests
             ["JENKINS_PROXY"] = "proxy.corp:3128",
             ["JENKINS_PROXY_BYPASS"] = "*.corp.local",
             ["JENKINS_USE_CONNECTION_PROXY"] = "1",
-            ["JENKINS_WINDOWS_TRUST_STORE"] = "0",
+            ["JENKINS_TRUST_STORE"] = "Off",
             ["JENKINS_PROXY_USERNAME"] = @"CORP\svc",
             ["JENKINS_PROXY_PASSWORD"] = Sentinel,
             ["JENKINS_PASS_PROXY_CREDENTIALS"] = "1",
@@ -109,7 +109,7 @@ public class InstallerNetworkAuthoringTests
         first.Fields.Proxy.Should().Be("proxy.corp:3128");
         first.Fields.ProxyBypass.Should().Be("*.corp.local");
         first.Fields.UseConnectionProxy.Should().BeTrue();
-        first.Fields.UseWindowsTrustStore.Should().BeFalse();
+        first.Fields.TrustStoreType.Should().Be("Off");
 
         var second = Parse("WriteNetwork2", values)!;
         second.Merge.Should().BeTrue();
@@ -124,7 +124,7 @@ public class InstallerNetworkAuthoringTests
         var first = Parse("WriteNetwork1", new Dictionary<string, string>())!;
         first.Fields.Proxy.Should().BeNull();
         first.Fields.UseConnectionProxy.Should().BeNull("empty keeps the fresh-install default instead of writing false");
-        first.Fields.UseWindowsTrustStore.Should().BeNull();
+        first.Fields.TrustStoreType.Should().BeNull("empty keeps the release default");
 
         var second = Parse("WriteNetwork2", new Dictionary<string, string>())!;
         second.Fields.ProxyUsername.Should().BeNull();
@@ -144,69 +144,94 @@ public class InstallerNetworkAuthoringTests
     [InlineData("FALSE", false)]
     [InlineData("No", false)]
     [InlineData("off", false)]
-    public void The_boxes_are_ticked_unless_the_incoming_property_says_off(string? incoming, bool ticked)
-    {
-        foreach (var (box, property) in new[]
-                 {
-                     ("JAS_TRUST_STORE_BOX", "JENKINS_WINDOWS_TRUST_STORE"),
-                     ("JAS_AGENT_PROXY_BOX", "JENKINS_USE_CONNECTION_PROXY"),
-                 })
-        {
-            var seed = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == box);
-            ((string?)seed.Attribute("Sequence")).Should().Be("ui");
-            var props = new Dictionary<string, string?> { [property] = incoming };
+    public void The_agent_proxy_box_is_ticked_unless_the_incoming_property_says_off(string? incoming, bool ticked) =>
+        Seed("JAS_AGENT_PROXY_BOX", "JENKINS_USE_CONNECTION_PROXY", incoming).Should().Be(ticked);
 
-            Evaluate((string)seed.Attribute("Condition")!, props).Should().Be(ticked, $"{property}='{incoming}'");
-        }
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("Windows-ROOT", true)]
+    [InlineData("PKCS12", true)]
+    [InlineData("Off", false)]
+    [InlineData("OFF", false)]
+    public void The_trust_store_box_is_ticked_unless_the_incoming_type_is_Off(string? incoming, bool ticked) =>
+        Seed("JAS_TRUST_STORE_BOX", "JENKINS_TRUST_STORE", incoming).Should().Be(ticked);
+
+    private static bool Seed(string box, string property, string? incoming)
+    {
+        var seed = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == box);
+        ((string?)seed.Attribute("Sequence")).Should().Be("ui");
+        return Evaluate((string)seed.Attribute("Condition")!, new Dictionary<string, string?> { [property] = incoming });
     }
 
     [Theory]
     [InlineData(null, null, null, null, true)]
     [InlineData("ca.pem", null, null, null, false)]
     [InlineData("ca.pem", "", null, null, false)]
-    [InlineData("ca.pem", "1", null, null, false)]
-    [InlineData("ca.pem", "0", null, null, true)]
-    [InlineData("ca.pem", "False", null, null, true)]
-    [InlineData("ca.pem", "no", null, null, true)]
+    [InlineData("ca.pem", "Windows-ROOT", null, null, false)]
+    [InlineData("ca.pem", "Off", null, null, true)]
     [InlineData("ca.pem", "OFF", null, null, true)]
     [InlineData("ca.pem", null, "{GUID}", null, true)]
     [InlineData("ca.pem", null, null, "00:00:00", true)]
     public void A_ca_certificate_with_the_trust_store_left_on_is_refused_at_launch(
         string? caCertificate, string? trustStore, string? upgrade, string? installed, bool allowed)
     {
-        // A fresh install writes the trust store on and update-secret refuses the pair, which failed WriteAdvanced8
-        // and rolled the install back; an upgrade does not run WriteAdvanced8, so it is not refused there.
-        var condition = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
-            .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
+        // A fresh install uses a Windows trust store by default and update-secret refuses the pair, which failed
+        // WriteAdvanced8 and rolled the install back; an upgrade does not run WriteAdvanced8, so it is not refused there.
         var props = new Dictionary<string, string?>
         {
-            ["JENKINS_CA_CERTIFICATE"] = caCertificate, ["JENKINS_WINDOWS_TRUST_STORE"] = trustStore,
+            ["JENKINS_CA_CERTIFICATE"] = caCertificate, ["JENKINS_TRUST_STORE"] = trustStore,
             ["WIX_UPGRADE_DETECTED"] = upgrade, ["Installed"] = installed,
         };
 
-        Evaluate(condition, props).Should().Be(allowed);
+        Evaluate(CaLaunchCondition(), props).Should().Be(allowed);
+    }
+
+    private static string CaLaunchCondition() =>
+        Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
+            .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
+
+    [Theory]
+    [InlineData("Off")]
+    [InlineData("off")]
+    public void The_value_the_launch_condition_accepts_is_one_the_wizard_and_update_secret_read_as_off(string off)
+    {
+        Evaluate(CaLaunchCondition(), new Dictionary<string, string?>
+        {
+            ["JENKINS_CA_CERTIFICATE"] = "ca.pem", ["JENKINS_TRUST_STORE"] = off,
+        }).Should().BeTrue();
+        Seed("JAS_TRUST_STORE_BOX", "JENKINS_TRUST_STORE", off).Should().BeFalse("the box starts unticked");
+        var eight = Parse("WriteAdvanced8", new Dictionary<string, string>
+        {
+            ["JENKINS_CA_CERTIFICATE"] = "ca.pem", ["JENKINS_TRUST_STORE"] = off,
+        });
+        eight!.Failed.Should().BeFalse();
+        new TrustStoreSettings { Type = eight.Fields.TrustStoreType! }.IsOff.Should().BeTrue();
     }
 
     [Theory]
-    [InlineData("0")]
-    [InlineData("false")]
-    [InlineData("no")]
-    [InlineData("off")]
-    public void Every_value_the_launch_condition_accepts_is_one_the_wizard_and_update_secret_read_as_off(string off)
+    [InlineData(true, null, "default")]
+    [InlineData(true, "Off", "default")]
+    [InlineData(true, "Windows-MY", "Windows-MY")]
+    [InlineData(true, "pkcs11", "pkcs11")]
+    [InlineData(false, null, "Off")]
+    [InlineData(false, "Windows-ROOT", "Off")]
+    public void Next_writes_the_trust_store_type_which_update_secret_reads_back(bool ticked, string? incoming,
+        string expected)
     {
-        var condition = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
-            .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
-        condition.Should().Contain($"JENKINS_WINDOWS_TRUST_STORE ~= \"{off}\"");
-
-        var seed = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == "JAS_TRUST_STORE_BOX");
-        Evaluate((string)seed.Attribute("Condition")!,
-            new Dictionary<string, string?> { ["JENKINS_WINDOWS_TRUST_STORE"] = off }).Should().BeFalse("the box starts unticked");
-        var eight = Parse("WriteAdvanced8", new Dictionary<string, string>
+        var props = new Dictionary<string, string?>
         {
-            ["JENKINS_CA_CERTIFICATE"] = "ca.pem", ["JENKINS_WINDOWS_TRUST_STORE"] = off,
-        });
-        eight!.Failed.Should().BeFalse();
-        eight.Fields.UseWindowsTrustStore.Should().BeFalse();
+            ["JAS_TRUST_STORE_BOX"] = ticked ? "1" : null,
+            ["JENKINS_TRUST_STORE"] = incoming,
+        };
+
+        RunNext(props);
+
+        props["JENKINS_TRUST_STORE"].Should().Be(expected);
+        var parsed = Parse("WriteNetwork1", new Dictionary<string, string> { ["JENKINS_TRUST_STORE"] = expected });
+        parsed!.Failed.Should().BeFalse();
+        parsed.Fields.TrustStoreType.Should().Be(expected == "default" ? "" : expected,
+            "default clears the key, so the release default applies");
     }
 
     [Theory]
@@ -216,7 +241,6 @@ public class InstallerNetworkAuthoringTests
     {
         var props = new Dictionary<string, string?>
         {
-            ["JAS_TRUST_STORE_BOX"] = ticked ? "1" : null,
             ["JAS_AGENT_PROXY_BOX"] = ticked ? "1" : null,
             ["JENKINS_PROXY"] = "proxy:3128",
             ["JENKINS_PROXY_USERNAME"] = "svc",
@@ -224,7 +248,6 @@ public class InstallerNetworkAuthoringTests
 
         RunNext(props);
 
-        UpdateSecretOptions.ParseOptionalBool(props["JENKINS_WINDOWS_TRUST_STORE"]).Should().Be(ticked);
         UpdateSecretOptions.ParseOptionalBool(props["JENKINS_USE_CONNECTION_PROXY"]).Should().Be(ticked);
         props["JENKINS_PROXY_USERNAME"].Should().Be("svc", "credentials stay with an explicit proxy");
     }
@@ -310,7 +333,7 @@ public class InstallerNetworkAuthoringTests
 
         List("JasForwardedSettings").Should().Contain(
         [
-            "JENKINS_PROXY", "JENKINS_PROXY_BYPASS", "JENKINS_PROXY_USERNAME", "JENKINS_WINDOWS_TRUST_STORE",
+            "JENKINS_PROXY", "JENKINS_PROXY_BYPASS", "JENKINS_PROXY_USERNAME", "JENKINS_TRUST_STORE",
             "JENKINS_USE_CONNECTION_PROXY", "JENKINS_PASS_PROXY_CREDENTIALS",
         ]).And.NotContain("JENKINS_PROXY_PASSWORD");
         List("JasForwardedSecrets").Should().Contain("JENKINS_PROXY_PASSWORD");

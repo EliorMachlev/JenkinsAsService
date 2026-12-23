@@ -28,7 +28,7 @@ JenkinsAsService replaces all of that with a proper Windows Service built on .NE
 - **CLEF JSON mode** — machine-parseable compact log format for Seq, Datadog, or any log aggregator
 - **OpenTelemetry metrics** — opt-in OTLP export: restart counter, SEVERE event counter, .NET runtime metrics
 - **Secret redaction** — agent secrets are scrubbed from all log output, including URL-encoded, XML-escaped and Base64 forms the controller may echo back
-- **Live debug toggle** — flip `Logging:DebugMode` and the level changes within seconds, so diagnosing a crash-loop no longer means restarting the service and destroying the evidence
+- **Live debug toggle** — flip `Logging:Level` and the level changes within seconds, so diagnosing a crash-loop no longer means restarting the service and destroying the evidence
 - **Proxy aware** — explicit proxy and bypass list for the jar download, or inherit the system proxy
 - **Binary/data separation** — read-only binaries in `Program Files`, writable runtime data in `ProgramData`; the cached `agent.jar` is isolated from the build workspace so a build step can't swap the binary the watchdog launches
 - **Non-destructive upgrades** — an in-place MSI upgrade reconciles `appsettings.json` to the new schema, preserving your values and secret (detected without decrypting it)
@@ -98,19 +98,20 @@ msiexec /i JenkinsAsService_x64.msi /qn `
 | `JENKINS_AGENT_NAME` | No | Hostname | Agent node name in Jenkins |
 | `JENKINS_JAVA_PATH` | No | `JAVA_HOME` | Path to JDK `bin` folder |
 | `JENKINS_SKIP_VERIFICATION` | No | — (verify) | `1` skips the reachability and `java.exe` checks (the URL's format is still enforced) |
-| `JENKINS_PROXY` / `JENKINS_PROXY_BYPASS` | No | — (system proxy) | `Connection:Proxy` / `ProxyBypass` |
+| `JENKINS_PROXY` / `JENKINS_PROXY_BYPASS` | No | — (system proxy) | `Proxy:Url` / `Proxy:Bypass` |
 | `JENKINS_PROXY_USERNAME` / `JENKINS_PROXY_PASSWORD` | No | — | Proxy credentials (need an explicit proxy); the password is Hidden and stored protected like the secret |
-| `JENKINS_WINDOWS_TRUST_STORE` / `JENKINS_USE_CONNECTION_PROXY` | No | — (on) | `0` turns off the agent's Windows trust store / proxy flags |
+| `JENKINS_TRUST_STORE` | No | `Windows-ROOT-LOCALMACHINE` | `TrustStore:Type`, the agent's KeyStore type; `Off` uses the JDK's own cacerts |
+| `JENKINS_USE_CONNECTION_PROXY` | No | — (on) | `0` turns off the agent's proxy flags |
 | `JENKINS_PASS_PROXY_CREDENTIALS` | No | — (off) | `1` also hands the proxy credentials to the agent JVM ([what that exposes](https://jenkinsasservice.machlev.org/configuration.html#proxy-credentials)) |
 
-> **Breaking:** the install verifies what it writes — `JENKINS_URL` must be absolute with an explicit port **and answer a TCP connect within 5 s**, and a non-empty `JENKINS_JAVA_PATH` must contain `java.exe` — and any failure **fails the install** (silent installs included), with the reason in the Application event log (source `JenkinsAsService`). The check runs as SYSTEM (through `Connection:Proxy` when one applies, so it is the proxy that must answer; on a fresh install with `JENKINS_PROXY` the TCP check runs once that proxy is written, through it), and the controller may be down for maintenance: add `JENKINS_SKIP_VERIFICATION=1` (wizard: *Skip verifying the URL and Java path* on Advanced Options) to install as before. The wizard runs the same checks on the config page's **Next** and offers **Back** or **Skip** on a failure. `update-secret` behaves the same way and takes `--skip-verification-steps` / `--svs`. See [Input verification](https://jenkinsasservice.machlev.org/configuration.html#input-verification).
+> **Breaking:** the install verifies what it writes — `JENKINS_URL` must be absolute with an explicit port **and answer a TCP connect within 5 s**, and a non-empty `JENKINS_JAVA_PATH` must contain `java.exe` — and any failure **fails the install** (silent installs included), with the reason in the Application event log (source `JenkinsAsService`). The check runs as SYSTEM (through `Proxy:Url` when one applies, so it is the proxy that must answer; on a fresh install with `JENKINS_PROXY` the TCP check runs once that proxy is written, through it), and the controller may be down for maintenance: add `JENKINS_SKIP_VERIFICATION=1` (wizard: *Skip verifying the URL and Java path* on Advanced Options) to install as before. The wizard runs the same checks on the config page's **Next** and offers **Back** or **Skip** on a failure. `update-secret` behaves the same way and takes `--skip-verification-steps` / `--svs`. See [Input verification](https://jenkinsasservice.machlev.org/configuration.html#input-verification).
 
 ### Portable (Archive)
 
 For environments where MSI installation isn't possible, download the `.7z` archive from [Releases](https://github.com/EliorMachlev/JenkinsAsService/releases):
 
 1. Extract to a folder of your choice (e.g. `D:\Jenkins`)
-2. Edit `appsettings.json` — fill in `Connection:Url`, `Secret:Value`, and any other settings
+2. Edit `appsettings.json` — fill in `Url`, `Secret`, and any other settings
 3. Register and start the service:
 
 ```powershell
@@ -132,7 +133,7 @@ To configure secret protection, run the CLI before starting:
 .\JenkinsAsService.exe update-secret --secret "your-secret" --url "https://jenkins:8443" --mode Dpapi --silent
 ```
 
-Re-run either command at any time — after changing the service identity, or to restore recovery actions that have been cleared. `grant-data-access` takes `--path` if `Agent:DataDirectory` is not where it defaults to; without it, the configured directory is used.
+Re-run either command at any time — after changing the service identity, or to restore recovery actions that have been cleared. `grant-data-access` takes `--path` if `Folders:Data` is not where it defaults to; without it, the configured directory is used.
 
 To uninstall:
 
@@ -161,9 +162,9 @@ The per-architecture `.msi` packages are still published for deployment tools th
 
 > **Uninstalling is destructive.** The MSI removes the install folder *and* `%ProgramData%\JenkinsAsService` — logs, the cached `agent.jar`, and the `work\` directory (build workspaces, `remoting/` state) all go with it, without prompting. Copy anything you need out first. An **upgrade** preserves the data folder in full; only a genuine uninstall clears it.
 >
-> It also removes the **secret from its store** — the TPM key, Credential Manager entry, or machine environment variable, per `Secret:Mode` — so nothing usable is left behind. A Credential Manager entry written with `--impersonate` belongs to that user's vault and must be removed while logged on as them (`cmdkey /delete:JenkinsAsService/AgentSecret`); the purge tells you if it hit this.
+> It also removes the **secret from its store** — the TPM key, Credential Manager entry, or machine environment variable, per the scheme of `Secret` — so nothing usable is left behind. A Credential Manager entry written with `--impersonate` belongs to that user's vault and must be removed while logged on as them (`cmdkey /delete:JenkinsAsService/AgentSecret`); the purge tells you if it hit this.
 >
-> For a manual install there is no MSI to run the cleanup, hence the `purge` call above. It honours a relocated `Agent:DataDirectory`, refuses to delete a drive root, a system folder or a data directory that is a link, and never follows a link inside the tree.
+> For a manual install there is no MSI to run the cleanup, hence the `purge` call above. It honours a relocated `Folders:Data`, refuses to delete a drive root, a system folder or a data directory that is a link, and never follows a link inside the tree.
 
 ## Configuration
 
@@ -171,29 +172,27 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 
 | Setting | Required | Default | Description |
 |---|:---:|---|---|
-| `Connection:Url` | Yes | — | Full URL with an explicit port. A URL with no port is rejected; an explicit standard `:443` (e.g. a reverse-proxied controller) is accepted. Non-HTTPS URLs are allowed but warned (secret sent unencrypted) |
-| `Connection:Method` | No | `Auto` | Agent transport: `Auto` (WebSocket first, fall back to direct TCP inbound), `WebSocket`, or `Https` (direct TCP inbound) |
-| `Connection:AgentName` | No | Hostname | Node name in Jenkins (case-sensitive) |
-| `Connection:ControllerCertThumbprint` | No | *(empty)* | SHA-256 thumbprint to pin the controller TLS cert (empty = chain validation) |
-| `Connection:Proxy` | No | *(empty)* | Proxy for the `agent.jar` download and, with `Agent:UseConnectionProxy`, the Java agent's own connection: empty = system proxy, `direct` = bypass, or `host:port` (no credentials in it) |
-| `Connection:ProxyBypass` | No | *(empty)* | Hosts skipping an explicit proxy (`;`/`,`-separated, `*` wildcards) |
-| `Connection:ProxyUsername` | No | *(empty)* | User name for an authenticating explicit proxy (with `Connection:ProxyPassword`) |
-| `Connection:ProxyPassword` | No | *(empty)* | Proxy password, protected with `Secret:Mode` like the agent secret; never logged |
-| `Secret:Value` | Yes | — | JNLP secret (or ciphertext / env-var name / credential target, per `Secret:Mode`) |
-| `Secret:Mode` | No | `Unprotected` | `Unprotected`, `Dpapi`, `Tpm`, `EnvironmentVariable`, or `CredentialManager` |
-| `Secret:DpapiScope` | No | `Machine` | `Machine` or `User` (only when `Secret:Mode` is `Dpapi`) |
-| `Secret:ViaFile` | No | `true` | Pass the secret as `-secret @<file>` (ACL-restricted) instead of inline, keeping it out of the process table |
-| `Agent:JavaPath` | No | `JAVA_HOME` | Path to JDK `bin` folder |
-| `Agent:CustomArguments` | No | *(empty)* | Extra `java.exe` args (supports quoted values and escaped quotes) |
-| `Agent:DataDirectory` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\`. Must be a full path (env vars expanded); a relative one is refused |
-| `Agent:UseWindowsTrustStore` | No | `false` (fresh install `true`) | Agent JVM trusts the service identity's current-user Windows root store (`-Djavax.net.ssl.trustStoreType=Windows-ROOT`), not the computer store |
-| `Agent:UseConnectionProxy` | No | `false` (fresh install `true`) | Agent JVM gets proxy flags derived from `Connection:Proxy` / `ProxyBypass` |
-| `Agent:PassProxyCredentials` | No | `false` | Opt-in: also hand the proxy credentials to the agent JVM (off the process table, but a JVM system property) |
-| `Hardening:SanitizeEnvironment` | No | `true` | Launch the agent with a deny-by-default environment (curated allow-list only) |
-| `Hardening:AllowedEnvironmentVariables` | No | *(empty)* | Extra env var names (`;`/`,`-separated) to pass through when sanitizing |
-| `Logging:DebugMode` | No | `false` | Verbose Java agent output in logs. **Applied live** — no service restart needed |
-| `Logging:CompactLog` | No | `false` | CLEF JSON output (`agent.clef`) instead of human-readable (`agent.log`) |
-| `Logging:RetainedLogs` | No | `3` | Number of rolled log files to keep. Oldest are permanently deleted. |
+| `Url` | Yes | — | Full URL with an explicit port. A URL with no port is rejected; an explicit standard `:443` (e.g. a reverse-proxied controller) is accepted. Non-HTTPS URLs are allowed but warned (secret sent unencrypted) |
+| `Inbound:Method` | No | `Auto` | Agent transport: `Auto` (WebSocket first, fall back to direct TCP inbound), `WebSocket`, or `Https` (direct TCP inbound) |
+| `AgentName` | No | Hostname | Node name in Jenkins (case-sensitive) |
+| `ControllerCertThumbprint` | No | *(empty)* | SHA-256 thumbprint to pin the controller TLS cert (empty = chain validation) |
+| `Proxy:Url` | No | *(empty)* | Proxy for the `agent.jar` download and, with `Proxy:ForAgent`, the Java agent's own connection: empty = system proxy, `direct` = bypass, or `host:port` (no credentials in it) |
+| `Proxy:Bypass` | No | *(empty)* | Hosts skipping an explicit proxy (`;`/`,`-separated, `*` wildcards) |
+| `Proxy:Username` | No | *(empty)* | User name for an authenticating explicit proxy (with `Proxy:Password`) |
+| `Proxy:Password` | No | *(empty)* | Proxy password, protected like the agent secret (its own `scheme:value`); never logged |
+| `Secret` | Yes | — | JNLP secret as `scheme:value`: `dpapi:` / `dpapi-user:` (ciphertext), `tpm:` (ciphertext), `env:` (variable name), `credman:` (credential target), or plaintext (`plain:` or no scheme) |
+| `Inbound:SecretViaFile` | No | `true` | Pass the secret as `-secret @<file>` (ACL-restricted) instead of inline, keeping it out of the process table |
+| `Jvm:Path` | No | `JAVA_HOME` | Path to JDK `bin` folder |
+| `Remoting:Arguments` | No | *(empty)* | Extra `java.exe` args (supports quoted values and escaped quotes) |
+| `Folders:Data` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\`. Must be a full path (env vars expanded); a relative one is refused |
+| `TrustStore:Type` | No | `Windows-ROOT-LOCALMACHINE` | The agent JVM's trust store: a KeyStore type (`Windows-ROOT`, `Windows-MY`, `PKCS12`, ...) or `Off` for the JVM's own `cacerts`; `Off` when unset and `CaCertificate` is set. A version 1 `true` becomes `Windows-ROOT` |
+| `Proxy:ForAgent` | No | `false` (fresh install `true`) | Agent JVM gets proxy flags derived from `Proxy:Url` / `Proxy:Bypass` |
+| `Proxy:PassCredentials` | No | `false` | Opt-in: also hand the proxy credentials to the agent JVM (off the process table, but a JVM system property) |
+| `Environment:Sanitize` | No | `true` | Launch the agent with a deny-by-default environment (curated allow-list only) |
+| `Environment:Allowed` | No | *(empty)* | Extra env var names (`;`/`,`-separated) to pass through when sanitizing |
+| `Logging:Level` | No | `false` | Verbose Java agent output in logs. **Applied live** — no service restart needed |
+| `Logging:Compact` | No | `false` | CLEF JSON output (`agent.clef`) instead of human-readable (`agent.log`) |
+| `Logging:Retained` | No | `3` | Number of rolled log files to keep. Oldest are permanently deleted. |
 | `Recovery:MaxRetries` | No | `0` | Max consecutive agent *crashes* before the service stops itself for SCM recovery. Unreachable-controller retries don't count. `0` = infinite |
 
 > **Upgrades:** An upgrade prompts for nothing — the wizard skips the configuration pages and **never asks for the agent secret**, and `msiexec /i JenkinsAsService.msi /quiet` needs no properties. It also keeps a non-default install or data folder, recovered from `HKLM\SOFTWARE\JenkinsAsService\<arch>`. Switching architecture is asymmetric, on a 64-bit/32-bit line rather than a per-pair one: moving **to** x64 or ARM64 from any other architecture needs `FORCE_UPGRADE=1` (all three packages share an `UpgradeCode`, so any would otherwise silently replace another), while moving **to** x86 from either 64-bit architecture is refused outright and the flag does not override it — a 32-bit package cannot read back a 64-bit install folder, so it would install beside the existing one and strand `appsettings.json` with the only copy of the secret. An in-place MSI upgrade reconciles `appsettings.json` to the new version's schema — settings introduced in the release appear at their defaults, settings the schema no longer defines are pruned, and your existing values and secret are preserved. The secret is detected without decryption, so User-scope DPAPI / TPM / Credential Manager secrets (bound to the service account) survive untouched. Because unknown keys are removed, configure only documented settings.
@@ -206,7 +205,7 @@ Avoid storing plaintext secrets in config. Use `update-secret` to write the secr
 JenkinsAsService.exe update-secret --secret "your-secret" --url "https://jenkins:8443" --mode Dpapi --silent
 ```
 
-| Mode | What `Secret:Value` contains | Resolution |
+| Mode | What `Secret` contains | Resolution |
 |---|---|---|
 | `Unprotected` | Plaintext | Returned as-is |
 | `Dpapi` | Base64 DPAPI ciphertext | `ProtectedData.Unprotect` (machine-scoped, non-portable) |
@@ -259,7 +258,7 @@ Before the first bring-up, an agent a previous run left behind is stopped (the c
 **Live agent** — awaits the exit signal or a 60s stability timer:
 
 1. On 60s of stability, reset the crash counter
-   - With `Agent:AutoUpdateJar` (default on): every `Agent:JarCheckIntervalMinutes` (15) ask the controller whether it now serves a different `agent.jar` (headers only). Once it does and no build process has run under the agent for `Agent:JarUpdateIdleMinutes` (30), stop the agent gracefully and go to bring-up, which downloads the new jar. Not a crash; nothing is counted. Builds that run only inside the agent's JVM (e.g. a JGit checkout) start no process and are not seen, which the idle window makes unlikely to matter. HTTPS controllers only (as Jenkins' own services, JENKINS-39237): over `http` a jar can be swapped in transit, so the setting is ignored with a warning and the jar is refreshed at the next start
+   - With `JarUpdate:Enabled` (default on): every `JarUpdate:CheckEvery` (15) ask the controller whether it now serves a different `agent.jar` (headers only). Once it does and no build process has run under the agent for `JarUpdate:IdleFor` (30), stop the agent gracefully and go to bring-up, which downloads the new jar. Not a crash; nothing is counted. Builds that run only inside the agent's JVM (e.g. a JGit checkout) start no process and are not seen, which the idle window makes unlikely to matter. HTTPS controllers only (as Jenkins' own services, JENKINS-39237): over `http` a jar can be swapped in transit, so the setting is ignored with a warning and the jar is refreshed at the next start
 2. On a **crash** (real exit before stability): log the exit code + SEVERE count, kill, and in `Auto` transport mode toggle WebSocket ↔ direct-TCP for the next attempt
 3. Count the crash; if consecutive crashes exceed `Recovery:MaxRetries`, call `StopApplication()` so the service stops (rather than leaving a dead agent behind a `RUNNING` service), reporting exit code 1 so SCM treats the stop as a failure
 4. Otherwise go back to bring-up, after the same backoff by consecutive crashes (`Watchdog: waiting Ns before restarting the agent...`), so an agent that dies on start is not relaunched in a tight loop; an agent that had been stable is restarted at once
@@ -274,23 +273,23 @@ Log messages the service emits, by severity. **Errors** stop the service (or the
 
 | Log message / symptom | Type | Meaning & fix |
 |---|:---:|---|
-| `'Connection:Url' is a mandatory field` / `'Secret:Value' is a mandatory field` | Error | A required field in `appsettings.json` is empty — fill it in. |
-| `Connection:Url must include an explicit port` | Error | Write the port explicitly: `https://jenkins:8443`. A URL with no port is rejected; an explicit standard `:443` is accepted. |
-| `Connection:Url is not a valid absolute URL` | Error | Malformed URL — fix the value. |
-| `Cannot find java.exe` | Error | Set `Agent:JavaPath` to the JDK `bin` folder, or set `JAVA_HOME`. |
+| `'Url' is a mandatory field` / `'Secret' is a mandatory field` | Error | A required field in `appsettings.json` is empty — fill it in. |
+| `Url must include an explicit port` | Error | Write the port explicitly: `https://jenkins:8443`. A URL with no port is rejected; an explicit standard `:443` is accepted. |
+| `Url is not a valid absolute URL` | Error | Malformed URL — fix the value. |
+| `Cannot find java.exe` | Error | Set `Jvm:Path` to the JDK `bin` folder, or set `JAVA_HOME`. |
 | `DPAPI decryption failed` / `TPM decryption failed` / env var / credential not found | Error | The secret can't be decrypted or read on this machine — re-run `update-secret` (DPAPI/TPM keys are machine-bound and don't move between hosts). |
 | `Service failed — shutting down` | Error | A non-transient failure (bad config, unresolvable secret, missing Java) — check the logged exception; the service stops so SCM recovery can restart it. |
 | `Watchdog: Failed to download or start the agent — will retry` | Error | Jar download or process launch failed — check the jar URL, disk permissions, and Java. Retried automatically with backoff. |
-| `Watchdog: Max retries (N) exceeded — the agent keeps crashing. Stopping the service.` | Error | A persistent crash-loop hit `Recovery:MaxRetries`; the service stops itself so Windows Service Recovery restarts it. Enable `DebugMode` and inspect the exit codes. |
-| `Connection:Url uses http — agent secret will be sent unencrypted. Consider HTTPS.` | Warning | Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.) |
-| `'Connection:JnlpUrl' uses http: the JNLP file ... travels unencrypted and can be read or altered.` | Warning | The JNLP file names the endpoint and can carry the secret. Use an `https` JNLP URL. (Not blocked.) |
-| `'Secret:Mode' is EnvironmentVariable: ... every local user and every process can read.` | Warning | Switch to `Dpapi`, `Tpm` or `CredentialManager` with `update-secret`. (Not blocked.) |
+| `Watchdog: Max retries (N) exceeded — the agent keeps crashing. Stopping the service.` | Error | A persistent crash-loop hit `Recovery:MaxRetries`; the service stops itself so Windows Service Recovery restarts it. Set `Logging:Level` to `Debug` and inspect the exit codes. |
+| `Url uses http — agent secret will be sent unencrypted. Consider HTTPS.` | Warning | Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.) |
+| `'Inbound:JnlpUrl' uses http: the JNLP file ... travels unencrypted and can be read or altered.` | Warning | The JNLP file names the endpoint and can carry the secret. Use an `https` JNLP URL. (Not blocked.) |
+| `A secret is stored as an environment variable (env:): ... every local user and every process can read.` | Warning | Switch to `dpapi:`, `tpm:` or `credman:` with `update-secret --mode`. (Not blocked.) |
 | `Connectivity test to <host>:<port> timed out` / `failed` | Warning | Controller unreachable — check firewall, DNS, the port, and that Jenkins is running. |
 | `Watchdog: Jenkins unreachable — will keep retrying.` | Warning | Controller down during (re)connect. Retried indefinitely with backoff; does **not** count toward `MaxRetries`. |
 | `Watchdog: Agent emitted N SEVERE event(s) before exiting.` | Warning | The agent logged SEVERE lines before dying — check the controller logs and that `AgentName`/`Secret` match the node exactly. |
-| `Watchdog: <transport> transport failed to stabilise — falling back to <other>.` | Warning | `Connection:Method = Auto` toggled WebSocket ↔ direct-TCP inbound. If it flip-flops, make sure the intended transport is enabled on the controller. |
+| `Watchdog: <transport> transport failed to stabilise — falling back to <other>.` | Warning | `Inbound:Method = Auto` toggled WebSocket ↔ direct-TCP inbound. If it flip-flops, make sure the intended transport is enabled on the controller. |
 | `Could not restrict ACL on agent secret file` | Warning | The defense-in-depth ACL couldn't be applied; the secret file is still usable and already lives in a restricted folder — check the data-folder permissions. |
-| Agent connects then disconnects randomly | Warning | `Connection:AgentName` and `Secret:Value` must match the Jenkins node config exactly; check network stability. |
+| Agent connects then disconnects randomly | Warning | `AgentName` and `Secret` must match the Jenkins node config exactly; check network stability. |
 
 ## Building From Source
 
@@ -315,7 +314,7 @@ dotnet build src/JenkinsAsService.Installer -c Release `
 
 - TLS 1.2+ enforced by default (.NET 10), with optional controller certificate pinning (`ControllerCertThumbprint`)
 - Secrets encrypted at rest (TPM 2.0 hardware-backed key, DPAPI machine/user scope, or CredMgr), redacted from all logs, and passed to the agent off the command line via `-secret @<file>` so they never appear in the process table
-- Least-privilege virtual service account, deny-by-default environment block for the agent child, and Win32 process-mitigation policies (no remote/low-IL DLL loads, System32-first DLL resolution, extension-point injection disabled). Mitigation policies are **inherited by the build tree**; `Hardening:ExternalDllExeProtection` (EDEP) selects how much is applied
+- Least-privilege virtual service account, deny-by-default environment block for the agent child, and Win32 process-mitigation policies (no remote/low-IL DLL loads, System32-first DLL resolution, extension-point injection disabled). Mitigation policies are **inherited by the build tree**; `ExternalDllExeProtection` (EDEP) selects how much is applied
 - Binary/data separation: read-only binaries in `Program Files`, writable runtime data in `ProgramData` — a malicious pipeline can't overwrite the service `.exe`. The cached `agent.jar` (+ SHA-256) lives in an `agent\` subfolder isolated from the build `work\` dir and is integrity-checked before each launch, so a build step can't swap the binary the watchdog runs
 - Deterministic builds with locked NuGet restore and embedded PDB symbols
 - CycloneDX **SBOM** generated in CI and attached to every release (with SHA-256 checksum)

@@ -9,11 +9,10 @@ public class CachingSecretResolverTests
 {
     private readonly ISecretResolver _inner = Substitute.For<ISecretResolver>();
 
-    private static ServiceSettings Settings(string httpPassword = "stored-http", string proxyPassword = "stored-proxy",
-        SecretMode mode = SecretMode.Dpapi) => new()
+    private static ServiceSettings Settings(string httpPassword = "stored-http", string proxyPassword = "stored-proxy") => new()
     {
-        Secret = new() { Value = "stored-secret", Mode = mode },
-        Connection = new() { HttpPassword = httpPassword, ProxyPassword = proxyPassword },
+        Secret = "dpapi:stored-secret",
+        HttpAuth = { Password = httpPassword }, Proxy = { Password = proxyPassword },
     };
 
     [Fact]
@@ -33,7 +32,7 @@ public class CachingSecretResolverTests
     public void A_failure_is_not_kept_so_every_caller_sees_it()
     {
         _inner.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword)
-            .Throws(new InvalidOperationException("Connection:ProxyPassword could not be resolved"));
+            .Throws(new InvalidOperationException("Proxy:Password could not be resolved"));
         var sut = new CachingSecretResolver(_inner);
 
         var act = () => sut.ResolveProtected(Settings(), ProtectedSetting.ProxyPassword);
@@ -44,15 +43,16 @@ public class CachingSecretResolverTests
     }
 
     [Fact]
-    public void A_different_stored_value_or_mode_is_resolved_on_its_own()
+    public void A_different_stored_value_or_scheme_is_resolved_on_its_own()
     {
         _inner.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.HttpPassword)
-            .Returns(call => "plain-" + call.Arg<ServiceSettings>().Connection.HttpPassword);
+            .Returns(call => "plain-" + call.Arg<ServiceSettings>().HttpAuth.Password);
         var sut = new CachingSecretResolver(_inner);
 
         sut.ResolveProtected(Settings(httpPassword: "a"), ProtectedSetting.HttpPassword).Should().Be("plain-a");
         sut.ResolveProtected(Settings(httpPassword: "b"), ProtectedSetting.HttpPassword).Should().Be("plain-b");
-        sut.ResolveProtected(Settings(httpPassword: "a", mode: SecretMode.Unprotected), ProtectedSetting.HttpPassword).Should().Be("plain-a");
+        sut.ResolveProtected(Settings(httpPassword: "dpapi:a"), ProtectedSetting.HttpPassword).Should().Be("plain-dpapi:a",
+            "the same payload under another scheme is another stored value");
 
         _inner.Received(3).ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.HttpPassword);
     }

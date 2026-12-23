@@ -1,15 +1,13 @@
 // Copyright (c) 2024 All rights reserved
 using System.Text.Json.Nodes;
 using FluentAssertions;
-using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// The agent JVM settings (Agent:MaxHeap / ExitOnOutOfMemory / HeapDumpOnOutOfMemory / Encoding) through every
-/// layer that names them: binding, the startup validator, the upgrade reconcile, the config writer and the
-/// update-secret CLI. The defaults are the point of several of these: an upgraded config must not change
-/// behaviour, while a new one gets UTF-8.
+/// The agent JVM settings (Jvm:MaxHeap / OnOutOfMemory / Encoding) through every layer that names them: binding,
+/// the startup validator, the config writer and the update-secret CLI. A key left out (or null) is the release
+/// default (#190).
 /// </summary>
 [Collection(ConsoleCollection.Name)]
 public sealed class AgentJvmSettingsTests : IDisposable
@@ -21,83 +19,78 @@ public sealed class AgentJvmSettingsTests : IDisposable
     // ─── Binding and defaults ────────────────────────────────────────────────
 
     [Fact]
-    public void The_settings_bind_from_the_agent_section()
+    public void The_settings_bind_from_the_jvm_group()
     {
         const string json = """
-        { "Jenkins": { "Agent": { "MaxHeap": "1g", "ExitOnOutOfMemory": true, "HeapDumpOnOutOfMemory": true, "Encoding": "windows-1252" } } }
+        { "Version": 2, "Jvm": { "MaxHeap": "1g", "OnOutOfMemory": "Both", "Encoding": "windows-1252" } }
         """;
 
-        var agent = TestSettings.Bind(json).Agent;
+        var jvm = TestSettings.Bind(json).Jvm;
 
-        agent.MaxHeap.Should().Be("1g");
-        agent.ExitOnOutOfMemory.Should().BeTrue();
-        agent.HeapDumpOnOutOfMemory.Should().BeTrue();
-        agent.Encoding.Should().Be("windows-1252");
+        jvm.MaxHeap.Should().Be("1g");
+        jvm.ExitOnOutOfMemory.Should().BeTrue();
+        jvm.HeapDumpOnOutOfMemory.Should().BeTrue();
+        jvm.Encoding.Should().Be("windows-1252");
     }
 
     [Fact]
-    public void The_poco_defaults_preserve_existing_behaviour()
+    public void A_version_1_agent_section_binds_through_the_upgrade()
     {
-        var agent = new AgentSettings();
+        const string json = """
+        { "Jenkins": { "Agent": { "MaxHeap": "1g", "ExitOnOutOfMemory": true, "HeapDumpOnOutOfMemory": false, "Encoding": "" } } }
+        """;
 
-        agent.MaxHeap.Should().BeEmpty("the JVM's own heap default");
-        agent.ExitOnOutOfMemory.Should().BeFalse("opt-in: it changes what an OOM does");
-        agent.HeapDumpOnOutOfMemory.Should().BeFalse("opt-in: a dump is as large as the heap");
-        agent.Encoding.Should().BeEmpty("a config written before the setting existed keeps the JVM default");
+        var jvm = TestSettings.Bind(json).Jvm;
+
+        jvm.MaxHeap.Should().Be("1g");
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Exit);
+        jvm.EffectiveEncoding.Should().BeEmpty("an empty version 1 Encoding was the JVM default, now Off");
     }
 
     [Fact]
-    public void The_shipped_appsettings_json_defaults_a_new_config_to_utf8()
+    public void The_release_defaults()
     {
-        var agent = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings)
-            .Build().GetSection(ConfigKeys.Section).Get<ServiceSettings>()!.Agent;
+        var jvm = new JvmSettings();
 
-        agent.Encoding.Should().Be("UTF-8");
-        agent.MaxHeap.Should().BeEmpty();
-        agent.ExitOnOutOfMemory.Should().BeFalse();
-        agent.HeapDumpOnOutOfMemory.Should().BeFalse();
+        jvm.MaxHeap.Should().BeEmpty("the JVM's own heap default");
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Off, "opt-in: exit changes what an OOM does, a dump is as large as the heap");
+        jvm.Encoding.Should().Be("UTF-8");
     }
 
     [Fact]
-    public void An_upgrade_adds_the_keys_at_their_behaviour_preserving_values()
+    public void Null_is_the_release_default()
     {
-        const string existing = """{"Jenkins":{"Agent":{"JavaPath":"C:/jdk/bin"}}}""";
+        const string json = """{ "Version": 2, "Jvm": { "MaxHeap": null, "OnOutOfMemory": null, "Encoding": null } }""";
 
-        var (merged, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
-        var agent = JsonNode.Parse(merged)!["Jenkins"]!["Agent"]!;
+        var jvm = TestSettings.Bind(json).Jvm;
 
-        added.Should().Contain(["Jenkins:Agent:MaxHeap", "Jenkins:Agent:ExitOnOutOfMemory",
-            "Jenkins:Agent:HeapDumpOnOutOfMemory", "Jenkins:Agent:Encoding"]);
-        agent["MaxHeap"]!.GetValue<string>().Should().BeEmpty();
-        agent["ExitOnOutOfMemory"]!.GetValue<bool>().Should().BeFalse();
-        agent["HeapDumpOnOutOfMemory"]!.GetValue<bool>().Should().BeFalse();
-        agent["Encoding"]!.GetValue<string>().Should().BeEmpty("an upgrade must not silently switch the agent to UTF-8");
+        jvm.MaxHeap.Should().BeEmpty();
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Off);
+        jvm.Encoding.Should().Be("UTF-8");
     }
 
     [Fact]
-    public void An_upgrade_preserves_values_already_set()
+    public void The_shipped_appsettings_json_sets_no_jvm_setting()
     {
-        const string existing = """{"Jenkins":{"Agent":{"MaxHeap":"2g","ExitOnOutOfMemory":true,"Encoding":"UTF-8"}}}""";
+        var jvm = TestSettings.Bind(File.ReadAllText(RepoFiles.ShippedAppSettings)).Jvm;
 
-        var agent = JsonNode.Parse(ServiceSettingsNormalizer.NormalizeJson(existing).mergedJson)!["Jenkins"]!["Agent"]!;
-
-        agent["MaxHeap"]!.GetValue<string>().Should().Be("2g");
-        agent["ExitOnOutOfMemory"]!.GetValue<bool>().Should().BeTrue();
-        agent["Encoding"]!.GetValue<string>().Should().Be("UTF-8");
+        jvm.Encoding.Should().Be("UTF-8");
+        jvm.MaxHeap.Should().BeEmpty();
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Off);
     }
 
     // ─── Startup validation ──────────────────────────────────────────────────
 
     [Theory]
-    [InlineData("1024", "", "Agent:MaxHeap")]
-    [InlineData("lots", "", "Agent:MaxHeap")]
-    [InlineData("", "UTF 8", "Agent:Encoding")]
-    [InlineData("", "-Xmx9t", "Agent:Encoding")]
+    [InlineData("1024", "UTF-8", "Jvm:MaxHeap")]
+    [InlineData("lots", "UTF-8", "Jvm:MaxHeap")]
+    [InlineData("", "UTF 8", "Jvm:Encoding")]
+    [InlineData("", "-Xmx9t", "Jvm:Encoding")]
     public void A_malformed_value_fails_startup_naming_the_setting_not_the_value(string maxHeap, string encoding, string setting)
     {
         var settings = TestSettings.Valid();
-        settings.Agent.MaxHeap = maxHeap;
-        settings.Agent.Encoding = encoding;
+        settings.Jvm.MaxHeap = maxHeap;
+        settings.Jvm.Encoding = encoding;
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
@@ -111,8 +104,8 @@ public sealed class AgentJvmSettingsTests : IDisposable
     public void Valid_and_empty_values_pass_startup_validation()
     {
         var settings = TestSettings.Valid();
-        settings.Agent.MaxHeap = "512m";
-        settings.Agent.Encoding = "UTF-8";
+        settings.Jvm.MaxHeap = "512m";
+        settings.Jvm.Encoding = "Off";
         ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
 
         ((Action)(() => ServiceSettingsValidator.Validate(TestSettings.Valid()))).Should().NotThrow();
@@ -121,52 +114,41 @@ public sealed class AgentJvmSettingsTests : IDisposable
     // ─── Config writer ───────────────────────────────────────────────────────
 
     [Fact]
-    public void A_first_write_gives_a_new_config_utf8_and_the_opt_in_defaults()
+    public void A_first_write_leaves_the_jvm_settings_out()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
-        var agent = ReadAgent();
-        agent.Encoding.Should().Be(SecretWriter.NewConfigEncoding);
-        agent.MaxHeap.Should().BeEmpty();
-        agent.ExitOnOutOfMemory.Should().BeFalse();
-        agent.HeapDumpOnOutOfMemory.Should().BeFalse();
-    }
-
-    [Fact]
-    public void A_full_write_over_a_config_from_before_the_setting_keeps_the_jvm_default()
-    {
-        WriteJson("""{"Jenkins":{"Agent":{"JavaPath":""}}}""");
-
-        SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
-
-        ReadAgent().Encoding.Should().BeEmpty("re-running update-secret must not change an existing install's encoding");
+        ReadRoot()["Jvm"].Should().BeNull("a setting at its release default is not written (#190)");
+        var jvm = ReadJvm();
+        jvm.Encoding.Should().Be("UTF-8");
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Off);
     }
 
     [Fact]
     public void A_full_write_preserves_existing_values()
     {
-        WriteJson("""{"Jenkins":{"Agent":{"MaxHeap":"2g","ExitOnOutOfMemory":true,"HeapDumpOnOutOfMemory":true,"Encoding":"windows-1252"}}}""");
+        WriteJson("""{"Version":2,"Jvm":{"MaxHeap":"2g","OnOutOfMemory":"Both","Encoding":"windows-1252"}}""");
 
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
-        var agent = ReadAgent();
-        agent.MaxHeap.Should().Be("2g");
-        agent.ExitOnOutOfMemory.Should().BeTrue();
-        agent.HeapDumpOnOutOfMemory.Should().BeTrue();
-        agent.Encoding.Should().Be("windows-1252");
+        var jvm = ReadJvm();
+        jvm.MaxHeap.Should().Be("2g");
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Both);
+        jvm.Encoding.Should().Be("windows-1252");
     }
 
     [Fact]
     public void A_merge_applies_supplied_fields_and_leaves_the_rest()
     {
-        WriteJson("""{"Jenkins":{"Agent":{"MaxHeap":"2g","Encoding":"UTF-8"}}}""");
+        WriteJson("""{"Version":2,"Jvm":{"MaxHeap":"2g","OnOutOfMemory":"HeapDump","Encoding":"windows-1252"}}""");
 
         SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { ExitOnOutOfMemory = true, Encoding = "" });
 
-        var agent = ReadAgent();
-        agent.MaxHeap.Should().Be("2g", "not supplied, so unchanged");
-        agent.ExitOnOutOfMemory.Should().BeTrue();
-        agent.Encoding.Should().BeEmpty("an empty field value is a real value: the JVM default");
+        var jvm = ReadJvm();
+        jvm.MaxHeap.Should().Be("2g", "not supplied, so unchanged");
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Both, "the heap dump was not supplied, so it stays on");
+        ReadRoot()["Jvm"]!["Encoding"].Should().BeNull("an empty field value is the release default: the key is removed");
+        jvm.Encoding.Should().Be("UTF-8");
     }
 
     // ─── update-secret ───────────────────────────────────────────────────────
@@ -202,7 +184,8 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void Empty_is_unset_and_default_clears()
     {
-        // Empty is what an untouched installer field sends: not applied. "default" is the way to write the JVM default.
+        // Empty is what an untouched installer field sends: not applied. "default" removes the key (the release
+        // default); Off is the JVM's own encoding.
         var unset = Parse("--max-heap", "", "--encoding", "");
         unset!.Fields.MaxHeap.Should().BeNull();
         unset.Fields.Encoding.Should().BeNull();
@@ -210,6 +193,8 @@ public sealed class AgentJvmSettingsTests : IDisposable
         var cleared = Parse("--max-heap", "default", "--encoding", "DEFAULT");
         cleared!.Fields.MaxHeap.Should().BeEmpty();
         cleared.Fields.Encoding.Should().BeEmpty();
+
+        Parse("--encoding", "off")!.Fields.Encoding.Should().Be("off");
     }
 
     [Theory]
@@ -235,7 +220,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void A_merge_run_writes_the_settings()
     {
-        WriteJson("""{"Jenkins":{"Agent":{"Encoding":"UTF-8"}}}""");
+        WriteJson("""{"Version":2,"Jvm":{"Encoding":"windows-1252"}}""");
 
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--merge", "--max-heap", "768m", "--exit-on-oom", "1",
@@ -243,11 +228,10 @@ public sealed class AgentJvmSettingsTests : IDisposable
             _tempDir, TestVerifiers.AlwaysReachable());
 
         code.Should().Be(0);
-        var agent = ReadAgent();
-        agent.MaxHeap.Should().Be("768m");
-        agent.ExitOnOutOfMemory.Should().BeTrue();
-        agent.HeapDumpOnOutOfMemory.Should().BeFalse("an unticked installer box arrives empty and means false");
-        agent.Encoding.Should().Be("UTF-8", "an empty --encoding is unset, not cleared");
+        var jvm = ReadJvm();
+        jvm.MaxHeap.Should().Be("768m");
+        jvm.OnOutOfMemory.Should().Be(OutOfMemoryAction.Exit, "an unticked installer box arrives empty and means false");
+        jvm.Encoding.Should().Be("windows-1252", "an empty --encoding is unset, not cleared");
     }
 
     [Fact]
@@ -255,13 +239,13 @@ public sealed class AgentJvmSettingsTests : IDisposable
     {
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected",
-             "--max-heap", "1g", "--encoding", "default"],
+             "--max-heap", "1g", "--encoding", "off"],
             _tempDir, TestVerifiers.AlwaysReachable());
 
         code.Should().Be(0);
-        var agent = ReadAgent();
-        agent.MaxHeap.Should().Be("1g");
-        agent.Encoding.Should().BeEmpty("default overrides the new-config UTF-8");
+        var jvm = ReadJvm();
+        jvm.MaxHeap.Should().Be("1g");
+        jvm.EffectiveEncoding.Should().BeEmpty("Off is the JVM's own encoding");
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
@@ -271,4 +255,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
 
     private void WriteJson(string json) => File.WriteAllText(SecretWriter.ConfigPath(_tempDir), json);
 
-    private AgentSettings ReadAgent() => TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Agent;}
+    private JsonObject ReadRoot() => JsonNode.Parse(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)))!.AsObject();
+
+    private JvmSettings ReadJvm() => TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Jvm;
+}

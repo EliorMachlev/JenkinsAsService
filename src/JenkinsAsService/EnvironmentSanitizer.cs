@@ -10,10 +10,8 @@ namespace JenkinsAsService;
 /// </summary>
 internal static class EnvironmentSanitizer
 {
-    private static readonly char[] Separators = [';', ','];
-
     // Covers what the JVM and common Windows build tooling need; everything else is stripped. Extend
-    // per-deployment via ServiceSettings.Hardening.AllowedEnvironmentVariables rather than editing this list.
+    // per-deployment via ServiceSettings.Environment.Allowed rather than editing this list.
     private static readonly string[] DefaultAllowlist =
     [
         "SystemRoot", "windir", "SystemDrive", "ComSpec",
@@ -28,9 +26,9 @@ internal static class EnvironmentSanitizer
 
     /// <summary>
     /// Removes every variable from <paramref name="environment"/> that is not in <see cref="DefaultAllowlist"/>
-    /// or the caller-supplied <paramref name="extraAllowed"/> (semicolon/comma-separated, case-insensitive).
+    /// or the caller-supplied <paramref name="extraAllowed"/> (<c>Environment:Allowed</c>, case-insensitive).
     /// </summary>
-    internal static void Apply(IDictionary<string, string?> environment, string? extraAllowed)
+    internal static void Apply(IDictionary<string, string?> environment, IEnumerable<string?>? extraAllowed)
     {
         var allow = new HashSet<string>(DefaultAllowlist, StringComparer.OrdinalIgnoreCase);
         foreach (var name in SplitAllowList(extraAllowed))
@@ -47,8 +45,6 @@ internal static class EnvironmentSanitizer
         }
     }
 
-    private static IEnumerable<string> SplitAllowList(string? value) =>
-        string.IsNullOrWhiteSpace(value)
-            ? []
-            : value.Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    private static IEnumerable<string> SplitAllowList(IEnumerable<string?>? value) =>
+        (value ?? []).Select(n => n?.Trim() ?? "").Where(n => n.Length > 0);
 }

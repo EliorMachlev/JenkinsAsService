@@ -32,7 +32,7 @@ public class ConnectionMethodTests
     [Fact]
     public void Method_defaults_to_Auto()
     {
-        new ServiceSettings().Connection.Method.Should().Be(ConnectionMethod.Auto);
+        new ServiceSettings().Inbound.Method.Should().Be(ConnectionMethod.Auto);
     }
 
     [Theory]

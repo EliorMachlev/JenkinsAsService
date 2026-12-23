@@ -22,9 +22,9 @@ public class BootLoggingSettingsTests
     public void Configured_values_are_read()
     {
         var boot = BootLoggingSettings.Read(Section(
-            (ConfigKeys.Logging.DebugModePath, "true"),
-            (ConfigKeys.Logging.CompactLogPath, "True"),
-            (ConfigKeys.Logging.RetainedLogsPath, "7")));
+            (ConfigKeys.Logging.LevelPath, "debug"),
+            (ConfigKeys.Logging.CompactPath, "True"),
+            (ConfigKeys.Logging.RetainedPath, "7")));
 
         boot.Should().Be(new BootLoggingSettings(true, true, 7));
     }
@@ -33,18 +33,18 @@ public class BootLoggingSettingsTests
     public void Absent_values_take_their_defaults()
     {
         BootLoggingSettings.Read(Section())
-            .Should().Be(new BootLoggingSettings(false, false, LoggingSettings.DefaultRetainedLogs));
+            .Should().Be(new BootLoggingSettings(false, false, LoggingSettings.DefaultRetained));
     }
 
     [Fact]
     public void Values_that_do_not_parse_take_their_defaults_without_throwing()
     {
         var boot = BootLoggingSettings.Read(Section(
-            (ConfigKeys.Logging.DebugModePath, "yes"),
-            (ConfigKeys.Logging.CompactLogPath, "ish"),
-            (ConfigKeys.Logging.RetainedLogsPath, "three")));
+            (ConfigKeys.Logging.LevelPath, "yes"),
+            (ConfigKeys.Logging.CompactPath, "ish"),
+            (ConfigKeys.Logging.RetainedPath, "three")));
 
-        boot.Should().Be(new BootLoggingSettings(false, false, LoggingSettings.DefaultRetainedLogs));
+        boot.Should().Be(new BootLoggingSettings(false, false, LoggingSettings.DefaultRetained));
     }
 
     [Theory]
@@ -52,8 +52,8 @@ public class BootLoggingSettingsTests
     [InlineData("-1")]
     public void A_retained_count_below_one_is_replaced_by_the_default(string retained)
     {
-        BootLoggingSettings.Read(Section((ConfigKeys.Logging.RetainedLogsPath, retained)))
-            .RetainedLogs.Should().Be(LoggingSettings.DefaultRetainedLogs);
+        BootLoggingSettings.Read(Section((ConfigKeys.Logging.RetainedPath, retained)))
+            .RetainedLogs.Should().Be(LoggingSettings.DefaultRetained);
     }
 
     [Theory]
@@ -63,7 +63,7 @@ public class BootLoggingSettingsTests
     public void The_file_sink_can_be_built_from_whatever_the_read_returns(string retained)
     {
         // The original failure: Serilog throws "At least one file must be retained" while the logger is built.
-        var boot = BootLoggingSettings.Read(Section((ConfigKeys.Logging.RetainedLogsPath, retained)));
+        var boot = BootLoggingSettings.Read(Section((ConfigKeys.Logging.RetainedPath, retained)));
         var dir = Path.Join(Path.GetTempPath(), $"jas-boot-{Guid.NewGuid():N}");
 
         try

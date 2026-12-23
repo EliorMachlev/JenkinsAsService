@@ -18,7 +18,7 @@
         RollbackSetupSsh: the firewall rule, the keys file and the block go, sshd_config is as it was
       * a fresh Ssh-mode install: sshd installed, automatic and running; the agent account created; the keys file
         holding the controller's key; the agent block in sshd_config; sshd -T's effective config for the account
-        naming that keys file with public-key logon only; the firewall rule; Connection:Mode = Ssh; the service
+        naming that keys file with public-key logon only; the firewall rule; Mode = Ssh; the service
         running
       * the controller's logon: ssh with the private key runs a command as the agent account, including java.exe;
         sshd offers the account public-key logon only
@@ -438,7 +438,7 @@ Assert-That ($effective.Output -match '(?m)^passwordauthentication no') "sshd re
 Assert-That ($effective.Output -match '(?m)^authenticationmethods publickey') "sshd requires public-key logon for $account"
 
 $cfg = Get-Content -Path $configPath -Raw | ConvertFrom-Json
-Assert-That ($cfg.Jenkins.Connection.Mode -eq 'Ssh') 'Connection:Mode = Ssh in appsettings.json'
+Assert-That ($cfg.Mode -eq 'Ssh') 'Mode = Ssh in appsettings.json'
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 Assert-That ($null -ne $service -and $service.Status -eq 'Running') "service '$serviceName' is running (SSH health checks)"
 

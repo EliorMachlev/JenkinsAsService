@@ -2,14 +2,20 @@
 
 namespace JenkinsAsService;
 
+/// <summary>OpenTelemetry metrics export (<c>Telemetry</c>).</summary>
 public sealed class TelemetrySettings
 {
+    /// <summary>Export metrics over OTLP. Default false.</summary>
     public bool Enabled { get; set; }
+
+    /// <summary>The OTLP endpoint, an absolute http:// or https:// URL such as <c>http://localhost:4317</c>.</summary>
     public string OtlpEndpoint { get; set; } = "";
+
+    /// <summary>The service name the metrics carry. Default JenkinsAsService.</summary>
     public string ServiceName { get; set; } = "JenkinsAsService";
 
-    internal const string OtlpEndpointPath = ConfigKeys.TelemetrySection + ":" + nameof(OtlpEndpoint);
-    internal const string ServiceNamePath = ConfigKeys.TelemetrySection + ":" + nameof(ServiceName);
+    internal const string OtlpEndpointPath = ConfigKeys.Telemetry.OtlpEndpointPath;
+    internal const string ServiceNamePath = ConfigKeys.Telemetry.ServiceNamePath;
 
     /// <summary>
     /// Why the enabled telemetry settings cannot be used, or null: <see cref="EndpointProblem"/>, then a blank

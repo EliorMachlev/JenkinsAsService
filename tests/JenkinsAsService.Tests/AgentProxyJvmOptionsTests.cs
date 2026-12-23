@@ -12,29 +12,40 @@ public class AgentProxyJvmOptionsTests
         string proxy = "", string bypass = "", string jvmArgs = "", string customArgs = "",
         bool passCredentials = true, string url = "https://jenkins.corp.example:8443") => new()
     {
-        Connection = new() { Url = url, Proxy = proxy, ProxyBypass = bypass },
-        Agent = new()
+        Url = url,
+        Proxy =
         {
-            UseWindowsTrustStore = trustStore,
-            UseConnectionProxy = connectionProxy,
-            PassProxyCredentials = passCredentials,
-            JvmArguments = jvmArgs,
-            CustomArguments = customArgs
-        }
+            Url = proxy, Bypass = List(bypass), ForAgent = connectionProxy, PassCredentials = passCredentials
+        },
+        TrustStore = { Type = trustStore ? TrustStoreSettings.Version1On : SettingValues.Off },
+        Jvm = { Arguments = [.. AgentArgumentParser.Parse(jvmArgs)] },
+        Remoting = { Arguments = [.. AgentArgumentParser.Parse(customArgs)] }
     };
+
+    private static string[] List(string entries) =>
+        entries.Split([';', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     // ─── Defaults ───────────────────────────────────────────────────────
 
     [Fact]
-    public void Both_settings_off_by_default_so_an_upgraded_config_launches_the_agent_unchanged()
+    public void A_fresh_config_uses_the_machine_root_store_and_hands_the_proxy_to_the_agent()
     {
-        var defaults = new AgentSettings();
-        defaults.UseWindowsTrustStore.Should().BeFalse();
-        defaults.UseConnectionProxy.Should().BeFalse();
+        var defaults = new ServiceSettings();
+        defaults.TrustStore.EffectiveType.Should().Be(TrustStoreSettings.DefaultType);
+        defaults.Proxy.ForAgent.Should().BeTrue();
+        defaults.Proxy.PassCredentials.Should().BeFalse();
 
         var plan = AgentProxyJvmOptions.Build(new ServiceSettings(), hasProxyCredentials: false);
-        plan.Arguments.Should().BeEmpty();
+        plan.Arguments.Should().Contain("-Djavax.net.ssl.trustStoreType=Windows-ROOT-LOCALMACHINE");
         plan.PassProxyCredentials.Should().BeFalse();
+        plan.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Everything_off_launches_the_agent_unchanged()
+    {
+        var plan = AgentProxyJvmOptions.Build(Settings(), hasProxyCredentials: false);
+        plan.Arguments.Should().BeEmpty();
         plan.Warnings.Should().BeEmpty();
     }
 
@@ -60,7 +71,7 @@ public class AgentProxyJvmOptionsTests
         var plan = AgentProxyJvmOptions.Build(Settings(trustStore: true, jvmArgs: userFlag + " -Xmx256m"), false);
 
         plan.Arguments.Should().BeEmpty("mixing the operator's trust store with ours would be a combination neither asked for");
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("Agent:UseWindowsTrustStore").And.Contain("wins");
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.TrustStore.TypePath).And.Contain("wins");
     }
 
     // ─── Proxy (#128) ───────────────────────────────────────────────────
@@ -123,7 +134,7 @@ public class AgentProxyJvmOptionsTests
     {
         var warnings = new List<string>();
         AgentProxyJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings).Should().Be("ok.corp|localhost|127.*|[::1]");
-        warnings.Should().ContainSingle().Which.Should().Contain("ProxyBypass");
+        warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.Proxy.BypassPath);
     }
 
     /// <summary>
@@ -139,7 +150,7 @@ public class AgentProxyJvmOptionsTests
         var warnings = new List<string>();
         AgentProxyJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings)
             .Should().Be($"{host}|ok.corp|localhost|127.*|[::1]");
-        warnings.Should().ContainSingle().Which.Should().Contain("ProxyBypass").And.Contain(entry)
+        warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.Proxy.BypassPath).And.Contain(entry)
             .And.Contain("every port");
     }
 
@@ -157,7 +168,7 @@ public class AgentProxyJvmOptionsTests
     [Fact]
     public void A_bypass_entry_with_a_port_counts_for_the_controller_host()
     {
-        AgentProxyJvmOptions.ControllerBypassesProxy("https://jenkins.corp:8443", "jenkins.corp:8443").Should().BeTrue(
+        AgentProxyJvmOptions.ControllerBypassesProxy("https://jenkins.corp:8443", List("jenkins.corp:8443")).Should().BeTrue(
             "the agent JVM now bypasses that host, so credentials must be withheld and NO_PROXY set as for any bypass");
     }
 
@@ -266,7 +277,7 @@ public class AgentProxyJvmOptionsTests
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: "proxy:3128", jvmArgs: "-Dhttp.proxyHost=elsewhere"), true);
 
-        plan.PassProxyCredentials.Should().BeFalse("credentials for Connection:Proxy must not go to another proxy");
+        plan.PassProxyCredentials.Should().BeFalse("credentials for Proxy:Url must not go to another proxy");
         plan.Warnings.Should().HaveCount(2);
     }
 
@@ -288,14 +299,14 @@ public class AgentProxyJvmOptionsTests
     [Fact]
     public void Passing_credentials_to_the_agent_is_opt_in_and_off_by_default()
     {
-        new AgentSettings().PassProxyCredentials.Should().BeFalse();
+        new ServiceSettings().Proxy.PassCredentials.Should().BeFalse();
 
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: "proxy:3128", passCredentials: false), hasProxyCredentials: true);
 
         plan.PassProxyCredentials.Should().BeFalse();
         plan.Arguments.Should().NotContain(a => a.Contains("proxyCredentials", StringComparison.Ordinal));
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("Agent:PassProxyCredentials is off");
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.Proxy.PassCredentialsPath + " is off");
     }
 
     [Theory]
@@ -312,7 +323,7 @@ public class AgentProxyJvmOptionsTests
             Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass, url: url), hasProxyCredentials: true);
 
         plan.PassProxyCredentials.Should().BeFalse("remoting's authenticator would offer them to the controller");
-        plan.Warnings.Should().ContainSingle().Which.Should().Contain("loopback or matched by Connection:ProxyBypass");
+        plan.Warnings.Should().ContainSingle().Which.Should().Contain("loopback or matched by " + ConfigKeys.Proxy.BypassPath);
     }
 
     [Theory]
@@ -334,7 +345,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("not a url", "", true)]
     public void ControllerBypassesProxy_follows_the_JVM_rules(string url, string bypass, bool expected)
     {
-        AgentProxyJvmOptions.ControllerBypassesProxy(url, bypass).Should().Be(expected);
+        AgentProxyJvmOptions.ControllerBypassesProxy(url, List(bypass)).Should().Be(expected);
     }
 
     [Fact]

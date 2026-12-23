@@ -5,24 +5,24 @@ namespace JenkinsAsService;
 /// <summary>
 /// Validates the mandatory <see cref="ServiceSettings"/> required to start the agent: the controller URL
 /// (present, parseable, with an explicit non-default port) and a non-empty secret, plus the proxy settings
-/// (a parseable explicit <c>Connection:Proxy</c>, and proxy credentials only with one) and the format of the
-/// native JVM settings (<c>Agent:MaxHeap</c>, <c>Agent:Encoding</c>) and the native remoting settings
-/// (<c>Agent:InternalDir</c>, <c>Agent:NoReconnectAfter</c>, the agent folders, <c>Connection:Tunnel</c>), the
+/// (a parseable explicit <c>Proxy:Url</c>, and proxy credentials only with one) and the format of the
+/// native JVM settings (<c>Jvm:MaxHeap</c>, <c>Jvm:Encoding</c>) and the native remoting settings
+/// (<c>Folders:Internal</c>, <c>Remoting:NoReconnectAfter</c>, the agent folders, <c>Inbound:Tunnel</c>), the
 /// connection endpoint and trust settings (<see cref="AgentConnectionOptions"/>), the remoting log files, the
-/// agent's resource limits and <c>Jenkins:Remoting</c>. In <c>Connection:Mode = Ssh</c> only what that mode reads
-/// is checked: the data folder, the stop timeout, <c>Recovery:MaxRetries</c> and <c>Logging:RetainedLogs</c>.
+/// agent's resource limits and <c>Jenkins:Remoting</c>. In <c>Mode = Ssh</c> only what that mode reads
+/// is checked: the data folder, the stop timeout, <c>Recovery:MaxRetries</c> and <c>Logging:Retained</c>.
 /// </summary>
 internal static class ServiceSettingsValidator
 {
     internal static void Validate(ServiceSettings settings)
     {
-        if (settings.Connection.Mode == ConnectionMode.Ssh)
+        if (settings.Mode == ConnectionMode.Ssh)
         {
             // The controller starts the agent over SSH: nothing here reads the URL, the secret or the inbound
             // agent's settings, so a stale value left in them from an Inbound install must not stop the service. A value
             // of the wrong type is still refused before this (ConfigValueTypes): that is a broken file in either mode.
             // The data folder still holds the service's logs.
-            if (DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is { } sshDataDirectoryProblem)
+            if (DataPaths.DataDirectoryProblem(settings.Folders.Data) is { } sshDataDirectoryProblem)
             {
                 throw new InvalidOperationException(sshDataDirectoryProblem);
             }
@@ -31,36 +31,36 @@ internal static class ServiceSettingsValidator
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(settings.Connection.Url))
+        if (string.IsNullOrWhiteSpace(settings.Url))
         {
-            throw new InvalidOperationException($"'{ConfigKeys.Connection.UrlPath}' is a mandatory field.");
+            throw new InvalidOperationException($"'{ConfigKeys.Url}' is a mandatory field.");
         }
 
-        if (string.IsNullOrWhiteSpace(settings.Secret.Value))
+        if (string.IsNullOrWhiteSpace(settings.Secret))
         {
-            throw new InvalidOperationException($"'{ConfigKeys.Secret.ValuePath}' is a mandatory field.");
+            throw new InvalidOperationException($"'{ConfigKeys.Secret}' is a mandatory field.");
         }
 
         // Validate the URL format up front with a friendly message (consistent with the other checks),
         // rather than letting a raw UriFormatException surface later from the worker/HTTP client. The rule
         // itself lives in ControllerUrl, shared with update-secret's verification before the value is written.
-        var problem = ControllerUrl.Check(settings.Connection.Url);
+        var problem = ControllerUrl.Check(settings.Url);
         if (problem != ControllerUrl.Problem.None)
         {
             throw new InvalidOperationException(
-                $"{ConfigKeys.Connection.UrlPath} {ControllerUrl.Describe(problem)}. Example: {ControllerUrl.Example}");
+                $"{ConfigKeys.Url} {ControllerUrl.Describe(problem)}. Example: {ControllerUrl.Example}");
         }
 
-        ValidateProxy(settings.Connection);
+        ValidateProxy(settings);
 
-        if (!CertificateThumbprintValidator.IsValid(settings.Connection.ControllerCertThumbprint))
+        if (!CertificateThumbprintValidator.IsValid(settings.ControllerCertThumbprint))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.ControllerCertThumbprintPath}' must be {CertificateThumbprintValidator.Format}. " +
+                $"'{ConfigKeys.ControllerCertThumbprint}' must be {CertificateThumbprintValidator.Format}. " +
                 "Leave it empty not to pin the agent.jar download.");
         }
 
-        if (DataPaths.DataDirectoryProblem(settings.Agent.DataDirectory) is { } dataDirectoryProblem)
+        if (DataPaths.DataDirectoryProblem(settings.Folders.Data) is { } dataDirectoryProblem)
         {
             throw new InvalidOperationException(dataDirectoryProblem);
         }
@@ -68,23 +68,24 @@ internal static class ServiceSettingsValidator
         // The JVM options behind these are built at every agent start; a bad value fails here, once, with the
         // setting named, instead of as a JVM that refuses to start and a watchdog restarting it forever.
         // The value itself is not echoed (see CLAUDE.md: messages name the setting and say why).
-        if (!AgentJvmOptions.IsValidMaxHeap(settings.Agent.MaxHeap))
+        if (!AgentJvmOptions.IsValidMaxHeap(settings.Jvm.MaxHeap))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.MaxHeapPath}' must be {AgentJvmOptions.MaxHeapFormat}. Leave it empty for the JVM default.");
+                $"'{ConfigKeys.Jvm.MaxHeapPath}' must be {AgentJvmOptions.MaxHeapFormat}. Leave it out for the JVM default.");
         }
 
-        if (!AgentJvmOptions.IsValidEncoding(settings.Agent.Encoding))
+        if (!AgentJvmOptions.IsValidEncoding(settings.Jvm.EffectiveEncoding))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.EncodingPath}' must be {AgentJvmOptions.EncodingFormat}. Leave it empty for the JVM default.");
+                $"'{ConfigKeys.Jvm.EncodingPath}' must be {AgentJvmOptions.EncodingFormat}. Use Off for the JVM default.");
         }
 
         ValidateRemoting(settings);
-        ValidateConnectionOptions(settings.Connection, settings.Agent.UseWindowsTrustStore);
-        ValidateAgentLogging(settings.Agent);
-        ValidateResourceLimits(settings.Agent);
-        ValidateJarUpdate(settings.Agent);
+        ValidateTrustStore(settings.EffectiveTrustStore);
+        ValidateConnectionOptions(settings);
+        ValidateAgentLogging(settings);
+        ValidateResourceLimits(settings);
+        ValidateJarUpdate(settings);
         ValidateRemotingProperties(settings.Remoting);
         ValidateServiceSettings(settings);
     }
@@ -92,7 +93,7 @@ internal static class ServiceSettingsValidator
     // What both modes read besides the data folder: the service's stop timeout, recovery and log retention.
     private static void ValidateServiceSettings(ServiceSettings settings)
     {
-        if (!ServiceLifecycle.IsValidStopTimeoutSeconds(settings.Service.StopTimeoutSeconds))
+        if (!ServiceLifecycle.IsValidStopTimeout(settings.Service.StopTimeout))
         {
             throw new InvalidOperationException(ServiceLifecycle.StopTimeoutProblem);
         }
@@ -103,126 +104,159 @@ internal static class ServiceSettingsValidator
                 $"'{ConfigKeys.Recovery.MaxRetriesPath}' must be {RecoverySettings.MaxRetriesFormat}.");
         }
 
-        if (!LoggingSettings.IsValidRetainedLogs(settings.Logging.RetainedLogs))
+        if (!LoggingSettings.IsValidRetained(settings.Logging.Retained))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Logging.RetainedLogsPath}' must be {LoggingSettings.RetainedLogsFormat} " +
-                $"(default {LoggingSettings.DefaultRetainedLogs}).");
+                $"'{ConfigKeys.Logging.RetainedPath}' must be {LoggingSettings.RetainedFormat} " +
+                $"(default {LoggingSettings.DefaultRetained}).");
         }
     }
 
 
     /// <summary>
-    /// The warning for a <c>Secret:Mode</c> that leaves the secrets readable by other local accounts, or
-    /// <see langword="null"/>. <c>EnvironmentVariable</c> stores the agent secret, and the proxy password, WebSocket
-    /// headers and HTTP password with it, as machine environment variables: they live under HKLM, which every local
-    /// user can read, and are copied into every process started afterwards. Logged at each service start and printed
-    /// by <c>update-secret</c> when it writes that mode; not refused, because existing installs rely on it.
+    /// The warning for secrets stored as <c>env:</c> (<see cref="SecretMode.EnvironmentVariable"/>), which leaves
+    /// them readable by other local accounts, or <see langword="null"/>: machine environment variables live under
+    /// HKLM, which every local user can read, and are copied into every process started afterwards. Logged at each
+    /// service start and printed by <c>update-secret</c> when it writes that protection; not refused, because existing
+    /// installs rely on it.
     /// </summary>
     internal static string? SecretModeWarning(SecretMode mode) => mode == SecretMode.EnvironmentVariable
-        ? $"'{ConfigKeys.Secret.ModePath}' is EnvironmentVariable: the agent secret (and the proxy password, WebSocket " +
-          "headers and HTTP password, when set) are machine environment variables, which every local user and every " +
-          "process can read. Use Dpapi, Tpm or CredentialManager unless no one else can log on to this machine."
+        ? "A secret is stored as an environment variable (env:): the agent secret, and the proxy password, WebSocket " +
+          "headers and HTTP password when set the same way, are machine environment variables, which every local user " +
+          "and every process can read. Use dpapi:, tpm: or credman: unless no one else can log on to this machine."
         : null;
 
+    /// <summary><see cref="SecretModeWarning(SecretMode)"/> for every secret <paramref name="settings"/> stores.</summary>
+    internal static string? SecretModeWarning(ServiceSettings settings) =>
+        ProtectedSetting.All.Select(p => p.StoredValue(settings)).Prepend(settings.Secret)
+            .Select(SecretReference.Parse)
+            .Any(r => !r.IsEmpty && r.Mode == SecretMode.EnvironmentVariable)
+            ? SecretModeWarning(SecretMode.EnvironmentVariable)
+            : null;
+
     /// <summary>
-    /// The warning for a plain-http <c>Connection:JnlpUrl</c>, or null: the JNLP file the agent fetches from it names
+    /// The warning for a plain-http <c>Inbound:JnlpUrl</c>, or null: the JNLP file the agent fetches from it names
     /// the endpoint and identity to connect to and can carry the agent secret, so on http it can be read and altered
-    /// in transit - the exposure the start-up warning on an http <c>Connection:Url</c> names. (HTTP Basic credentials
+    /// in transit - the exposure the start-up warning on an http <c>Url</c> names. (HTTP Basic credentials
     /// are refused with a JNLP URL.)
     /// </summary>
-    internal static string? JnlpUrlWarning(ConnectionSettings connection) =>
-        Uri.TryCreate(connection.JnlpUrl?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp
-            ? $"'{ConfigKeys.Connection.JnlpUrlPath}' uses http: the JNLP file the agent fetches from it, which names the " +
+    internal static string? JnlpUrlWarning(ServiceSettings connection) =>
+        Uri.TryCreate(connection.Inbound.JnlpUrl?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp
+            ? $"'{ConfigKeys.Inbound.JnlpUrlPath}' uses http: the JNLP file the agent fetches from it, which names the " +
               "endpoint to connect to and can carry the agent secret, travels unencrypted and can be read or altered. " +
               "Consider HTTPS."
             : null;
 
     /// <summary>
-    /// Why <c>Agent:JvmArguments</c> or <c>Agent:CustomArguments</c> cannot be used, or null. Shared with
-    /// <c>update-secret</c>, which refuses to write a value the service would then refuse to start with.
+    /// Why <c>Remoting:Arguments</c> cannot be used, or null. Shared with <c>update-secret</c>, which refuses to write
+    /// a value the service would then refuse to start with. The list form (#190) has no quoting, so only the
+    /// work-directory options the service resolves itself are judged.
     /// </summary>
-    internal static string? ArgumentsProblem(string? jvmArguments, string? customArguments)
-    {
-        // A quote left open swallows every argument after it into one, silently; most often a quoted folder ending in
-        // a backslash, whose \" reads as an escaped quote.
-        foreach (var (path, value) in new[]
-                 {
-                     (ConfigKeys.Agent.JvmArgumentsPath, jvmArguments),
-                     (ConfigKeys.Agent.CustomArgumentsPath, customArguments),
-                 })
-        {
-            if (AgentArgumentParser.HasUnclosedQuote(value))
-            {
-                return $"'{path}' has a double quote that is never closed. A quoted value ending in a backslash needs it "
-                       + "doubled (\"D:\\build tmp\\\\\"), since \\\" is an escaped quote.";
-            }
-        }
-
+    internal static string? ArgumentsProblem(IEnumerable<string?>? remotingArguments) =>
         // The service resolves these itself before every start (the folders it checks and protects), so a malformed
         // one is refused here by name rather than failing later as a path error.
-        return AgentRemotingOptions.OverridesProblem(
-            AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(customArguments)));
-    }
+        AgentRemotingOptions.OverridesProblem(
+            AgentRemotingOptions.OverridesIn(AgentArgumentParser.Parse(remotingArguments)));
 
     /// <summary>
-    /// <c>Connection:CaCertificate</c> with <c>Agent:UseWindowsTrustStore</c>, refused at start and by
-    /// <c>update-secret</c> before it writes: remoting adds the <c>-cert</c> certificate to a keystore of the JVM's
-    /// trust store type, and for Windows-ROOT that is a write into the Windows certificate store, not a private
-    /// copy. <see langword="null"/> when the pair is fine.
+    /// Why an argument line supplied as one string (<c>update-secret --custom-args</c>, split into the
+    /// <c>Remoting:Arguments</c> list) cannot be split, or null. A quote left open would swallow every argument after
+    /// it into one, silently; most often a quoted folder ending in a backslash, whose \" reads as an escaped quote.
     /// </summary>
-    internal static string? CaCertificateTrustConflict(string? caCertificate, bool useWindowsTrustStore) =>
-        !string.IsNullOrWhiteSpace(caCertificate) && useWindowsTrustStore
-            ? $"'{ConfigKeys.Connection.CaCertificatePath}' cannot be used with '{ConfigKeys.Agent.UseWindowsTrustStorePath}': " +
-              "import the CA into the Windows trust store and clear the certificate, or turn the Windows trust store off."
+    internal static string? ArgumentLineProblem(string line) =>
+        AgentArgumentParser.HasUnclosedQuote(line)
+            ? "has a double quote that is never closed. A quoted value ending in a backslash needs it doubled "
+              + "(\"D:\\build tmp\\\\\"), since \\\" is an escaped quote. Nothing was written."
             : null;
+
+    /// <summary>
+    /// <c>CaCertificate</c> with a Windows <c>TrustStore:Type</c>, refused at start and by <c>update-secret</c>
+    /// before it writes: remoting adds the <c>-cert</c> certificate to a keystore of the JVM's trust store type,
+    /// and for a Windows type that is a write into the Windows certificate store, not a private copy.
+    /// <see langword="null"/> when the pair is fine.
+    /// </summary>
+    internal static string? CaCertificateTrustConflict(string? caCertificate, TrustStoreSettings trustStore) =>
+        !string.IsNullOrWhiteSpace(caCertificate) && trustStore.For(caCertificate).IsSystemStore
+            ? $"'{ConfigKeys.CaCertificate}' cannot be used with '{ConfigKeys.TrustStore.TypePath}' {trustStore.EffectiveType}: " +
+              $"import the CA into that store and clear the certificate, or use a file type or {SettingValues.Off}."
+            : null;
+
+    /// <summary>
+    /// <c>TrustStore</c> (#189): a known type, and a file for a file type. The file itself is opened by the JVM.
+    /// </summary>
+    internal static void ValidateTrustStore(TrustStoreSettings trustStore)
+    {
+        if (!TrustStoreSettings.IsValidType(trustStore.Type))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.TrustStore.TypePath}' must be one of {TrustStoreSettings.TypeNames}.");
+        }
+
+        if (!AgentDirectories.IsValid(trustStore.Path))
+        {
+            throw new InvalidOperationException(FileRule(ConfigKeys.TrustStore.PathPath, @"ca\truststore.p12"));
+        }
+
+        if (trustStore.IsFile && string.IsNullOrWhiteSpace(trustStore.Path))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.TrustStore.TypePath}' {trustStore.EffectiveType} reads a file: set '{ConfigKeys.TrustStore.PathPath}'.");
+        }
+
+        if (!trustStore.IsFile && !string.IsNullOrWhiteSpace(trustStore.Path))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.TrustStore.PathPath}' is only read with a file '{ConfigKeys.TrustStore.TypePath}' " +
+                $"({string.Join(", ", TrustStoreSettings.FileTypes)}): clear it or change the type.");
+        }
+    }
 
     /// <summary>
     /// The connection settings of #114, #115, #120, #121 and #127: each value's own format, then the combinations
     /// remoting refuses (<see cref="AgentConnectionOptions.Conflict"/>). The protected values (WebSocket headers,
     /// HTTP password) are checked by the worker once resolved.
     /// </summary>
-    private static void ValidateConnectionOptions(ConnectionSettings connection, bool useWindowsTrustStore)
+    private static void ValidateConnectionOptions(ServiceSettings connection)
     {
         if (!IsValidAgentName(connection.AgentName))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.AgentNamePath}' must be a Jenkins node name: no control characters and none of " +
+                $"'{ConfigKeys.AgentName}' must be a Jenkins node name: no control characters and none of " +
                 $"{AgentNameForbidden}. Leave it empty to use the computer name.");
         }
 
-        if (!AgentConnectionOptions.IsValidDirect(connection.Direct))
+        if (!AgentConnectionOptions.IsValidDirect(connection.Inbound.Direct))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.DirectPath}' must be {AgentConnectionOptions.DirectFormat}. " +
-                $"Leave it empty to connect through {ConfigKeys.Connection.UrlPath}.");
+                $"'{ConfigKeys.Inbound.DirectPath}' must be {AgentConnectionOptions.DirectFormat}. " +
+                $"Leave it empty to connect through {ConfigKeys.Url}.");
         }
 
-        if (!AgentConnectionOptions.IsValidInstanceIdentity(connection.InstanceIdentity))
+        if (!AgentConnectionOptions.IsValidInstanceIdentity(connection.Inbound.InstanceIdentity))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.InstanceIdentityPath}' must be {AgentConnectionOptions.InstanceIdentityFormat}.");
+                $"'{ConfigKeys.Inbound.InstanceIdentityPath}' must be {AgentConnectionOptions.InstanceIdentityFormat}.");
         }
 
-        if (!AgentConnectionOptions.IsValidJnlpUrl(connection.JnlpUrl))
+        if (!AgentConnectionOptions.IsValidJnlpUrl(connection.Inbound.JnlpUrl))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.JnlpUrlPath}' must be {AgentConnectionOptions.JnlpUrlFormat}. " +
+                $"'{ConfigKeys.Inbound.JnlpUrlPath}' must be {AgentConnectionOptions.JnlpUrlFormat}. " +
                 "Leave it empty for the modern connection.");
         }
 
-        if (!AgentConnectionOptions.IsValidHttpUsername(connection.HttpUsername))
+        if (!AgentConnectionOptions.IsValidHttpUsername(connection.HttpAuth.Username))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.HttpUsernamePath}' must be {AgentConnectionOptions.HttpUsernameFormat}.");
+                $"'{ConfigKeys.HttpAuth.UsernamePath}' must be {AgentConnectionOptions.HttpUsernameFormat}.");
         }
 
         if (!AgentDirectories.IsValid(connection.CaCertificate))
         {
-            throw new InvalidOperationException(FileRule(ConfigKeys.Connection.CaCertificatePath, @"ca\controller-ca.pem"));
+            throw new InvalidOperationException(FileRule(ConfigKeys.CaCertificate, @"ca\controller-ca.pem"));
         }
 
-        if (CaCertificateTrustConflict(connection.CaCertificate, useWindowsTrustStore) is { } trustConflict)
+        if (CaCertificateTrustConflict(connection.CaCertificate, connection.TrustStore) is { } trustConflict)
         {
             throw new InvalidOperationException(trustConflict);
         }
@@ -242,68 +276,68 @@ internal static class ServiceSettingsValidator
         string.IsNullOrWhiteSpace(name)
         || (name.Trim().AsSpan().IndexOfAny(AgentNameForbidden) < 0 && !name.Any(char.IsControl));
 
-    // Agent:RemotingLogFile and Agent:LoggingConfig (#125): file paths, with the agent folders' path rule.
-    private static void ValidateAgentLogging(AgentSettings agent)
+    // Remoting:LogFile and Remoting:LoggingConfig (#125): file paths, with the agent folders' path rule.
+    private static void ValidateAgentLogging(ServiceSettings agent)
     {
-        if (!AgentDirectories.IsValid(agent.RemotingLogFile))
+        if (!AgentDirectories.IsValid(agent.Remoting.LogFile))
         {
-            throw new InvalidOperationException(FileRule(ConfigKeys.Agent.RemotingLogFilePath, @"logs\remoting.log"));
+            throw new InvalidOperationException(FileRule(ConfigKeys.Remoting.LogFilePath, @"logs\remoting.log"));
         }
 
-        if (!AgentDirectories.IsValid(agent.LoggingConfig))
+        if (!AgentDirectories.IsValid(agent.Remoting.LoggingConfig))
         {
-            throw new InvalidOperationException(FileRule(ConfigKeys.Agent.LoggingConfigPath, "remoting-logging.properties"));
+            throw new InvalidOperationException(FileRule(ConfigKeys.Remoting.LoggingConfigPath, "remoting-logging.properties"));
         }
     }
 
-    // Agent:PriorityClass, JobMemoryLimitMb and CpuRatePercent (#136).
-    private static void ValidateResourceLimits(AgentSettings agent)
+    // Limits (#136).
+    private static void ValidateResourceLimits(ServiceSettings agent)
     {
-        if (!Enum.IsDefined(agent.PriorityClass))
+        if (!Enum.IsDefined(agent.Limits.Priority))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.PriorityClassPath}' must be {AgentJobLimits.PriorityNames}.");
+                $"'{ConfigKeys.Limits.PriorityPath}' must be {AgentJobLimits.PriorityNames}.");
         }
 
-        if (!AgentJobLimits.IsValidMemoryLimit(agent.JobMemoryLimitMb))
+        if (!AgentJobLimits.IsValidMemoryLimit(agent.Limits.MemoryMb))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.JobMemoryLimitMbPath}' must be " +
+                $"'{ConfigKeys.Limits.MemoryMbPath}' must be " +
                 $"{AgentJobLimits.MemoryLimitRange(AgentJobLimits.EffectiveMaxMemoryLimitMb)}.");
         }
 
-        if (!AgentJobLimits.IsValidCpuRate(agent.CpuRatePercent))
+        if (!AgentJobLimits.IsValidCpuRate(agent.Limits.CpuPercent))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.CpuRatePercentPath}' must be {AgentJobLimits.CpuRateFormat}.");
+                $"'{ConfigKeys.Limits.CpuPercentPath}' must be {AgentJobLimits.CpuRateFormat}.");
         }
     }
 
-    // Agent:JarCheckIntervalMinutes and JarUpdateIdleMinutes: checked even with AutoUpdateJar off, so turning it on
+    // JarUpdate:CheckEvery and IdleFor: checked even with JarUpdate:Enabled off, so turning it on
     // later cannot be what first reveals a bad value.
-    private static void ValidateJarUpdate(AgentSettings agent)
+    private static void ValidateJarUpdate(ServiceSettings agent)
     {
-        if (!AgentJarUpdate.IsValidCheckInterval(agent.JarCheckIntervalMinutes))
+        if (!AgentJarUpdate.IsValidCheckInterval(agent.JarUpdate.CheckEvery))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.JarCheckIntervalMinutesPath}' must be {AgentJarUpdate.CheckIntervalFormat}.");
+                $"'{ConfigKeys.JarUpdate.CheckEveryPath}' must be {AgentJarUpdate.CheckIntervalFormat}.");
         }
 
-        if (!AgentJarUpdate.IsValidIdle(agent.JarUpdateIdleMinutes))
+        if (!AgentJarUpdate.IsValidIdle(agent.JarUpdate.IdleFor))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.JarUpdateIdleMinutesPath}' must be {AgentJarUpdate.IdleFormat}.");
+                $"'{ConfigKeys.JarUpdate.IdleForPath}' must be {AgentJarUpdate.IdleFormat}.");
         }
     }
 
-    // Jenkins:Remoting (#119).
+    // Remoting (#119).
     private static void ValidateRemotingProperties(RemotingSettings remoting)
     {
-        if (!AgentRemotingProperties.IsValidSocketTimeout(remoting.SocketTimeoutMs))
+        if (!AgentRemotingProperties.IsValidSocketTimeout(remoting.SocketTimeout))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Remoting.SocketTimeoutMsPath}' must be {AgentRemotingProperties.SocketTimeoutFormat} " +
-                $"(default {AgentRemotingProperties.DefaultSocketTimeoutMs}).");
+                $"'{ConfigKeys.Remoting.SocketTimeoutPath}' must be {AgentRemotingProperties.SocketTimeoutFormat} " +
+                $"(default {AgentRemotingProperties.DefaultSocketTimeout}).");
         }
     }
 
@@ -316,26 +350,26 @@ internal static class ServiceSettingsValidator
     /// </summary>
     private static void ValidateRemoting(ServiceSettings settings)
     {
-        var agent = settings.Agent;
-        if (!AgentRemotingOptions.IsValidInternalDir(agent.InternalDir))
+        var agent = settings;
+        if (!AgentRemotingOptions.IsValidInternalDir(agent.Folders.Internal))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.InternalDirPath}' must be {AgentRemotingOptions.InternalDirFormat}. " +
+                $"'{ConfigKeys.Folders.InternalPath}' must be {AgentRemotingOptions.InternalDirFormat}. " +
                 "Leave it empty for remoting's default.");
         }
 
-        if (!AgentRemotingOptions.IsValidNoReconnectAfter(agent.NoReconnectAfter))
+        if (!AgentRemotingOptions.IsValidNoReconnectAfter(agent.Remoting.NoReconnectAfter))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Agent.NoReconnectAfterPath}' must be {AgentRemotingOptions.NoReconnectAfterFormat}. " +
+                $"'{ConfigKeys.Remoting.NoReconnectAfterPath}' must be {AgentRemotingOptions.NoReconnectAfterFormat}. " +
                 "Leave it empty to reconnect for ever.");
         }
 
         foreach (var (path, value) in new[]
                  {
-                     (ConfigKeys.Agent.JarCacheDirectoryPath, agent.JarCacheDirectory),
-                     (ConfigKeys.Agent.TempDirectoryPath, agent.TempDirectory),
-                     (ConfigKeys.Agent.HomeDirectoryPath, agent.HomeDirectory),
+                     (ConfigKeys.Folders.JarCachePath, agent.Folders.JarCache),
+                     (ConfigKeys.Folders.TempPath, agent.Folders.Temp),
+                     (ConfigKeys.Folders.HomePath, agent.Folders.Home),
                  })
         {
             if (!AgentDirectories.IsValid(value))
@@ -345,38 +379,38 @@ internal static class ServiceSettingsValidator
             }
         }
 
-        if (ArgumentsProblem(agent.JvmArguments, agent.CustomArguments) is { } argumentsProblem)
+        if (ArgumentsProblem(agent.Remoting.Arguments) is { } argumentsProblem)
         {
             throw new InvalidOperationException(argumentsProblem);
         }
 
-        var tunnel = settings.Connection.Tunnel;
+        var tunnel = settings.Inbound.Tunnel;
         if (!AgentRemotingOptions.IsValidTunnel(tunnel))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Connection.TunnelPath}' must be {AgentRemotingOptions.TunnelFormat}. Leave it empty for no tunnel.");
+                $"'{ConfigKeys.Inbound.TunnelPath}' must be {AgentRemotingOptions.TunnelFormat}. Leave it empty for no tunnel.");
         }
 
-        if (AgentRemotingOptions.TunnelConflict(tunnel, settings.Connection.Method) is { } conflict)
+        if (AgentRemotingOptions.TunnelConflict(tunnel, settings.Inbound.Method) is { } conflict)
         {
             throw new InvalidOperationException(conflict);
         }
     }
 
     /// <summary>
-    /// An explicit <c>Connection:Proxy</c> must parse (it now also feeds the agent's JVM flags, so a bad value
+    /// An explicit <c>Proxy:Url</c> must parse (it now also feeds the agent's JVM flags, so a bad value
     /// must stop the service rather than look like an unreachable controller), and the proxy credentials follow
     /// <see cref="ProxyCredentialRules"/>. The resolved password is checked by the worker after decryption.
     /// </summary>
-    private static void ValidateProxy(ConnectionSettings connection)
+    private static void ValidateProxy(ServiceSettings connection)
     {
-        if (ProxyResolver.ClassifyMode(connection.Proxy) == ProxyMode.Explicit)
+        if (ProxyResolver.ClassifyMode(connection.Proxy.Url) == ProxyMode.Explicit)
         {
-            ProxyResolver.ParseAddress(connection.Proxy); // throws InvalidOperationException with the reason
+            ProxyResolver.ParseAddress(connection.Proxy.Url); // throws InvalidOperationException with the reason
         }
 
         var problem = ProxyCredentialRules.CheckSettings(
-            connection.Proxy, connection.ProxyUsername, !string.IsNullOrWhiteSpace(connection.ProxyPassword));
+            connection.Proxy.Url, connection.Proxy.Username, !string.IsNullOrWhiteSpace(connection.Proxy.Password));
         if (problem is not null)
         {
             throw new InvalidOperationException(problem);

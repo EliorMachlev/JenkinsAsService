@@ -3,7 +3,7 @@
 namespace JenkinsAsService;
 
 /// <summary>
-/// The one statement of what a usable <c>Connection:Url</c> is: an absolute URL whose port is written out.
+/// The one statement of what a usable <c>Url</c> is: an absolute URL whose port is written out.
 /// Shared by <see cref="ServiceSettingsValidator"/> (service start) and <see cref="UpdateSecretVerifier"/>
 /// (<c>update-secret</c>, before the value is written), so the CLI cannot accept a URL the service then
 /// refuses at startup. The verifier is deliberately a little STRICTER than this rule: it also requires a host
@@ -52,7 +52,7 @@ internal static class ControllerUrl
         return url.Trim().IndexOfAny(['?', '#']) >= 0 ? Problem.HasQueryOrFragment : Problem.None;
     }
 
-    /// <summary>The reason, phrased to follow the setting or option name: "Connection:Url {reason}".</summary>
+    /// <summary>The reason, phrased to follow the setting or option name: "Url {reason}".</summary>
     internal static string Describe(Problem problem) => problem switch
     {
         Problem.NotAbsolute => "is not a valid absolute URL",

@@ -55,7 +55,7 @@
     <h2 id="configuration-types">Configuration types</h2>
 
     <h3 id="servicesettings"><code>ServiceSettings</code></h3>
-    <p><strong>File:</strong> <code>ServiceSettings.cs</code>. POCO bound from the <code>Jenkins</code> section of <code>appsettings.json</code> via <code>IOptions&lt;ServiceSettings&gt;</code>, grouped into six sub-objects. Descriptions and guidance live in <a href="configuration.html#settings-reference">Configuration &rarr; Settings reference</a>; this table is the type/default view.</p>
+    <p><strong>File:</strong> <code>ServiceSettings.cs</code>. POCO bound via <code>IOptions&lt;ServiceSettings&gt;</code> from the root of the version 2 <code>appsettings.json</code>, which <code>JenkinsConfigFile</code> flattens under the <code>Jenkins</code> configuration prefix (so <code>Jenkins__Proxy__Url</code> overrides <code>Proxy:Url</code>). Root keys plus one sub-object per group; a missing or <code>null</code> key keeps the property default. The main rows: Descriptions and guidance live in <a href="configuration.html#settings-reference">Configuration &rarr; Settings reference</a>; this table is the type/default view.</p>
 
     <div class="table-wrap">
       <table>
@@ -68,29 +68,36 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>Connection.Url</code></td><td><code>string</code></td><td><code>""</code></td><td>Required; must carry an explicit port</td></tr>
-          <tr><td><code>Connection.Method</code></td><td><code>ConnectionMethod</code></td><td><code>Auto</code></td><td><code>Auto</code> / <code>WebSocket</code> / <code>Https</code> (direct TCP inbound)</td></tr>
-          <tr><td><code>Connection.AgentName</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty resolves to <code>Environment.MachineName</code> at startup</td></tr>
-          <tr><td><code>Connection.ControllerCertThumbprint</code></td><td><code>string</code></td><td><code>""</code></td><td>SHA-256 pin for the <code>agent.jar</code> download</td></tr>
-          <tr><td><code>Secret.Value</code></td><td><code>string</code></td><td><code>""</code></td><td>Required; secret, ciphertext, env-var name or credential target per <code>Mode</code></td></tr>
-          <tr><td><code>Secret.Mode</code></td><td><code>SecretMode</code></td><td><code>Unprotected</code></td><td><code>Unprotected</code> / <code>Dpapi</code> / <code>Tpm</code> / <code>EnvironmentVariable</code> / <code>CredentialManager</code></td></tr>
-          <tr><td><code>Secret.DpapiScope</code></td><td><code>DpapiScope</code></td><td><code>Machine</code></td><td>Used only when <code>Mode</code> is <code>Dpapi</code></td></tr>
-          <tr><td><code>Secret.ViaFile</code></td><td><code>bool</code></td><td><code>true</code></td><td>Pass the secret as <code>-secret @&lt;file&gt;</code></td></tr>
-          <tr><td><code>Agent.JavaPath</code></td><td><code>string</code></td><td><code>""</code></td><td>JDK <code>bin</code> folder; empty falls back to <code>JAVA_HOME</code></td></tr>
-          <tr><td><code>Agent.CustomArguments</code></td><td><code>string</code></td><td><code>""</code></td><td>Split by <code>AgentArgumentParser</code></td></tr>
-          <tr><td><code>Agent.DataDirectory</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty resolves to <code>%ProgramData%\JenkinsAsService</code></td></tr>
-          <tr><td><code>Hardening.SanitizeEnvironment</code></td><td><code>bool</code></td><td><code>true</code></td><td>Deny-by-default environment for the agent child</td></tr>
-          <tr><td><code>Hardening.AllowedEnvironmentVariables</code></td><td><code>string</code></td><td><code>""</code></td><td><code>;</code>/<code>,</code>-separated extra names, case-insensitive</td></tr>
-          <tr><td><code>Logging.DebugMode</code></td><td><code>bool</code></td><td><code>false</code></td><td>Serilog minimum level <code>Debug</code>; re-read while running via <a href="#loglevelcontroller"><code>LogLevelController</code></a></td></tr>
-          <tr><td><code>Logging.CompactLog</code></td><td><code>bool</code></td><td><code>false</code></td><td>CLEF JSON (<code>agent.clef</code>) instead of <code>agent.log</code></td></tr>
-          <tr><td><code>Logging.RetainedLogs</code></td><td><code>int</code></td><td><code>3</code></td><td>Rolled files kept; oldest permanently deleted</td></tr>
+          <tr><td><code>Url</code></td><td><code>string</code></td><td><code>""</code></td><td>Required; must carry an explicit port</td></tr>
+          <tr><td><code>Mode</code></td><td><code>ConnectionMode</code></td><td><code>Inbound</code></td><td><code>Inbound</code> / <code>Ssh</code></td></tr>
+          <tr><td><code>AgentName</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty resolves to <code>Environment.MachineName</code> at startup</td></tr>
+          <tr><td><code>Secret</code></td><td><code>string</code></td><td><code>""</code></td><td>Required in Inbound mode; <code>scheme:value</code>, read by <code>SecretReference.Parse</code></td></tr>
+          <tr><td><code>ControllerCertThumbprint</code></td><td><code>string</code></td><td><code>""</code></td><td>SHA-256 pin for the <code>agent.jar</code> download</td></tr>
+          <tr><td><code>Inbound.Method</code></td><td><code>ConnectionMethod</code></td><td><code>Auto</code></td><td><code>Auto</code> / <code>WebSocket</code> / <code>Https</code> (direct TCP inbound)</td></tr>
+          <tr><td><code>Inbound.SecretViaFile</code></td><td><code>bool</code></td><td><code>true</code></td><td>Pass the secret as <code>-secret @&lt;file&gt;</code></td></tr>
+          <tr><td><code>Proxy.Url</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty = system proxy; <code>direct</code> = none</td></tr>
+          <tr><td><code>Proxy.ForAgent</code></td><td><code>bool</code></td><td><code>true</code></td><td>Give the agent JVM the proxy</td></tr>
+          <tr><td><code>Jvm.Path</code></td><td><code>string</code></td><td><code>""</code></td><td>JDK <code>bin</code> folder; empty falls back to <code>JAVA_HOME</code></td></tr>
+          <tr><td><code>Jvm.Arguments</code></td><td><code>string[]</code></td><td><code>[]</code></td><td>One JVM option per element</td></tr>
+          <tr><td><code>Jvm.OnOutOfMemory</code></td><td><code>OutOfMemoryAction</code></td><td><code>Off</code></td><td><code>Off</code> / <code>Exit</code> / <code>HeapDump</code> / <code>Both</code></td></tr>
+          <tr><td><code>TrustStore.Type</code></td><td><code>string?</code></td><td><code>null</code></td><td><code>null</code> = <code>Windows-ROOT-LOCALMACHINE</code> (<code>Off</code> with a <code>CaCertificate</code>); see <code>EffectiveType</code></td></tr>
+          <tr><td><code>Remoting.Arguments</code></td><td><code>string[]</code></td><td><code>[]</code></td><td>Extra <code>agent.jar</code> arguments</td></tr>
+          <tr><td><code>Remoting.SocketTimeout</code></td><td><code>Duration</code></td><td><code>30m</code></td><td><code>Duration</code>: a number with <code>ms</code>/<code>s</code>/<code>m</code>/<code>h</code>/<code>d</code></td></tr>
+          <tr><td><code>Folders.Data</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty resolves to <code>%ProgramData%\JenkinsAsService</code></td></tr>
+          <tr><td><code>Environment.Sanitize</code></td><td><code>bool</code></td><td><code>true</code></td><td>Deny-by-default environment for the agent child</td></tr>
+          <tr><td><code>Environment.Allowed</code></td><td><code>string[]</code></td><td><code>[]</code></td><td>Extra names, case-insensitive</td></tr>
+          <tr><td><code>Logging.Level</code></td><td><code>ServiceLogLevel</code></td><td><code>Information</code></td><td><code>Information</code> / <code>Debug</code>; re-read while running via <a href="#loglevelcontroller"><code>LogLevelController</code></a></td></tr>
+          <tr><td><code>Logging.Compact</code></td><td><code>bool</code></td><td><code>false</code></td><td>CLEF JSON (<code>agent.clef</code>) instead of <code>agent.log</code></td></tr>
+          <tr><td><code>Logging.Retained</code></td><td><code>int</code></td><td><code>3</code></td><td>Rolled files kept; oldest permanently deleted</td></tr>
           <tr><td><code>Recovery.MaxRetries</code></td><td><code>int</code></td><td><code>0</code></td><td>Consecutive <em>crashes</em> before give-up; <code>0</code> = infinite</td></tr>
+          <tr><td><code>Service.StopTimeout</code></td><td><code>Duration</code></td><td><code>10s</code></td><td>0 to 600 seconds</td></tr>
+          <tr><td><code>Telemetry</code></td><td><code>TelemetrySettings</code></td><td></td><td>See <a href="#telemetrysettings">below</a></td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 id="telemetrysettings"><code>TelemetrySettings</code></h3>
-    <p><strong>File:</strong> <code>TelemetrySettings.cs</code>. Read from the <code>Telemetry</code> section in <code>Program.cs</code> via <code>GetSection(...).Get&lt;TelemetrySettings&gt;()</code> &mdash; it gates OTel registration at host-build time, so it is not registered as an <code>IOptions&lt;&gt;</code> service.</p>
+    <p><strong>File:</strong> <code>TelemetrySettings.cs</code>. Read from the <code>Telemetry</code> group (<code>Jenkins:Telemetry</code>, <code>ConfigKeys.TelemetrySection</code>) in <code>Program.cs</code> via <code>GetSection(...).Get&lt;TelemetrySettings&gt;()</code> &mdash; it gates OTel registration at host-build time, so it is not registered as an <code>IOptions&lt;&gt;</code> service.</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -105,7 +112,7 @@
     </div>
 
     <h3 id="configkeys"><code>ConfigKeys</code></h3>
-    <p><strong>File:</strong> <code>ConfigKeys.cs</code>. Central constants for every section and key name (<code>ConfigKeys.Agent.DataDirectoryPath</code>, <code>ConfigKeys.Logging.CompactLogPath</code>, &hellip;), mirroring the POCO tree. Configuration binding is by name and typos are silent, so <strong>use these constants rather than string literals</strong> anywhere config paths are needed.</p>
+    <p><strong>File:</strong> <code>ConfigKeys.cs</code>. Central constants for every section and key name (<code>ConfigKeys.Folders.DataPath</code>, <code>ConfigKeys.Logging.CompactPath</code>, &hellip;), mirroring the POCO tree. Configuration binding is by name and typos are silent, so <strong>use these constants rather than string literals</strong> anywhere config paths are needed.</p>
 
     <hr>
 
@@ -121,12 +128,12 @@
           <tr>
             <td><code>ServiceSettingsValidator</code></td>
             <td><code>Validate(ServiceSettings)</code></td>
-            <td>Throws <code>InvalidOperationException</code> with an operator-facing message when <code>Connection:Url</code> or <code>Secret:Value</code> is empty, the URL is not absolute, or the URL carries no explicit port. The port check inspects the <em>authority of the original string</em> (skipping any IPv6 <code>[...]</code> literal), not <code>Uri.IsDefaultPort</code>, so an explicitly written <code>:443</code> is accepted while an omitted port is rejected. Called from the <code>Program.cs</code> pre-flight and again in the worker. The URL rule itself is <code>ControllerUrl</code>, shared with <code>update-secret</code>'s verification. In <code>Connection:Mode = Ssh</code> it checks only the data folder, the stop timeout, <code>Recovery:MaxRetries</code> and <code>Logging:RetainedLogs</code>. That exemption covers these startup rules only: <code>ConfigValueTypes</code> runs before it in both modes and still refuses a value of the wrong type in any setting, active or not.</td>
+            <td>Throws <code>InvalidOperationException</code> with an operator-facing message when <code>Url</code> or <code>Secret</code> is empty, the URL is not absolute, or the URL carries no explicit port. The port check inspects the <em>authority of the original string</em> (skipping any IPv6 <code>[...]</code> literal), not <code>Uri.IsDefaultPort</code>, so an explicitly written <code>:443</code> is accepted while an omitted port is rejected. Called from the <code>Program.cs</code> pre-flight and again in the worker. The URL rule itself is <code>ControllerUrl</code>, shared with <code>update-secret</code>'s verification. In <code>Mode = Ssh</code> it checks only the data folder, the stop timeout, <code>Recovery:MaxRetries</code> and <code>Logging:Retained</code>. That exemption covers these startup rules only: <code>ConfigValueTypes</code> runs before it in both modes and still refuses a value of the wrong type in any setting, active or not.</td>
           </tr>
           <tr>
             <td><code>ControllerUrl</code></td>
             <td><code>Check(url)</code>, <code>Describe(problem)</code>, <code>WithoutUserInfo(url)</code></td>
-            <td>The one statement of a usable <code>Connection:Url</code> (absolute, explicitly written port), used by both <code>ServiceSettingsValidator</code> and <code>UpdateSecretVerifier</code> so the CLI cannot accept a URL the service then refuses. <code>WithoutUserInfo</code> strips <code>user:pass@</code> textually, so even an unparseable URL is shown without credentials.</td>
+            <td>The one statement of a usable <code>Url</code> (absolute, explicitly written port), used by both <code>ServiceSettingsValidator</code> and <code>UpdateSecretVerifier</code> so the CLI cannot accept a URL the service then refuses. <code>WithoutUserInfo</code> strips <code>user:pass@</code> textually, so even an unparseable URL is shown without credentials.</td>
           </tr>
           <tr>
             <td><code>UpdateSecretVerifier</code></td>
@@ -146,17 +153,17 @@
           <tr>
             <td><code>JavaRuntimeInfo</code></td>
             <td><code>Read(exePath, source, readFile?, fileExists?)</code>, <code>Describe()</code>; <code>JavaPathResolver.SourceOf(configuredPath, javaHome, resolvedExe)</code></td>
-            <td>What both workers log about Java at start (and the SSH health check on change): how it was found (<code>Agent:JavaPath</code>, <code>JAVA_HOME</code> or <code>JAVA_HOME\bin</code>), the full <code>java.exe</code> path, the version, JDK or JRE (<code>javac.exe</code> beside it), and the distribution named from the <code>release</code> file's <code>IMPLEMENTOR</code> / <code>IMPLEMENTOR_VERSION</code> (Amazon Corretto, Eclipse Temurin, Microsoft, Azul Zulu, Oracle OpenJDK or Oracle JDK, &hellip;). Never throws; unknown fields read as unknown.</td>
+            <td>What both workers log about Java at start (and the SSH health check on change): how it was found (<code>Jvm:Path</code>, <code>JAVA_HOME</code> or <code>JAVA_HOME\bin</code>), the full <code>java.exe</code> path, the version, JDK or JRE (<code>javac.exe</code> beside it), and the distribution named from the <code>release</code> file's <code>IMPLEMENTOR</code> / <code>IMPLEMENTOR_VERSION</code> (Amazon Corretto, Eclipse Temurin, Microsoft, Azul Zulu, Oracle OpenJDK or Oracle JDK, &hellip;). Never throws; unknown fields read as unknown.</td>
           </tr>
           <tr>
             <td><code>AgentJvmOptions</code></td>
             <td><code>Build(agent, javaMajor, heapDumpDir, userJvmArgs, tempDir?, homeDir?, remoting?)</code>, <code>IsValidMaxHeap</code>, <code>IsValidEncoding</code></td>
-            <td>The JVM options behind <code>Agent:MaxHeap</code> / <code>ExitOnOutOfMemory</code> / <code>HeapDumpOnOutOfMemory</code> / <code>Encoding</code>, <code>java.io.tmpdir</code> / <code>user.home</code> from <code>Agent:TempDirectory</code> / <code>HomeDirectory</code>, the <code>Jenkins:Remoting</code> properties, the encoding properties per JDK, and the conflicts with <code>Agent:JvmArguments</code> (same key: the user's value wins). Pure.</td>
+            <td>The JVM options behind <code>Jvm:MaxHeap</code> / <code>OnOutOfMemory</code> / <code>Encoding</code>, <code>java.io.tmpdir</code> / <code>user.home</code> from <code>Folders:Temp</code> / <code>Home</code>, the <code>Remoting</code> properties, the encoding properties per JDK, and the conflicts with <code>Jvm:Arguments</code> (same key: the user's value wins). Pure.</td>
           </tr>
           <tr>
             <td><code>AgentRemotingOptions</code></td>
             <td><code>IsValidInternalDir</code>, <code>IsValidNoReconnectAfter</code>, <code>IsValidTunnel</code>, <code>ParseHostPort</code>, <code>TunnelConflict(tunnel, method)</code></td>
-            <td>The remoting flag names and the rules for <code>Agent:InternalDir</code> (remoting's <code>[a-zA-Z0-9._-]</code>, 64 chars), <code>Agent:NoReconnectAfter</code> (a unit-suffixed duration or ISO-8601, at least one minute; a bare number is refused) and <code>Connection:Tunnel</code> (<code>HOST:PORT</code>, either side may be empty; not with WebSocket). <code>ParseHostPort</code> is the one <code>HOST:PORT</code> / <code>[IPv6]:PORT</code> parse, behind the tunnel and <code>Connection:Direct</code> checks and the worker's probe of the direct endpoint. Pure; shared by the validator and <code>update-secret</code>.</td>
+            <td>The remoting flag names and the rules for <code>Folders:Internal</code> (remoting's <code>[a-zA-Z0-9._-]</code>, 64 chars), <code>Remoting:NoReconnectAfter</code> (a unit-suffixed duration or ISO-8601, at least one minute; a bare number is refused) and <code>Inbound:Tunnel</code> (<code>HOST:PORT</code>, either side may be empty; not with WebSocket). <code>ParseHostPort</code> is the one <code>HOST:PORT</code> / <code>[IPv6]:PORT</code> parse, behind the tunnel and <code>Inbound:Direct</code> checks and the worker's probe of the direct endpoint. Pure; shared by the validator and <code>update-secret</code>.</td>
           </tr>
           <tr>
             <td><code>AgentDirectories</code></td>
@@ -176,7 +183,7 @@
           <tr>
             <td><code>CaCertificateFile</code></td>
             <td><code>Load(path, out extraCertificates)</code>, <code>Parse(bytes, out extraCertificates)</code></td>
-            <td>Reads <code>Connection:CaCertificate</code> the way remoting does: the first certificate of a PEM or DER file under 64&nbsp;KB. Throws naming the setting otherwise.</td>
+            <td>Reads <code>CaCertificate</code> the way remoting does: the first certificate of a PEM or DER file under 64&nbsp;KB. Throws naming the setting otherwise.</td>
           </tr>
           <tr>
             <td><code>JarDownloadTrust</code></td>
@@ -186,12 +193,12 @@
           <tr>
             <td><code>RemotingLog</code></td>
             <td><code>Rotate(path, retained, warn)</code>, <code>Numbered(path, n)</code>, <code>DebugConfig</code></td>
-            <td>Keeps earlier <code>Agent:RemotingLogFile</code> runs (remoting truncates it) and holds the <code>FINE</code> logging config written for <code>Logging:DebugMode</code>. Never throws.</td>
+            <td>Keeps earlier <code>Remoting:LogFile</code> runs (remoting truncates it) and holds the <code>FINE</code> logging config written for <code>Logging:Level</code>. Never throws.</td>
           </tr>
           <tr>
             <td><code>AgentJobLimits</code></td>
             <td><code>From(agent)</code>, <code>IsValidMemoryLimit</code>, <code>IsValidCpuRate</code>, <code>ReachedMemoryLimit(peak)</code></td>
-            <td><code>Agent:PriorityClass</code>, <code>JobMemoryLimitMb</code> and <code>CpuRatePercent</code>, applied by <code>AgentJobObject</code> to the agent's whole process tree.</td>
+            <td><code>Limits:Priority</code>, <code>JobMemoryLimitMb</code> and <code>CpuRatePercent</code>, applied by <code>AgentJobObject</code> to the agent's whole process tree.</td>
           </tr>
           <tr>
             <td><code>AgentRemotingProperties</code></td>
@@ -211,17 +218,17 @@
           <tr>
             <td><code>AgentArgumentParser</code></td>
             <td><code>Parse(string?)</code> &rarr; <code>List&lt;string&gt;</code>, <code>LastOptionValue(args, option)</code></td>
-            <td>Splits <code>Agent:CustomArguments</code> on whitespace while honouring double-quoted values (spaces preserved) and escaped quotes (<code>\"</code> &rarr; <code>"</code>). Null/empty yields an empty list. <code>LastOptionValue</code> reads the last <code>-option value</code> (or <code>-option=value</code>) of a parsed list, as remoting does; <code>AgentJvmOptions.LastPropertyValue</code> does the same for a <code>-Dname=value</code>.</td>
+            <td>Splits <code>Remoting:Arguments</code> on whitespace while honouring double-quoted values (spaces preserved) and escaped quotes (<code>\"</code> &rarr; <code>"</code>). Null/empty yields an empty list. <code>LastOptionValue</code> reads the last <code>-option value</code> (or <code>-option=value</code>) of a parsed list, as remoting does; <code>AgentJvmOptions.LastPropertyValue</code> does the same for a <code>-Dname=value</code>.</td>
           </tr>
           <tr>
             <td><code>AgentTransport</code></td>
             <td><code>InitialMethod</code>, <code>Toggle</code>, <code>ShouldFallback</code>, <code>UsesWatchdogReconnect</code></td>
-            <td>Transport-selection policy for <code>Connection:Method</code>. <code>InitialMethod</code> maps <code>Auto</code> to its starting transport; <code>ShouldFallback</code> is true only for <code>Auto</code> when a <em>real</em> exit happened before the stability window; <code>Toggle</code> flips WebSocket &harr; Https. <code>UsesWatchdogReconnect</code> is true for <code>Auto</code> only &mdash; that is what adds <code>-noReconnect</code>, so a failed handshake exits the process instead of the agent retrying one transport forever.</td>
+            <td>Transport-selection policy for <code>Inbound:Method</code>. <code>InitialMethod</code> maps <code>Auto</code> to its starting transport; <code>ShouldFallback</code> is true only for <code>Auto</code> when a <em>real</em> exit happened before the stability window; <code>Toggle</code> flips WebSocket &harr; Https. <code>UsesWatchdogReconnect</code> is true for <code>Auto</code> only &mdash; that is what adds <code>-noReconnect</code>, so a failed handshake exits the process instead of the agent retrying one transport forever.</td>
           </tr>
           <tr>
             <td><code>DataPaths</code></td>
             <td><code>ResolveDataDirectory</code>, <code>ResolveAgentDirectory</code>, <code>ResolveWorkDirectory</code></td>
-            <td>Expands environment variables in <code>Agent:DataDirectory</code>, defaulting to <code>%ProgramData%\JenkinsAsService</code>, and derives the <code>agent\</code> (jar cache) and <code>work\</code> (Jenkins <code>-workDir</code>) subdirectories.</td>
+            <td>Expands environment variables in <code>Folders:Data</code>, defaulting to <code>%ProgramData%\JenkinsAsService</code>, and derives the <code>agent\</code> (jar cache) and <code>work\</code> (Jenkins <code>-workDir</code>) subdirectories.</td>
           </tr>
         </tbody>
       </table>
@@ -234,15 +241,15 @@
     <h3 id="isecretresolver"><code>ISecretResolver</code> / <code>SecretResolver</code></h3>
     <pre data-lang="csharp"><code>string Resolve(ServiceSettings settings);
 string ResolveProtected(ServiceSettings settings, ProtectedSetting setting);</code></pre>
-    <p>Resolves the raw secret once at startup, by <code>Secret.Mode</code>:</p>
+    <p>Resolves the raw secret once at startup, by the scheme at the start of <code>Secret</code> (<code>SecretReference.Parse</code>):</p>
     <ul>
-      <li><code>Unprotected</code> &mdash; returns <code>Secret.Value</code> as-is</li>
-      <li><code>Dpapi</code> &mdash; <code>ProtectedData.Unprotect</code> (machine- or user-scope, same entropy as the writer)</li>
-      <li><code>Tpm</code> &mdash; <code>RSACng</code> decrypt via the TPM Platform Crypto Provider (non-exportable key)</li>
-      <li><code>EnvironmentVariable</code> &mdash; machine-level environment variable named by <code>Secret.Value</code></li>
-      <li><code>CredentialManager</code> &mdash; Credential Manager entry named by <code>Secret.Value</code></li>
+      <li><code>plain:</code> or no scheme (<code>Unprotected</code>) &mdash; returns the value as-is</li>
+      <li><code>dpapi:</code> / <code>dpapi-user:</code> (<code>Dpapi</code>) &mdash; <code>ProtectedData.Unprotect</code> (machine- or user-scope, same entropy as the writer)</li>
+      <li><code>tpm:</code> (<code>Tpm</code>) &mdash; <code>RSACng</code> decrypt via the TPM Platform Crypto Provider (non-exportable key)</li>
+      <li><code>env:</code> (<code>EnvironmentVariable</code>) &mdash; machine-level environment variable named by the value</li>
+      <li><code>credman:</code> (<code>CredentialManager</code>) &mdash; Credential Manager entry named by the value</li>
     </ul>
-    <p><code>ResolveProtected</code> does the same for a <code>ProtectedSetting</code> (the proxy password, WebSocket headers or HTTP password) with the agent secret's mode and DPAPI scope, and returns <code>""</code> when the setting is empty.</p>
+    <p><code>ResolveProtected</code> does the same for a <code>ProtectedSetting</code> (the proxy password, WebSocket headers or HTTP password) by that value's own scheme, and returns <code>""</code> when the setting is empty.</p>
     <p>The registered instance is a <code>CachingSecretResolver</code> wrapping <code>SecretResolver</code>, shared with the agent.jar download client that <code>Program.cs</code> builds first: each stored value is unprotected once per process (keyed by setting, stored value, mode and DPAPI scope). Only successes are kept, so a failure reaches every caller.</p>
 
     <h3 id="secretwriter"><code>SecretWriter</code></h3>
@@ -263,7 +270,7 @@ string ResolveProtected(ServiceSettings settings, ProtectedSetting setting);</co
           </tr>
           <tr>
             <td><code>SetDataDirectory(basePath, dataDirectory)</code></td>
-            <td>Writes just <code>Agent:DataDirectory</code>. A separate call because folding it into the main custom-action command line would exceed the MSI 255-character limit.</td>
+            <td>Writes just <code>Folders:Data</code>. A separate call because folding it into the main custom-action command line would exceed the MSI 255-character limit.</td>
           </tr>
           <tr>
             <td><code>NormalizeConfig(basePath)</code> &rarr; <code>(added, removed)</code></td>
@@ -285,12 +292,12 @@ string ResolveProtected(ServiceSettings settings, ProtectedSetting setting);</co
       <li><strong>Verification</strong> &mdash; every path that writes a URL or Java path runs <code>UpdateSecretVerifier</code> first. In a non-interactive run (silent, <code>--merge</code>, the <code>--upgrade</code> repair-write) a failure exits 1 and writes nothing; in the interactive flow the operator is offered Retry (with a corrected value), Skip (that check, for reachability and <code>java.exe</code> only) or Cancel, and only Cancel exits 1. <code>--skip-verification-steps</code> (<code>--svs</code>) turns off those two checks; the URL format rule stays on. See <a href="configuration.html#input-verification">Input verification</a>.</li>
       <li><strong><code>--silent</code></strong> &mdash; every value from flags; the secret may come from <code>--secret</code>, <code>--secret-file</code> (deleted after reading) or <code>--secret-env</code>.</li>
       <li><strong><code>--impersonate</code></strong> &mdash; runs each protect or store of a secret (Credential Manager, User-scope DPAPI) under <code>WindowsIdentity.RunImpersonated</code>; the config file itself is read and written by the elevated caller, since the service account cannot write the install folder. The <code>LogonUser</code> P/Invoke is isolated in <code>ImpersonationRunner</code>.</li>
-      <li><strong><code>--merge</code> / <code>--set-data-dir</code> / <code>--upgrade</code></strong> &mdash; the non-interactive installer paths, mapping to <code>MergeConfig</code>, <code>SetDataDirectory</code> and <code>NormalizeConfig</code>. <code>--upgrade</code> then preserves an existing secret or repair-writes from the supplied args; its presence check is a raw-string read of <code>Secret:Value</code> &mdash; no decryption &mdash; so it works as SYSTEM regardless of which identity the secret is bound to.</li>
+      <li><strong><code>--merge</code> / <code>--set-data-dir</code> / <code>--upgrade</code></strong> &mdash; the non-interactive installer paths, mapping to <code>MergeConfig</code>, <code>SetDataDirectory</code> and <code>NormalizeConfig</code>. <code>--upgrade</code> then preserves an existing secret or repair-writes from the supplied args; its presence check is a raw-string read of <code>Secret</code> &mdash; no decryption &mdash; so it works as SYSTEM regardless of which identity the secret is bound to.</li>
       <li><strong>Value parsers</strong> &mdash; <code>ParseMode</code>, <code>ParseDpapiScope</code>, <code>ParseMethod</code>, <code>ParseBool</code>, <code>ParseInt</code>, <code>SanitizePathArgument</code> are <code>internal static</code> and tested directly.</li>
     </ul>
 
     <h3 id="agentsecretfile"><code>AgentSecretFile</code></h3>
-    <p><strong>File:</strong> <code>AgentSecretFile.cs</code>. Backs <code>Secret:ViaFile</code>.</p>
+    <p><strong>File:</strong> <code>AgentSecretFile.cs</code>. Backs <code>Inbound:SecretViaFile</code>.</p>
     <ul>
       <li><code>Write(directory, secret, warn?)</code> &rarr; path of the ACL-restricted file handed to the agent as <code>-secret @&lt;file&gt;</code>. Inheritance is broken and access reduced to SYSTEM, Administrators and the writing identity &mdash; which keeps <em>write and delete</em> rights so the low-privilege service account can overwrite and remove its own file.</li>
       <li><code>GrantRead(path, user, warn?)</code> &mdash; adds a read ACE, used by the interactive launch so the session user can read the file it is told to open.</li>
@@ -321,12 +328,12 @@ string   Redact(string line, IReadOnlyList&lt;string&gt; patterns);</code></pre>
     <ul>
       <li><strong>Conditional caching.</strong> The response's freshness validator is stored in a sidecar and replayed on the next call; a <code>304</code> skips the transfer. An <code>ETag</code> is preferred &mdash; kept in the <strong>ETag-sidecar</strong> (<code>agent.jar.etag</code>) and replayed as <code>If-None-Match</code>. When the controller offers no ETag, its <code>Last-Modified</code> goes in the <strong>Modified-sidecar</strong> (<code>agent.jar.modified</code>). It is <em>not</em> replayed as <code>If-Modified-Since</code>: Jenkins answers that with <code>304</code> for any jar not newer than the date, so a controller upgrade whose jar carried an equal or older timestamp was never picked up. Instead a plain GET is sent and its headers compared: the same <code>Last-Modified</code> and (when stated) the same length as the cached jar mean unchanged, and the body is abandoned unread; any difference, in either direction, downloads the new jar. That fallback is not theoretical: a controller serving <code>/jnlpJars/agent.jar</code> with <code>Last-Modified</code> and <em>no</em> <code>ETag</code> has been observed in the wild, and against one an ETag-only cache never populates &mdash; every start re-downloads the full jar. Exactly one sidecar exists at a time: writing either removes the other. A missing jar makes the sidecar be ignored, so a 304 can never leave the caller without a jar. A <code>200</code> offering neither validator is uncacheable: both sidecars are deleted and a warning is logged.</li>
       <li><strong>Atomic replace.</strong> The body is written to a temp file and moved into place, so a mid-stream failure cannot leave a truncated jar sitting behind a valid validator. The temp file has a unique name and is created new (<code>agent.jar.&lt;guid&gt;.tmp</code>), so nothing left at a fixed name can block the download or be written through; partial files a crash left behind are removed at the next download.</li>
-      <li><strong>SHA-256 integrity.</strong> Every <code>200</code> records the jar's hash in <code>agent.jar.sha256</code>; every <code>304</code> re-hashes the cached jar and compares. A mismatch forces an unconditional re-download instead of launching the altered jar. This is trust-on-first-use <em>local</em> integrity &mdash; for upstream authenticity, pin <code>Connection:ControllerCertThumbprint</code>.</li>
+      <li><strong>SHA-256 integrity.</strong> Every <code>200</code> records the jar's hash in <code>agent.jar.sha256</code>; every <code>304</code> re-hashes the cached jar and compares. A mismatch forces an unconditional re-download instead of launching the altered jar. This is trust-on-first-use <em>local</em> integrity &mdash; for upstream authenticity, pin <code>ControllerCertThumbprint</code>.</li>
     </ul>
 
     <h3 id="iconnectivitychecker"><code>IConnectivityChecker</code> / <code>TcpConnectivityChecker</code></h3>
     <pre data-lang="csharp"><code>Task Check(string host, int port, int timeoutMs, CancellationToken ct);</code></pre>
-    <p>Resolves the host, then connects to each of its addresses in turn until one answers (<code>ConnectToAny</code>). The name lookup and every address get the timeout of their own (2&nbsp;s in the worker), so an address that drops the connect, such as an IPv6 address with no route, does not use up the time the next one needs. It throws <code>InvalidOperationException</code> with a distinct message when every address timed out versus a refused connection or DNS failure (<code>SocketException</code>; a refusal is reported over a timeout). The worker probes the controller (or its proxy) and the agent&rsquo;s own endpoint (<code>Connection:Direct</code>, <code>JnlpUrl</code>) at the same time; when both fail, the controller&rsquo;s failure is the one reported. The supervision loop treats that exception as "unreachable" &mdash; retry forever, never count toward <code>MaxRetries</code>.</p>
+    <p>Resolves the host, then connects to each of its addresses in turn until one answers (<code>ConnectToAny</code>). The name lookup and every address get the timeout of their own (2&nbsp;s in the worker), so an address that drops the connect, such as an IPv6 address with no route, does not use up the time the next one needs. It throws <code>InvalidOperationException</code> with a distinct message when every address timed out versus a refused connection or DNS failure (<code>SocketException</code>; a refusal is reported over a timeout). The worker probes the controller (or its proxy) and the agent&rsquo;s own endpoint (<code>Inbound:Direct</code>, <code>JnlpUrl</code>) at the same time; when both fail, the controller&rsquo;s failure is the one reported. The supervision loop treats that exception as "unreachable" &mdash; retry forever, never count toward <code>MaxRetries</code>.</p>
 
     <h3 id="agentjar"><code>AgentJar</code></h3>
     <p><strong>File:</strong> <code>AgentJar.cs</code>. The single definition of <code>agent.jar</code> and its sidecars &mdash; <code>agent.jar.etag</code>, <code>agent.jar.modified</code> and <code>agent.jar.sha256</code> (all derived from <code>FileName</code>, not spelled out again). The downloader writes this file and the worker launches it from the same directory, so the names must be <em>identical</em> &mdash; one constant makes that structural instead of a convention.</p>
@@ -352,10 +359,10 @@ Uri        ParseAddress(string address);
 string[]   ParseBypassList(string? bypass);
 IWebProxy? Create(string? proxy, string? bypass, ICredentials? credentials = null);
 string     ToBypassRegex(string entry);</code></pre>
-    <p><strong>File:</strong> <code>ProxyResolver.cs</code>. Turns <code>Connection:Proxy</code> / <code>Connection:ProxyBypass</code> into the proxy attached to the jar client's handler. Parsing is split out from the HTTP wiring because it is unit-testable policy, and a silently misparsed value looks exactly like an unreachable controller. Operator-facing behaviour is documented under <a href="configuration.html#proxy">Configuration &rarr; Proxy</a>.</p>
+    <p><strong>File:</strong> <code>ProxyResolver.cs</code>. Turns <code>Proxy:Url</code> / <code>Proxy:Bypass</code> into the proxy attached to the jar client's handler. Parsing is split out from the HTTP wiring because it is unit-testable policy, and a silently misparsed value looks exactly like an unreachable controller. Operator-facing behaviour is documented under <a href="configuration.html#proxy">Configuration &rarr; Proxy</a>.</p>
     <ul>
       <li><strong><code>ClassifyMode</code></strong> &mdash; empty/whitespace &rarr; <code>System</code> (inherit the machine/WinHTTP proxy); <code>direct</code> or <code>none</code>, case-insensitively &rarr; <code>Direct</code>; anything else &rarr; <code>Explicit</code>.</li>
-      <li><strong><code>ParseAddress</code></strong> &mdash; a bare <code>host:port</code> is given the <code>http</code> scheme, since that is how proxies are conventionally written. An unparseable value throws at <em>startup</em>, not on the first download, and so does an address carrying <code>user:pass@</code> (not echoed): credentials have a protected home in <code>Connection:ProxyUsername</code> / <code>ProxyPassword</code>.</li>
+      <li><strong><code>ParseAddress</code></strong> &mdash; a bare <code>host:port</code> is given the <code>http</code> scheme, since that is how proxies are conventionally written. An unparseable value throws at <em>startup</em>, not on the first download, and so does an address carrying <code>user:pass@</code> (not echoed): credentials have a protected home in <code>Proxy:Username</code> / <code>ProxyPassword</code>.</li>
       <li><strong><code>Create</code></strong> &mdash; returns <code>null</code> for <code>System</code> and <code>Direct</code>: the first leaves the handler default alone, and the second is expressed by the caller clearing <code>UseProxy</code>, not by an empty <code>WebProxy</code>. For an explicit proxy, <code>credentials</code> (the resolved proxy user and password) become <code>WebProxy.Credentials</code>.</li>
     </ul>
     <div class="callout callout-note">
@@ -370,7 +377,7 @@ JvmPropertyGroup? Proxy(string? proxy, string? bypass, List&lt;string&gt; warnin
 string?          NonProxyHosts(IReadOnlyList&lt;string&gt; entries, List&lt;string&gt; warnings);
 bool             ControllerBypassesProxy(string? controllerUrl, string? bypass);
 string           ProxyCredentialsArgumentFile(string username, string password);</code></pre>
-    <p><strong>File:</strong> <code>AgentProxyJvmOptions.cs</code>. Turns <code>Agent:UseWindowsTrustStore</code>, <code>Agent:UseConnectionProxy</code> and <code>Agent:PassProxyCredentials</code> into the <code>-D</code> flags the worker places before <code>-jar</code>, plus the warnings to log. Pure: no I/O. <code>Build</code> takes no secret (<code>hasProxyCredentials</code> is a bool); the one exception is <code>ProxyCredentialsArgumentFile</code>, which receives the plaintext password to format the argument file and returns it in that text, so its result must never be logged. Flags come in <em>groups</em> that own a set of property names; a group whose name <code>Agent:JvmArguments</code> already sets is dropped whole. <code>ControllerBypassesProxy</code> applies the JVM's <code>nonProxyHosts</code> rules (loopback, and leading/trailing <code>*</code> only) to the controller host: when it matches, the credentials are withheld, because remoting's authenticator is not scoped to the proxy. <code>ProxyCredentialsArgumentFile</code> is the content of the java <code>@argfile</code> the worker writes with the secret file's ACL. When the derived http proxy flags reach the agent and <code>ControllerBypassesProxy</code> holds, <code>AgentJvmPlan.NoProxyHost</code> is the controller host as written (<code>HostAsWritten</code>), which <code>AgentCommandLine.SetNoProxy</code> merges into the agent's <code>NO_PROXY</code> (<code>MergeNoProxy</code>), because remoting's WebSocket transport goes direct only when <code>NO_PROXY</code> also exempts the host (#119). See <a href="configuration.html#agent-tls-proxy">Agent TLS trust and proxy</a>.</p>
+    <p><strong>File:</strong> <code>AgentProxyJvmOptions.cs</code>. Turns <code>TrustStore:Type</code>, <code>Proxy:ForAgent</code> and <code>Proxy:PassCredentials</code> into the <code>-D</code> flags the worker places before <code>-jar</code>, plus the warnings to log. Pure: no I/O. <code>Build</code> takes no secret (<code>hasProxyCredentials</code> is a bool); the one exception is <code>ProxyCredentialsArgumentFile</code>, which receives the plaintext password to format the argument file and returns it in that text, so its result must never be logged. Flags come in <em>groups</em> that own a set of property names; a group whose name <code>Jvm:Arguments</code> already sets is dropped whole. <code>ControllerBypassesProxy</code> applies the JVM's <code>nonProxyHosts</code> rules (loopback, and leading/trailing <code>*</code> only) to the controller host: when it matches, the credentials are withheld, because remoting's authenticator is not scoped to the proxy. <code>ProxyCredentialsArgumentFile</code> is the content of the java <code>@argfile</code> the worker writes with the secret file's ACL. When the derived http proxy flags reach the agent and <code>ControllerBypassesProxy</code> holds, <code>AgentJvmPlan.NoProxyHost</code> is the controller host as written (<code>HostAsWritten</code>), which <code>AgentCommandLine.SetNoProxy</code> merges into the agent's <code>NO_PROXY</code> (<code>MergeNoProxy</code>), because remoting's WebSocket transport goes direct only when <code>NO_PROXY</code> also exempts the host (#119). See <a href="configuration.html#agent-tls-proxy">Agent TLS trust and proxy</a>.</p>
 
     <h3 id="proxycredentialrules"><code>ProxyCredentialRules</code></h3>
     <p><strong>File:</strong> <code>ProxyCredentialRules.cs</code>. <code>CheckSettings(proxy, username, hasPassword)</code> (both or neither, only with an explicit proxy), <code>CheckUsername</code> (printable ASCII, no <code>:</code>) and <code>CheckPassword</code> (printable ASCII). Each returns <code>null</code> or a message naming the setting and the rule, never the value. Shared by the startup validator, the worker (on the resolved password) and <code>update-secret</code>.</p>
@@ -395,7 +402,7 @@ Task&lt;bool&gt; WaitForTreeExitAsync(TimeSpan timeout, CancellationToken ct);
 IReadOnlyList&lt;string&gt; RunningProcesses();       // "name (pid)" of what is still running
 void KillAll();                       // Kill, plus processes the agent left behind (deliberate stop only)</code></pre>
     <p>The seam that lets <code>SupervisionLoopTests</code> drive crash/stabilise/restart cycles with a fake process instead of a real <code>java.exe</code>. The production <code>AgentProcessLauncher</code> wraps <code>System.Diagnostics.Process</code>; the agent always runs in the service's Session 0.</p>
-    <p>The graceful-stop members back <a href="configuration.html#graceful-stop"><code>Service:StopTimeoutSeconds</code></a>. In production <code>RequestGracefulExit</code> goes through <code>ConsoleCtrlSignal</code> (attach to the agent's hidden console, generate CTRL+C, with this process set to ignore it), and the tree is tracked by <code>AgentJobObject</code>, a job object the agent is assigned to right after it starts, so build processes stay visible and killable after <code>java.exe</code> has exited. The job has no kill-on-close: outside a deliberate stop nothing changes, and a crash still runs only <code>Kill</code>. <code>PreshutdownServiceLifetime</code> (a <code>WindowsServiceLifetime</code> subclass registered only under SCM) adds <code>SERVICE_ACCEPT_PRESHUTDOWN</code> and turns the pre-shutdown control into an ordinary stop; <code>ServiceLifecycle</code> holds the timeout arithmetic and the <code>Service:Dependencies</code> parser.</p>
+    <p>The graceful-stop members back <a href="configuration.html#graceful-stop"><code>Service:StopTimeout</code></a>. In production <code>RequestGracefulExit</code> goes through <code>ConsoleCtrlSignal</code> (attach to the agent's hidden console, generate CTRL+C, with this process set to ignore it), and the tree is tracked by <code>AgentJobObject</code>, a job object the agent is assigned to right after it starts, so build processes stay visible and killable after <code>java.exe</code> has exited. The job has no kill-on-close: outside a deliberate stop nothing changes, and a crash still runs only <code>Kill</code>. <code>PreshutdownServiceLifetime</code> (a <code>WindowsServiceLifetime</code> subclass registered only under SCM) adds <code>SERVICE_ACCEPT_PRESHUTDOWN</code> and turns the pre-shutdown control into an ordinary stop; <code>ServiceLifecycle</code> holds the timeout arithmetic and the <code>Service:Dependencies</code> parser.</p>
     <div class="callout callout-note">
       <div class="callout-title">Exit signal ownership</div>
       <p>The exit <code>TaskCompletionSource</code> is captured in a <em>local</em> inside the launcher, not a shared field, so a late exit from a killed process cannot complete a newer process's signal &mdash; that bug caused spurious restarts.</p>
@@ -413,7 +420,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
           <tr>
             <td><code>ExternalDllExeProtection</code> + <code>ExternalDllExeProtectionMask</code></td>
             <td><code>Resolve(configured, warn?)</code>, <code>Apply(mask, warn?)</code></td>
-            <td><code>Resolve</code> turns <code>Hardening:ExternalDllExeProtection</code> into a <code>ExternalDllExeProtectionMask</code> (All, Off, or a list of BlockRemoteDlls / BlockLowLabelDlls / PreferSystem32Dlls; a legacy digit string or level name is honoured with a warning, anything else fails the start). <code>Apply</code> sets the image-load bits the mask selects, plus legacy extension-point injection disabled unconditionally. <code>default(ExternalDllExeProtectionMask)</code> is all three, so an uninitialised mask fails closed. <strong>These policies are inherited by the Java child and everything the build spawns beneath it</strong>, which is what makes them configurable &mdash; see <a href="configuration.html#process-mitigations">Process mitigations</a>. Best-effort &mdash; never blocks startup.</td>
+            <td><code>Resolve</code> turns <code>ExternalDllExeProtection</code> into a <code>ExternalDllExeProtectionMask</code> (All, Off, or a list of BlockRemoteDlls / BlockLowLabelDlls / PreferSystem32Dlls; a legacy digit string or level name is honoured with a warning, anything else fails the start). <code>Apply</code> sets the image-load bits the mask selects, plus legacy extension-point injection disabled unconditionally. <code>default(ExternalDllExeProtectionMask)</code> is all three, so an uninitialised mask fails closed. <strong>These policies are inherited by the Java child and everything the build spawns beneath it</strong>, which is what makes them configurable &mdash; see <a href="configuration.html#process-mitigations">Process mitigations</a>. Best-effort &mdash; never blocks startup.</td>
           </tr>
           <tr>
             <td><code>EnvironmentSanitizer</code></td>
@@ -448,7 +455,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
           <tr>
             <td><code>SecretPurger</code></td>
             <td><code>Purge(mode, configuredValue, report)</code></td>
-            <td>Removes the secret from wherever <code>Secret:Mode</code> put it: the machine-scoped TPM key, the Credential Manager entry, or the machine environment variable. <code>Unprotected</code> and <code>Dpapi</code> keep the material in <code>appsettings.json</code>, which the caller deletes; the other modes store only a <em>pointer</em> there, so deleting the config alone would leave a usable agent credential on the host. <code>configuredValue</code> is <code>Secret:Value</code> &mdash; for the pointer modes that <em>is</em> the target name, read before the config is deleted. Best-effort and never throws; every outcome is reported, including the per-user Credential Manager case SYSTEM cannot reach.</td>
+            <td>Removes the secret from wherever its scheme put it: the machine-scoped TPM key, the Credential Manager entry, or the machine environment variable. <code>Unprotected</code> and <code>Dpapi</code> keep the material in <code>appsettings.json</code>, which the caller deletes; the other modes store only a <em>pointer</em> there, so deleting the config alone would leave a usable agent credential on the host. <code>configuredValue</code> is <code>Secret</code> &mdash; for the pointer modes that <em>is</em> the target name, read before the config is deleted. Best-effort and never throws; every outcome is reported, including the per-user Credential Manager case SYSTEM cannot reach.</td>
           </tr>
           <tr>
             <td><code>EventLogSourceInstaller</code></td>
@@ -470,7 +477,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
     <p>Top-level statements. In order:</p>
     <ol>
       <li><strong>CLI dispatch</strong> &mdash; <code>CliCommands.TryResolve(args, out var command)</code> maps <code>args[0]</code> to a handler and exits; anything unrecognised falls through to service mode. Deliberately <em>before</em> Serilog init, since <code>Environment.Exit</code> skips the flush block. The verb table lives in <code>CliCommands</code> rather than inline so it can be tested: an unregistered verb still compiles, and its only symptom is the exe silently starting in <em>service</em> mode &mdash; which, for a verb invoked by an MSI custom action, is a failed install. <code>CliCommandsTests</code> asserts by reflection that every command type declaring a <code>Name</code> is dispatchable. The four verbs are <code>update-secret</code>, <code>purge</code>, <code>grant-data-access</code> and <code>configure-recovery</code>.</li>
-      <li><strong>Boot config</strong> &mdash; a throwaway <code>ConfigurationBuilder</code> reads <code>Logging:DebugMode</code>, <code>Logging:CompactLog</code>, <code>Logging:RetainedLogs</code> and <code>Agent:DataDirectory</code> before the host exists.</li>
+      <li><strong>Boot config</strong> &mdash; a throwaway <code>ConfigurationBuilder</code> reads <code>Logging:Level</code>, <code>Logging:Compact</code>, <code>Logging:Retained</code> and <code>Folders:Data</code> before the host exists.</li>
       <li><strong>Serilog</strong> &mdash; rolling file sink in the <em>data</em> directory (10&nbsp;MB, <code>RetainedLogs</code> kept; <code>agent.log</code> or <code>agent.clef</code>), Event Log sink at Warning+ when the source is usable, enrichers <code>ProcessId</code> / <code>MachineName</code> / <code>EnvironmentName</code>, and level overrides muting <code>Microsoft</code>, <code>System.Net.Http</code> and <code>Polly</code> below Warning.</li>
       <li><strong><code>ExternalDllExeProtection.Apply</code></strong> &mdash; hardens the service process, and by inheritance everything it launches.</li>
       <li><strong>Host</strong> &mdash; <code>BuildHost(args, basePath)</code>, split into four single-purpose steps:
@@ -487,7 +494,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
 
     <div class="callout callout-warning">
       <div class="callout-title">Configuration is pinned to the install folder</div>
-      <p>The host's default content root is the process <em>working directory</em>, which for a service started by SCM is <code>%SystemRoot%\system32</code>. Without the explicit <code>AddJsonFile(Path.Combine(basePath, &hellip;))</code> the bound settings come back empty and the service exits claiming <code>Connection:Url</code> is missing &mdash; while naming a config file that is fully populated. The same registration's <code>reloadOnChange</code> is what makes <a href="#loglevelcontroller"><code>LogLevelController</code></a> work; it is added last so it wins over the default source.</p>
+      <p>The host's default content root is the process <em>working directory</em>, which for a service started by SCM is <code>%SystemRoot%\system32</code>. Without the explicit <code>AddJsonFile(Path.Combine(basePath, &hellip;))</code> the bound settings come back empty and the service exits claiming <code>Url</code> is missing &mdash; while naming a config file that is fully populated. The same registration's <code>reloadOnChange</code> is what makes <a href="#loglevelcontroller"><code>LogLevelController</code></a> work; it is added last so it wins over the default source.</p>
     </div>
 
     <hr>
@@ -495,7 +502,7 @@ void KillAll();                       // Kill, plus processes the agent left beh
     <h2 id="loglevelcontroller"><code>LogLevelController : IHostedService</code></h2>
     <pre data-lang="csharp"><code>static readonly LoggingLevelSwitch Switch;      // shared with the Serilog pipeline
 static LogEventLevel LevelFor(bool debugMode);  // the only place the mapping is defined</code></pre>
-    <p><strong>File:</strong> <code>LogLevelController.cs</code>. Keeps Serilog's minimum level in step with <code>Logging:DebugMode</code> while the service runs. Diagnosing a crash-loop used to require editing the config and <em>restarting</em> &mdash; which destroys the state you were trying to observe and, on a build node, drops the agent mid-build.</p>
+    <p><strong>File:</strong> <code>LogLevelController.cs</code>. Keeps Serilog's minimum level in step with <code>Logging:Level</code> while the service runs. Diagnosing a crash-loop used to require editing the config and <em>restarting</em> &mdash; which destroys the state you were trying to observe and, on a build node, drops the agent mid-build.</p>
     <ul>
       <li><code>Switch</code> is <code>static</code> because the logger is built in <code>Program.cs</code> before the host (and therefore before DI) exists; both sides must share the one instance or a change never reaches the running pipeline.</li>
       <li><code>StartAsync</code> applies the current value, then subscribes to <code>IOptionsMonitor&lt;ServiceSettings&gt;.OnChange</code>; <code>StopAsync</code> and <code>Dispose</code> release the subscription.</li>
@@ -527,11 +534,11 @@ static LogEventLevel LevelFor(bool debugMode);  // the only place the mapping is
     <h3 id="worker-process">Process construction</h3>
     <p>At start the worker resolves its inputs once: <code>AgentConnectionSecrets.Resolve</code> decrypts and checks the agent secret, the proxy password, the HTTP Basic password and the WebSocket headers, and computes their redaction patterns; the rest of <code>ValidateSettings</code> and <code>ResolveJavaPath</code> fill an immutable <code>AgentLaunchInputs</code> (folders, Java, agent name, parsed JVM and custom arguments, CA certificate, remoting log, endpoint, transport, JVM plan). From those two it builds one <code>AgentCommandLine</code> (<code>AgentCommandLine.cs</code>), which every launch asks for a start info.</p>
     <ul>
-      <li><code>AgentCommandLine.Build(effectiveMethod)</code> &mdash; <code>ProcessStartInfo</code> with redirected stdout/stderr, no shell, <code>WorkingDirectory = work\</code>; then the arguments and, when enabled, <code>EnvironmentSanitizer.Apply</code>, then <code>TEMP</code>/<code>TMP</code> for <code>Agent:TempDirectory</code>.</li>
+      <li><code>AgentCommandLine.Build(effectiveMethod)</code> &mdash; <code>ProcessStartInfo</code> with redirected stdout/stderr, no shell, <code>WorkingDirectory = work\</code>; then the arguments and, when enabled, <code>EnvironmentSanitizer.Apply</code>, then <code>TEMP</code>/<code>TMP</code> for <code>Folders:Temp</code>.</li>
       <li>Its arguments are an <code>ArgumentList</code> (never a command string): the JVM options first, then <code>-jar &lt;agent\agent.jar&gt;</code>, the endpoint (<code>-url</code>, <code>-direct</code> + <code>-instanceIdentity</code>, or <code>-jnlpUrl</code>), <code>-secret &lt;@file|value&gt;</code>, <code>-name</code>, <code>-workDir &lt;work\&gt;</code>, the remoting and logging options, plus <code>-webSocket</code> on the WebSocket transport, <code>-noReconnect</code> when <code>AgentTransport.UsesWatchdogReconnect</code>, then the parsed <code>CustomArguments</code>.</li>
-      <li>The secret is <code>@&lt;file&gt;</code> via <code>AgentSecretFile.Write</code>, or the raw secret when <code>Secret:ViaFile</code> is off; the CA certificate, WebSocket headers, HTTP credentials and proxy credentials always go in launch files of their own, written with the secret file's DACL.</li>
+      <li>The secret is <code>@&lt;file&gt;</code> via <code>AgentSecretFile.Write</code>, or the raw secret when <code>Inbound:SecretViaFile</code> is off; the CA certificate, WebSocket headers, HTTP credentials and proxy credentials always go in launch files of their own, written with the secret file's DACL.</li>
       <li>The full command line is logged at Debug level only, redacted with <code>AgentConnectionSecrets.RedactionPatterns</code>.</li>
-      <li><code>ParseAgentOutput(line)</code> &mdash; redacts the secret, then routes by the level prefix <code>JavaLogLevel.TryParse</code> recognises, in English or the German, Japanese or Simplified Chinese name the JVM writes under those locales: <code>INFO:</code> &rarr; Information, <code>WARNING:</code> &rarr; Warning, <code>SEVERE:</code> &rarr; Error plus <code>Interlocked.Increment</code> on the SEVERE tally and the OTel counter; the header line of a two-line <code>java.util.logging</code> record (<code>JavaLogHeader.Matches</code>) &rarr; Debug, skipped before redaction when Debug is off; anything else &rarr; Information (Debug when the logger has Debug on, so a live <code>DebugMode</code> change applies). All calls share the <code>"{Output}"</code> template constant.</li>
+      <li><code>ParseAgentOutput(line)</code> &mdash; redacts the secret, then routes by the level prefix <code>JavaLogLevel.TryParse</code> recognises, in English or the German, Japanese or Simplified Chinese name the JVM writes under those locales: <code>INFO:</code> &rarr; Information, <code>WARNING:</code> &rarr; Warning, <code>SEVERE:</code> &rarr; Error plus <code>Interlocked.Increment</code> on the SEVERE tally and the OTel counter; the header line of a two-line <code>java.util.logging</code> record (<code>JavaLogHeader.Matches</code>) &rarr; Debug, skipped before redaction when Debug is off; anything else &rarr; Information (Debug when the logger has Debug on, so a live <code>Logging:Level</code> change applies). All calls share the <code>"{Output}"</code> template constant.</li>
     </ul>
 
     <h3 id="worker-supervision">Supervision</h3>

@@ -15,8 +15,8 @@ internal static class GrantDataAccessCommand
         Usage: JenkinsAsService grant-data-access --path <directory> --account <account>
 
         Gives <directory> a DACL of its own - SYSTEM and Administrators full control, <account>
-        Modify, inherited by its files and subfolders - and creates the agent's work\ folder in it, with remoting's internal folder (Agent:InternalDir,
-        default remoting) inside, which Agent:FailIfWorkDirIsMissing expects to exist.
+        Modify, inherited by its files and subfolders - and creates the agent's work\ folder in it, with remoting's internal folder (Folders:Internal,
+        default remoting) inside, which Remoting:FailIfWorkDirIsMissing expects to exist.
 
         The runtime data directory is the writable half of the install: agent.jar and its integrity
         sidecars, the logs, the secret file and the agent -workDir all live there, while the install
@@ -44,21 +44,21 @@ internal static class GrantDataAccessCommand
             basePath,
             error => Console.WriteLine($"{error} Using the default data directory and internal folder."));
 
-        // Honours a relocated Agent:DataDirectory the same way purge does.
-        path ??= DataPaths.ComputeDataDirectory(config?[ConfigKeys.Agent.DataDirectoryPath]);
+        // Honours a relocated Folders:Data the same way purge does.
+        path ??= DataPaths.ComputeDataDirectory(config?[ConfigKeys.Folders.DataPath]);
 
         if (!DataDirectoryAcl.Grant(path, account, Console.WriteLine))
         {
             return 1;
         }
 
-        return CreateWorkDirectory(path, config?[ConfigKeys.Agent.InternalDirPath]) ? 0 : 1;
+        return CreateWorkDirectory(path, config?[ConfigKeys.Folders.InternalPath]) ? 0 : 1;
     }
 
     /// <summary>
-    /// Creates the agent work folder, and remoting's internal folder in it (<c>Agent:InternalDir</c>, default
+    /// Creates the agent work folder, and remoting's internal folder in it (<c>Folders:Internal</c>, default
     /// <c>remoting</c>), under the granted directory, so both exist (with the inherited grant) before the first
-    /// start: with <c>Agent:FailIfWorkDirIsMissing</c> on, the service will not create the work folder and
+    /// start: with <c>Remoting:FailIfWorkDirIsMissing</c> on, the service will not create the work folder and
     /// remoting refuses to start when either is missing. An invalid configured name is left to the service's
     /// own validation, which reports it; the work folder is still created.
     /// </summary>

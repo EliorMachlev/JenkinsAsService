@@ -20,15 +20,16 @@ internal sealed class CachingSecretResolver(ISecretResolver inner) : ISecretReso
     }
 
     public string Resolve(ServiceSettings settings) =>
-        Cached(ConfigKeys.Secret.ValuePath, settings.Secret.Value, settings, inner.Resolve);
+        Cached(ConfigKeys.Secret, settings.Secret, settings, inner.Resolve);
 
     public string ResolveProtected(ServiceSettings settings, ProtectedSetting setting) =>
-        Cached(setting.Path, setting.StoredValue(settings.Connection), settings, s => inner.ResolveProtected(s, setting));
+        Cached(setting.Path, setting.StoredValue(settings), settings, s => inner.ResolveProtected(s, setting));
 
     // Keyed by everything the plaintext depends on, so the two bindings of one configuration (the host's options
-    // and the jar client's own read) share an entry while a different stored value or mode never does.
+    // and the jar client's own read) share an entry while a different stored value never does. The stored value carries
+    // its scheme (#190), so a changed protection is a changed value.
     private string Cached(string setting, string? stored, ServiceSettings settings, Func<ServiceSettings, string> resolve) =>
-        _resolved.GetOrAdd(new Key(setting, stored, settings.Secret.Mode, settings.Secret.DpapiScope), _ => resolve(settings));
+        _resolved.GetOrAdd(new Key(setting, stored), _ => resolve(settings));
 
-    private readonly record struct Key(string Setting, string? Stored, SecretMode Mode, DpapiScope Scope);
+    private readonly record struct Key(string Setting, string? Stored);
 }

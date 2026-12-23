@@ -48,7 +48,7 @@ internal static class SecretPurger
     /// </summary>
     /// <param name="mode">The configured protection mode.</param>
     /// <param name="configuredValue">
-    /// <c>Secret:Value</c>. For the pointer modes this <em>is</em> the target name, which is why it is read
+    /// <c>Secret</c>. For the pointer modes this <em>is</em> the target name, which is why it is read
     /// before the config is deleted; an operator may have changed it from the default.
     /// </param>
     /// <param name="report">Progress sink — one line per action taken or refused.</param>

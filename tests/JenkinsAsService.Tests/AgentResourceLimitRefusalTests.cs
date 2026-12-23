@@ -4,29 +4,25 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// #166 B12 and the unit-testable half of B8: what is refused for <c>Agent:PriorityClass</c>,
-/// <c>Agent:JobMemoryLimitMb</c> and <c>Agent:CpuRatePercent</c>, at service start and in <c>update-secret</c>.
+/// #166 B12 and the unit-testable half of B8: what is refused for <c>Limits:Priority</c>,
+/// <c>Limits:MemoryMb</c> and <c>Limits:CpuPercent</c>, at service start and in <c>update-secret</c>.
 /// </summary>
 public class AgentResourceLimitRefusalTests
 {
-    private static ServiceSettings Settings(Action<AgentSettings> configure)
+    private static ServiceSettings Settings(Action<LimitSettings> configure)
     {
-        var settings = new ServiceSettings
-        {
-            Connection = new() { Url = "https://jenkins:8443" },
-            Secret = new() { Value = "cipher", Mode = SecretMode.Unprotected },
-        };
-        configure(settings.Agent);
+        var settings = new ServiceSettings { Url = "https://jenkins:8443", Secret = "cipher" };
+        configure(settings.Limits);
         return settings;
     }
 
     [Fact]
     public void An_undefined_priority_class_is_refused_by_name()
     {
-        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.PriorityClass = (AgentPriority)99));
+        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.Priority = (AgentPriority)99));
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage($"*{ConfigKeys.Agent.PriorityClassPath}*{AgentJobLimits.PriorityNames}*");
+            .WithMessage($"*{ConfigKeys.Limits.PriorityPath}*{AgentJobLimits.PriorityNames}*");
     }
 
     [Theory]
@@ -35,7 +31,7 @@ public class AgentResourceLimitRefusalTests
     [InlineData(AgentPriority.Idle)]
     public void Every_defined_priority_class_is_accepted(AgentPriority priority)
     {
-        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.PriorityClass = priority));
+        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.Priority = priority));
 
         act.Should().NotThrow();
     }
@@ -47,10 +43,10 @@ public class AgentResourceLimitRefusalTests
     [InlineData(AgentJobLimits.MaxMemoryLimitMb + 1)]
     public void A_memory_cap_outside_zero_or_64MB_to_the_maximum_is_refused(int megabytes)
     {
-        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.JobMemoryLimitMb = megabytes));
+        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.MemoryMb = megabytes));
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage($"*{ConfigKeys.Agent.JobMemoryLimitMbPath}*");
+            .WithMessage($"*{ConfigKeys.Limits.MemoryMbPath}*");
     }
 
     [Theory]
@@ -59,7 +55,7 @@ public class AgentResourceLimitRefusalTests
     [InlineData(4095)]
     public void A_memory_cap_of_zero_or_within_range_is_accepted(int megabytes)
     {
-        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.JobMemoryLimitMb = megabytes));
+        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.MemoryMb = megabytes));
 
         act.Should().NotThrow();
     }
@@ -69,10 +65,10 @@ public class AgentResourceLimitRefusalTests
     [InlineData(101)]
     public void A_cpu_rate_outside_zero_to_100_is_refused(int percent)
     {
-        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.CpuRatePercent = percent));
+        var act = () => ServiceSettingsValidator.Validate(Settings(a => a.CpuPercent = percent));
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage($"*{ConfigKeys.Agent.CpuRatePercentPath}*{AgentJobLimits.CpuRateFormat}*");
+            .WithMessage($"*{ConfigKeys.Limits.CpuPercentPath}*{AgentJobLimits.CpuRateFormat}*");
     }
 
     /// <summary>B8: a 32-bit service takes the cap as a pointer-sized byte count, which tops out below 4 GiB.</summary>

@@ -139,7 +139,7 @@ internal static class InteractiveConfigPrompts
                 case VerificationChoice.Retry:
                     output.Write($"Java path [{javaPath}] (Enter keeps it, - clears it to use JAVA_HOME): ");
                     var answer = input.ReadLine()?.Trim();
-                    // Cleared is "", not null: the full write keeps an existing Agent:JavaPath when given null,
+                    // Cleared is "", not null: the full write keeps an existing Jvm:Path when given null,
                     // which would quietly put back the very path that just failed.
                     javaPath = answer == "-" ? "" : KeepIfBlank(answer, javaPath!);
                     break;

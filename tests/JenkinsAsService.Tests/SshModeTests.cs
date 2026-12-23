@@ -7,7 +7,7 @@ using NSubstitute;
 
 namespace JenkinsAsService.Tests;
 
-/// <summary><c>Connection:Mode = Ssh</c> (issue #113), phase 1: settings, validation, the health worker, update-secret.</summary>
+/// <summary><c>Mode = Ssh</c> (issue #113), phase 1: settings, validation, the health worker, update-secret.</summary>
 [Collection(ConsoleCollection.Name)]
 public sealed class SshModeTests : IDisposable
 {
@@ -20,23 +20,22 @@ public sealed class SshModeTests : IDisposable
     [Fact]
     public void Inbound_is_the_default_mode()
     {
-        new ServiceSettings().Connection.Mode.Should().Be(ConnectionMode.Inbound);
+        new ServiceSettings().Mode.Should().Be(ConnectionMode.Inbound);
     }
 
     [Fact]
     public void The_mode_binds_by_name()
     {
-        TestSettings.Bind("""{"Jenkins":{"Connection":{"Mode":"ssh"}}}""").Connection.Mode.Should().Be(ConnectionMode.Ssh);
+        TestSettings.Bind("""{"Version":2,"Mode":"ssh"}""").Mode.Should().Be(ConnectionMode.Ssh);
     }
 
     [Fact]
     public void The_shipped_config_names_the_default_mode()
     {
         var shipped = Path.Join(AppContext.BaseDirectory, ConfigKeys.FileName);
-        using var doc = JsonDocument.Parse(File.ReadAllText(shipped));
 
-        doc.RootElement.GetProperty("Jenkins").GetProperty("Connection").GetProperty("Mode").GetString()
-            .Should().Be(nameof(ConnectionMode.Inbound));
+        // Sparse: Mode is left out and reads as the release default.
+        TestSettings.Bind(File.ReadAllText(shipped)).Mode.Should().Be(ConnectionMode.Inbound);
     }
 
     // ─── Validation ──────────────────────────────────────────────────────────
@@ -44,7 +43,7 @@ public sealed class SshModeTests : IDisposable
     [Fact]
     public void Ssh_mode_needs_no_url_or_secret()
     {
-        var settings = new ServiceSettings { Connection = new() { Mode = ConnectionMode.Ssh } };
+        var settings = new ServiceSettings { Mode = ConnectionMode.Ssh };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
@@ -57,8 +56,8 @@ public sealed class SshModeTests : IDisposable
         // Left over from an Inbound install: a URL without a port, a bad thumbprint and a bad heap size.
         var settings = new ServiceSettings
         {
-            Connection = new() { Mode = ConnectionMode.Ssh, Url = "https://jenkins", ControllerCertThumbprint = "zz" },
-            Agent = new() { MaxHeap = "lots" },
+            Mode = ConnectionMode.Ssh, Url = "https://jenkins", ControllerCertThumbprint = "zz",
+            Jvm = { MaxHeap = "lots" },
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -71,18 +70,18 @@ public sealed class SshModeTests : IDisposable
     {
         var relativeDataDir = new ServiceSettings
         {
-            Connection = new() { Mode = ConnectionMode.Ssh },
-            Agent = new() { DataDirectory = "relative\\data" },
+            Mode = ConnectionMode.Ssh,
+            Folders = { Data = "relative\\data" },
         };
         var badRetention = new ServiceSettings
         {
-            Connection = new() { Mode = ConnectionMode.Ssh },
-            Logging = new() { RetainedLogs = -1 },
+            Mode = ConnectionMode.Ssh,
+            Logging = new() { Retained = -1 },
         };
 
         ((Action)(() => ServiceSettingsValidator.Validate(relativeDataDir))).Should().Throw<InvalidOperationException>();
         ((Action)(() => ServiceSettingsValidator.Validate(badRetention))).Should().Throw<InvalidOperationException>()
-            .WithMessage($"*{ConfigKeys.Logging.RetainedLogsPath}*");
+            .WithMessage($"*{ConfigKeys.Logging.RetainedPath}*");
     }
 
     [Fact]
@@ -90,7 +89,7 @@ public sealed class SshModeTests : IDisposable
     {
         var act = () => ServiceSettingsValidator.Validate(new ServiceSettings());
 
-        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Connection.UrlPath}*mandatory*");
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Url}*mandatory*");
     }
 
     // ─── Health worker ───────────────────────────────────────────────────────
@@ -150,7 +149,7 @@ public sealed class SshModeTests : IDisposable
         var logger = new CapturingLogger<SshHealthWorker>();
         var fail = true;
         var probe = new ThrowingProbe(() => fail);
-        var settings = Options.Create(new ServiceSettings { Connection = new() { Mode = ConnectionMode.Ssh } });
+        var settings = Options.Create(new ServiceSettings { Mode = ConnectionMode.Ssh });
         var worker = new SshHealthWorker(logger, settings, probe, Substitute.For<IHostApplicationLifetime>(),
             new ServiceExitStatus(), TimeSpan.FromHours(1),
             () => fail ? throw new UnauthorizedAccessException("denied") : JavaFolder());
@@ -174,7 +173,7 @@ public sealed class SshModeTests : IDisposable
 
         worker.CheckOnce();
 
-        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Agent.JavaPathPath) && m.Contains("JAVA_HOME"));
+        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Jvm.PathPath) && m.Contains("JAVA_HOME"));
     }
 
     [Fact]
@@ -186,7 +185,7 @@ public sealed class SshModeTests : IDisposable
         worker.CheckOnce();
 
         logger.Messages.Should().Contain(m => m.Contains("Java for SSH-launched agents"))
-            .And.NotContain(m => m.Contains(ConfigKeys.Agent.JavaPathPath));
+            .And.NotContain(m => m.Contains(ConfigKeys.Jvm.PathPath));
     }
 
     [Fact]
@@ -253,7 +252,7 @@ public sealed class SshModeTests : IDisposable
     public void A_merge_switches_an_install_to_ssh_mode()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Inbound","Url":"https://jenkins:8443"},"Secret":{"Value":"s"}}}""");
+            """{"Version":2,"Mode":"Inbound","Url":"https://jenkins:8443","Secret":"s"}""");
 
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--merge", "--connection-mode", "Ssh"], _tempDir,
@@ -261,8 +260,8 @@ public sealed class SshModeTests : IDisposable
 
         code.Should().Be(0);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
-        settings.Connection.Url.Should().Be("https://jenkins:8443", "a merge changes only what it is given");
+        settings.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Url.Should().Be("https://jenkins:8443", "a merge changes only what it is given");
     }
 
     [Fact]
@@ -275,20 +274,21 @@ public sealed class SshModeTests : IDisposable
 
         code.Should().Be(0);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
-        settings.Secret.Mode.Should().Be(SecretMode.Dpapi, "a proxy password merged next must not be plain text");
-        settings.Secret.Value.Should().BeEmpty();
+        settings.Mode.Should().Be(ConnectionMode.Ssh);
+        // No secret is stored, so nothing records a protection: a proxy password merged next falls back to
+        // machine-scope DPAPI (SecretWriter.ConfiguredProtection), never plain text.
+        settings.Secret.Should().BeEmpty();
     }
 
     [Theory]
-    [InlineData("Dpapi", "AQAA-stored-dpapi", "AQAA-stored-dpapi")]
-    [InlineData("EnvironmentVariable", "JENKINS_SECRET", "JENKINS_SECRET")]
-    public void A_silent_ssh_write_keeps_the_stored_protection_and_secret(string mode, string value, string expected)
+    [InlineData("Dpapi", "dpapi:AQAA-stored-dpapi", "dpapi:AQAAblob")]
+    [InlineData("EnvironmentVariable", "env:JENKINS_SECRET", "env:JENKINS_PROXY_PASSWORD")]
+    public void A_silent_ssh_write_keeps_the_stored_protection_and_secret(string mode, string stored, string password)
     {
-        // A DPAPI proxy password stays as it is: it is read back only when the mode changes.
+        // A proxy password protected like the secret stays as it is: it is read back only when the mode changes.
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Inbound","Url":"https://jenkins:8443","Proxy":"http://proxy:3128","ProxyUsername":"u","ProxyPassword":"AQAAblob"},"Secret":{"Mode":"MODE","Value":"VALUE"}}}"""
-                .Replace("MODE", mode, StringComparison.Ordinal).Replace("VALUE", value, StringComparison.Ordinal));
+            """{"Version":2,"Mode":"Inbound","Url":"https://jenkins:8443","Secret":"STORED","Proxy":{"Url":"http://proxy:3128","Username":"u","Password":"PASSWORD"}}"""
+                .Replace("STORED", stored, StringComparison.Ordinal).Replace("PASSWORD", password, StringComparison.Ordinal));
 
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--cm", "Ssh", "--secret", "", "--url", "", "--mode", ""], _tempDir,
@@ -296,10 +296,10 @@ public sealed class SshModeTests : IDisposable
 
         code.Should().Be(0);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
-        settings.Secret.Mode.Should().Be(Enum.Parse<SecretMode>(mode));
-        settings.Secret.Value.Should().Be(expected);
-        settings.Connection.ProxyPassword.Should().Be("AQAAblob");
+        settings.Mode.Should().Be(ConnectionMode.Ssh);
+        SecretReference.Parse(settings.Secret).Mode.Should().Be(Enum.Parse<SecretMode>(mode));
+        settings.Secret.Should().Be(stored);
+        settings.Proxy.Password.Should().Be(password);
     }
 
     [Fact]
@@ -342,7 +342,7 @@ public sealed class SshModeTests : IDisposable
     {
         // Ssh mode ignored the tunnel/WebSocket pair; Inbound would refuse it at start.
         const string config =
-            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443","Method":"WebSocket","Tunnel":"relay:50000"},"Secret":{"Value":"s"}}}""";
+            """{"Version":2,"Mode":"Ssh","Url":"https://jenkins:8443","Secret":"s","Inbound":{"Method":"WebSocket","Tunnel":"relay:50000"}}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
 
         var code = UpdateSecretCommand.Run(
@@ -356,7 +356,7 @@ public sealed class SshModeTests : IDisposable
     [Fact]
     public void A_merge_back_to_inbound_needs_a_stored_url_and_secret()
     {
-        const string config = """{"Jenkins":{"Connection":{"Mode":"Ssh"}}}""";
+        const string config = """{"Version":2,"Mode":"Ssh"}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
 
         var code = UpdateSecretCommand.Run(
@@ -368,11 +368,11 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_back_to_inbound_judges_the_stored_jvm_arguments()
+    public void A_merge_back_to_inbound_judges_the_stored_remoting_arguments()
     {
-        // Ssh start never judged Agent:JvmArguments; Inbound start refuses an unclosed quote.
+        // Ssh start never judged Remoting:Arguments; Inbound start refuses a -internalDir remoting refuses.
         const string config =
-            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443"},"Secret":{"Value":"s"},"Agent":{"JvmArguments":"-Dx=\"open"}}}""";
+            """{"Version":2,"Mode":"Ssh","Url":"https://jenkins:8443","Secret":"s","Remoting":{"Arguments":["-internalDir","../out"]}}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
 
         var original = Console.Error;
@@ -391,7 +391,7 @@ public sealed class SshModeTests : IDisposable
         }
 
         code.Should().Be(1);
-        stderr.ToString().Should().Contain("JvmArguments");
+        stderr.ToString().Should().Contain(ConfigKeys.Remoting.ArgumentsPath);
         File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
     }
 
@@ -402,8 +402,8 @@ public sealed class SshModeTests : IDisposable
     public void A_merge_back_to_inbound_runs_the_whole_start_up_validation(string connection, string agent, string setting)
     {
         // Ssh start skipped these; the merge supplies the missing URL, so only the stored value can refuse it.
-        var config = "{\"Jenkins\":{\"Connection\":{\"Mode\":\"Ssh\"" + connection + "},\"Secret\":{\"Value\":\"s\"},\"Agent\":{"
-                     + agent + "}}}";
+        var config = "{\"Version\":2,\"Mode\":\"Ssh\"" + connection + ",\"Secret\":\"s\",\"Jvm\":{"
+                     + agent + "}}";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
 
         var original = Console.Error;
@@ -429,20 +429,20 @@ public sealed class SshModeTests : IDisposable
     [Fact]
     public void An_interactive_switch_to_inbound_prompts_for_the_url_before_judging()
     {
-        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), """{"Jenkins":{"Connection":{"Mode":"Ssh"}}}""");
+        File.WriteAllText(SecretWriter.ConfigPath(_tempDir), """{"Version":2,"Mode":"Ssh"}""");
 
         var (code, _) = RunInteractive("https://jenkins:8443\n\n");
 
         code.Should().Be(0);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-        settings.Connection.Mode.Should().Be(ConnectionMode.Inbound);
-        settings.Connection.Url.Should().Be("https://jenkins:8443");
+        settings.Mode.Should().Be(ConnectionMode.Inbound);
+        settings.Url.Should().Be("https://jenkins:8443");
     }
 
     [Fact]
     public void An_interactive_switch_to_inbound_still_refuses_a_stored_value()
     {
-        const string config = """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Agent":{"MaxHeap":"lots"}}}""";
+        const string config = """{"Version":2,"Mode":"Ssh","Jvm":{"MaxHeap":"lots"}}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
 
         var (code, stderr) = RunInteractive("https://jenkins:8443\n\n");
@@ -458,7 +458,7 @@ public sealed class SshModeTests : IDisposable
     public void A_full_write_to_inbound_judges_the_thumbprint_it_writes(bool replaces, int expected)
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Ssh","ControllerCertThumbprint":"xyz"}}}""");
+            """{"Version":2,"Mode":"Ssh","ControllerCertThumbprint":"xyz"}""");
         string[] args = [UpdateSecretCommand.Name, "--silent", "--cm", "Inbound", "--url", "https://jenkins:8443",
             "--secret", "s", "--mode", "Unprotected"];
 
@@ -470,7 +470,7 @@ public sealed class SshModeTests : IDisposable
     public void A_full_write_to_inbound_judges_the_agent_name_it_writes()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Ssh","AgentName":"bad/name"}}}""");
+            """{"Version":2,"Mode":"Ssh","AgentName":"bad/name"}""");
 
         UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--cm", "Inbound", "--url", "https://jenkins:8443", "--secret", "s",
@@ -484,7 +484,7 @@ public sealed class SshModeTests : IDisposable
     public void A_merge_to_inbound_judges_the_agent_name_it_writes(bool replaces, int expected)
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443","AgentName":"bad/name"},"Secret":{"Value":"s"}}}""");
+            """{"Version":2,"Mode":"Ssh","Url":"https://jenkins:8443","AgentName":"bad/name","Secret":"s"}""");
         string[] args = [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound"];
 
         UpdateSecretCommand.Run(replaces ? [.. args, "--agent-name", "good-name"] : args, _tempDir,
@@ -500,7 +500,7 @@ public sealed class SshModeTests : IDisposable
     public void An_interactive_switch_to_inbound_judges_the_prompted_agent_name(string agentNameInput, int expected,
         bool urlGiven)
     {
-        const string config = """{"Jenkins":{"Connection":{"Mode":"Ssh","AgentName":"bad/name"}}}""";
+        const string config = """{"Version":2,"Mode":"Ssh","AgentName":"bad/name"}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
 
         var (code, stderr) = urlGiven
@@ -511,11 +511,11 @@ public sealed class SshModeTests : IDisposable
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
         if (expected == 0)
         {
-            settings.Connection.AgentName.Should().Be("good-name");
+            settings.AgentName.Should().Be("good-name");
         }
         else
         {
-            stderr.Should().Contain(ConfigKeys.Connection.AgentNamePath, "the kept invalid name is refused");
+            stderr.Should().Contain(ConfigKeys.AgentName, "the kept invalid name is refused");
             File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(config, "nothing is written");
         }
     }
@@ -550,7 +550,7 @@ public sealed class SshModeTests : IDisposable
     public void A_merge_that_stays_in_ssh_mode_ignores_stored_inbound_values()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Agent":{"MaxHeap":"lots"}}}""");
+            """{"Version":2,"Mode":"Ssh","Jvm":{"MaxHeap":"lots"}}""");
 
         UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Ssh"], _tempDir,
             TestVerifiers.AlwaysReachable()).Should().Be(0);
@@ -560,7 +560,7 @@ public sealed class SshModeTests : IDisposable
     public void A_merge_back_to_inbound_accepts_the_url_it_supplies()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Secret":{"Value":"s"}}}""");
+            """{"Version":2,"Mode":"Ssh","Secret":"s"}""");
 
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound", "--url", "https://jenkins:8443"],
@@ -568,22 +568,22 @@ public sealed class SshModeTests : IDisposable
 
         code.Should().Be(0);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-        settings.Connection.Mode.Should().Be(ConnectionMode.Inbound);
-        settings.Connection.Url.Should().Be("https://jenkins:8443");
+        settings.Mode.Should().Be(ConnectionMode.Inbound);
+        settings.Url.Should().Be("https://jenkins:8443");
     }
 
     [Fact]
     public void A_merge_back_to_inbound_with_compatible_settings_is_written()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Ssh","Url":"https://jenkins:8443","Method":"Https","Tunnel":"relay:50000"},"Secret":{"Value":"s"}}}""");
+            """{"Version":2,"Mode":"Ssh","Url":"https://jenkins:8443","Secret":"s","Inbound":{"Method":"Https","Tunnel":"relay:50000"}}""");
 
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--merge", "--cm", "Inbound"], _tempDir,
             TestVerifiers.AlwaysReachable());
 
         code.Should().Be(0);
-        TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Connection.Mode
+        TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Mode
             .Should().Be(ConnectionMode.Inbound);
     }
 
@@ -592,7 +592,7 @@ public sealed class SshModeTests : IDisposable
     {
         // Without the mode, no secret means "repair-write from the arguments", which needs a URL and a secret.
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
-            """{"Jenkins":{"Connection":{"Mode":"Ssh"},"Agent":{"JavaPath":"C:\\jdk\\bin"}}}""");
+            """{"Version":2,"Mode":"Ssh","Jvm":{"Path":"C:\\jdk\\bin"}}""");
 
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--upgrade", "--secret", "", "--url", "", "--mode", "Dpapi"], _tempDir,
@@ -600,9 +600,9 @@ public sealed class SshModeTests : IDisposable
 
         code.Should().Be(0);
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
-        settings.Agent.JavaPath.Should().Be("C:\\jdk\\bin");
-        settings.Secret.Value.Should().BeEmpty();
+        settings.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Jvm.Path.Should().Be("C:\\jdk\\bin");
+        settings.Secret.Should().BeEmpty();
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
@@ -623,8 +623,8 @@ public sealed class SshModeTests : IDisposable
         var lifetime = Substitute.For<IHostApplicationLifetime>();
         var settings = Options.Create(new ServiceSettings
         {
-            Connection = new() { Mode = ConnectionMode.Ssh },
-            Agent = new() { JavaPath = javaPath },
+            Mode = ConnectionMode.Ssh,
+            Jvm = { Path = javaPath },
         });
         var worker = new SshHealthWorker(logger, settings, probe, lifetime, status ?? new ServiceExitStatus(),
             interval ?? TimeSpan.FromHours(1), () => javaHome);

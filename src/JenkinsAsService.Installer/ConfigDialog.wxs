@@ -511,7 +511,7 @@
                  Property="JENKINS_SKIP_VERIFICATION" CheckBoxValue="1"
                  Text="Skip verifying the URL and Java path (controller offline or proxy-only)" />
 
-        <!-- Agent JVM runtime: Agent:MaxHeap (-Xmx; free text, so a malformed size is refused by update-secret
+        <!-- Agent JVM runtime: Jvm:MaxHeap (-Xmx; free text, so a malformed size is refused by update-secret
              and fails the install, like a malformed JENKINS_EDEP on a silent one) and the two opt-in
              OutOfMemoryError boxes. Both boxes start cleared: empty is "unchecked" and also the ServiceSettings
              default, so neither needs a Property row. Applied by WriteAdvanced4. The rows above were
@@ -590,9 +590,11 @@
            Page 4: Agent Network (TLS trust, proxy, proxy credentials)
            ════════════════════════════════════════════════════════════════════ -->
       <!-- The two boxes are UI-only (JAS_TRUST_STORE_BOX / JAS_AGENT_PROXY_BOX), seeded ticked by Package.wxs
-           unless an incoming JENKINS_WINDOWS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY says off. Next writes 1
-           or 0 into the real properties, because an unticked box leaves its property empty and empty means
-           "not specified" to update-secret for these two settings (the fresh-install default is on).
+           unless an incoming JENKINS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY says off. Next writes the real
+           properties, because an unticked box leaves its property empty and empty means "not specified" to
+           update-secret for these two settings (both default on). Unticked, the trust store is Off; ticked, an
+           incoming Windows or PKCS11 type is kept, and anything else becomes "default" (the release default,
+           Windows-ROOT-LOCALMACHINE, left out of the file).
            The credentials are only meaningful with an explicit proxy, so they grey out without one, and Next
            clears them in that case: a value typed before the proxy was cleared would otherwise fail the install
            (update-secret refuses credentials without an explicit proxy). -->
@@ -655,8 +657,8 @@
           <Publish Event="NewDialog" Value="AdvancedOptionsDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Property="JENKINS_WINDOWS_TRUST_STORE" Value="1" Order="1" Condition="JAS_TRUST_STORE_BOX" />
-          <Publish Property="JENKINS_WINDOWS_TRUST_STORE" Value="0" Order="2" Condition="NOT JAS_TRUST_STORE_BOX" />
+          <Publish Property="JENKINS_TRUST_STORE" Value="default" Order="1" Condition="JAS_TRUST_STORE_BOX AND NOT (JENKINS_TRUST_STORE ~&lt;&lt; &quot;Windows-&quot; OR JENKINS_TRUST_STORE ~= &quot;PKCS11&quot;)" />
+          <Publish Property="JENKINS_TRUST_STORE" Value="Off" Order="2" Condition="NOT JAS_TRUST_STORE_BOX" />
           <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="1" Order="3" Condition="JAS_AGENT_PROXY_BOX" />
           <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="0" Order="4" Condition="NOT JAS_AGENT_PROXY_BOX" />
           <Publish Property="JENKINS_PROXY_USERNAME" Value="{}" Order="5"

@@ -1,0 +1,197 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using JenkinsAsService;
+using Xunit;
+
+namespace JenkinsAsService.Tests;
+
+/// <summary>
+/// The building blocks of config format version 2 (#190): durations, <c>scheme:value</c> secrets, the sparse file
+/// (missing or <c>null</c> = release default) and the version 1 upgrade.
+/// </summary>
+public class ConfigFormatV2Tests
+{
+    [Theory]
+    [InlineData("250ms", 250)]
+    [InlineData("30s", 30_000)]
+    [InlineData("15m", 900_000)]
+    [InlineData("2h", 7_200_000)]
+    [InlineData("1d", 86_400_000)]
+    [InlineData(" 10M ", 600_000)]
+    [InlineData("0", 0)]
+    public void A_duration_is_a_whole_number_with_a_unit(string text, long milliseconds)
+    {
+        Duration.TryParse(text, out var duration).Should().BeTrue();
+        duration.TotalMilliseconds.Should().Be(milliseconds);
+    }
+
+    [Theory]
+    [InlineData("30")]
+    [InlineData("1.5m")]
+    [InlineData("-5s")]
+    [InlineData("10 minutes")]
+    [InlineData("PT10M")]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("999999999999d")]
+    public void A_duration_without_a_unit_or_out_of_range_is_refused(string? text) =>
+        Duration.TryParse(text, out _).Should().BeFalse();
+
+    [Theory]
+    [InlineData(1_800_000, "30m")]
+    [InlineData(90_000, "90s")]
+    [InlineData(1_500, "1500ms")]
+    [InlineData(86_400_000, "1d")]
+    [InlineData(0, "0")]
+    public void A_duration_is_written_in_its_shortest_exact_form(long milliseconds, string text) =>
+        Duration.FromMilliseconds(milliseconds).ToString().Should().Be(text);
+
+    [Theory]
+    [InlineData("dpapi:AQAA", SecretMode.Dpapi, DpapiScope.Machine, "AQAA")]
+    [InlineData("DPAPI-User:AQAA", SecretMode.Dpapi, DpapiScope.User, "AQAA")]
+    [InlineData("tpm:blob", SecretMode.Tpm, DpapiScope.Machine, "blob")]
+    [InlineData("credman:JenkinsAgent", SecretMode.CredentialManager, DpapiScope.Machine, "JenkinsAgent")]
+    [InlineData("env:JENKINS_SECRET", SecretMode.EnvironmentVariable, DpapiScope.Machine, "JENKINS_SECRET")]
+    [InlineData("plain:env:not-a-name", SecretMode.Unprotected, DpapiScope.Machine, "env:not-a-name")]
+    [InlineData("bare-secret", SecretMode.Unprotected, DpapiScope.Machine, "bare-secret")]
+    [InlineData("", SecretMode.Unprotected, DpapiScope.Machine, "")]
+    public void A_stored_secret_says_how_it_is_protected(string stored, SecretMode mode, DpapiScope scope, string payload)
+    {
+        var reference = SecretReference.Parse(stored);
+
+        reference.Mode.Should().Be(mode);
+        reference.Scope.Should().Be(scope);
+        reference.Payload.Should().Be(payload);
+        SecretReference.Parse(reference.Stored).Should().Be(reference, "the stored form reads back as written");
+    }
+
+    [Fact]
+    public void Plaintext_that_looks_like_a_scheme_is_kept_from_being_read_as_one()
+    {
+        SecretReference.Format(SecretMode.Unprotected, DpapiScope.Machine, "tpm:x").Should().Be("plain:tpm:x");
+        SecretReference.Format(SecretMode.Unprotected, DpapiScope.Machine, "x").Should().Be("x");
+    }
+
+    [Fact]
+    public void A_secret_reference_never_prints_its_payload() =>
+        SecretReference.Parse("plain:SENTINEL").ToString().Should().NotContain("SENTINEL");
+
+    [Fact]
+    public void Null_and_missing_keys_flatten_to_nothing_so_the_release_default_applies()
+    {
+        var root = JenkinsConfigFile.Parse("""
+            { "$schema": "x", "Version": 2, "Url": "https://j:8443", "Secret": null,
+              "Proxy": { "Url": null, "ForAgent": false }, "Service": { "Dependencies": ["Tcpip", "Dnscache"] } }
+            """, out var upgraded);
+
+        upgraded.Should().BeFalse();
+        var data = JenkinsConfigFile.Flatten(root);
+
+        data.Should().ContainKey("Jenkins:Url").WhoseValue.Should().Be("https://j:8443");
+        data.Should().ContainKey("Jenkins:Proxy:ForAgent").WhoseValue.Should().Be("false");
+        data.Should().ContainKey("Jenkins:Service:Dependencies:1").WhoseValue.Should().Be("Dnscache");
+        data.Keys.Should().NotContain(k => k.Contains("Secret") || k.Contains("Proxy:Url") || k.Contains("schema"));
+    }
+
+    [Fact]
+    public void A_key_set_twice_in_another_case_is_refused()
+    {
+        var root = JenkinsConfigFile.Parse("""{ "Version": 2, "Proxy": { "Url": "a:1", "url": "b:2" } }""", out _);
+
+        var act = () => JenkinsConfigFile.Flatten(root);
+
+        act.Should().Throw<FormatException>().WithMessage("*Proxy:url*twice*");
+    }
+
+    [Fact]
+    public void A_file_that_is_not_an_object_is_refused() =>
+        ((Action)(() => JenkinsConfigFile.Parse("[]", out _))).Should().Throw<JsonException>();
+
+    [Fact]
+    public void Release_defaults_are_removed_and_opt_outs_kept()
+    {
+        var root = JsonNode.Parse("""
+            { "Version": 2, "Proxy": { "ForAgent": true, "PassCredentials": false },
+              "Logging": { "Level": "Information", "Retained": 3 }, "TrustStore": { "Type": "Off" },
+              "JarUpdate": { "Enabled": false }, "Url": null }
+            """)!.AsObject();
+
+        ConfigSchema.RemoveDefaults(root);
+
+        // Version is a default too; every write stamps it back first, with $schema.
+        root.ToJsonString().Should().Be("""{"TrustStore":{"Type":"Off"},"JarUpdate":{"Enabled":false}}""");
+        ConfigFormatUpgrade.Stamp(root).ToJsonString().Should().StartWith(
+            "{\"$schema\":\"" + ConfigKeys.SchemaUrl + "\",\"Version\":2,\"TrustStore\"");
+    }
+
+    [Fact]
+    public void A_version_1_file_is_upgraded_to_the_version_2_layout()
+    {
+        var root = JenkinsConfigFile.Parse("""
+            { "Jenkins": {
+                "Connection": { "Url": "https://j:8443", "Proxy": "p:3128", "ProxyBypass": "a; b" },
+                "Secret": { "Value": "AQAA", "Mode": "Dpapi", "DpapiScope": "User" },
+                "Agent": { "UseWindowsTrustStore": true, "JvmArguments": "-Xss2m \"-Dx=a b\"", "ExitOnOutOfMemory": true,
+                           "JarCheckIntervalMinutes": 20 },
+                "Logging": { "DebugMode": true },
+                "Service": { "StopTimeoutSeconds": 45, "Dependencies": "Tcpip, Dnscache" },
+                "Remoting": { "SocketTimeoutMs": 60000 },
+                "Hardening": { "ProcessMitigations": "Off" } } }
+            """, out var upgraded);
+
+        upgraded.Should().BeTrue();
+        string? At(string path) => ConfigSchema.ScalarText(ConfigSchema.Find(root, path));
+        At(ConfigKeys.Url).Should().Be("https://j:8443");
+        At(ConfigKeys.Secret).Should().Be("dpapi-user:AQAA");
+        At(ConfigKeys.Proxy.UrlPath).Should().Be("p:3128");
+        ConfigSchema.Find(root, ConfigKeys.Proxy.BypassPath)!.AsArray().Select(n => n!.GetValue<string>())
+            .Should().Equal("a", "b");
+        At(ConfigKeys.TrustStore.TypePath).Should().Be(TrustStoreSettings.Version1On);
+        ConfigSchema.Find(root, ConfigKeys.Jvm.ArgumentsPath)!.AsArray().Select(n => n!.GetValue<string>())
+            .Should().Equal("-Xss2m", "-Dx=a b");
+        At(ConfigKeys.Jvm.OnOutOfMemoryPath).Should().Be("Exit");
+        At(ConfigKeys.JarUpdate.CheckEveryPath).Should().Be("20m");
+        At(ConfigKeys.Logging.LevelPath).Should().Be("Debug");
+        At(ConfigKeys.Service.StopTimeoutPath).Should().Be("45s");
+        ConfigSchema.Find(root, ConfigKeys.Service.DependenciesPath)!.AsArray().Should().HaveCount(2);
+        At(ConfigKeys.Remoting.SocketTimeoutPath).Should().Be("60000ms");
+        At(ConfigKeys.ExternalDllExeProtection).Should().Be("Off");
+        ConfigSchema.FindKey(root, "Jenkins").Should().BeNull();
+    }
+
+    [Fact]
+    public void A_version_1_file_whose_secret_mode_names_none_is_refused_rather_than_guessed()
+    {
+        var act = () => JenkinsConfigFile.Parse("""{"Jenkins":{"Secret":{"Value":"AQAA","Mode":"Dpapy"}}}""", out _);
+
+        act.Should().Throw<JsonException>().WithMessage("*Secret:Mode*");
+    }
+
+    [Fact]
+    public void A_version_2_file_is_not_taken_for_version_1() =>
+        ConfigFormatUpgrade.IsVersion1(JsonNode.Parse("""{"Version":2,"Jenkins":{}}""")!.AsObject()).Should().BeFalse();
+
+    [Theory]
+    [InlineData(null, null, TrustStoreSettings.DefaultType)]
+    [InlineData(null, @"C:\ca.pem", null)]
+    [InlineData("off", null, null)]
+    [InlineData("windows-root", null, "Windows-ROOT")]
+    [InlineData("PKCS12", null, "PKCS12")]
+    public void The_trust_store_type_defaults_by_whether_a_CA_certificate_is_set(string? type, string? ca, string? effective)
+    {
+        var settings = new ServiceSettings { CaCertificate = ca ?? "" };
+        settings.TrustStore.Type = type;
+
+        TrustStoreSettings.IsValidType(type).Should().BeTrue();
+        settings.TrustStore.For(settings.CaCertificate).EffectiveType.Should().Be(effective);
+    }
+
+    [Theory]
+    [InlineData("JKS-ish")]
+    [InlineData("true")]
+    public void An_unknown_trust_store_type_is_refused(string type) =>
+        TrustStoreSettings.IsValidType(type).Should().BeFalse();
+}

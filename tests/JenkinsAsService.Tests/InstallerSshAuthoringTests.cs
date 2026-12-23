@@ -113,9 +113,9 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         }
 
         var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
-        settings.Connection.Mode.Should().Be(ConnectionMode.Ssh);
-        settings.Connection.Url.Should().BeEmpty();
-        settings.Connection.Proxy.Should().Be(proxy);
+        settings.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Url.Should().BeEmpty();
+        settings.Proxy.Url.Should().Be(proxy);
         var act = () => ServiceSettingsValidator.Validate(settings);
         act.Should().NotThrow("the service starts on what the install wrote");
     }

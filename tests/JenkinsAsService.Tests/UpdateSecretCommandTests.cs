@@ -112,7 +112,6 @@ public class UpdateSecretCommandTests : IDisposable
     public void ParseMode_refuses_numbers_and_comma_lists(string input)
     {
         UpdateSecretOptions.ParseMode(input).Should().BeNull();
-        InstalledConfig.ParseSecretMode(input).Should().BeNull();
     }
 
     [Theory]
@@ -148,12 +147,10 @@ public class UpdateSecretCommandTests : IDisposable
 
         code.Should().Be(0);
 
-        var json = ReadConfig();
-        var jenkins = json.RootElement.GetProperty("Jenkins");
-        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("my-secret");
-        jenkins.GetProperty("Connection").GetProperty("Url").GetString().Should().Be("https://jenkins:8443");
-        jenkins.GetProperty("Connection").GetProperty("AgentName").GetString().Should().Be("build-agent-01");
-        jenkins.GetProperty("Secret").GetProperty("Mode").GetString().Should().Be("Unprotected");
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Secret).GetString().Should().Be("my-secret", "plaintext is stored bare");
+        j.At(ConfigKeys.Url).GetString().Should().Be("https://jenkins:8443");
+        j.At(ConfigKeys.AgentName).GetString().Should().Be("build-agent-01");
     }
 
     // ─── --secret-file ────────────────────────────────────────────────────────
@@ -175,8 +172,7 @@ public class UpdateSecretCommandTests : IDisposable
         File.Exists(secretFile).Should().BeFalse("file should be deleted after reading");
 
         var json = ReadConfig();
-        json.RootElement.GetProperty("Jenkins").GetProperty("Secret").GetProperty("Value").GetString()
-            .Should().Be("file-secret");
+        json.RootElement.At(ConfigKeys.Secret).GetString().Should().Be("file-secret");
     }
 
     [Fact]
@@ -244,8 +240,7 @@ public class UpdateSecretCommandTests : IDisposable
 
             code.Should().Be(0);
             var json = ReadConfig();
-            json.RootElement.GetProperty("Jenkins").GetProperty("Secret").GetProperty("Value").GetString()
-                .Should().Be("env-secret");
+            json.RootElement.At(ConfigKeys.Secret).GetString().Should().Be("env-secret");
         }
         finally
         {
@@ -287,7 +282,7 @@ public class UpdateSecretCommandTests : IDisposable
     {
         // Seed a config as WriteConfig would have.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            "{\"Jenkins\":{\"Secret\":{\"Value\":\"pre-written\",\"Mode\":\"Dpapi\"}}}");
+            "{\"Version\":2,\"Secret\":\"dpapi:pre-written\"}");
 
         var code = RunCommand(
             ["update-secret", "--silent", "--merge",
@@ -299,34 +294,34 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        var j = ReadConfig().RootElement.GetProperty("Jenkins");
-        j.GetProperty("Connection").GetProperty("Method").GetString().Should().Be("WebSocket");
-        j.GetProperty("Recovery").GetProperty("MaxRetries").GetInt32().Should().Be(4);
-        j.GetProperty("Logging").GetProperty("DebugMode").GetBoolean().Should().BeTrue();
-        j.GetProperty("Secret").GetProperty("ViaFile").GetBoolean().Should().BeFalse();
-        j.GetProperty("Agent").GetProperty("CustomArguments").GetString().Should().Be("-noCertificateCheck");
-        j.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("pre-written", "merge never touches the secret");
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Inbound.MethodPath).GetString().Should().Be("WebSocket");
+        j.At(ConfigKeys.Recovery.MaxRetriesPath).GetInt32().Should().Be(4);
+        j.At(ConfigKeys.Logging.LevelPath).GetString().Should().Be("Debug");
+        j.At(ConfigKeys.Inbound.SecretViaFilePath).GetBoolean().Should().BeFalse();
+        j.Strings(ConfigKeys.Remoting.ArgumentsPath).Should().Equal("-noCertificateCheck");
+        j.At(ConfigKeys.Secret).GetString().Should().Be("dpapi:pre-written", "merge never touches the secret");
     }
 
     [Fact]
     public void Merge_with_empty_quoted_bool_treats_as_false()
     {
         // Mirrors an unchecked MSI checkbox: --debug "" arrives as an empty argument.
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{\"Jenkins\":{}}");
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{\"Logging\":{\"Level\":\"Debug\"}}");
 
         var code = RunCommand(
             ["update-secret", "--silent", "--merge", "--debug", "", "--sanitize-env", "1"],
             _tempDir);
 
         code.Should().Be(0);
-        var logging = ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Logging");
-        logging.GetProperty("DebugMode").GetBoolean().Should().BeFalse();
+        ReadConfig().RootElement.Has(ConfigKeys.Logging.LevelPath).Should().BeFalse(
+            "false is the default Information level, which is not written");
     }
 
     [Fact]
     public void Merge_writes_the_service_lifecycle_settings_in_their_stored_form()
     {
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{\"Jenkins\":{}}");
+        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{}");
 
         var code = RunCommand(
             ["update-secret", "--silent", "--merge",
@@ -334,10 +329,10 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        var service = ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Service");
-        service.GetProperty("StopTimeoutSeconds").GetInt32().Should().Be(45);
-        service.GetProperty("DelayedAutoStart").GetBoolean().Should().BeTrue();
-        service.GetProperty("Dependencies").GetString().Should().Be("Tcpip;Dnscache", "trimmed, ;-joined, deduplicated");
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Service.StopTimeoutPath).GetString().Should().Be("45s");
+        j.At(ConfigKeys.Service.DelayedAutoStartPath).GetBoolean().Should().BeTrue();
+        j.Strings(ConfigKeys.Service.DependenciesPath).Should().Equal(["Tcpip", "Dnscache"], "trimmed, deduplicated");
     }
 
     [Fact]
@@ -345,15 +340,13 @@ public class UpdateSecretCommandTests : IDisposable
     {
         // Empty is "unset" (an untouched installer field), so clearing needs a word of its own.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            "{\"Jenkins\":{\"Service\":{\"Dependencies\":\"Tcpip\"}}}");
+            "{\"Service\":{\"Dependencies\":[\"Tcpip\"]}}");
 
         RunCommand(["update-secret", "--silent", "--merge", "--dependencies", ""], _tempDir).Should().Be(0);
-        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Service").GetProperty("Dependencies")
-            .GetString().Should().Be("Tcpip");
+        ReadConfig().RootElement.Strings(ConfigKeys.Service.DependenciesPath).Should().Equal("Tcpip");
 
         RunCommand(["update-secret", "--silent", "--merge", "--dependencies", "NONE"], _tempDir).Should().Be(0);
-        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Service").GetProperty("Dependencies")
-            .GetString().Should().BeEmpty();
+        ReadConfig().RootElement.Has(ConfigKeys.Service.DependenciesPath).Should().BeFalse("none is the default");
     }
 
     [Theory]
@@ -443,8 +436,7 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Agent")
-            .GetProperty("DataDirectory").GetString().Should().Be(dir);
+        ReadConfig().RootElement.At(ConfigKeys.Folders.DataPath).GetString().Should().Be(dir);
     }
 
     [Theory]
@@ -460,7 +452,7 @@ public class UpdateSecretCommandTests : IDisposable
         var stderr = CaptureStderr(() => code = RunCommand(["update-secret", "--silent", "--set-data-dir", dir], _tempDir));
 
         code.Should().Be(1);
-        stderr.Should().Contain(ConfigKeys.Agent.DataDirectoryPath).And.Contain("full path");
+        stderr.Should().Contain(ConfigKeys.Folders.DataPath).And.Contain("full path");
         File.ReadAllText(configPath).Should().Be("{}");
     }
 
@@ -513,10 +505,12 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        var j = ReadConfig().RootElement.GetProperty("Jenkins");
-        j.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("live-secret", "the secret is preserved");
-        j.GetProperty("Secret").TryGetProperty("LegacyFlag", out _).Should().BeFalse("unknown keys are pruned");
-        j.GetProperty("Recovery").GetProperty("MaxRetries").GetInt32().Should().Be(0, "missing keys are added");
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Secret).GetString().Should().Be("tpm:live-secret", "the secret is preserved, its mode as its scheme");
+        j.At(ConfigKeys.Version).GetInt32().Should().Be(ServiceSettings.CurrentVersion, "a version 1 file is upgraded");
+        j.Has(ConfigKeys.Section).Should().BeFalse();
+        File.ReadAllText(Path.Combine(_tempDir, "appsettings.json")).Should().NotContain("LegacyFlag", "unknown keys are pruned");
+        j.Has(ConfigKeys.Recovery.MaxRetriesPath).Should().BeFalse("a default is not written");
     }
 
     [Fact]
@@ -532,9 +526,9 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        var j = ReadConfig().RootElement.GetProperty("Jenkins");
-        j.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("repaired");
-        j.GetProperty("Connection").GetProperty("Url").GetString().Should().Be("https://new:8443");
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Secret).GetString().Should().Be("repaired");
+        j.At(ConfigKeys.Url).GetString().Should().Be("https://new:8443");
     }
 
     [Fact]
@@ -549,9 +543,9 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        var j = ReadConfig().RootElement.GetProperty("Jenkins");
-        j.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("repaired");
-        j.GetProperty("Agent").GetProperty("DataDirectory").GetString().Should().Be(dataDir);
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Secret).GetString().Should().Be("repaired");
+        j.At(ConfigKeys.Folders.DataPath).GetString().Should().Be(dataDir);
     }
 
     [Fact]
@@ -568,8 +562,7 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Agent").GetProperty("DataDirectory").GetString()
-            .Should().Be("kept");
+        ReadConfig().RootElement.At(ConfigKeys.Folders.DataPath).GetString().Should().Be("kept");
     }
 
     [Fact]
@@ -605,6 +598,8 @@ public class UpdateSecretCommandTests : IDisposable
     [Theory]
     [InlineData("""{"Jenkins":{"Secret":{"Value":"SENTINEL-a","Mode":"Unprotected"},"Secret":{"Value":"SENTINEL-b","Mode":"Unprotected"}}}""")]
     [InlineData("""{"Jenkins":{"Connection":{"Url":"https://old:8443"},"Connection":{"Url":"https://old:8443"}}}""")]
+    [InlineData("""{"Version":2,"Secret":"plain:SENTINEL-a","Secret":"plain:SENTINEL-b"}""")]
+    [InlineData("""{"Version":2,"Proxy":{"Url":"p:8080"},"Proxy":{"Url":"p:8080"}}""")]
     public void Upgrade_against_a_config_with_a_repeated_key_leaves_it_untouched_and_succeeds(string config)
     {
         // The service reads such a file (its configuration provider keeps the last value). The upgrade used to crash
@@ -669,19 +664,18 @@ public class UpdateSecretCommandTests : IDisposable
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), """
             {
               // written by hand
-              "Jenkins": {
-                "Connection": { "Url": "https://jenkins:8443", },
-                "Secret": { "Value": "keep-me", "Mode": "Unprotected" },
-              },
+              "Version": 2,
+              "Url": "https://jenkins:8443",
+              "Secret": "keep-me",
             }
             """);
 
         RunCommand(["update-secret", "--silent", "--merge", "--debug", "true"], _tempDir).Should().Be(0);
 
-        var jenkins = ReadConfig().RootElement.GetProperty("Jenkins");
-        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("keep-me");
-        jenkins.GetProperty("Connection").GetProperty("Url").GetString().Should().Be("https://jenkins:8443");
-        jenkins.GetProperty("Logging").GetProperty("DebugMode").GetBoolean().Should().BeTrue();
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Secret).GetString().Should().Be("keep-me");
+        j.At(ConfigKeys.Url).GetString().Should().Be("https://jenkins:8443");
+        j.At(ConfigKeys.Logging.LevelPath).GetString().Should().Be("Debug");
     }
 
     // A SHA-1 thumbprint, as the Windows certificate dialog shows: it never matched the SHA-256 pin, so every
@@ -708,8 +702,15 @@ public class UpdateSecretCommandTests : IDisposable
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected",
              "--thumbprint", thumbprint], _tempDir).Should().Be(0);
 
-        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Connection")
-            .GetProperty("ControllerCertThumbprint").GetString().Should().Be(thumbprint);
+        var j = ReadConfig().RootElement;
+        if (thumbprint.Length == 0)
+        {
+            j.Has(ConfigKeys.ControllerCertThumbprint).Should().BeFalse("empty is the default: no pin");
+        }
+        else
+        {
+            j.At(ConfigKeys.ControllerCertThumbprint).GetString().Should().Be(thumbprint);
+        }
     }
 
     [Fact]
@@ -997,8 +998,8 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Hardening")
-            .GetProperty("ExternalDllExeProtection").GetString().Should().Be("BlockLowLabelDlls, PreferSystem32Dlls");
+        ReadConfig().RootElement.At(ConfigKeys.ExternalDllExeProtection).GetString()
+            .Should().Be("BlockLowLabelDlls, PreferSystem32Dlls");
     }
 
     [Fact]
@@ -1010,38 +1011,38 @@ public class UpdateSecretCommandTests : IDisposable
             _tempDir);
 
         code.Should().Be(0);
-        var j = ReadConfig().RootElement.GetProperty("Jenkins");
-        j.GetProperty("Connection").GetProperty("Method").GetString().Should().Be("WebSocket");
-        j.GetProperty("Recovery").GetProperty("MaxRetries").GetInt32().Should().Be(4);
-        j.GetProperty("Logging").GetProperty("DebugMode").GetBoolean().Should().BeTrue();
+        var j = ReadConfig().RootElement;
+        j.At(ConfigKeys.Inbound.MethodPath).GetString().Should().Be("WebSocket");
+        j.At(ConfigKeys.Recovery.MaxRetriesPath).GetInt32().Should().Be(4);
+        j.At(ConfigKeys.Logging.LevelPath).GetString().Should().Be("Debug");
     }
 
     [Fact]
     public void Silent_full_write_without_mitigations_keeps_the_existing_value()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            "{\"Jenkins\":{\"Hardening\":{\"ExternalDllExeProtection\":\"BlockRemoteDlls, PreferSystem32Dlls\"}}}");
+            "{\"Version\":2,\"ExternalDllExeProtection\":\"BlockRemoteDlls, PreferSystem32Dlls\"}");
 
         var code = RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected"],
             _tempDir);
 
         code.Should().Be(0);
-        ReadConfig().RootElement.GetProperty("Jenkins").GetProperty("Hardening")
-            .GetProperty("ExternalDllExeProtection").GetString().Should().Be("BlockRemoteDlls, PreferSystem32Dlls");
+        ReadConfig().RootElement.At(ConfigKeys.ExternalDllExeProtection).GetString()
+            .Should().Be("BlockRemoteDlls, PreferSystem32Dlls");
     }
 
     [Fact]
     public void Silent_full_write_refuses_an_unreadable_stored_mitigation_value()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            "{\"Jenkins\":{\"Hardening\":{\"ExternalDllExeProtection\":\"SENTINEL-mit\"}}}");
+            "{\"Version\":2,\"ExternalDllExeProtection\":\"SENTINEL-mit\"}");
 
         var stderr = CaptureStderr(() => RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected"],
             _tempDir).Should().Be(1));
 
-        stderr.Should().Contain("Hardening:ExternalDllExeProtection").And.NotContain("SENTINEL-mit");
+        stderr.Should().Contain("'ExternalDllExeProtection'").And.NotContain("SENTINEL-mit");
         File.ReadAllText(Path.Combine(_tempDir, "appsettings.json")).Should().Contain("SENTINEL-mit", "nothing was written");
     }
 

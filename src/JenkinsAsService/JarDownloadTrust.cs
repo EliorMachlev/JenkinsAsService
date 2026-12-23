@@ -7,7 +7,7 @@ namespace JenkinsAsService;
 
 /// <summary>
 /// What the agent.jar download trusts and presents besides the defaults, so it reaches the controller exactly as
-/// the agent does: <c>Connection:CaCertificate</c> (#121) and <c>Connection:HttpUsername</c>/<c>HttpPassword</c> (#127).
+/// the agent does: <c>CaCertificate</c> (#121) and <c>HttpAuth:Username</c>/<c>HttpPassword</c> (#127).
 /// </summary>
 internal static class JarDownloadTrust
 {
