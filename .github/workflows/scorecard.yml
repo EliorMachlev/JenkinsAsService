@@ -9,10 +9,11 @@ on:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
-# A newer push supersedes a run still going: only the latest result is published.
+# Runs on main always finish; a newer pending run replaces an older pending one, as only the latest
+# result is published.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 # Read-only by default; the job adds what it needs.
 permissions:

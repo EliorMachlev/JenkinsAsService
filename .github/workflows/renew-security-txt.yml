@@ -149,6 +149,8 @@ jobs:
           echo "::error::security.txt expires on $CURRENT: renew it (issue \"$ISSUE_TITLE\")"
           exit 1
 
-      # After the issue step, so a file that is also malformed still gets its renewal issue.
+      # After the issue step, so a file that is also malformed still gets its renewal issue; also after
+      # that step fails (a renewal is due), so other errors still show.
       - name: Check the file
+        if: ${{ !cancelled() }}
         run: python3 -I .github/scripts/security_txt.py check

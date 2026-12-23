@@ -210,7 +210,8 @@ def audited_tip_is_current(env, cmd=run):
 
     Push runs are never queued behind each other (a newer pending run would replace an older one and lose
     its pushed range), so they may finish out of order. Only the run that audited main's current tip may
-    close an issue or rewrite its list; an older one can only add to it.
+    close an issue or rewrite its list; an older one can only add to it. As main can move while a run
+    reports, close_issue and keep_open below check again after they act and err towards an open issue.
     """
     sha = env.get("AUDITED_SHA", "")
     if not sha:
@@ -219,6 +220,26 @@ def audited_tip_is_current(env, cmd=run):
         raise AuditError(f"AUDITED_SHA must be a full commit SHA, not {sha!r}")
     repo, _ = repo_from_env(env)
     return cmd(["gh", "api", f"repos/{repo}/commits/{MAIN_BRANCH}", "--jq", ".sha"]).strip() == sha
+
+
+def close_issue(number, comment, env, cmd=run):
+    """Close the issue; reopen it if main moved on meanwhile (the run of the new tip may have just
+    written to it, and a newer run closes it again when that run is clean). Errs towards open."""
+    cmd(["gh", "issue", "close", number, "--comment", comment])
+    if audited_tip_is_current(env, cmd):
+        log(f"closed issue #{number}")
+        return
+    cmd(["gh", "issue", "reopen", number, "--comment",
+         "Reopened: main moved on while this run closed the issue; the audit of the new tip decides."])
+    log(f"main moved on while closing issue #{number}: reopened it")
+
+
+def keep_open(number, cmd=run):
+    """Reopen the issue if a clean run closed it while this run, which has findings, wrote to it."""
+    if cmd(["gh", "issue", "view", number, "--json", "state", "--jq", ".state"]).strip() != "OPEN":
+        cmd(["gh", "issue", "reopen", number, "--comment",
+             "Reopened: a run closed this issue while another one still had findings for it."])
+        log(f"reopened issue #{number}")
 
 
 def report(text, env, cmd=run):
@@ -230,14 +251,12 @@ def report(text, env, cmd=run):
         log("main has moved on since this run's commit: a newer run closes or rewrites the issues")
     failed_issue = open_issue_number(FAILED_ISSUE_TITLE, cmd)
     if failed_issue and current:
-        cmd(["gh", "issue", "close", failed_issue, "--comment", f"The audit ran to the end again. {run_url}".strip()])
-        log(f"closed issue #{failed_issue}")
+        close_issue(failed_issue, f"The audit ran to the end again. {run_url}".strip(), env, cmd)
     existing = open_issue_number(ISSUE_TITLE, cmd)
     if not findings:
         if existing and current:
-            cmd(["gh", "issue", "close", existing, "--comment",
-                 f"Clean again: every audited commit on main is allowed. {run_url}".strip()])
-            log(f"closed issue #{existing}")
+            close_issue(existing, f"Clean again: every audited commit on main is allowed. {run_url}".strip(),
+                        env, cmd)
         log("no finding")
         return 0
     body = issue_body(findings)
@@ -252,6 +271,8 @@ def report(text, env, cmd=run):
              f"The findings changed; the list above is updated. {run_url}".strip()])
     else:
         log(f"issue #{existing} already lists these findings")
+    if existing:
+        keep_open(existing, cmd)
     shas = " ".join(line.split("\t", 1)[0] for line in findings)
     print(f"::error::{len(findings)} unexpected commit(s) on main: {shas}")
     return 1

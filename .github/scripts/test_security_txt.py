@@ -190,6 +190,17 @@ class Cli(unittest.TestCase):
         self.assertEqual(out, "Expires: 2028-07-29T00:00:00.000Z\n")
         self.assertIn("Expires: 2028-07-29T00:00:00.000Z\n", (self.root / st.SECURITY_TXT).read_text())
 
+    def test_renew_keeps_the_files_crlf(self):
+        path = self.root / st.SECURITY_TXT
+        path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        before = path.read_bytes()
+        self.assertEqual(self.run_cli("check")[0], 0)
+        self.assertEqual(self.run_cli("renew", now=NOW + datetime.timedelta(days=250))[0], 0)
+        after = path.read_bytes()
+        self.assertIn(b"Expires: 2028-07-29T00:00:00.000Z\r\n", after)
+        self.assertEqual(after.count(b"\r\n"), before.count(b"\r\n"))
+        self.assertNotIn(b"\n", after.replace(b"\r\n", b""))
+
     def test_usage(self):
         self.assertEqual(self.run_cli("bogus")[0], 2)
         self.assertEqual(self.run_cli()[0], 2)
@@ -199,7 +210,7 @@ class SigningKey(unittest.TestCase):
     DER = bytes(range(91))
     FP = hashlib.sha256(bytes(range(91))).hexdigest()
 
-    def tree(self, release=None, security=None, install=None, pem=None):
+    def tree(self, release=None, security=None, install=None, pem=None, signers=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -217,6 +228,9 @@ class SigningKey(unittest.TestCase):
         (root / "docs/installation.html").write_text(
             install if install is not None else f"<pre>{self.FP}</pre>'{self.FP}'"
         )
+        (root / key.ALLOWED_SIGNERS).write_text(
+            signers if signers is not None else f'release namespaces="git" {key.openssh(self.DER)}\n'
+        )
         return root
 
     def test_all_agree(self):
@@ -232,6 +246,26 @@ class SigningKey(unittest.TestCase):
 
     def test_missing_release_pin(self):
         self.assertIn("missing", key.problems(self.tree(release="env: {}\n"))[1][0])
+
+    def test_stale_allowed_signers(self):
+        other = key.openssh(bytes(91))
+        _, found = key.problems(self.tree(signers=f'release namespaces="git" {other}\n'))
+        self.assertEqual(len(found), 1)
+        self.assertIn(str(key.ALLOWED_SIGNERS), found[0])
+
+    def test_allowed_signers_needs_exactly_one_key(self):
+        line = f'release namespaces="git" {key.openssh(self.DER)}\n'
+        self.assertEqual(len(key.problems(self.tree(signers="# none\n"))[1]), 1)
+        self.assertEqual(len(key.problems(self.tree(signers=line * 2))[1]), 1)
+
+    def test_allowed_signers_may_keep_an_old_key(self):
+        old = f'old namespaces="git",valid-before="20260101" {key.openssh(bytes(91))}\n'
+        line = f'release namespaces="git" {key.openssh(self.DER)}\n'
+        self.assertEqual(key.problems(self.tree(signers=old + line))[1], [])
+
+    def test_openssh_form_matches_ssh_keygen(self):
+        der = key.public_der((key.ROOT / key.PEM).read_text(encoding="ascii"))
+        self.assertTrue(key.openssh(der).startswith("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAI"))
 
     def test_stale_docs(self):
         _, found = key.problems(self.tree(security="old\n", install=f"<pre>{self.FP}</pre>"))

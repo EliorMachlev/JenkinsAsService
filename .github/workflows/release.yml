@@ -298,7 +298,7 @@ jobs:
     timeout-minutes: 15
     environment: release
     permissions:
-      contents: write      # create the release and its tag
+      contents: write      # push the signed tag and create the release
       id-token: write      # Sigstore signing identity for the attestations
       attestations: write  # store the attestations
     steps:
@@ -345,15 +345,70 @@ jobs:
         with:
           subject-path: assets/JenkinsAsService_*
 
-      # gh is on the runner, so no third-party action holds the write token. --target: a manual run creates
-      # its tag on the commit it built, not on whatever the default branch points at by now; a pushed tag
-      # already exists and keeps its commit. Every asset the build job uploaded is published, nothing else.
+      # Signed release tags. A manual run creates an annotated tag on the commit it built (not on whatever
+      # main points at by now), signed (SSH signature format) with the same release key as the checksums,
+      # whose fingerprint the step above checked; users verify it with docs/release-allowed-signers.txt. The
+      # key goes into an ssh-agent through a pipe, never to disk, and the agent is killed on exit. A re-run
+      # after a failed publish finds the tag already pushed (Tag Protection refuses to move it) and only
+      # checks it. A tag pushed by hand (the `v*` trigger) must be an annotated tag GitHub verifies as
+      # signed by the maintainer's account. GitHub shows a workflow-signed tag as "Unverified" (the key is
+      # on no account); the immutable release's attestation is what GitHub itself checks (gh release verify).
+      - name: Create the signed tag
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
+            --jq "map(select(.ref == \"refs/tags/$TAG\")) | .[0].object | select(.) | \"\(.type) \(.sha)\"")
+          if [ "$EVENT" = push ]; then
+            read -r type obj <<<"$ref"
+            if [ "$type" != tag ]; then echo "::error::$TAG is not an annotated tag; push it with git tag -s"; exit 1; fi
+            verified=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$obj" --jq '.verification.verified')
+            if [ "$verified" != true ]; then echo "::error::GitHub does not verify the signature of tag $TAG"; exit 1; fi
+            echo "$TAG: annotated, signature verified by GitHub"
+            exit 0
+          fi
+          git init -q "$RUNNER_TEMP/tag"
+          cd "$RUNNER_TEMP/tag"
+          printf 'release %s\n' "$(ssh-keygen -i -m PKCS8 -f "$RUNNER_TEMP/release-signing-key.pem")" > allowed_signers
+          verify() {
+            git -c gpg.ssh.allowedSignersFile=allowed_signers verify-tag "$TAG"
+            if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$SHA" ]; then
+              echo "::error::tag $TAG does not point at $SHA"; exit 1
+            fi
+          }
+          if [ -n "$ref" ]; then
+            git fetch -q --depth=1 --filter=tree:0 "$repo" "refs/tags/$TAG:refs/tags/$TAG"
+            verify
+            echo "$TAG already exists, signed with the release key: kept"
+            exit 0
+          fi
+          git fetch -q --depth=1 --filter=tree:0 "$repo" "$SHA"
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null' EXIT
+          printf '%s\n' "$SIGNING_KEY" | ssh-add -q -
+          git -c gpg.format=ssh -c user.signingkey="key::$(ssh-add -L)" \
+            -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -s -m "JenkinsAsService $TAG" "$TAG" "$SHA"
+          verify
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q "$repo" "refs/tags/$TAG"
+          echo "pushed $TAG, signed with the release key"
+
+      # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists
+      # by now (step above), so the release cannot create an unsigned one. Every asset the build job
+      # uploaded is published, nothing else.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
-          SHA: ${{ github.sha }}
         run: |
           shopt -s failglob
-          gh release create "$TAG" --target "$SHA" --generate-notes assets/JenkinsAsService_*
+          gh release create "$TAG" --verify-tag --generate-notes assets/JenkinsAsService_*

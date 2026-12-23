@@ -183,17 +183,18 @@ class Audit(GitRepo):
 class FakeGh:
     """Records gh issue commands; answers list and view from the given state."""
 
-    def __init__(self, issues=(), body="", tip=SHA1):
-        self.issues, self.body, self.tip, self.calls = list(issues), body, tip, []
+    def __init__(self, issues=(), body="", tip=SHA1, state="OPEN"):
+        self.issues, self.body, self.state, self.calls = list(issues), body, state, []
+        self.tips = list(tip) if isinstance(tip, list) else [tip]  # one answer per check; the last repeats
 
     def __call__(self, args, stdin=None):
         if args[1] == "api":
-            return self.tip + "\n"
+            return (self.tips.pop(0) if len(self.tips) > 1 else self.tips[0]) + "\n"
         self.calls.append((args[1:3], stdin))
         if args[2] == "list":
             return json.dumps(self.issues)
         if args[2] == "view":
-            return self.body + "\n"
+            return (self.state if ".state" in args else self.body) + "\n"
         return ""
 
     def verbs(self):
@@ -252,12 +253,32 @@ class Report(unittest.TestCase):
         gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old")
         self.assertEqual(self.stale(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), ["comment"])
-        self.assertIn(f"`{SHA1}`", gh.calls[-1][1])
+        self.assertIn(f"`{SHA1}`", next(stdin for verb, stdin in gh.calls if verb[1] == "comment"))
 
     def test_an_older_run_with_findings_still_opens_the_issue(self):
         gh = FakeGh()
         self.assertEqual(self.stale(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), ["create"])
+
+    def test_a_close_while_main_moves_on_is_undone(self):
+        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], tip=["b" * 40, SHA1])
+        self.assertEqual(self.stale(gh, ""), 0)
+        self.assertEqual(gh.verbs(), ["close", "reopen"])
+
+    def test_closing_the_failed_issue_while_main_moves_on_is_undone(self):
+        gh = FakeGh([{"number": 8, "title": a.FAILED_ISSUE_TITLE}], tip=["b" * 40, SHA1])
+        self.assertEqual(self.stale(gh, ""), 0)
+        self.assertEqual(gh.verbs(), ["close", "reopen"])
+
+    def test_findings_reopen_an_issue_closed_meanwhile(self):
+        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old", state="CLOSED")
+        self.assertEqual(self.report(gh, FINDING), 1)
+        self.assertEqual(gh.verbs(), ["edit", "comment", "reopen"])
+
+    def test_an_older_run_reopens_an_issue_closed_meanwhile(self):
+        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old", state="CLOSED")
+        self.assertEqual(self.stale(gh, FINDING), 1)
+        self.assertEqual(gh.verbs(), ["comment", "reopen"])
 
     def test_a_bad_audited_sha_stops_the_report(self):
         with self.assertRaises(a.AuditError):

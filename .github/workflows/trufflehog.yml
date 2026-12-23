@@ -1,7 +1,7 @@
 name: TruffleHog
 # Secret scan of the whole git history with TruffleHog (github.com/trufflesecurity/trufflehog), next to
 # gitleaks and Betterleaks: a third engine with ~800 provider-specific detectors. Every commit of every
-# branch is scanned. Any finding fails the job unless EXCEPTIONS.md #12 lists its value.
+# branch and tag is scanned (each remote branch is made local first, see below). Any finding fails the job unless EXCEPTIONS.md #12 lists its value.
 
 on:
   push:
@@ -72,6 +72,18 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP/bin" trufflehog
         env:
           GH_TOKEN: ${{ github.token }}
+
+      # TruffleHog clones file://. and walks `--all` in that clone, which holds only this checkout's local
+      # branches and its tags: the fetched remote branches (refs/remotes/origin/*) would not be scanned.
+      # A local ref for each one (under scan/, so none collides with the checked-out branch) makes the
+      # scan cover every branch.
+      - name: Make every branch local
+        run: |
+          git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | while read -r name; do
+            [ "$name" = HEAD ] && continue
+            git update-ref "refs/heads/scan/$name" "refs/remotes/origin/$name"
+          done
+          echo "$(git for-each-ref refs/heads | wc -l) local branch(es), $(git tag | wc -l) tag(s)"
 
       # No verification: it would send each candidate to the service that issued it, and the job may reach
       # only GitHub. Every candidate counts (--results lists unverified ones too). The gate skips values

@@ -12,6 +12,11 @@ on:
       - '.github/actions/**'
       - '.github/arbitre/**'
       - '.github/dependabot.yml'
+      - '.github/dependabot.yaml'
+      - 'action.yml'
+      - 'action.yaml'
+      - '**/action.yml'
+      - '**/action.yaml'
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -39,6 +44,11 @@ jobs:
         .github/actions/**
         .github/arbitre/**
         .github/dependabot.yml
+        .github/dependabot.yaml
+        action.yml
+        action.yaml
+        */action.yml
+        */action.yaml
         .github/workflows/changed-paths.yml
 
   arbitre:

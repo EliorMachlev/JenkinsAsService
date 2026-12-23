@@ -128,7 +128,8 @@ def main(argv: list[str], now: datetime.datetime | None = None) -> int:
         print("usage: security_txt.py check|status|renew", file=sys.stderr)
         return 2
     path = ROOT / SECURITY_TXT
-    text = path.read_text(encoding="utf-8")
+    with path.open(encoding="utf-8", newline="") as f:  # keep CRLF line endings as they are
+        text = f.read()
     if argv[0] == "check":
         site = (ROOT / CNAME).read_text(encoding="utf-8").strip().lower()
         found = problems(text, site, now)
@@ -138,7 +139,7 @@ def main(argv: list[str], now: datetime.datetime | None = None) -> int:
             print(f"{SECURITY_TXT}: OK, expires {expires(text).date()}")
         return 1 if found else 0
     if argv[0] == "renew":
-        path.write_text(renew(text, now), encoding="utf-8")
+        path.write_text(renew(text, now), encoding="utf-8", newline="")
         print(f"Expires: {renewed(now)}")
         return 0
     when = expires(text)

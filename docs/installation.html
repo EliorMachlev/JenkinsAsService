@@ -684,7 +684,7 @@ sc.exe delete Jenkins</code></pre>
     <h2 id="automated-release">Automated Release</h2>
     <p>The GitHub Actions release workflow (<code>.github/workflows/release.yml</code>):</p>
     <ol>
-      <li>Push a tag matching <code>v*</code> (e.g., <code>v1.0.4</code>)</li>
+      <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag matching <code>v*</code> (e.g., <code>v1.0.4</code>)</li>
       <li>Runs tests, publishes optimized self-contained executables for <strong>x64</strong>, <strong>x86</strong> and <strong>ARM64</strong> (all cross-compiled from the x64 runner)</li>
       <li>Builds MSI installers for all three architectures via WiX v5, and verifies each really targets the architecture it claims</li>
       <li>Builds the self-selecting <code>.exe</code> installer, which embeds all three</li>
@@ -693,7 +693,8 @@ sc.exe delete Jenkins</code></pre>
       <li>Generates <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOM included)</li>
       <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build job never holds a token that can change the repository</li>
       <li>Records signed build provenance for every artifact (GitHub artifact attestations, Sigstore)</li>
-      <li>Creates GitHub Release with auto-generated release notes</li>
+      <li>Signs the checksums file and, for a run started by hand, creates an annotated tag signed with the same release key (a pushed tag must carry a signature GitHub verifies)</li>
+      <li>Creates the immutable GitHub Release on that tag, with auto-generated release notes</li>
     </ol>
 
     <h3 id="release-artifacts">Release Artifacts</h3>
@@ -758,8 +759,8 @@ sc.exe delete Jenkins</code></pre>
     --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code></pre>
     <p>It fails if the file was changed after the build, or was built anywhere other than this repository's release workflow. Releases published before attestations were added have none.</p>
     <p>Releases are also <strong>immutable</strong>: once published, a release's assets cannot be replaced or added to, its tag cannot be moved to another commit, and the tag name is never reused, even if the release is deleted. GitHub signs a release attestation binding the tag to its commit and to the SHA-256 of every asset, so these check that a tag still names the commit and the files it was published with:</p>
-    <pre data-lang="powershell"><code>gh release verify 1.0.4 --repo EliorMachlev/JenkinsAsService
-gh release verify-asset 1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>
+    <pre data-lang="powershell"><code>gh release verify v1.0.4 --repo EliorMachlev/JenkinsAsService
+gh release verify-asset v1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>
     <p>The first prints the tag's commit and every asset's digest; the second fails unless the file is one of that release's assets, unchanged. A few of the earliest releases predate immutable releases and have no release attestation.</p>
     <h4 id="verify-signature">Without the GitHub CLI: the signed checksums</h4>
     <p>The checksums file lists the SHA-256 of every asset, and <code>JenkinsAsService_&lt;version&gt;_checksums.json.sig</code> is an ECDSA P-256 / SHA-256 signature over it, made by the release workflow with a key that never leaves the repository's <code>release</code> environment. The public key is <a href="release-signing-key.pem"><code>release-signing-key.pem</code></a> (also in the repository under <code>docs/</code>); its SHA-256 fingerprint (of the DER public key) is:</p>
@@ -771,14 +772,21 @@ $key = [System.Security.Cryptography.ECDsa]::Create()
 $key.ImportFromPem($pem)
 $fp = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($key.ExportSubjectPublicKeyInfo())).ToLowerInvariant()
 if ($fp -ne 'd43cf7b509316402ffb237ae755781af8af29c6dd9588196662728f28c61bbe1') { throw "Unexpected key: $fp" }
-$sums = "JenkinsAsService_${v}_checksums.json"
-$ok = $key.VerifyData([IO.File]::ReadAllBytes($sums), [IO.File]::ReadAllBytes("$sums.sig"), 'SHA256', 'Rfc3279DerSequence')
+$sums = (Resolve-Path "JenkinsAsService_${v}_checksums.json").ProviderPath   # .NET does not follow Set-Location
+$sig = (Resolve-Path "JenkinsAsService_${v}_checksums.json.sig").ProviderPath
+$ok = $key.VerifyData([IO.File]::ReadAllBytes($sums), [IO.File]::ReadAllBytes($sig), 'SHA256', 'Rfc3279DerSequence')
 if (-not $ok) { throw 'Bad signature: do not use these files' }
 (Get-Content -Raw $sums | ConvertFrom-Json).files.PSObject.Properties | Where-Object { Test-Path $_.Name } | ForEach-Object {
     $actual = (Get-FileHash $_.Name -Algorithm SHA256).Hash
     '{0}  {1}' -f ($actual -eq $_.Value ? 'OK  ' : 'FAIL'), $_.Name
 }</code></pre>
     <p>With OpenSSL: <code>openssl dgst -sha256 -verify release-signing-key.pem -signature JenkinsAsService_1.0.4_checksums.json.sig JenkinsAsService_1.0.4_checksums.json</code> prints <code>Verified OK</code>, after which <code>sha256sum</code> of each file must match its entry. A checksums file on its own detects a damaged download but not a swapped one; with the signature, or the attestation, it detects both. Releases published before signing was added have no <code>.sig</code>.</p>
+
+    <h4 id="verify-tag">The signed release tag</h4>
+    <p>A release made by the workflow has an annotated tag signed (SSH signature format) with the same release key. <a href="release-allowed-signers.txt"><code>release-allowed-signers.txt</code></a> holds that key in OpenSSH form; in a clone of the repository:</p>
+    <pre data-lang="powershell"><code>git fetch origin tag v1.0.4
+git -c gpg.ssh.allowedSignersFile=docs/release-allowed-signers.txt verify-tag v1.0.4</code></pre>
+    <p>It prints <code>Good "git" signature</code> and fails if the tag was altered or signed by any other key. GitHub shows these tags as <em>Unverified</em>, because the key belongs to no GitHub account; the check above, and <code>gh release verify</code>, are what count. A tag pushed by hand carries the maintainer's own signature, which GitHub shows as <em>Verified</em>. Releases published before signed tags were added have plain tags.</p>
 
     <h2 id="service-recovery">Service Recovery (Windows-Level)</h2>
     <p>The MSI installer configures Windows service recovery automatically, via the <code>ConfigureRecovery</code> custom action (re-runnable by hand as <code>JenkinsAsService.exe configure-recovery</code>):</p>

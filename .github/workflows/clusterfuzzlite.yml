@@ -87,6 +87,7 @@ jobs:
       - name: Run the fuzzers
         uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
+          github-token: ${{ github.token }}   # required input; this job's token only reads contents
           fuzz-seconds: ${{ github.event_name == 'pull_request' && 180 || 600 }}
           mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
           language: python     # the runner defaults to c++, which gives reproduction a shorter deadline
