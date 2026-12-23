@@ -37,6 +37,9 @@ class Problems(unittest.TestCase):
     def test_good_file(self):
         self.assertEqual(self.check(GOOD), [])
 
+    def test_lowercase_t_and_z_are_rfc_3339(self):
+        self.assertEqual(self.check(with_expires("2027-11-22t00:00:00.000z")), [])
+
     def test_crlf_and_blank_lines(self):
         self.assertEqual(self.check(GOOD.replace("\n", "\r\n") + "\r\n"), [])
 

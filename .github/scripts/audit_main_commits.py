@@ -5,10 +5,10 @@ admin can edit or turn off a ruleset, and nothing would then show that main took
 have. So every commit on main after the baseline must be one of:
 
   owner     GitHub reports its signature verified, and its committer is the repository's owner;
-  web-flow  GitHub reports its signature verified, its committer is web-flow (the key GitHub signs merges,
-            rebases, Dependabot commits and edits made on github.com with), AND it is part of a merged
-            pull request into main (GET /repos/{repo}/commits/{sha}/pulls): a commit made on github.com
-            straight onto main is still a finding.
+  merged    GitHub reports its signature verified, AND it is part of a merged pull request into main
+            (GET /repos/{repo}/commits/{sha}/pulls), whoever committed it: GitHub (web-flow: merges,
+            rebases, Dependabot, edits on github.com) or a contributor whose own commits a merge commit
+            brought in. A commit pushed or made on github.com straight onto main is still a finding.
 
 Anything else is a finding. This is detection, not prevention: whoever can push to main can also change
 this script and its workflow.
@@ -49,7 +49,6 @@ MIN_COMMITS = 50
 # reviewed.
 BASELINE_COMMIT = "61d77d713b48bc72a283ab5e6834475da0fd54af"
 # The account GitHub signs merges and github.com edits as; its commits must belong to a merged PR.
-PULL_REQUEST_COMMITTER = "web-flow"
 MAIN_BRANCH = "main"
 ISSUE_TITLE = "Unexpected commit on main"
 FAILED_ISSUE_TITLE = "The audit of main failed"
@@ -117,7 +116,9 @@ def commits_to_audit(baseline, now, pushed=None, cmd=run, ok=succeeds):
     if pushed and pushed[0] != ZERO_SHA:
         before, after = pushed
         if ok(["git", "merge-base", "--is-ancestor", before, after]):
-            in_range = cmd(["git", "rev-list", "--topo-order", f"{before}..{after}"]).split()
+            # --not baseline: commits the baseline covers are not findings here either (a PR that
+            # must land an unsigned commit moves the baseline past it).
+            in_range = cmd(["git", "rev-list", "--topo-order", f"{before}..{after}", "--not", baseline]).split()
         else:
             rewritten = after
     return list(dict.fromkeys(newest + recent + in_range)), rewritten
@@ -136,14 +137,13 @@ def audit_commit(repo, owner, sha, get=api):
         return f"no verified signature (GitHub: {verification.get('reason') or 'unknown'})"
     if login == owner:
         return None
-    if login == PULL_REQUEST_COMMITTER:
-        pulls = get(f"repos/{repo}/commits/{sha}/pulls?per_page={PAGE_SIZE}")
-        if len(pulls) >= PAGE_SIZE:
-            raise AuditError(f"{sha} is in {PAGE_SIZE}+ pull requests; the audit reads one page")
-        if any(p.get("merged_at") and (p.get("base") or {}).get("ref") == MAIN_BRANCH for p in pulls):
-            return None
-        return f"signed by {PULL_REQUEST_COMMITTER}, but not part of a merged pull request into {MAIN_BRANCH}"
-    return f"signed and verified, but committed by {login or '(no GitHub account)'}, not a trusted account"
+    pulls = get(f"repos/{repo}/commits/{sha}/pulls?per_page={PAGE_SIZE}")
+    if len(pulls) >= PAGE_SIZE:
+        raise AuditError(f"{sha} is in {PAGE_SIZE}+ pull requests; the audit reads one page")
+    if any(p.get("merged_at") and (p.get("base") or {}).get("ref") == MAIN_BRANCH for p in pulls):
+        return None
+    return (f"signed and verified, committed by {login or '(no GitHub account)'}, "
+            f"but not part of a merged pull request into {MAIN_BRANCH}")
 
 
 def audit(args, env, now=None, cmd=run, ok=succeeds, get=api):

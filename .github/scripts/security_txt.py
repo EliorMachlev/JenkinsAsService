@@ -30,8 +30,8 @@ MAX_DAYS = 366
 FIELD = re.compile(r"(?P<name>[A-Za-z0-9-]+): (?P<value>\S.*)")
 # ASCII digits only (\d also matches other scripts' digits), hours 00-23, offsets under a day.
 RFC3339 = re.compile(
-    r"[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
-    r"(?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+    r"[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])[Tt](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+    r"(?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
 # C0 and C1 controls but tab, and the Unicode line and paragraph separators: a viewer may break a line
 # on any of them, showing a field that check and renew read as part of the line before.
@@ -69,7 +69,8 @@ def expires(text: str) -> datetime.datetime:
     try:
         if not RFC3339.fullmatch(values[0]):
             raise ValueError
-        return datetime.datetime.fromisoformat(values[0])  # also refuses dates like February 30
+        # RFC 3339 allows a lowercase t and z; fromisoformat does not. Also refuses dates like February 30.
+        return datetime.datetime.fromisoformat(values[0].replace("t", "T").replace("z", "Z"))
     except ValueError:
         raise ValueError(f"Expires {values[0]!r} is not an RFC 3339 time") from None
 

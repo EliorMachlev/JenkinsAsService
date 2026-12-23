@@ -60,8 +60,14 @@ class AuditCommit(unittest.TestCase):
     def test_web_flow_merged_into_another_branch_is_a_finding(self):
         self.assertIsNotNone(self.check(commit(login="web-flow"), [pull(base="release")]))
 
-    def test_other_verified_committer_is_a_finding(self):
+    def test_other_verified_committer_without_a_pull_request_is_a_finding(self):
         self.assertIn("committed by mallory", self.check(commit(login="mallory")))
+
+    def test_contributor_commit_brought_in_by_a_merge_is_allowed(self):
+        self.assertIsNone(self.check(commit(login="ada"), [pull()]))
+
+    def test_unsigned_commit_in_a_merged_pull_request_is_a_finding(self):
+        self.assertIn("GitHub: unsigned", self.check(commit(False, login="ada", reason="unsigned"), [pull()]))
 
     def test_verified_commit_with_no_account_is_a_finding(self):
         self.assertIn("no GitHub account", self.check({"commit": {"verification": {"verified": True}}, "committer": None}))

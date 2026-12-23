@@ -5,8 +5,8 @@ name: ClusterFuzzLite
 # service is C#, which ClusterFuzzLite does not support; the xUnit suite covers its parsers. This is also
 # what OpenSSF Scorecard's Fuzzing check looks for.
 #
-# No secret reaches the third-party actions: no github-token (so no corpus storage or pull request
-# comments), and the job's token is read-only. A crash fails the run; the input that caused it is uploaded
+# No secret reaches the third-party actions. run_fuzzers requires a github-token and gets this job's,
+# which can only read contents; no corpus storage is configured. A crash fails the run; the input that caused it is uploaded
 # as the artifact fuzz-crashes (out/artifacts) for a week.
 
 on:
