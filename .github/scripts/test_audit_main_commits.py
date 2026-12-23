@@ -183,10 +183,12 @@ class Audit(GitRepo):
 class FakeGh:
     """Records gh issue commands; answers list and view from the given state."""
 
-    def __init__(self, issues=(), body=""):
-        self.issues, self.body, self.calls = list(issues), body, []
+    def __init__(self, issues=(), body="", tip=SHA1):
+        self.issues, self.body, self.tip, self.calls = list(issues), body, tip, []
 
     def __call__(self, args, stdin=None):
+        if args[1] == "api":
+            return self.tip + "\n"
         self.calls.append((args[1:3], stdin))
         if args[2] == "list":
             return json.dumps(self.issues)
@@ -231,6 +233,35 @@ class Report(unittest.TestCase):
         gh = FakeGh([{"number": 9, "title": a.ISSUE_TITLE + " (old)"}])
         self.assertEqual(self.report(gh, "\n"), 0)
         self.assertEqual(gh.verbs(), [])
+
+    def stale(self, gh, text):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return a.report(text, {**ENV, "AUDITED_SHA": "b" * 40}, gh)
+
+    def test_the_run_of_mains_tip_closes_issues(self):
+        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], tip="b" * 40)
+        self.assertEqual(self.stale(gh, ""), 0)
+        self.assertEqual(gh.verbs(), ["close"])
+
+    def test_an_older_clean_run_closes_nothing(self):
+        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}, {"number": 8, "title": a.FAILED_ISSUE_TITLE}])
+        self.assertEqual(self.stale(gh, ""), 0)
+        self.assertEqual(gh.verbs(), [])
+
+    def test_an_older_run_with_findings_comments_rather_than_edits(self):
+        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old")
+        self.assertEqual(self.stale(gh, FINDING), 1)
+        self.assertEqual(gh.verbs(), ["comment"])
+        self.assertIn(f"`{SHA1}`", gh.calls[-1][1])
+
+    def test_an_older_run_with_findings_still_opens_the_issue(self):
+        gh = FakeGh()
+        self.assertEqual(self.stale(gh, FINDING), 1)
+        self.assertEqual(gh.verbs(), ["create"])
+
+    def test_a_bad_audited_sha_stops_the_report(self):
+        with self.assertRaises(a.AuditError):
+            a.report("", {**ENV, "AUDITED_SHA": "main"}, FakeGh())
 
     def test_malformed_input_stops_the_report(self):
         with self.assertRaises(a.AuditError):

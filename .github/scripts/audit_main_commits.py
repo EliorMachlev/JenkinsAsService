@@ -205,17 +205,36 @@ def open_issue_number(title, cmd=run):
     return next((str(i["number"]) for i in issues if i["title"] == title), None)
 
 
+def audited_tip_is_current(env, cmd=run):
+    """True if the audited commit (AUDITED_SHA) is still main's tip, or if none is given.
+
+    Push runs are never queued behind each other (a newer pending run would replace an older one and lose
+    its pushed range), so they may finish out of order. Only the run that audited main's current tip may
+    close an issue or rewrite its list; an older one can only add to it.
+    """
+    sha = env.get("AUDITED_SHA", "")
+    if not sha:
+        return True
+    if not _SHA.fullmatch(sha):
+        raise AuditError(f"AUDITED_SHA must be a full commit SHA, not {sha!r}")
+    repo, _ = repo_from_env(env)
+    return cmd(["gh", "api", f"repos/{repo}/commits/{MAIN_BRANCH}", "--jq", ".sha"]).strip() == sha
+
+
 def report(text, env, cmd=run):
     """Keep the issue in step with the findings; return the exit code."""
     findings = parse_findings(text)
     run_url = env.get("RUN_URL", "")
+    current = audited_tip_is_current(env, cmd)
+    if not current:
+        log("main has moved on since this run's commit: a newer run closes or rewrites the issues")
     failed_issue = open_issue_number(FAILED_ISSUE_TITLE, cmd)
-    if failed_issue:
+    if failed_issue and current:
         cmd(["gh", "issue", "close", failed_issue, "--comment", f"The audit ran to the end again. {run_url}".strip()])
         log(f"closed issue #{failed_issue}")
     existing = open_issue_number(ISSUE_TITLE, cmd)
     if not findings:
-        if existing:
+        if existing and current:
             cmd(["gh", "issue", "close", existing, "--comment",
                  f"Clean again: every audited commit on main is allowed. {run_url}".strip()])
             log(f"closed issue #{existing}")
@@ -224,6 +243,9 @@ def report(text, env, cmd=run):
     body = issue_body(findings)
     if not existing:
         cmd(["gh", "issue", "create", "--title", ISSUE_TITLE, "--body-file", "-"], body)
+    elif not current:
+        note = f"An older run also found:\n\n{body}\n\n{run_url}"
+        cmd(["gh", "issue", "comment", existing, "--body-file", "-"], note)
     elif cmd(["gh", "issue", "view", existing, "--json", "body", "--jq", ".body"]).strip() != body.strip():
         cmd(["gh", "issue", "edit", existing, "--body-file", "-"], body)
         cmd(["gh", "issue", "comment", existing, "--body",

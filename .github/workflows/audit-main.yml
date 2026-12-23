@@ -16,9 +16,13 @@ on:
     - cron: '53 6 * * *'
   workflow_dispatch:
 
-# Runs queue rather than cancel: each one may open or close an issue.
+# Never cancelled. A push run gets a group of its own: in a shared group a newer pending run replaces an
+# older one, whose pushed range (and a rewrite of main in it) would then go unchecked. Push runs may thus
+# finish out of order, so `report` lets only the run of main's current tip close an issue or rewrite its
+# list (AUDITED_SHA); an older run can only open the issue or add a comment. Scheduled and manual runs
+# audit the whole window and share a group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -104,6 +108,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FINDINGS: ${{ needs.audit.outputs.findings }}
+          AUDITED_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: printf '%s' "$FINDINGS" | base64 -d | python3 -I .github/scripts/audit_main_commits.py report
 
