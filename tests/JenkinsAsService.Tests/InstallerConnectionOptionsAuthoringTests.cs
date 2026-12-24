@@ -47,11 +47,17 @@ public class InstallerConnectionOptionsAuthoringTests
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim()).ToList();
 
     [Fact]
-    public void The_properties_are_secure_with_no_default_and_the_password_is_hidden()
+    public void The_properties_are_secure_only_the_switches_have_a_default_and_the_password_is_hidden()
     {
         var package = Package();
         foreach (var name in Settings.Append(Password))
         {
+            if (WizardChoices.Switches.Contains(name))
+            {
+                WizardChoices.ShouldStartAsDefault(package, name);
+                continue;
+            }
+
             var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
             ((string?)property.Attribute("Secure")).Should().Be("yes", $"{name} must survive the UI-to-execute handoff");
             property.Attribute("Value").Should().BeNull($"{name}: empty means not specified");

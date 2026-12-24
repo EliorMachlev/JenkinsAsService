@@ -88,6 +88,90 @@ public class SecretWriterMergeTests : IDisposable
         Config().TryGetProperty("Inbound", out _).Should().BeFalse("a default is not written, so a new default carries");
     }
 
+    // Every on/off option of update-secret, as the wizard's Default / On / Off lists send them (#190).
+    private static readonly string[] Switches =
+    [
+        "--via-file", "--sanitize-env", "--debug", "--compact-log", "--use-connection-proxy", "--pass-proxy-credentials",
+        "--exit-on-oom", "--heap-dump-on-oom", "--delayed-auto-start", "--fail-if-workdir-missing",
+        "--fail-on-socket-timeout", "--disable-nio-hub", "--auto-update-jar",
+    ];
+
+    private static UpdateSecretOptions.ParseState ParseSwitches(string value) =>
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", .. Switches.SelectMany(o => new[] { o, value })])!;
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("DEFAULT")]
+    [InlineData(" Default ")]
+    public void Every_on_off_option_takes_default_and_clears_its_key(string value)
+    {
+        Seed("""
+            {"Version":2,"Url":"https://j:8443","Secret":"dpapi:keep-me",
+             "Inbound":{"SecretViaFile":false},"Environment":{"Sanitize":false},
+             "Logging":{"Level":"Debug","Compact":true},"Proxy":{"ForAgent":false,"PassCredentials":true},
+             "Jvm":{"OnOutOfMemory":"Both"},"Service":{"DelayedAutoStart":true},
+             "Remoting":{"FailIfWorkDirIsMissing":true,"FailOnSocketTimeout":true,"DisableNioChannelHub":true},
+             "JarUpdate":{"Enabled":false}}
+            """);
+
+        var parsed = ParseSwitches(value);
+        parsed.Failed.Should().BeFalse();
+        parsed.Fields.Defaulted.Should().HaveCount(Switches.Length, "each option names its own member");
+
+        SecretWriter.MergeConfig(_tempDir, parsed.Fields);
+
+        var j = Config();
+        foreach (var group in new[] { "Inbound", "Environment", "Logging", "Proxy", "Jvm", "Service", "Remoting", "JarUpdate" })
+        {
+            j.TryGetProperty(group, out var left).Should().BeFalse($"every key under {group} went back to the default, left {left}");
+        }
+
+        j.GetProperty("Secret").GetString().Should().Be("dpapi:keep-me");
+    }
+
+    [Fact]
+    public void A_later_value_overrides_an_earlier_default_and_the_other_way_round()
+    {
+        var on = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--via-file", "default", "--via-file", "0"])!;
+        on.Fields.ViaFile.Should().BeFalse();
+        on.Fields.Defaulted.Should().BeEmpty();
+
+        var defaulted = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--via-file", "0", "--via-file", "default"])!;
+        defaulted.Fields.ViaFile.Should().BeNull();
+        defaulted.Fields.Defaulted.Should().Equal(nameof(ConfigMergeFields.ViaFile));
+    }
+
+    [Fact]
+    public void A_value_that_is_neither_on_off_nor_default_is_refused() =>
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--debug", "maybe"])
+            .Should().BeNull("a refused value fails the parse");
+
+    [Fact]
+    public void Default_for_one_out_of_memory_switch_keeps_the_other()
+    {
+        Seed("""{"Version":2,"Jvm":{"OnOutOfMemory":"Both"}}""");
+
+        SecretWriter.MergeConfig(_tempDir, ParseOne("--heap-dump-on-oom", "default"));
+
+        Config().GetProperty("Jvm").GetProperty("OnOutOfMemory").GetString().Should().Be("Exit",
+            "the heap dump goes back to its default (off) and the exit stays as stored");
+    }
+
+    [Fact]
+    public void Default_for_both_out_of_memory_switches_clears_the_key()
+    {
+        Seed("""{"Version":2,"Jvm":{"OnOutOfMemory":"Both"}}""");
+
+        var fields = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge",
+            "--exit-on-oom", "default", "--heap-dump-on-oom", "default"])!.Fields;
+        SecretWriter.MergeConfig(_tempDir, fields);
+
+        Config().TryGetProperty("Jvm", out _).Should().BeFalse();
+    }
+
+    private static ConfigMergeFields ParseOne(string option, string value) =>
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", option, value])!.Fields;
+
     // A full write over a version 1 config (digits, or level names) migrates the value to the names with the same
     // effect - through the same helper the service uses at startup - instead of resetting it.
     [Theory]

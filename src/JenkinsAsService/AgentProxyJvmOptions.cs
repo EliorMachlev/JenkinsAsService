@@ -155,6 +155,17 @@ internal static class AgentProxyJvmOptions
             groups.Add(trustGroup);
         }
 
+        // Unset next to a CA certificate reads as Off (TrustStoreSettings.For): the default, but a hand-edited file may
+        // not mean it, so it is said once per launch.
+        if (string.IsNullOrWhiteSpace(settings.TrustStore.Type) && !string.IsNullOrWhiteSpace(settings.CaCertificate))
+        {
+            warnings.Add(
+                $"{ConfigKeys.TrustStore.TypePath} is not set and {ConfigKeys.CaCertificate} is, so the agent's trust "
+                + $"store is {SettingValues.Off} (the JVM's cacerts and the CA certificate), not the Windows store. Set "
+                + $"{ConfigKeys.TrustStore.TypePath} to {SettingValues.Off} to keep this without the warning, or clear "
+                + $"{ConfigKeys.CaCertificate} and import the CA into Windows.");
+        }
+
         if (settings.EffectiveTrustStore.IsMachineStore && java is { } version
             && !TrustStoreSettings.OpensMachineStore(version))
         {

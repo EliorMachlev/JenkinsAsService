@@ -501,4 +501,19 @@ public class AgentProxyJvmOptionsTests
     {
         AgentProxyJvmOptions.MergeNoProxy(existing, host).Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData(null, "ca.pem", true)]
+    [InlineData("", "ca.pem", true)]
+    [InlineData("Off", "ca.pem", false)]
+    [InlineData("PKCS12", "ca.pem", false)]
+    [InlineData(null, null, false)]
+    public void An_unset_trust_store_beside_a_ca_certificate_is_warned_about(string? type, string? ca, bool warned)
+    {
+        var settings = new ServiceSettings { CaCertificate = ca ?? "", TrustStore = new() { Type = type, Path = type == "PKCS12" ? "ts.p12" : "" } };
+
+        var plan = AgentProxyJvmOptions.Build(settings, hasProxyCredentials: false, java: new JavaVersion(21, 9));
+
+        plan.Warnings.Any(w => w.Contains("is not set and", StringComparison.Ordinal)).Should().Be(warned);
+    }
 }

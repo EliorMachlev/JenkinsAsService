@@ -1,5 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Collections.Immutable;
 using System.Net;
 using System.Security;
 using System.Security.AccessControl;
@@ -450,28 +451,26 @@ public static class SecretWriter
             Put(ConfigKeys.Mode, connectionMode.ToString());
         if (fields.Method is { } method)
             Put(ConfigKeys.Inbound.MethodPath, method.ToString());
-        if (fields.ViaFile is { } viaFile)
-            Put(ConfigKeys.Inbound.SecretViaFilePath, viaFile);
+        PutSwitch(fields, nameof(fields.ViaFile), fields.ViaFile, ConfigKeys.Inbound.SecretViaFilePath, Put);
         if (fields.CustomArguments is { } customArgs)
             Put(ConfigKeys.Remoting.ArgumentsPath, ConfigFormatUpgrade.ArgumentList(JsonValue.Create(customArgs)));
-        if (fields.SanitizeEnvironment is { } sanitize)
-            Put(ConfigKeys.Environment.SanitizePath, sanitize);
+        PutSwitch(fields, nameof(fields.SanitizeEnvironment), fields.SanitizeEnvironment, ConfigKeys.Environment.SanitizePath, Put);
         if (fields.AllowedEnvironmentVariables is { } allowed)
             Put(ConfigKeys.Environment.AllowedPath, ConfigFormatUpgrade.SeparatedList(JsonValue.Create(allowed)));
         if (fields.ExternalDllExeProtection is { } mitigations)
             Put(ConfigKeys.ExternalDllExeProtection, mitigations.ToString());
         if (fields.DebugMode is { } debug)
             Put(ConfigKeys.Logging.LevelPath, (debug ? ServiceLogLevel.Debug : ServiceLogLevel.Information).ToString());
-        if (fields.CompactLog is { } compact)
-            Put(ConfigKeys.Logging.CompactPath, compact);
+        else if (fields.Defaulted.Contains(nameof(fields.DebugMode)))
+            Put(ConfigKeys.Logging.LevelPath, "");
+        PutSwitch(fields, nameof(fields.CompactLog), fields.CompactLog, ConfigKeys.Logging.CompactPath, Put);
         if (fields.RetainedLogs is { } retained)
             Put(ConfigKeys.Logging.RetainedPath, retained);
         if (fields.MaxRetries is { } maxRetries)
             Put(ConfigKeys.Recovery.MaxRetriesPath, maxRetries);
         if (fields.StopTimeoutSeconds is { } stopTimeout)
             Put(ConfigKeys.Service.StopTimeoutPath, Duration.FromSeconds(stopTimeout).ToString());
-        if (fields.DelayedAutoStart is { } delayedStart)
-            Put(ConfigKeys.Service.DelayedAutoStartPath, delayedStart);
+        PutSwitch(fields, nameof(fields.DelayedAutoStart), fields.DelayedAutoStart, ConfigKeys.Service.DelayedAutoStartPath, Put);
         if (fields.Dependencies is { } dependencies)
             Put(ConfigKeys.Service.DependenciesPath, List(dependencies));
         if (fields.Proxy is { } proxy)
@@ -495,8 +494,7 @@ public static class SecretWriter
             Put(ConfigKeys.TrustStore.TypePath, trustStoreType);
         if (fields.TrustStorePath is { } trustStorePath)
             Put(ConfigKeys.TrustStore.PathPath, trustStorePath);
-        if (fields.UseConnectionProxy is { } connectionProxy)
-            Put(ConfigKeys.Proxy.ForAgentPath, connectionProxy);
+        PutSwitch(fields, nameof(fields.UseConnectionProxy), fields.UseConnectionProxy, ConfigKeys.Proxy.ForAgentPath, Put);
         if (fields.PassProxyCredentials is { } passCredentials)
         {
             // A move to the system proxy or 'direct' ends the opt-in with the credentials, even when this same
@@ -504,16 +502,21 @@ public static class SecretWriter
             var discarded = fields.Proxy is { } written && ProxyCredentialRules.ProxyDiscardsCredentials(written);
             Put(ConfigKeys.Proxy.PassCredentialsPath, passCredentials && !discarded);
         }
+        else if (fields.Defaulted.Contains(nameof(fields.PassProxyCredentials)))
+        {
+            Put(ConfigKeys.Proxy.PassCredentialsPath, "");
+        }
         if (fields.MaxHeap is { } maxHeap)
             Put(ConfigKeys.Jvm.MaxHeapPath, maxHeap);
-        if (fields.ExitOnOutOfMemory is not null || fields.HeapDumpOnOutOfMemory is not null)
-            Put(ConfigKeys.Jvm.OnOutOfMemoryPath, OutOfMemory(root, fields).ToString());
+        if (fields.ExitOnOutOfMemory is not null || fields.HeapDumpOnOutOfMemory is not null
+            || fields.Defaulted.Contains(nameof(fields.ExitOnOutOfMemory))
+            || fields.Defaulted.Contains(nameof(fields.HeapDumpOnOutOfMemory)))
+            Put(ConfigKeys.Jvm.OnOutOfMemoryPath, OutOfMemory(root, fields) is { } onOutOfMemory ? onOutOfMemory.ToString() : "");
         if (fields.Encoding is { } encoding)
             Put(ConfigKeys.Jvm.EncodingPath, encoding);
         if (fields.InternalDir is { } internalDir)
             Put(ConfigKeys.Folders.InternalPath, internalDir);
-        if (fields.FailIfWorkDirIsMissing is { } failIfMissing)
-            Put(ConfigKeys.Remoting.FailIfWorkDirIsMissingPath, failIfMissing);
+        PutSwitch(fields, nameof(fields.FailIfWorkDirIsMissing), fields.FailIfWorkDirIsMissing, ConfigKeys.Remoting.FailIfWorkDirIsMissingPath, Put);
         if (fields.NoReconnectAfter is { } noReconnectAfter)
             Put(ConfigKeys.Remoting.NoReconnectAfterPath, noReconnectAfter);
         if (fields.JarCacheDirectory is { } jarCache)
@@ -528,19 +531,42 @@ public static class SecretWriter
         ApplyAgentOptions(root, fields);
     }
 
+    // An on/off member: its value, or "" (remove the key) when it was given as "default"; nothing when not given.
+    private static void PutSwitch(ConfigMergeFields fields, string name, bool? value, string path,
+        Action<string, JsonNode?> put)
+    {
+        if (value is { } on)
+            put(path, on);
+        else if (fields.Defaulted.Contains(name))
+            put(path, "");
+    }
+
     private static JsonArray List(IEnumerable<string> items) =>
         new([.. items.Select(item => (JsonNode?)JsonValue.Create(item))]);
 
     // The two out-of-memory switches of the CLI as the one choice the file holds; a switch not given keeps its
-    // current state.
-    private static OutOfMemoryAction OutOfMemory(JsonObject root, ConfigMergeFields fields)
+    // current state, and a switch given as "default" takes its part of the release default. Null (remove the key,
+    // so the release default applies) when neither switch holds a value of its own: both "default", or one
+    // "default" and the other not given while the file has no value either.
+    private static OutOfMemoryAction? OutOfMemory(JsonObject root, ConfigMergeFields fields)
     {
-        var current = ConfigSchema.Find(root, ConfigKeys.Jvm.OnOutOfMemoryPath) is { } node
-                      && EnumNames.TryParse<OutOfMemoryAction>(ConfigSchema.ScalarText(node), out var stored)
-            ? stored
-            : new JvmSettings().OnOutOfMemory;
-        var exit = fields.ExitOnOutOfMemory ?? current is OutOfMemoryAction.Exit or OutOfMemoryAction.Both;
-        var dump = fields.HeapDumpOnOutOfMemory ?? current is OutOfMemoryAction.HeapDump or OutOfMemoryAction.Both;
+        var stored = ConfigSchema.Find(root, ConfigKeys.Jvm.OnOutOfMemoryPath) is { } node
+                     && EnumNames.TryParse<OutOfMemoryAction>(ConfigSchema.ScalarText(node), out var parsed)
+            ? parsed
+            : (OutOfMemoryAction?)null;
+        var releaseDefault = new JvmSettings().OnOutOfMemory;
+        var exitDefaulted = fields.Defaulted.Contains(nameof(fields.ExitOnOutOfMemory));
+        var dumpDefaulted = fields.Defaulted.Contains(nameof(fields.HeapDumpOnOutOfMemory));
+        if (fields.ExitOnOutOfMemory is null && fields.HeapDumpOnOutOfMemory is null
+            && (exitDefaulted || stored is null) && (dumpDefaulted || stored is null))
+        {
+            return null;
+        }
+
+        var exitSource = exitDefaulted ? releaseDefault : stored ?? releaseDefault;
+        var dumpSource = dumpDefaulted ? releaseDefault : stored ?? releaseDefault;
+        var exit = fields.ExitOnOutOfMemory ?? exitSource is OutOfMemoryAction.Exit or OutOfMemoryAction.Both;
+        var dump = fields.HeapDumpOnOutOfMemory ?? dumpSource is OutOfMemoryAction.HeapDump or OutOfMemoryAction.Both;
         return (exit, dump) switch
         {
             (true, true) => OutOfMemoryAction.Both,
@@ -591,18 +617,15 @@ public static class SecretWriter
             Put(ConfigKeys.Limits.MemoryMbPath, memoryLimit);
         if (fields.CpuRatePercent is { } cpuRate)
             Put(ConfigKeys.Limits.CpuPercentPath, cpuRate);
-        if (fields.AutoUpdateJar is { } autoUpdateJar)
-            Put(ConfigKeys.JarUpdate.EnabledPath, autoUpdateJar);
+        PutSwitch(fields, nameof(fields.AutoUpdateJar), fields.AutoUpdateJar, ConfigKeys.JarUpdate.EnabledPath, Put);
         if (fields.JarCheckIntervalMinutes is { } checkInterval)
             Put(ConfigKeys.JarUpdate.CheckEveryPath, Duration.FromMinutes(checkInterval).ToString());
         if (fields.JarUpdateIdleMinutes is { } updateIdle)
             Put(ConfigKeys.JarUpdate.IdleForPath, Duration.FromMinutes(updateIdle).ToString());
         if (fields.SocketTimeoutMs is { } socketTimeout)
             Put(ConfigKeys.Remoting.SocketTimeoutPath, Duration.FromMilliseconds(socketTimeout).ToString());
-        if (fields.FailOnSocketTimeout is { } failOnTimeout)
-            Put(ConfigKeys.Remoting.FailOnSocketTimeoutPath, failOnTimeout);
-        if (fields.DisableNioChannelHub is { } disableNio)
-            Put(ConfigKeys.Remoting.DisableNioChannelHubPath, disableNio);
+        PutSwitch(fields, nameof(fields.FailOnSocketTimeout), fields.FailOnSocketTimeout, ConfigKeys.Remoting.FailOnSocketTimeoutPath, Put);
+        PutSwitch(fields, nameof(fields.DisableNioChannelHub), fields.DisableNioChannelHub, ConfigKeys.Remoting.DisableNioChannelHubPath, Put);
     }
 
     /// <summary>
@@ -1073,4 +1096,10 @@ public sealed record ConfigMergeFields
     public int? SocketTimeoutMs { get; init; }
     public bool? FailOnSocketTimeout { get; init; }
     public bool? DisableNioChannelHub { get; init; }
+
+    /// <summary>
+    /// The on/off members given as <c>default</c> (by <c>nameof</c>; the member itself is then null): the write removes
+    /// the key, so the release default applies (#190). A null member not named here is "not specified".
+    /// </summary>
+    public ImmutableHashSet<string> Defaulted { get; init; } = ImmutableHashSet<string>.Empty;
 }

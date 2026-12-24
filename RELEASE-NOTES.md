@@ -20,7 +20,7 @@ left out.
   - `TrustStore:Type` = `Windows-ROOT-Auto`: the agent JVM trusts the Windows root certificates (the
     machine store on Java 17.0.17, 21.0.9, 24 or later, falling back to the service account's store for
     the rest of the service run if the machine store does not trust the controller's certificate; the
-    service account's store on older Java), in place of the JDK's `cacerts`. `"Off"` keeps `cacerts`. Unset with `CaCertificate` set is `Off`.
+    service account's store on older Java), in place of the JDK's `cacerts`. `"Off"` keeps `cacerts`. Unset with `CaCertificate` set is `Off`, and the service logs a warning at each agent launch (set `"Off"` to silence it). The installer refuses a CA certificate with a Windows type or `PKCS11`, and so does the wizard's Next.
   - `Proxy:ForAgent` = `true`: the agent JVM is given proxy flags from `Proxy:Url` (none set =
     `-Djava.net.useSystemProxies=true`). `false` leaves the JVM's own default.
   - `Jvm:Encoding` = `UTF-8` (`-Dfile.encoding` and the related flags the JDK honours). `"Off"` leaves
@@ -30,5 +30,18 @@ left out.
   removes such keys from the file first.
 - **`update-secret` refuses a trust store the service would refuse** (a file type without
   `--trust-store-path`, a path with a Windows type) and writes nothing.
+- **On/off settings take `default`.** Every on/off option of `update-secret` (`--via-file`,
+  `--sanitize-env`, `--debug`, `--use-connection-proxy`, ...) and the matching MSI property accepts
+  `default`, which removes the key so the release default applies. The setup wizard's checkboxes for
+  these settings are now Default / On / Off lists; Default (the start, unless the command line set the
+  property) leaves the key out, so a later release's default applies to it. Install-time actions (the SSH
+  firewall rule, skipping verification, uninstall choices) stay checkboxes.
+  Every on/off MSI property now starts as `default`, and an empty value (as the bundle forwards an
+  unset one) is read as `default`: a silent install that sets none writes none of their keys. Before, an
+  unset `JENKINS_DEBUG`, `JENKINS_COMPACT_LOG`, `JENKINS_EXIT_ON_OOM` and the like wrote `false`.
+- **The wizard's trust store is a list of every choice**: Default, each KeyStore type
+  (`Windows-ROOT-Auto`, ..., `PKCS12`, `JKS`, ..., `PKCS11`) and Off. A file type takes its file in the
+  field below the list, and Next refuses a file type without one. New MSI property
+  `JENKINS_TRUST_STORE_PATH` (`TrustStore:Path`), forwarded by the bundle.
 - **The MSI accepts `JENKINS_CA_CERTIFICATE` with `JENKINS_TRUST_STORE` unset**: with a CA certificate
-  an unset trust store is `Off`. Only an explicit Windows type is refused before the install starts.
+  an unset trust store is `Off`. Only an explicit Windows type or `PKCS11` is refused before the install starts.

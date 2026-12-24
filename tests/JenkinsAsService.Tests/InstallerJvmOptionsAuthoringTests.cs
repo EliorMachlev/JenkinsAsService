@@ -18,17 +18,22 @@ public class InstallerJvmOptionsAuthoringTests
     private const string Action = "WriteAdvanced4";
 
     [Fact]
-    public void The_properties_are_secure_with_no_default_and_no_empty_value_restore()
+    public void The_properties_are_secure_and_only_the_switches_have_a_default()
     {
         var package = RepoFiles.Installer("Package.wxs");
 
         foreach (var name in Properties)
         {
+            if (WizardChoices.Switches.Contains(name))
+            {
+                WizardChoices.ShouldStartAsDefault(package, name);
+                continue;
+            }
+
             var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
             ((string?)property.Attribute("Secure")).Should().Be("yes", $"{name} must survive the UI-to-execute handoff");
-            property.Attribute("Value").Should().BeNull($"{name}: empty is the default (JVM heap default, box unticked)");
-            package.Descendants(Wix + "SetProperty").Should().NotContain(s => Id(s) == name,
-                "restoring a default onto an empty checkbox would make unticking impossible");
+            property.Attribute("Value").Should().BeNull($"{name}: empty is the JVM's default heap");
+            package.Descendants(Wix + "SetProperty").Should().NotContain(s => Id(s) == name);
         }
     }
 
@@ -89,14 +94,13 @@ public class InstallerJvmOptionsAuthoringTests
 
         foreach (var name in Properties.Skip(1))
         {
-            var box = controls.Single(c => (string?)c.Attribute("Property") == name);
-            ((string?)box.Attribute("Type")).Should().Be("CheckBox");
-            ((string?)box.Attribute("CheckBoxValue")).Should().Be("1", "ParseBool reads 1 as true and empty as false");
+            var choice = "JAS_" + name["JENKINS_".Length..] + "_CHOICE";
+            WizardChoices.ShouldBeDefaultOnOffList(controls.Single(c => (string?)c.Attribute("Property") == choice), choice);
         }
 
         // The page is full; every control must still sit between the banner line and the bottom line.
         var bottom = (int)controls.Single(c => Id(c) == "BottomLine").Attribute("Y")!;
-        foreach (var control in controls.Where(c => (string?)c.Attribute("Type") is "Edit" or "CheckBox" or "Text" or "RadioButtonGroup"
+        foreach (var control in controls.Where(c => (string?)c.Attribute("Type") is "Edit" or "CheckBox" or "ComboBox" or "Text" or "RadioButtonGroup"
                                                    && Id(c) is not ("Title" or "Description")))
         {
             var y = (int)control.Attribute("Y")!;

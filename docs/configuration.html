@@ -873,7 +873,8 @@
   --service-account &lt;a&gt;  Service account granted read on the config; hardens the appsettings.json ACL
 
   Optional settings (also collected by the installer's Advanced Options page;
-  applied by a full write as well as by --merge)
+  applied by a full write as well as by --merge). Every &lt;bool&gt; takes true, false
+  or "default", which clears the key so the release default applies.
   --via-file &lt;bool&gt;      Inbound:SecretViaFile — pass the secret as -secret @&lt;file&gt; (default: true)
   --custom-args &lt;value&gt;  Remoting:Arguments
   --sanitize-env &lt;bool&gt;  Environment:Sanitize (default: true)

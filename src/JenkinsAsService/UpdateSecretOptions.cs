@@ -34,12 +34,12 @@ internal static class UpdateSecretOptions
         ("--java-path", (s, _, v) => s.JavaPath = SanitizePathArgument(v)),
         ("--username", (s, _, v) => s.Username = v),
         ("--method", (s, o, v) => s.Fields = s.Fields with { Method = ParseOrFail(s, o, v, ParseMethod) }),
-        ("--via-file", (s, o, v) => s.Fields = s.Fields with { ViaFile = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--via-file", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.ViaFile), ParseBool, (f, b) => f with { ViaFile = b })),
         ("--custom-args", (s, o, v) => s.Fields = s.Fields with { CustomArguments = CheckedOrFail(s, o, v, ServiceSettingsValidator.ArgumentLineProblem) }),
-        ("--sanitize-env", (s, o, v) => s.Fields = s.Fields with { SanitizeEnvironment = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--sanitize-env", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.SanitizeEnvironment), ParseBool, (f, b) => f with { SanitizeEnvironment = b })),
         ("--allowed-env", (s, _, v) => s.Fields = s.Fields with { AllowedEnvironmentVariables = v }),
-        ("--debug", (s, o, v) => s.Fields = s.Fields with { DebugMode = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--compact-log", (s, o, v) => s.Fields = s.Fields with { CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--debug", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.DebugMode), ParseBool, (f, b) => f with { DebugMode = b })),
+        ("--compact-log", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.CompactLog), ParseBool, (f, b) => f with { CompactLog = b })),
         ("--retained-logs", (s, o, v) => s.Fields = s.Fields with { RetainedLogs = ParseOrFail(s, o, v, ParseRetainedLogs, LoggingSettings.RetainedFormat) }),
         ("--max-retries", (s, o, v) => s.Fields = s.Fields with { MaxRetries = ParseOrFail(s, o, v, ParseMaxRetries, RecoverySettings.MaxRetriesFormat) }),
         // Appended, never inserted: allocation order decides aliases, so nothing above moves.
@@ -49,18 +49,18 @@ internal static class UpdateSecretOptions
         ("--proxy-password", (s, o, v) => s.ProxyPasswordArg = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckPassword)),
         ("--proxy-password-env", (s, _, v) => s.ProxyPasswordEnv = NullIfBlank(v)),
         ("--trust-store", (s, o, v) => s.Fields = s.Fields with { TrustStoreType = ParseJvmSetting(s, o, v, TrustStoreSettings.IsValidType, TrustStoreExpected) }),
-        ("--use-connection-proxy", (s, o, v) => s.Fields = s.Fields with { UseConnectionProxy = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse) }),
+        ("--use-connection-proxy", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.UseConnectionProxy), ParseOptionalBool, (f, b) => f with { UseConnectionProxy = b })),
         // A plain bool: off is its default everywhere, so an empty (unticked) value may mean false.
-        ("--pass-proxy-credentials", (s, o, v) => s.Fields = s.Fields with { PassProxyCredentials = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--pass-proxy-credentials", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.PassProxyCredentials), ParseBool, (f, b) => f with { PassProxyCredentials = b })),
         ("--max-heap", (s, o, v) => s.Fields = s.Fields with { MaxHeap = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidMaxHeap, MaxHeapExpected) }),
-        ("--exit-on-oom", (s, o, v) => s.Fields = s.Fields with { ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--heap-dump-on-oom", (s, o, v) => s.Fields = s.Fields with { HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--exit-on-oom", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.ExitOnOutOfMemory), ParseBool, (f, b) => f with { ExitOnOutOfMemory = b })),
+        ("--heap-dump-on-oom", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.HeapDumpOnOutOfMemory), ParseBool, (f, b) => f with { HeapDumpOnOutOfMemory = b })),
         ("--encoding", (s, o, v) => s.Fields = s.Fields with { Encoding = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidEncoding, EncodingExpected) }),
         ("--stop-timeout", (s, o, v) => s.Fields = s.Fields with { StopTimeoutSeconds = ParseOrFail(s, o, v, ParseStopTimeout, ServiceLifecycle.StopTimeoutRange) }),
-        ("--delayed-auto-start", (s, o, v) => s.Fields = s.Fields with { DelayedAutoStart = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--delayed-auto-start", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.DelayedAutoStart), ParseBool, (f, b) => f with { DelayedAutoStart = b })),
         ("--dependencies", (s, o, v) => s.Fields = s.Fields with { Dependencies = ParseDependenciesOrFail(s, o, v) }),
         ("--internal-dir", (s, o, v) => s.Fields = s.Fields with { InternalDir = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidInternalDir, InternalDirExpected) }),
-        ("--fail-if-workdir-missing", (s, o, v) => s.Fields = s.Fields with { FailIfWorkDirIsMissing = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--fail-if-workdir-missing", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.FailIfWorkDirIsMissing), ParseBool, (f, b) => f with { FailIfWorkDirIsMissing = b })),
         ("--no-reconnect-after", (s, o, v) => s.Fields = s.Fields with { NoReconnectAfter = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidNoReconnectAfter, DurationExpected) }),
         ("--jar-cache", (s, o, v) => s.Fields = s.Fields with { JarCacheDirectory = ParsePathSetting(s, o, v, FolderExpected) }),
         ("--temp-dir", (s, o, v) => s.Fields = s.Fields with { TempDirectory = ParsePathSetting(s, o, v, FolderExpected) }),
@@ -89,10 +89,10 @@ internal static class UpdateSecretOptions
             ParseOrFail(s, o, v, ParseCpuRate, CpuRateExpected) }),
         ("--socket-timeout-ms", (s, o, v) => s.Fields = s.Fields with { SocketTimeoutMs =
             ParseOrFail(s, o, v, ParseSocketTimeout, SocketTimeoutExpected) }),
-        ("--fail-on-socket-timeout", (s, o, v) => s.Fields = s.Fields with { FailOnSocketTimeout = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--disable-nio-hub", (s, o, v) => s.Fields = s.Fields with { DisableNioChannelHub = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--fail-on-socket-timeout", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.FailOnSocketTimeout), ParseBool, (f, b) => f with { FailOnSocketTimeout = b })),
+        ("--disable-nio-hub", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.DisableNioChannelHub), ParseBool, (f, b) => f with { DisableNioChannelHub = b })),
         // JarUpdate:Enabled and its schedule. Explicit aliases, so adding them moved no allocated one.
-        ("--auto-update-jar", (s, o, v) => s.Fields = s.Fields with { AutoUpdateJar = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--auto-update-jar", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.AutoUpdateJar), ParseBool, (f, b) => f with { AutoUpdateJar = b })),
         ("--jar-check-interval", (s, o, v) => s.Fields = s.Fields with { JarCheckIntervalMinutes =
             ParseOrFail(s, o, v, ParseJarCheckInterval, JarCheckIntervalExpected) }),
         ("--jar-update-idle", (s, o, v) => s.Fields = s.Fields with { JarUpdateIdleMinutes =
@@ -251,6 +251,8 @@ internal static class UpdateSecretOptions
                                                   Without --merge, the optional fields below are applied by the full
                                                   write too (silent or interactive). --set-data-dir, and --upgrade when
                                                   it preserves an existing secret, change nothing else.
+                                                  Every <bool> below takes true, false or "default", which
+                                                  clears the key so the release default applies.
           --cm, --connection-mode <value>         Mode - Inbound (this service runs agent.jar) or Ssh
                                                   (the controller starts the agent over SSH; the service only
                                                   monitors sshd and Java). Use with --merge to switch an install.
@@ -390,7 +392,7 @@ internal static class UpdateSecretOptions
 
     // What an option accepts, for the two parsers that do not name their own valid values. Each is used
     // by several options, and this text is what an operator sees on a typo.
-    private const string TrueOrFalse = "true or false";
+    private const string TrueFalseOrDefault = "true, false or default";
     private const string WholeNumber = "a whole number";
     // The rest share the validator's words (the Format beside each predicate); "default" clears the setting.
     private const string OrDefault = ", or default";
@@ -554,6 +556,24 @@ internal static class UpdateSecretOptions
         Console.Error.WriteLine(CliOptionParser.MissingValue(option));
         state.Failed = true;
         return null;
+    }
+
+    /// <summary>
+    /// An on/off option. Besides the values <paramref name="parse"/> reads, it takes <c>default</c> (#190): the key is
+    /// removed, so the release default applies (<see cref="ConfigMergeFields.Defaulted"/>). The last occurrence wins.
+    /// </summary>
+    private static void SetSwitch(ParseState state, string option, string? raw, string name,
+        Func<string?, bool?> parse, Func<ConfigMergeFields, bool?, ConfigMergeFields> set)
+    {
+        var fields = state.Fields;
+        if (raw is not null && raw.Trim().Equals(AgentJvmOptions.DefaultKeyword, StringComparison.OrdinalIgnoreCase))
+        {
+            state.Fields = set(fields, null) with { Defaulted = fields.Defaulted.Add(name) };
+            return;
+        }
+
+        var value = ParseOrFail(state, option, raw, parse, TrueFalseOrDefault);
+        state.Fields = set(fields, value) with { Defaulted = fields.Defaulted.Remove(name) };
     }
 
     /// <summary>
