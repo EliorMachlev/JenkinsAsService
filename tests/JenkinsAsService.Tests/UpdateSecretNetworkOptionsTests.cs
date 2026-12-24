@@ -76,9 +76,9 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData(null, null)]
     [InlineData("", null)]
     [InlineData("  ", null)]
-    [InlineData("1", true)]
+    [InlineData("true", true)]
     [InlineData("false", false)]
-    [InlineData("0", false)]
+    [InlineData("0", null)]
     public void Optional_bool_treats_empty_as_unset(string? raw, bool? expected)
     {
         UpdateSecretOptions.ParseOptionalBool(raw).Should().Be(expected);
@@ -162,7 +162,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
         SeedDpapiConfig();
 
         Run("--silent", "--merge", "--proxy", "proxy:3128", "--proxy-bypass", "*.corp",
-            "--trust-store", "off", "--use-connection-proxy", "0").Should().Be(0);
+            "--trust-store", "off", "--use-connection-proxy", "false").Should().Be(0);
 
         var j = Config();
         j.At("Proxy:Url").GetString().Should().Be("proxy:3128");
@@ -292,7 +292,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("1", true)]
+    [InlineData("true", true)]
     [InlineData("", false)] // an unticked MSI checkbox: off, which is also the default
     public void Merge_writes_the_credentials_opt_in(string raw, bool expected)
     {

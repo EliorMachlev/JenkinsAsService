@@ -132,11 +132,11 @@ public class SecretWriterMergeTests : IDisposable
     [Fact]
     public void A_later_value_overrides_an_earlier_default_and_the_other_way_round()
     {
-        var on = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--via-file", "default", "--via-file", "0"])!;
+        var on = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--via-file", "default", "--via-file", "false"])!;
         on.Fields.ViaFile.Should().BeFalse();
         on.Fields.Defaulted.Should().BeEmpty();
 
-        var defaulted = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--via-file", "0", "--via-file", "default"])!;
+        var defaulted = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--via-file", "false", "--via-file", "default"])!;
         defaulted.Fields.ViaFile.Should().BeNull();
         defaulted.Fields.Defaulted.Should().Equal(nameof(ConfigMergeFields.ViaFile));
     }

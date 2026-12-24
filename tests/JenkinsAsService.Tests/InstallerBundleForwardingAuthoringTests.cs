@@ -139,13 +139,10 @@ public class InstallerBundleForwardingAuthoringTests
     [InlineData(null, "Default")]
     [InlineData("", "Default")]
     [InlineData("default", "Default")]
-    [InlineData("1", "On")]
     [InlineData("true", "On")]
-    [InlineData("YES", "On")]
-    [InlineData("0", "Off")]
+    [InlineData("TRUE", "On")]
     [InlineData("false", "Off")]
-    [InlineData("No", "Off")]
-    [InlineData("OFF", "Off")]
+    [InlineData("False", "Off")]
     public void The_lists_start_from_the_incoming_property(string? incoming, string shown)
     {
         foreach (var (_, choice, property) in Choices)
@@ -159,7 +156,7 @@ public class InstallerBundleForwardingAuthoringTests
     [InlineData("Default")]
     [InlineData("On")]
     [InlineData("Off")]
-    public void Next_writes_default_1_or_0_which_update_secret_reads_back(string shown)
+    public void Next_writes_default_true_or_false_which_update_secret_reads_back(string shown)
     {
         var props = new Dictionary<string, string?>
         {

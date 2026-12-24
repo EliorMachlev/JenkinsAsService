@@ -17,7 +17,7 @@
 
        ARCHITECTURE POLICY: always the machine's native architecture. There is no reason to run the 32-bit
        agent on a 64-bit machine, or the emulated x64 agent on Windows on ARM, so the bundle does not preserve
-       a mismatched install - it migrates it. That is why every package is handed FORCE_UPGRADE=1 below. The
+       a mismatched install - it migrates it. That is why every package is handed FORCE_UPGRADE=true below. The
        gate in the MSI stays strict for anyone running a raw .msi by hand, where a wrong-architecture install
        is a mistake rather than a decision; the bundle is the path that has already made the decision.
        ════════════════════════════════════════════════════════════════════════════════════════════════ -->
@@ -93,10 +93,10 @@
          JENKINS_EDEP_MODE / _REMOTE / _LOWLABEL / _SYS32 are not forwarded: JENKINS_EDEP is the setting, and the
          MSI seeds those controls from it. APPROVE_ACCOUNT_CHANGE needs no restore: empty is "not approved", and a
          repair through the bundle that changes SERVICE_ACCOUNT is refused without it. The Ssh-mode settings (#113):
-         JENKINS_CONNECTION_MODE, JENKINS_SSH_SHELL and JENKINS_SSH_FIREWALL are restored to Inbound, cmd and 1 when empty;
+         JENKINS_CONNECTION_MODE, JENKINS_SSH_SHELL and JENKINS_SSH_FIREWALL are restored to Inbound, cmd and true when empty;
          for the key file, account and port (JENKINS_SSH_PORT: leave sshd's port) empty is the default, as it is for
          uninstall's opt-in JENKINS_SSH_REMOVE_SERVER / _RESTORE_SHELL / _DELETE_ACCOUNT (empty keeps each, e.g.
-         JenkinsAsService.exe -uninstall -quiet JENKINS_SSH_DELETE_ACCOUNT=1). JENKINS_SSH_KEY is forwarded as a secret (below): a public
+         JenkinsAsService.exe -uninstall -quiet JENKINS_SSH_DELETE_ACCOUNT=true). JENKINS_SSH_KEY is forwarded as a secret (below): a public
          key is not secret, but it is treated like one so it stays out of the bundle log and variable store. InstallerBundleForwardingAuthoringTests holds both rules for every name. -->
     <?define JasForwardedSettings = JENKINS_URL;JENKINS_SECRET_MODE;JENKINS_AGENT_NAME;JENKINS_METHOD;JENKINS_THUMBPRINT;JENKINS_JAVA_PATH;DATAFOLDER;SERVICE_ACCOUNT;JENKINS_SKIP_VERIFICATION;JENKINS_PROXY;JENKINS_PROXY_BYPASS;JENKINS_PROXY_USERNAME;JENKINS_TRUST_STORE;JENKINS_TRUST_STORE_PATH;JENKINS_USE_CONNECTION_PROXY;JENKINS_PASS_PROXY_CREDENTIALS;JENKINS_MAX_HEAP;JENKINS_EXIT_ON_OOM;JENKINS_HEAP_DUMP_ON_OOM;JENKINS_DELAYED_AUTO_START;JENKINS_SERVICE_DEPENDENCIES;JENKINS_INTERNAL_DIR;JENKINS_FAIL_IF_WORKDIR_MISSING;JENKINS_NO_RECONNECT_AFTER;JENKINS_TUNNEL;JENKINS_JAR_CACHE;JENKINS_TEMP_DIR;JENKINS_HOME_DIR;JENKINS_CA_CERTIFICATE;JENKINS_DIRECT;JENKINS_INSTANCE_IDENTITY;JENKINS_JNLP_URL;JENKINS_REMOTING_LOG;JENKINS_LOGGING_CONFIG;JENKINS_PRIORITY_CLASS;JENKINS_JOB_MEMORY_LIMIT_MB;JENKINS_CPU_RATE_PERCENT;JENKINS_SOCKET_TIMEOUT_MS;JENKINS_FAIL_ON_SOCKET_TIMEOUT;JENKINS_DISABLE_NIO_HUB;JENKINS_BASIC_AUTH_USER;JENKINS_DPAPI_SCOPE;JENKINS_VIA_FILE;JENKINS_CUSTOM_ARGS;JENKINS_ALLOWED_ENV;JENKINS_SANITIZE_ENV;JENKINS_EDEP;JENKINS_DEBUG;JENKINS_COMPACT_LOG;JENKINS_RETAINED_LOGS;JENKINS_MAX_RETRIES;APPROVE_ACCOUNT_CHANGE;JENKINS_CONNECTION_MODE;JENKINS_SSH_KEY_FILE;JENKINS_SSH_ACCOUNT;JENKINS_SSH_SHELL;JENKINS_SSH_FIREWALL;JENKINS_SSH_PORT;JENKINS_SSH_REMOVE_SERVER;JENKINS_SSH_RESTORE_SHELL;JENKINS_SSH_DELETE_ACCOUNT ?>
     <!-- Hidden and Persisted="no": these must not be written into the bundle's registry-backed variable
@@ -129,14 +129,14 @@
              x64    64-bit and not native ARM64  (so: real x64 hardware)
              x86    not 64-bit
            An ARM64 machine therefore gets the NATIVE package, not the x64 one it would previously have run
-           under emulation - and because the MSI is handed FORCE_UPGRADE=1, an existing emulated-x64 install
+           under emulation - and because the MSI is handed FORCE_UPGRADE=true, an existing emulated-x64 install
            is migrated in place rather than left alone or installed beside.
 
            DisplayInternalUI so an interactive run still gets the MSI's configuration wizard - the bundle has
            no UI of its own for collecting a controller URL and a secret, and building one would mean a custom
            bootstrapper application to keep in sync with the MSI's pages.
 
-           FORCE_UPGRADE=1 is the architecture policy in one line: whichever package matches the machine is
+           FORCE_UPGRADE=true is the architecture policy in one line: whichever package matches the machine is
            allowed to replace an installed product of another architecture. The MSI still preserves the
            install folder, data folder, configuration and secret across that migration - see
            InstallLocation.wxs - so this changes the binaries and nothing else. -->

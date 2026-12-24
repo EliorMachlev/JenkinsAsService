@@ -101,11 +101,11 @@ public class InstallerNetworkAuthoringTests
         {
             ["JENKINS_PROXY"] = "proxy.corp:3128",
             ["JENKINS_PROXY_BYPASS"] = "*.corp.local",
-            ["JENKINS_USE_CONNECTION_PROXY"] = "1",
+            ["JENKINS_USE_CONNECTION_PROXY"] = "true",
             ["JENKINS_TRUST_STORE"] = "Off",
             ["JENKINS_PROXY_USERNAME"] = @"CORP\svc",
             ["JENKINS_PROXY_PASSWORD"] = Sentinel,
-            ["JENKINS_PASS_PROXY_CREDENTIALS"] = "1",
+            ["JENKINS_PASS_PROXY_CREDENTIALS"] = "true",
         };
 
         var first = Parse("WriteNetwork1", values)!;
@@ -142,14 +142,10 @@ public class InstallerNetworkAuthoringTests
     [InlineData(null, "Default")]
     [InlineData("", "Default")]
     [InlineData("default", "Default")]
-    [InlineData("1", "On")]
     [InlineData("true", "On")]
-    [InlineData("YES", "On")]
-    [InlineData("0", "Off")]
+    [InlineData("TRUE", "On")]
     [InlineData("false", "Off")]
     [InlineData("FALSE", "Off")]
-    [InlineData("No", "Off")]
-    [InlineData("off", "Off")]
     public void The_on_off_lists_start_from_the_incoming_property(string? incoming, string choice)
     {
         WizardChoices.Seed("JAS_AGENT_PROXY_CHOICE", new Dictionary<string, string?> { ["JENKINS_USE_CONNECTION_PROXY"] = incoming })
@@ -384,9 +380,9 @@ public class InstallerNetworkAuthoringTests
     [Theory]
     [InlineData("Default", "default", null, true)]
     [InlineData(null, "default", null, true)] // never drawn: the Property row says Default
-    [InlineData("On", "1", true, false)]
-    [InlineData("Off", "0", false, false)]
-    public void Next_writes_default_1_or_0_which_update_secret_reads_back(string? choice, string written, bool? value,
+    [InlineData("On", "true", true, false)]
+    [InlineData("Off", "false", false, false)]
+    public void Next_writes_default_true_or_false_which_update_secret_reads_back(string? choice, string written, bool? value,
         bool defaulted)
     {
         var props = new Dictionary<string, string?>
@@ -444,7 +440,7 @@ public class InstallerNetworkAuthoringTests
 
         RunNext(props);
 
-        props["JENKINS_PASS_PROXY_CREDENTIALS"].Should().Be("1");
+        props["JENKINS_PASS_PROXY_CREDENTIALS"].Should().Be("true");
     }
 
     [Theory]

@@ -6,7 +6,7 @@ namespace JenkinsAsService.Tests;
 
 /// <summary>
 /// The wizard's Default / On / Off lists: a UI-only <c>JAS_*_CHOICE</c> property per setting, seeded in
-/// Package.wxs from the incoming property and written back by the page's Next button as <c>default</c>, 1 or 0
+/// Package.wxs from the incoming property and written back by the page's Next button as <c>default</c>, true or false
 /// (#190). Shared by the authoring tests of each page.
 /// </summary>
 internal static class WizardChoices
@@ -76,8 +76,8 @@ internal static class WizardChoices
     /// <summary>The value the update-secret option takes for a list's choice.</summary>
     public static string Expected(string choice) => choice switch
     {
-        "On" => "1",
-        "Off" => "0",
+        "On" => "true",
+        "Off" => "false",
         _ => "default",
     };
 }

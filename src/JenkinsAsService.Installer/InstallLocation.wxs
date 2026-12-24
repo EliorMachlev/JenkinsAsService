@@ -327,8 +327,8 @@
              The rule is 64-bit vs 32-bit, not a table of six directed pairs:
 
                * INTO a 64-bit package (x64 or arm64), from any other architecture: SUPPORTED, opt-in via
-                 FORCE_UPGRADE=1. Windows Installer takes PROPERTIES rather than command-line switches, so the
-                 opt-in is spelled FORCE_UPGRADE=1 rather than as a dashed flag, and the requirement is
+                 FORCE_UPGRADE=true. Windows Installer takes PROPERTIES rather than command-line switches, so the
+                 opt-in is spelled FORCE_UPGRADE=true rather than as a dashed flag, and the requirement is
                  identical in the wizard and in a silent install: a silent run has nobody to prompt, and a run
                  that would prompt has no business being easier to get wrong. When it is forced, the recovery
                  above has already pointed INSTALLFOLDER and DATAFOLDER at the existing locations, so the
@@ -379,7 +379,7 @@
       <?define ArchGateCondition = "(JAS_INSTALLDIR_X64 OR JAS_INSTALLDIR_ARM64) AND NOT Installed" ?>
     <?else?>
       <CustomAction Id="BlockArchMigration"
-                    Error="[ProductName] is installed for another architecture; this is the $(var.InstallerPlatform) package. Switching is not reversible. Re-run with FORCE_UPGRADE=1 to migrate (config, secret and data are kept), or use the matching package." />
+                    Error="[ProductName] is installed for another architecture; this is the $(var.InstallerPlatform) package. Switching is not reversible. Re-run with FORCE_UPGRADE=true to migrate (config, secret and data are kept), or use the matching package." />
       <!-- The whole precondition in one condition, rather than a separate action setting a JAS_ARCH_MISMATCH
            flag for this one consumer to read: some other architecture is recorded, this one is not, and the
            migration was not asked for.

@@ -214,7 +214,7 @@ public class InstallerUrlPrecheckAuthoringTests
     [Fact]
     public void The_check_does_not_run_when_verification_is_already_skipped()
     {
-        Click(GoodUrl, "s", new() { ["JENKINS_SKIP_VERIFICATION"] = "1" }, () => "found")
+        Click(GoodUrl, "s", new() { ["JENKINS_SKIP_VERIFICATION"] = "true" }, () => "found")
             .Should().Match<(string Dialog, Dictionary<string, string> Props, bool CheckRan)>(
                 r => !r.CheckRan && r.Dialog == "SecurityOptionsDlg");
     }

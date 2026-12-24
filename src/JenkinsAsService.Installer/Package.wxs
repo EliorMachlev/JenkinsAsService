@@ -54,8 +54,8 @@
            JENKINS_SSH_SHELL                       cmd (default), powershell, pwsh, an .exe path, or keep.
            JENKINS_SSH_PORT                        the port sshd listens on, 1 to 65535; empty = leave it (22, or the
                                                    one an earlier install set). It applies to every SSH user.
-           JENKINS_SSH_FIREWALL                    1 (default) opens the sshd port on the Domain and Private network
-                                                   profiles; 0 / false / no / off does not (and removes the rule an
+           JENKINS_SSH_FIREWALL                    true (default) opens the sshd port on the Domain and Private network
+                                                   profiles; false does not (and removes the rule an
                                                    earlier install added); addresses (10.0.0.5, 10.0.0.0/24,
                                                    10.0.0.5-10.0.0.9, LocalSubnet; comma-separated) open it on every
                                                    profile, to those addresses only. -->
@@ -64,7 +64,7 @@
     <Property Id="JENKINS_SSH_KEY_FILE" Secure="yes" />
     <Property Id="JENKINS_SSH_ACCOUNT" Secure="yes" />
     <Property Id="JENKINS_SSH_SHELL" Value="$(var.JasDefaultSshShell)" Secure="yes" />
-    <Property Id="JENKINS_SSH_FIREWALL" Value="1" Secure="yes" />
+    <Property Id="JENKINS_SSH_FIREWALL" Value="true" Secure="yes" />
     <Property Id="JENKINS_SSH_PORT" Secure="yes" />
     <!-- Uninstall's opt-in choices (remove-ssh's switches, RemoveSsh below). Each is 1 to ask for it, and each undoes
          only what setup-ssh itself added or changed, as recorded in %ProgramData%\ssh\jenkinsasservice_setup.txt;
@@ -83,16 +83,16 @@
     </Property>
 
     <!-- Optional-field properties. Each carries its ServiceSettings default so an untouched field
-         reproduces current behaviour. On/off fields take 1 / 0 (or true / false, yes / no, on / off) and
+         reproduces current behaviour. On/off fields take true / false (only those, in any case) and
          "default", which leaves the key out so the release default applies; the wizard's Default / On / Off lists
-         write default, 1 or 0. -->
+         write default, true or false. -->
     <Property Id="JENKINS_METHOD" Value="$(var.JasDefaultMethod)" Secure="yes" />
     <Property Id="JENKINS_DPAPI_SCOPE" Value="$(var.JasDefaultDpapiScope)" Secure="yes" />
     <!-- JENKINS_VIA_FILE / JENKINS_SANITIZE_ENV default ON. An unset property forwarded by the bundle arrives
          empty, which update-secret reads as false, and that once silently turned both protections off on every
          .exe install. So both start as "default" (the key is not written, and the release default, on, applies),
          empty is restored to "default" below, and 0 / false / no / off turns one off. The wizard's lists are
-         the UI-only JAS_*_CHOICE properties, seeded below and written back as default, 1 or 0 by Next. -->
+         the UI-only JAS_*_CHOICE properties, seeded below and written back as default, true or false by Next. -->
     <Property Id="JENKINS_VIA_FILE" Value="default" Secure="yes" />
     <Property Id="JENKINS_CUSTOM_ARGS" Secure="yes" />
     <Property Id="JENKINS_ALLOWED_ENV" Secure="yes" />
@@ -177,7 +177,7 @@
 
     <!-- Opt-out of update-secret's verification of the URL and Java path it writes (absolute URL with an
          explicit port, reachable by TCP within 5 s; java.exe present in an explicit Java path). Unchecked by
-         default, so a failed check FAILS THE INSTALL; set JENKINS_SKIP_VERIFICATION=1 (or tick the box on
+         default, so a failed check FAILS THE INSTALL; set JENKINS_SKIP_VERIFICATION=true (or tick the box on
          Advanced Options) when the controller is down, reachable only through a proxy, or not reachable from
          this machine as SYSTEM at install time. Only the exact value 1 skips: a stray "0" or "true" leaves the
          checks on, which fails loudly instead of silently. A checkbox property, so deliberately NO default and
@@ -280,6 +280,43 @@
          Not on an upgrade: WriteAdvanced8 does not run there, so the property is ignored. -->
     <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CA_CERTIFICATE OR NOT (JENKINS_TRUST_STORE ~&lt;&lt; &quot;Windows-&quot; OR JENKINS_TRUST_STORE ~= &quot;PKCS11&quot;)"
             Message="JENKINS_CA_CERTIFICATE cannot be used with JENKINS_TRUST_STORE=[JENKINS_TRUST_STORE]: leave JENKINS_TRUST_STORE unset, set it to Off or a file type, or import the CA into that Windows store and drop JENKINS_CA_CERTIFICATE." />
+    <!-- On/off values are true / false only (#190). update-secret refuses anything else, but the wizard would not:
+         its Default / On / Off lists seed only from true / false, so JENKINS_DEBUG=1 would show Default and Next
+         would write "default", silently dropping the value. These refuse the property up front, in every mode
+         (the SSH choices are read on uninstall), so a wizard and a silent install agree. Empty passes: it is
+         unset. Any case is accepted (~=), as update-secret's parser does. -->
+    <Launch Condition="NOT JENKINS_VIA_FILE OR JENKINS_VIA_FILE ~= &quot;default&quot; OR JENKINS_VIA_FILE ~= &quot;true&quot; OR JENKINS_VIA_FILE ~= &quot;false&quot;"
+            Message="JENKINS_VIA_FILE must be true, false or default, not [JENKINS_VIA_FILE]." />
+    <Launch Condition="NOT JENKINS_SANITIZE_ENV OR JENKINS_SANITIZE_ENV ~= &quot;default&quot; OR JENKINS_SANITIZE_ENV ~= &quot;true&quot; OR JENKINS_SANITIZE_ENV ~= &quot;false&quot;"
+            Message="JENKINS_SANITIZE_ENV must be true, false or default, not [JENKINS_SANITIZE_ENV]." />
+    <Launch Condition="NOT JENKINS_DEBUG OR JENKINS_DEBUG ~= &quot;default&quot; OR JENKINS_DEBUG ~= &quot;true&quot; OR JENKINS_DEBUG ~= &quot;false&quot;"
+            Message="JENKINS_DEBUG must be true, false or default, not [JENKINS_DEBUG]." />
+    <Launch Condition="NOT JENKINS_COMPACT_LOG OR JENKINS_COMPACT_LOG ~= &quot;default&quot; OR JENKINS_COMPACT_LOG ~= &quot;true&quot; OR JENKINS_COMPACT_LOG ~= &quot;false&quot;"
+            Message="JENKINS_COMPACT_LOG must be true, false or default, not [JENKINS_COMPACT_LOG]." />
+    <Launch Condition="NOT JENKINS_DELAYED_AUTO_START OR JENKINS_DELAYED_AUTO_START ~= &quot;default&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;true&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;false&quot;"
+            Message="JENKINS_DELAYED_AUTO_START must be true, false or default, not [JENKINS_DELAYED_AUTO_START]." />
+    <Launch Condition="NOT JENKINS_EXIT_ON_OOM OR JENKINS_EXIT_ON_OOM ~= &quot;default&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;true&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;false&quot;"
+            Message="JENKINS_EXIT_ON_OOM must be true, false or default, not [JENKINS_EXIT_ON_OOM]." />
+    <Launch Condition="NOT JENKINS_HEAP_DUMP_ON_OOM OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;default&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;true&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;false&quot;"
+            Message="JENKINS_HEAP_DUMP_ON_OOM must be true, false or default, not [JENKINS_HEAP_DUMP_ON_OOM]." />
+    <Launch Condition="NOT JENKINS_FAIL_IF_WORKDIR_MISSING OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;default&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;true&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;false&quot;"
+            Message="JENKINS_FAIL_IF_WORKDIR_MISSING must be true, false or default, not [JENKINS_FAIL_IF_WORKDIR_MISSING]." />
+    <Launch Condition="NOT JENKINS_FAIL_ON_SOCKET_TIMEOUT OR JENKINS_FAIL_ON_SOCKET_TIMEOUT ~= &quot;default&quot; OR JENKINS_FAIL_ON_SOCKET_TIMEOUT ~= &quot;true&quot; OR JENKINS_FAIL_ON_SOCKET_TIMEOUT ~= &quot;false&quot;"
+            Message="JENKINS_FAIL_ON_SOCKET_TIMEOUT must be true, false or default, not [JENKINS_FAIL_ON_SOCKET_TIMEOUT]." />
+    <Launch Condition="NOT JENKINS_DISABLE_NIO_HUB OR JENKINS_DISABLE_NIO_HUB ~= &quot;default&quot; OR JENKINS_DISABLE_NIO_HUB ~= &quot;true&quot; OR JENKINS_DISABLE_NIO_HUB ~= &quot;false&quot;"
+            Message="JENKINS_DISABLE_NIO_HUB must be true, false or default, not [JENKINS_DISABLE_NIO_HUB]." />
+    <Launch Condition="NOT JENKINS_PASS_PROXY_CREDENTIALS OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;default&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;true&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;false&quot;"
+            Message="JENKINS_PASS_PROXY_CREDENTIALS must be true, false or default, not [JENKINS_PASS_PROXY_CREDENTIALS]." />
+    <Launch Condition="NOT JENKINS_USE_CONNECTION_PROXY OR JENKINS_USE_CONNECTION_PROXY ~= &quot;default&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;true&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;false&quot;"
+            Message="JENKINS_USE_CONNECTION_PROXY must be true, false or default, not [JENKINS_USE_CONNECTION_PROXY]." />
+    <Launch Condition="NOT JENKINS_SKIP_VERIFICATION OR JENKINS_SKIP_VERIFICATION ~= &quot;true&quot; OR JENKINS_SKIP_VERIFICATION ~= &quot;false&quot;"
+            Message="JENKINS_SKIP_VERIFICATION must be true or false, not [JENKINS_SKIP_VERIFICATION]." />
+    <Launch Condition="NOT JENKINS_SSH_REMOVE_SERVER OR JENKINS_SSH_REMOVE_SERVER ~= &quot;true&quot; OR JENKINS_SSH_REMOVE_SERVER ~= &quot;false&quot;"
+            Message="JENKINS_SSH_REMOVE_SERVER must be true or false, not [JENKINS_SSH_REMOVE_SERVER]." />
+    <Launch Condition="NOT JENKINS_SSH_RESTORE_SHELL OR JENKINS_SSH_RESTORE_SHELL ~= &quot;true&quot; OR JENKINS_SSH_RESTORE_SHELL ~= &quot;false&quot;"
+            Message="JENKINS_SSH_RESTORE_SHELL must be true or false, not [JENKINS_SSH_RESTORE_SHELL]." />
+    <Launch Condition="NOT JENKINS_SSH_DELETE_ACCOUNT OR JENKINS_SSH_DELETE_ACCOUNT ~= &quot;true&quot; OR JENKINS_SSH_DELETE_ACCOUNT ~= &quot;false&quot;"
+            Message="JENKINS_SSH_DELETE_ACCOUNT must be true or false, not [JENKINS_SSH_DELETE_ACCOUNT]." />
     <!-- Proxy:PassCredentials: opt-in, off by default on every install, so an ordinary checkbox property
          (empty = unchecked = off). Ticked, the proxy credentials are also handed to the agent JVM, where they are
          a system property; see AgentSettings.PassProxyCredentials for the exposure that opt-in accepts. -->
@@ -346,7 +383,7 @@
                  Sequence="both" Condition="NOT JENKINS_CONNECTION_MODE" />
     <SetProperty Id="JENKINS_SSH_SHELL" Value="$(var.JasDefaultSshShell)" Before="CostFinalize"
                  Sequence="both" Condition="NOT JENKINS_SSH_SHELL" />
-    <SetProperty Id="JENKINS_SSH_FIREWALL" Value="1" Before="CostFinalize"
+    <SetProperty Id="JENKINS_SSH_FIREWALL" Value="true" Before="CostFinalize"
                  Sequence="both" Condition="NOT JENKINS_SSH_FIREWALL" />
 
     <!-- ─── Seed the Advanced Options mitigation controls from an incoming JENKINS_EDEP ───
@@ -396,60 +433,60 @@
 
     <!-- ─── Seed the wizard's Default / On / Off lists ───
          Each list is a UI-only JAS_*_CHOICE property that starts at Default (its Property row below) and is moved
-         to On or Off when the incoming property says so; Next writes default, 1 or 0 back (ConfigDialog.wxs).
+         to On or Off when the incoming property says so; Next writes default, true or false back (ConfigDialog.wxs).
          ~= is case-insensitive equality, matching the values update-secret reads as true or false; anything else
          (empty, "default") stays Default. UI sequence only, like the mitigation seeds: a silent install never
          draws the pages and hands the property straight to update-secret. -->
     <Property Id="JAS_VIA_FILE_CHOICE" Value="Default" />
     <SetProperty Id="JAS_VIA_FILE_CHOICE" Action="SeedViaFileOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_VIA_FILE ~= &quot;1&quot; OR JENKINS_VIA_FILE ~= &quot;true&quot; OR JENKINS_VIA_FILE ~= &quot;yes&quot; OR JENKINS_VIA_FILE ~= &quot;on&quot;" />
+                 Condition="JENKINS_VIA_FILE ~= &quot;true&quot;" />
     <SetProperty Id="JAS_VIA_FILE_CHOICE" Action="SeedViaFileOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_VIA_FILE ~= &quot;0&quot; OR JENKINS_VIA_FILE ~= &quot;false&quot; OR JENKINS_VIA_FILE ~= &quot;no&quot; OR JENKINS_VIA_FILE ~= &quot;off&quot;" />
+                 Condition="JENKINS_VIA_FILE ~= &quot;false&quot;" />
     <Property Id="JAS_SANITIZE_ENV_CHOICE" Value="Default" />
     <SetProperty Id="JAS_SANITIZE_ENV_CHOICE" Action="SeedSanitizeEnvOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_SANITIZE_ENV ~= &quot;1&quot; OR JENKINS_SANITIZE_ENV ~= &quot;true&quot; OR JENKINS_SANITIZE_ENV ~= &quot;yes&quot; OR JENKINS_SANITIZE_ENV ~= &quot;on&quot;" />
+                 Condition="JENKINS_SANITIZE_ENV ~= &quot;true&quot;" />
     <SetProperty Id="JAS_SANITIZE_ENV_CHOICE" Action="SeedSanitizeEnvOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_SANITIZE_ENV ~= &quot;0&quot; OR JENKINS_SANITIZE_ENV ~= &quot;false&quot; OR JENKINS_SANITIZE_ENV ~= &quot;no&quot; OR JENKINS_SANITIZE_ENV ~= &quot;off&quot;" />
+                 Condition="JENKINS_SANITIZE_ENV ~= &quot;false&quot;" />
     <Property Id="JAS_DELAYED_AUTO_START_CHOICE" Value="Default" />
     <SetProperty Id="JAS_DELAYED_AUTO_START_CHOICE" Action="SeedDelayedAutoStartOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_DELAYED_AUTO_START ~= &quot;1&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;true&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;yes&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;on&quot;" />
+                 Condition="JENKINS_DELAYED_AUTO_START ~= &quot;true&quot;" />
     <SetProperty Id="JAS_DELAYED_AUTO_START_CHOICE" Action="SeedDelayedAutoStartOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_DELAYED_AUTO_START ~= &quot;0&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;false&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;no&quot; OR JENKINS_DELAYED_AUTO_START ~= &quot;off&quot;" />
+                 Condition="JENKINS_DELAYED_AUTO_START ~= &quot;false&quot;" />
     <Property Id="JAS_DEBUG_CHOICE" Value="Default" />
     <SetProperty Id="JAS_DEBUG_CHOICE" Action="SeedDebugOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_DEBUG ~= &quot;1&quot; OR JENKINS_DEBUG ~= &quot;true&quot; OR JENKINS_DEBUG ~= &quot;yes&quot; OR JENKINS_DEBUG ~= &quot;on&quot;" />
+                 Condition="JENKINS_DEBUG ~= &quot;true&quot;" />
     <SetProperty Id="JAS_DEBUG_CHOICE" Action="SeedDebugOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_DEBUG ~= &quot;0&quot; OR JENKINS_DEBUG ~= &quot;false&quot; OR JENKINS_DEBUG ~= &quot;no&quot; OR JENKINS_DEBUG ~= &quot;off&quot;" />
+                 Condition="JENKINS_DEBUG ~= &quot;false&quot;" />
     <Property Id="JAS_COMPACT_LOG_CHOICE" Value="Default" />
     <SetProperty Id="JAS_COMPACT_LOG_CHOICE" Action="SeedCompactLogOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_COMPACT_LOG ~= &quot;1&quot; OR JENKINS_COMPACT_LOG ~= &quot;true&quot; OR JENKINS_COMPACT_LOG ~= &quot;yes&quot; OR JENKINS_COMPACT_LOG ~= &quot;on&quot;" />
+                 Condition="JENKINS_COMPACT_LOG ~= &quot;true&quot;" />
     <SetProperty Id="JAS_COMPACT_LOG_CHOICE" Action="SeedCompactLogOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_COMPACT_LOG ~= &quot;0&quot; OR JENKINS_COMPACT_LOG ~= &quot;false&quot; OR JENKINS_COMPACT_LOG ~= &quot;no&quot; OR JENKINS_COMPACT_LOG ~= &quot;off&quot;" />
+                 Condition="JENKINS_COMPACT_LOG ~= &quot;false&quot;" />
     <Property Id="JAS_EXIT_ON_OOM_CHOICE" Value="Default" />
     <SetProperty Id="JAS_EXIT_ON_OOM_CHOICE" Action="SeedExitOnOomOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_EXIT_ON_OOM ~= &quot;1&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;true&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;yes&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;on&quot;" />
+                 Condition="JENKINS_EXIT_ON_OOM ~= &quot;true&quot;" />
     <SetProperty Id="JAS_EXIT_ON_OOM_CHOICE" Action="SeedExitOnOomOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_EXIT_ON_OOM ~= &quot;0&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;false&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;no&quot; OR JENKINS_EXIT_ON_OOM ~= &quot;off&quot;" />
+                 Condition="JENKINS_EXIT_ON_OOM ~= &quot;false&quot;" />
     <Property Id="JAS_HEAP_DUMP_ON_OOM_CHOICE" Value="Default" />
     <SetProperty Id="JAS_HEAP_DUMP_ON_OOM_CHOICE" Action="SeedHeapDumpOnOomOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_HEAP_DUMP_ON_OOM ~= &quot;1&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;true&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;yes&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;on&quot;" />
+                 Condition="JENKINS_HEAP_DUMP_ON_OOM ~= &quot;true&quot;" />
     <SetProperty Id="JAS_HEAP_DUMP_ON_OOM_CHOICE" Action="SeedHeapDumpOnOomOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_HEAP_DUMP_ON_OOM ~= &quot;0&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;false&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;no&quot; OR JENKINS_HEAP_DUMP_ON_OOM ~= &quot;off&quot;" />
+                 Condition="JENKINS_HEAP_DUMP_ON_OOM ~= &quot;false&quot;" />
     <Property Id="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE" Value="Default" />
     <SetProperty Id="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE" Action="SeedFailIfWorkDirMissingOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;1&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;true&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;yes&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;on&quot;" />
+                 Condition="JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;true&quot;" />
     <SetProperty Id="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE" Action="SeedFailIfWorkDirMissingOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;0&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;false&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;no&quot; OR JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;off&quot;" />
+                 Condition="JENKINS_FAIL_IF_WORKDIR_MISSING ~= &quot;false&quot;" />
     <Property Id="JAS_AGENT_PROXY_CHOICE" Value="Default" />
     <SetProperty Id="JAS_AGENT_PROXY_CHOICE" Action="SeedAgentProxyOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_USE_CONNECTION_PROXY ~= &quot;1&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;true&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;yes&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;on&quot;" />
+                 Condition="JENKINS_USE_CONNECTION_PROXY ~= &quot;true&quot;" />
     <SetProperty Id="JAS_AGENT_PROXY_CHOICE" Action="SeedAgentProxyOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_USE_CONNECTION_PROXY ~= &quot;0&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;false&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;no&quot; OR JENKINS_USE_CONNECTION_PROXY ~= &quot;off&quot;" />
+                 Condition="JENKINS_USE_CONNECTION_PROXY ~= &quot;false&quot;" />
     <Property Id="JAS_PASS_PROXY_CREDENTIALS_CHOICE" Value="Default" />
     <SetProperty Id="JAS_PASS_PROXY_CREDENTIALS_CHOICE" Action="SeedPassProxyCredentialsOn" Value="On" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;1&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;true&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;yes&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;on&quot;" />
+                 Condition="JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;true&quot;" />
     <SetProperty Id="JAS_PASS_PROXY_CREDENTIALS_CHOICE" Action="SeedPassProxyCredentialsOff" Value="Off" Before="CostFinalize" Sequence="ui"
-                 Condition="JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;0&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;false&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;no&quot; OR JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;off&quot;" />
+                 Condition="JENKINS_PASS_PROXY_CREDENTIALS ~= &quot;false&quot;" />
     <!-- The trust store holds a type, not a switch, so its list offers Default, every KeyStore type
          (TrustStoreSettings.AllTypes) and Off. The incoming value selects its entry in canonical spelling (the list
          matches exactly, update-secret reads any case); unset, "default" or a value that is no type shows Default,
@@ -488,7 +525,7 @@
     <!-- The SSH firewall rule is an install-time action, not a setting, so it stays a checkbox: ticked unless the
          incoming property says off, in which case it is left unset, which is how an MSI checkbox renders cleared. -->
     <SetProperty Id="JAS_SSH_FIREWALL_BOX" Action="SeedSshFirewallBox" Value="1" Before="CostFinalize" Sequence="ui"
-                 Condition="NOT (JENKINS_SSH_FIREWALL ~= &quot;0&quot; OR JENKINS_SSH_FIREWALL ~= &quot;false&quot; OR JENKINS_SSH_FIREWALL ~= &quot;no&quot; OR JENKINS_SSH_FIREWALL ~= &quot;off&quot;)" />
+                 Condition="NOT (JENKINS_SSH_FIREWALL ~= &quot;false&quot;)" />
 
     <!-- Prefill the Java Path field from JAVA_HOME so the wizard shows the detected JDK and how it was found.
          UI sequence only and gated on an empty value, so a silent install that sets no explicit java path
@@ -513,7 +550,7 @@
          command line. Execute sequence only, before CostFinalize: that is where the deferred command lines
          are formatted, and the UI never reads it. -->
     <SetProperty Id="JasSkipVerificationArg" Value="--svs" Before="CostFinalize" Sequence="execute"
-                 Condition="JENKINS_SKIP_VERIFICATION = &quot;1&quot;" />
+                 Condition="JENKINS_SKIP_VERIFICATION ~= &quot;true&quot;" />
 
     <!-- A fresh install with a proxy checks the controller THROUGH it (#112), but WriteConfig writes the URL before
          WriteNetwork1 writes the proxy, and WriteConfig has no room for the proxy options (247 of 255). So
@@ -524,11 +561,11 @@
          stored proxy itself and no WriteNetwork1 runs. -->
     <SetProperty Action="SetJasDeferReachabilityArg" Id="JasSkipVerificationArg" Value="--defer-reachability"
                  Before="CostFinalize" Sequence="execute"
-                 Condition="JENKINS_PROXY AND NOT (JENKINS_SKIP_VERIFICATION = &quot;1&quot;) AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+                 Condition="JENKINS_PROXY AND NOT (JENKINS_SKIP_VERIFICATION ~= &quot;true&quot;) AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
     <!-- The skip flag for WriteNetwork1's route check. A property of its own: JasSkipVerificationArg may hold the
          deferral, which on WriteNetwork1 would skip the very check it defers to. -->
     <SetProperty Id="JasSkipNetworkVerificationArg" Value="--svs" Before="CostFinalize" Sequence="execute"
-                 Condition="JENKINS_SKIP_VERIFICATION = &quot;1&quot;" />
+                 Condition="JENKINS_SKIP_VERIFICATION ~= &quot;true&quot;" />
 
     <Feature Id="Main" Title="Jenkins Agent Service" Level="1">
       <ComponentGroupRef Id="PublishOutput" />
@@ -620,7 +657,7 @@
                   ExeCommand='update-secret --silent --merge --custom-args "[JENKINS_CUSTOM_ARGS]" --allowed-env "[JENKINS_ALLOWED_ENV]" --external-dll-exe-protection "[JENKINS_EDEP]" --agent-name "[JENKINS_AGENT_NAME]"'
                   Execute="deferred" Impersonate="no" />
     <!-- The agent JVM settings: a fourth merge, because WriteAdvanced3 has no room left under the limit. An
-         unset JENKINS_MAX_HEAP arrives as "" and is not applied; an on/off switch arrives as "default", 1 or 0. -->
+         unset JENKINS_MAX_HEAP arrives as "" and is not applied; an on/off switch arrives as "default", true or false. -->
     <CustomAction Id="WriteAdvanced4"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --merge --max-heap "[JENKINS_MAX_HEAP]" --exit-on-oom "[JENKINS_EXIT_ON_OOM]" --heap-dump-on-oom "[JENKINS_HEAP_DUMP_ON_OOM]"'
@@ -635,7 +672,7 @@
                   ExeCommand='update-secret --silent --merge --delayed-auto-start "[JENKINS_DELAYED_AUTO_START]" --dependencies "[JENKINS_SERVICE_DEPENDENCIES]"'
                   Execute="deferred" Impersonate="no" />
     <!-- The remoting options and the agent folders (Agent Folders page): a sixth and seventh merge, for the same
-         255-character reason. Unset text fields arrive as "" and are not applied; an on/off switch arrives as "default", 1 or 0.
+         255-character reason. Unset text fields arrive as "" and are not applied; an on/off switch arrives as "default", true or false.
          WriteAdvanced6 also checks Inbound:Tunnel against the Inbound:Method WriteAdvanced1 wrote (remoting
          refuses -tunnel with -webSocket), so that pair fails here, naming both, instead of at service start.
          WriteAdvanced7 quotes each folder; the jar cache / temp / home Launch Condition near the top of this file
@@ -714,7 +751,7 @@
          SetupSshCommand for what each step does. Return is the default (check): an Ssh agent the controller cannot
          reach is not an install: setup-ssh ends by checking the result (SshSetupVerifier: sshd running, the keys file,
          the firewall rule, sshd -T's effective config for the account, sshd's banner on its port, java.exe), and
-         JENKINS_SKIP_VERIFICATION=1 skips the port and java.exe checks as it skips WriteConfig's. Every value is quoted;
+         JENKINS_SKIP_VERIFICATION=true skips the port and java.exe checks as it skips WriteConfig's. Every value is quoted;
          an empty one is treated as not given. The Java path goes LAST, as in WriteConfig: a trailing backslash can only
          eat its closing quote. 242 of the 255 characters CustomAction.Target holds (ICE03), hence the short aliases
          (setup-ssh's Aliases only ever grow at the end, so these stay), and the firewall's remote addresses travel in
@@ -787,7 +824,7 @@
          read its own config. RegrantConfig gives both to the new account, and RollbackRegrantConfig back to the
          old one if the repair fails.
          The old account loses access, so the change needs the operator's approval: the BeforeStartDlg checkbox,
-         or APPROVE_ACCOUNT_CHANGE=1 on the command line. Without it the repair is refused before anything is
+         or APPROVE_ACCOUNT_CHANGE=true on the command line. Without it the repair is refused before anything is
          changed - a silent repair cannot ask, and must not change the account unasked. -->
     <Property Id="APPROVE_ACCOUNT_CHANGE" Secure="yes" />
     <SetProperty Id="JasRepairChangesAccount" Action="FlagRepairAccountChange" Value="1"
@@ -795,7 +832,7 @@
                  Condition="Installed AND NOT (REMOVE ~= &quot;ALL&quot;) AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
     <!-- Under 255 characters (ICE03), like the other block messages. -->
     <CustomAction Id="BlockUnapprovedAccountChange"
-                  Error="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT], which loses access to its config and data. Re-run with APPROVE_ACCOUNT_CHANGE=1 to approve, or without SERVICE_ACCOUNT." />
+                  Error="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT], which loses access to its config and data. Re-run with APPROVE_ACCOUNT_CHANGE=true to approve, or without SERVICE_ACCOUNT." />
     <CustomAction Id="RegrantConfig"
                   FileRef="JenkinsAsService.exe"
                   ExeCommand='update-secret --silent --grant-config --service-account "[SERVICE_ACCOUNT]"'
@@ -862,7 +899,7 @@
                  After="CostFinalize" Sequence="execute"
                  Condition="WIX_UPGRADE_DETECTED AND NOT Installed AND JasServiceKept AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)" />
     <CustomAction Id="BlockUpgradeAccountChange"
-                  Error="An upgrade does not change the service account ([JasPreviousServiceAccount]). Change it first with a repair of the installed version (SERVICE_ACCOUNT, APPROVE_ACCOUNT_CHANGE=1), then upgrade." />
+                  Error="An upgrade does not change the service account ([JasPreviousServiceAccount]). Change it first with a repair of the installed version (SERVICE_ACCOUNT, APPROVE_ACCOUNT_CHANGE=true), then upgrade." />
     <!-- An approved repair that moves the service to a password-based account must be given the password: the
          new account has none stored. Refused before anything is changed rather than failing at RegisterService. -->
     <CustomAction Id="BlockAccountChangeWithoutPassword"

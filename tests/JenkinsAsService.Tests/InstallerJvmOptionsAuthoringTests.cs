@@ -61,7 +61,7 @@ public class InstallerJvmOptionsAuthoringTests
 
         var values = new Dictionary<string, string>
         {
-            ["JENKINS_MAX_HEAP"] = "1g", ["JENKINS_EXIT_ON_OOM"] = "1", ["JENKINS_HEAP_DUMP_ON_OOM"] = "1"
+            ["JENKINS_MAX_HEAP"] = "1g", ["JENKINS_EXIT_ON_OOM"] = "true", ["JENKINS_HEAP_DUMP_ON_OOM"] = "true"
         };
         var parsed = UpdateSecretOptions.ParseArgs(Split(Format(command, p => values.GetValueOrDefault(p, ""))));
 

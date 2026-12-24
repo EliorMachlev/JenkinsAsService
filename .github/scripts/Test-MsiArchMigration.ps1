@@ -9,7 +9,7 @@
 
     The policy is deliberately ASYMMETRIC, and this asserts both halves of it:
 
-      x86 install -> x64 package  SUPPORTED, opt-in via FORCE_UPGRADE=1. The install folder, data folder,
+      x86 install -> x64 package  SUPPORTED, opt-in via FORCE_UPGRADE=true. The install folder, data folder,
                                   config and secret are all carried across.
       x64 install -> x86 package  REFUSED, and FORCE_UPGRADE does NOT override it. A 32-bit package cannot
                                   recover a 64-bit install folder: the registry search works, but Windows
@@ -73,7 +73,7 @@ $freshInstallProperties = @(
     # one. Skipping is the documented escape for exactly that, and every install below must succeed with it,
     # so this suite is also the proof that the property reaches WriteConfig (Test-MsiLifecycle.ps1 proves the
     # opposite: without it, the same URL fails the install).
-    'JENKINS_SKIP_VERIFICATION=1'
+    'JENKINS_SKIP_VERIFICATION=true'
 )
 
 # Asserts a refused install was also INERT. BlockArchMigration is sequenced with the location searches it
@@ -132,7 +132,7 @@ Write-Host "`n=== 2. x86 $x86Version must be refused - with AND without FORCE_UP
 # installs to C:\Program Files (x86) and strands the secret.
 foreach ($attempt in @(
         @{ Name = 'arch-x86-blocked'; Args = @('/i', $X86Msi); What = 'x86 over x64 without FORCE_UPGRADE' },
-        @{ Name = 'arch-x86-forced'; Args = @('/i', $X86Msi, 'FORCE_UPGRADE=1'); What = 'x86 over x64 WITH FORCE_UPGRADE' })) {
+        @{ Name = 'arch-x86-forced'; Args = @('/i', $X86Msi, 'FORCE_UPGRADE=true'); What = 'x86 over x64 WITH FORCE_UPGRADE' })) {
     $code = Invoke-Msiexec -LogPath (Get-MsiLogPath -Name $attempt.Name) -Arguments $attempt.Args
     Assert-That (-not (Test-InstallerSuccess -ExitCode $code)) `
         "$($attempt.What) is refused (msiexec exit code $code)"
@@ -150,7 +150,7 @@ Assert-That ($null -eq (Get-InstalledPlatform)) 'no architecture key survives th
 Assert-That (-not (Test-Path $dataFolder)) 'the data folder is removed by the x64 uninstall'
 
 # ==================================================================================================
-# PART TWO - the supported direction: x86 installed, x64 package migrates it on FORCE_UPGRADE=1.
+# PART TWO - the supported direction: x86 installed, x64 package migrates it on FORCE_UPGRADE=true.
 # ==================================================================================================
 Write-Host "`n=== 4. Install x86 $x86Version ==="
 $log = Get-MsiLogPath -Name 'arch-x86-install'
@@ -179,11 +179,11 @@ Assert-That (-not (Test-InstallerSuccess -ExitCode $code)) `
     "x64 over x86 without FORCE_UPGRADE is refused (msiexec exit code $code)"
 Assert-RefusalWasInert -ExpectedPlatform 'x86' -ConfigPath $x86ConfigPath -What 'x64 over x86 without FORCE_UPGRADE'
 
-Write-Host "`n=== 6. x64 $targetVersion WITH FORCE_UPGRADE=1 must succeed and preserve everything ==="
+Write-Host "`n=== 6. x64 $targetVersion WITH FORCE_UPGRADE=true must succeed and preserve everything ==="
 # No DATAFOLDER, no URL, no secret: a migration must recover all of that from what is already recorded on the
 # machine. Supplying any of it would hide a recovery that never happened.
 $log = Get-MsiLogPath -Name 'arch-x64-forced'
-$code = Invoke-Msiexec -LogPath $log -Arguments @('/i', $X64TargetMsi, 'FORCE_UPGRADE=1')
+$code = Invoke-Msiexec -LogPath $log -Arguments @('/i', $X64TargetMsi, 'FORCE_UPGRADE=true')
 Assert-InstallerSucceeded -ExitCode $code -LogPath $log -Activity 'forced x86 -> x64 migration'
 
 # Not just "the new key exists" - the OLD one has to be gone, or the next package sees two architectures

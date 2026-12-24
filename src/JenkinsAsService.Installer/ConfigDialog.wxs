@@ -121,7 +121,7 @@
                (Return="ignore"), and the page then goes on to the install-time check as before. -->
           <Publish Property="JAS_CHECK_PROBLEM" Value="{}" Order="7" />
           <Publish Event="DoAction" Value="JasCheckWizardInputs" Order="8"
-                   Condition="JENKINS_URL AND JENKINS_SECRET AND NOT JAS_URL_PROBLEM AND NOT (JENKINS_SKIP_VERIFICATION = &quot;1&quot;)" />
+                   Condition="JENKINS_URL AND JENKINS_SECRET AND NOT JAS_URL_PROBLEM AND NOT (JENKINS_SKIP_VERIFICATION ~= &quot;true&quot;)" />
           <Publish Event="SpawnDialog" Value="RequiredFieldDlg" Order="9"
                    Condition="NOT JENKINS_URL OR NOT JENKINS_SECRET" />
           <Publish Event="SpawnDialog" Value="UrlFormatDlg" Order="10"
@@ -186,9 +186,9 @@
            shell and the firewall rule; the Java path is the one the SSH session's launch command runs. Next needs
            exactly one key source, as the silent install's launch condition does; setup-ssh checks the key itself at
            install time. The firewall box is the UI-only JAS_SSH_FIREWALL_BOX, seeded by Package.wxs and written back
-           as 1 or 0, for the same reason as the Security Options boxes: an empty forwarded property must keep its
+           as true or false, for the same reason as the Security Options boxes: an empty forwarded property must keep its
            default-on. A ticked box keeps remote addresses given on the command line (JENKINS_SSH_FIREWALL=10.0.0.5):
-           1 is written only over an off value. The port field is JENKINS_SSH_PORT itself (blank: leave sshd's port),
+           true is written only over an off value. The port field is JENKINS_SSH_PORT itself (blank: leave sshd's port),
            checked on Next like the launch condition does for a silent install. -->
       <Dialog Id="SshAgentDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
@@ -241,9 +241,9 @@
           <Publish Event="NewDialog" Value="ConnectionModeDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Property="JENKINS_SSH_FIREWALL" Value="1" Order="1"
-                   Condition="JAS_SSH_FIREWALL_BOX AND (NOT JENKINS_SSH_FIREWALL OR JENKINS_SSH_FIREWALL ~= &quot;0&quot; OR JENKINS_SSH_FIREWALL ~= &quot;false&quot; OR JENKINS_SSH_FIREWALL ~= &quot;no&quot; OR JENKINS_SSH_FIREWALL ~= &quot;off&quot;)" />
-          <Publish Property="JENKINS_SSH_FIREWALL" Value="0" Order="2" Condition="NOT JAS_SSH_FIREWALL_BOX" />
+          <Publish Property="JENKINS_SSH_FIREWALL" Value="true" Order="1"
+                   Condition="JAS_SSH_FIREWALL_BOX AND (NOT JENKINS_SSH_FIREWALL OR JENKINS_SSH_FIREWALL ~= &quot;false&quot;)" />
+          <Publish Property="JENKINS_SSH_FIREWALL" Value="false" Order="2" Condition="NOT JAS_SSH_FIREWALL_BOX" />
           <Publish Event="SpawnDialog" Value="SshKeyRequiredDlg" Order="3"
                    Condition="NOT ((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY))" />
           <Publish Event="SpawnDialog" Value="SshPortInvalidDlg" Order="4"
@@ -340,7 +340,7 @@
         <!-- Pass secret to the agent via an ACL-restricted file instead of the command line. Every setting the
              wizard offers on or off is a Default / On / Off list rather than a checkbox, which has two states: the
              list is UI-only (JAS_*_CHOICE, seeded by Package.wxs from the incoming property) and Next writes
-             default, 1 or 0 into the real property. default removes the key, so the release default applies. -->
+             default, true or false into the real property. default removes the key, so the release default applies. -->
         <Control Id="ViaFileLabel" Type="Text" X="20" Y="219" Width="270" Height="13" NoPrefix="yes"
                  Text="Pass secret via file (keeps it off the process table):" />
         <Control Id="ViaFileChoice" Type="ComboBox" X="300" Y="217" Width="50" Height="16" ComboList="yes"
@@ -359,8 +359,8 @@
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
           <Publish Property="JENKINS_VIA_FILE" Value="default" Order="1" Condition="NOT (JAS_VIA_FILE_CHOICE = &quot;On&quot; OR JAS_VIA_FILE_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_VIA_FILE" Value="1" Order="2" Condition="JAS_VIA_FILE_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_VIA_FILE" Value="0" Order="3" Condition="JAS_VIA_FILE_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_VIA_FILE" Value="true" Order="2" Condition="JAS_VIA_FILE_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_VIA_FILE" Value="false" Order="3" Condition="JAS_VIA_FILE_CHOICE = &quot;Off&quot;" />
           <Publish Event="NewDialog" Value="AdvancedOptionsDlg" Order="4" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
@@ -418,7 +418,7 @@
           <Publish Event="NewDialog" Value="JenkinsConfigDlg" />
         </Control>
         <Control Id="Skip" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Skip">
-          <Publish Property="JENKINS_SKIP_VERIFICATION" Value="1" Order="1" />
+          <Publish Property="JENKINS_SKIP_VERIFICATION" Value="true" Order="1" />
           <Publish Event="NewDialog" Value="SecurityOptionsDlg" Order="2" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
@@ -510,7 +510,7 @@
                  EnableCondition="JENKINS_EDEP_MODE = &quot;Custom&quot;" />
 
         <!-- Default / On / Off lists, two to a row (see the via-file list on the Security page): Next writes
-             default, 1 or 0 into JENKINS_SANITIZE_ENV, JENKINS_DELAYED_AUTO_START, JENKINS_DEBUG and
+             default, true or false into JENKINS_SANITIZE_ENV, JENKINS_DELAYED_AUTO_START, JENKINS_DEBUG and
              JENKINS_COMPACT_LOG. -->
         <Control Id="SanitizeLabel" Type="Text" X="15" Y="151" Width="110" Height="13" NoPrefix="yes"
                  Text="Sanitize child env:" />
@@ -564,12 +564,12 @@
              every search once per session and a re-run AppSearch replays the first run's results (measured
              through Session.DoAction). -->
         <Control Id="SkipVerificationCheck" Type="CheckBox" X="15" Y="183" Width="340" Height="16"
-                 Property="JENKINS_SKIP_VERIFICATION" CheckBoxValue="1"
+                 Property="JENKINS_SKIP_VERIFICATION" CheckBoxValue="true"
                  Text="Skip verifying the URL and Java path (controller offline or proxy-only)" />
 
         <!-- Agent JVM runtime: Jvm:MaxHeap (-Xmx; free text, so a malformed size is refused by update-secret
              and fails the install, like a malformed JENKINS_EDEP on a silent one) and the two opt-in
-             OutOfMemoryError lists (Default / On / Off, written as default, 1 or 0). Applied by WriteAdvanced4. The
+             OutOfMemoryError lists (Default / On / Off, written as default, true or false). Applied by WriteAdvanced4. The
              rows above were tightened by a few units each to make room for this one. -->
         <Control Id="HeapLabel" Type="Text" X="15" Y="202" Width="45" Height="13" NoPrefix="yes"
                  Text="Max heap:" />
@@ -648,23 +648,23 @@
           <Publish Property="JENKINS_EDEP" Value="All" Order="9"
                    Condition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;" />
           <Publish Property="JENKINS_SANITIZE_ENV" Value="default" Order="10" Condition="NOT (JAS_SANITIZE_ENV_CHOICE = &quot;On&quot; OR JAS_SANITIZE_ENV_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_SANITIZE_ENV" Value="1" Order="11" Condition="JAS_SANITIZE_ENV_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_SANITIZE_ENV" Value="0" Order="12" Condition="JAS_SANITIZE_ENV_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_SANITIZE_ENV" Value="true" Order="11" Condition="JAS_SANITIZE_ENV_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_SANITIZE_ENV" Value="false" Order="12" Condition="JAS_SANITIZE_ENV_CHOICE = &quot;Off&quot;" />
           <Publish Property="JENKINS_DELAYED_AUTO_START" Value="default" Order="13" Condition="NOT (JAS_DELAYED_AUTO_START_CHOICE = &quot;On&quot; OR JAS_DELAYED_AUTO_START_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_DELAYED_AUTO_START" Value="1" Order="14" Condition="JAS_DELAYED_AUTO_START_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_DELAYED_AUTO_START" Value="0" Order="15" Condition="JAS_DELAYED_AUTO_START_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_DELAYED_AUTO_START" Value="true" Order="14" Condition="JAS_DELAYED_AUTO_START_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_DELAYED_AUTO_START" Value="false" Order="15" Condition="JAS_DELAYED_AUTO_START_CHOICE = &quot;Off&quot;" />
           <Publish Property="JENKINS_DEBUG" Value="default" Order="16" Condition="NOT (JAS_DEBUG_CHOICE = &quot;On&quot; OR JAS_DEBUG_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_DEBUG" Value="1" Order="17" Condition="JAS_DEBUG_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_DEBUG" Value="0" Order="18" Condition="JAS_DEBUG_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_DEBUG" Value="true" Order="17" Condition="JAS_DEBUG_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_DEBUG" Value="false" Order="18" Condition="JAS_DEBUG_CHOICE = &quot;Off&quot;" />
           <Publish Property="JENKINS_COMPACT_LOG" Value="default" Order="19" Condition="NOT (JAS_COMPACT_LOG_CHOICE = &quot;On&quot; OR JAS_COMPACT_LOG_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_COMPACT_LOG" Value="1" Order="20" Condition="JAS_COMPACT_LOG_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_COMPACT_LOG" Value="0" Order="21" Condition="JAS_COMPACT_LOG_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_COMPACT_LOG" Value="true" Order="20" Condition="JAS_COMPACT_LOG_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_COMPACT_LOG" Value="false" Order="21" Condition="JAS_COMPACT_LOG_CHOICE = &quot;Off&quot;" />
           <Publish Property="JENKINS_EXIT_ON_OOM" Value="default" Order="22" Condition="NOT (JAS_EXIT_ON_OOM_CHOICE = &quot;On&quot; OR JAS_EXIT_ON_OOM_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_EXIT_ON_OOM" Value="1" Order="23" Condition="JAS_EXIT_ON_OOM_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_EXIT_ON_OOM" Value="0" Order="24" Condition="JAS_EXIT_ON_OOM_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_EXIT_ON_OOM" Value="true" Order="23" Condition="JAS_EXIT_ON_OOM_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_EXIT_ON_OOM" Value="false" Order="24" Condition="JAS_EXIT_ON_OOM_CHOICE = &quot;Off&quot;" />
           <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="default" Order="25" Condition="NOT (JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;On&quot; OR JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="1" Order="26" Condition="JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="0" Order="27" Condition="JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="true" Order="26" Condition="JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="false" Order="27" Condition="JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;Off&quot;" />
           <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="28" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
@@ -683,7 +683,7 @@
            chosen name as it is. A file type (PKCS12, JKS, CaseExactJKS, DKS, JCEKS, BCFKS) reads the file named in
            the path field, which is greyed out for every other choice and cleared by Next then (update-secret refuses
            a path beside a type that reads none); a file type with no path is refused on Next. The other two lists
-           write default, 1 or 0.
+           write default, true or false.
            The credentials are only meaningful with an explicit proxy, so they grey out without one, and Next
            clears them in that case: a value typed before the proxy was cleared would otherwise fail the install
            (update-secret refuses credentials without an explicit proxy). -->
@@ -800,11 +800,11 @@
                    Condition="JENKINS_TRUST_STORE = &quot;PKCS12&quot; OR JENKINS_TRUST_STORE = &quot;JKS&quot; OR JENKINS_TRUST_STORE = &quot;CaseExactJKS&quot; OR JENKINS_TRUST_STORE = &quot;DKS&quot; OR JENKINS_TRUST_STORE = &quot;JCEKS&quot; OR JENKINS_TRUST_STORE = &quot;BCFKS&quot;" />
           <Publish Property="JENKINS_TRUST_STORE_PATH" Value="{}" Order="5" Condition="NOT JAS_TRUST_STORE_FILE" />
           <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="default" Order="6" Condition="NOT (JAS_AGENT_PROXY_CHOICE = &quot;On&quot; OR JAS_AGENT_PROXY_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="1" Order="7" Condition="JAS_AGENT_PROXY_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="0" Order="8" Condition="JAS_AGENT_PROXY_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="true" Order="7" Condition="JAS_AGENT_PROXY_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="false" Order="8" Condition="JAS_AGENT_PROXY_CHOICE = &quot;Off&quot;" />
           <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="default" Order="9" Condition="NOT (JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;On&quot; OR JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="1" Order="10" Condition="JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="0" Order="11" Condition="JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="true" Order="10" Condition="JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="false" Order="11" Condition="JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;Off&quot;" />
           <Publish Property="JENKINS_PROXY_USERNAME" Value="{}" Order="12"
                    Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
           <Publish Property="JENKINS_PROXY_PASSWORD" Value="{}" Order="13"
@@ -905,8 +905,8 @@
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
           <Publish Property="JENKINS_TUNNEL" Value="{}" Order="1" Condition="JENKINS_METHOD = &quot;WebSocket&quot;" />
           <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="default" Order="2" Condition="NOT (JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;On&quot; OR JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;Off&quot;)" />
-          <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="1" Order="3" Condition="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;On&quot;" />
-          <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="0" Order="4" Condition="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="true" Order="3" Condition="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="false" Order="4" Condition="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;Off&quot;" />
           <Publish Event="NewDialog" Value="BeforeStartDlg" Order="5" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
@@ -938,19 +938,19 @@
                  Text="Uninstall removes the agent's block from sshd_config, its keys file and its firewall rule. Setup also left the items below, which other users or programs may rely on. Tick one to remove it too; only what setup added or changed is removed." />
 
         <Control Id="RemoveServerCheck" Type="CheckBox" X="25" Y="98" Width="320" Height="16"
-                 Property="JENKINS_SSH_REMOVE_SERVER" CheckBoxValue="1"
+                 Property="JENKINS_SSH_REMOVE_SERVER" CheckBoxValue="true"
                  Text="Remove OpenSSH Server, if setup installed it" />
         <Control Id="RemoveServerNote" Type="Text" X="40" Y="114" Width="305" Height="18" NoPrefix="yes"
                  Text="Stops SSH for every user of this computer. Can take several minutes." />
 
         <Control Id="RestoreShellCheck" Type="CheckBox" X="25" Y="136" Width="320" Height="16"
-                 Property="JENKINS_SSH_RESTORE_SHELL" CheckBoxValue="1"
+                 Property="JENKINS_SSH_RESTORE_SHELL" CheckBoxValue="true"
                  Text="Restore the OpenSSH default shell setup replaced" />
         <Control Id="RestoreShellNote" Type="Text" X="40" Y="152" Width="305" Height="18" NoPrefix="yes"
                  Text="Left as it is if it was changed after setup. Applies to every SSH user." />
 
         <Control Id="DeleteAccountCheck" Type="CheckBox" X="25" Y="174" Width="320" Height="16"
-                 Property="JENKINS_SSH_DELETE_ACCOUNT" CheckBoxValue="1"
+                 Property="JENKINS_SSH_DELETE_ACCOUNT" CheckBoxValue="true"
                  Text="Delete the local agent account setup created" />
         <Control Id="DeleteAccountNote" Type="Text" X="40" Y="190" Width="305" Height="28" NoPrefix="yes"
                  Text="Deletes its profile folder too, with any workspaces and files in it. An account that existed before setup is never deleted." />
@@ -1005,7 +1005,7 @@
                  ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
                  Text="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT]. The old account loses the config, its key and the data folder to the new one." />
         <Control Id="ApproveAccountChange" Type="CheckBox" X="25" Y="212" Width="320" Height="17" Hidden="yes"
-                 Property="APPROVE_ACCOUNT_CHANGE" CheckBoxValue="1" ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
+                 Property="APPROVE_ACCOUNT_CHANGE" CheckBoxValue="true" ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
                  Text="I approve changing the service account" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />

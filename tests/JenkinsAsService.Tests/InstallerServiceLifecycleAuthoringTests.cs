@@ -62,7 +62,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [Fact]
     public void WriteAdvanced5_carries_both_properties_into_the_config()
     {
-        var values = new Dictionary<string, string> { [DelayedProperty] = "1", [DependenciesProperty] = "Tcpip; Dnscache" };
+        var values = new Dictionary<string, string> { [DelayedProperty] = "true", [DependenciesProperty] = "Tcpip; Dnscache" };
 
         var parsed = UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(

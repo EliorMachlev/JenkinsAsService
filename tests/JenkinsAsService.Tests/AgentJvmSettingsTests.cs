@@ -156,7 +156,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [Fact]
     public void The_options_parse_into_their_fields()
     {
-        var parsed = Parse("--max-heap", "1g", "--exit-on-oom", "true", "--heap-dump-on-oom", "1", "--encoding", "UTF-8");
+        var parsed = Parse("--max-heap", "1g", "--exit-on-oom", "true", "--heap-dump-on-oom", "true", "--encoding", "UTF-8");
 
         parsed.Should().NotBeNull();
         parsed!.Fields.MaxHeap.Should().Be("1g");
@@ -174,7 +174,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
         UpdateSecretOptions.Aliases["--encoding"].Should().Be("--en");
         UpdateSecretOptions.Aliases["--help"].Should().Be("--h");
 
-        var parsed = Parse("--max", "512m", "--e", "1", "--hd", "0", "--en", "UTF-8");
+        var parsed = Parse("--max", "512m", "--e", "true", "--hd", "false", "--en", "UTF-8");
         parsed!.Fields.MaxHeap.Should().Be("512m");
         parsed.Fields.ExitOnOutOfMemory.Should().BeTrue();
         parsed.Fields.HeapDumpOnOutOfMemory.Should().BeFalse();
@@ -223,7 +223,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
         WriteJson("""{"Version":2,"Jvm":{"Encoding":"windows-1252"}}""");
 
         var code = UpdateSecretCommand.Run(
-            [UpdateSecretCommand.Name, "--silent", "--merge", "--max-heap", "768m", "--exit-on-oom", "1",
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--max-heap", "768m", "--exit-on-oom", "true",
              "--heap-dump-on-oom", "", "--encoding", ""],
             _tempDir, TestVerifiers.AlwaysReachable());
 

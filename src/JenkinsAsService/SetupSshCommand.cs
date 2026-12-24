@@ -216,7 +216,7 @@ internal static class SetupSshCommand
             }
         }
 
-        // Never an error: the MSI passes JENKINS_SKIP_VERIFICATION as it is, and skips its own checks for exactly 1, so
+        // Never an error: the MSI passes JENKINS_SKIP_VERIFICATION as it is, and skips its own checks for exactly true, so
         // a stray value there must not fail the install here; an unrecognized value runs the checks (fails closed).
         var skip = values.TryGetValue("--skip-verification", out var skipText) && Switch(skipText) == true;
 
@@ -236,11 +236,14 @@ internal static class SetupSshCommand
         return (new SshSetupOptions(account, keys, shell, firewall, javaPath, skip, port, remote), null);
     }
 
-    /// <summary>1/true/yes/on, or blank/0/false/no/off (blank is off: an empty installer property); null otherwise.</summary>
+    /// <summary>
+    /// true, or blank/false (blank is off: an empty installer property); null otherwise. Only true / false (#190):
+    /// 1 / 0, yes / no and on / off are not switches.
+    /// </summary>
     internal static bool? Switch(string text) => CliCommands.TrimQuoted(text).ToLowerInvariant() switch
     {
-        "1" or "true" or "yes" or "on" => true,
-        "" or "0" or "false" or "no" or "off" => false,
+        "true" => true,
+        "" or "false" => false,
         _ => null,
     };
 }

@@ -441,7 +441,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     {
         var checker = Substitute.For<IConnectivityChecker>();
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
-        Run(["--silent", "--merge", "--proxy", "", "--proxy-bypass", "", "--debug", "1"],
+        Run(["--silent", "--merge", "--proxy", "", "--proxy-bypass", "", "--debug", "true"],
             new UpdateSecretVerifier(checker, 100)).Code.Should().Be(0, "empty proxy options leave the route as it is");
 
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{}}");
@@ -533,7 +533,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{}}");
         var checker = Substitute.For<IConnectivityChecker>();
 
-        Run(["--silent", "--merge", "--url", "", "--java-path", "", "--agent-name", "", "--debug", "1"],
+        Run(["--silent", "--merge", "--url", "", "--java-path", "", "--agent-name", "", "--debug", "true"],
             new UpdateSecretVerifier(checker, 100)).Code.Should().Be(0);
 
         checker.ReceivedCalls().Should().BeEmpty();
@@ -578,7 +578,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         """{ "Version": 2, "Secret": "plain:live", "Logging": { "Retained": "three" } }""";
 
     [Theory]
-    [InlineData("--merge", "--debug", "1")]
+    [InlineData("--merge", "--debug", "true")]
     [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected", "--svs")]
     public void A_write_over_a_mistyped_value_is_refused_by_name_and_writes_nothing(params string[] args)
     {
@@ -676,7 +676,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("--merge", "--debug", "1")]
+    [InlineData("--merge", "--debug", "true")]
     [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected")]
     public void A_write_that_keeps_a_mistyped_write_parameter_is_refused(params string[] args)
     {
@@ -752,7 +752,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Fact]
     public void An_empty_argument_at_an_option_position_is_ignored()
     {
-        // WriteConfig ends in "[JasSkipVerificationArg]", which is "" unless JENKINS_SKIP_VERIFICATION=1.
+        // WriteConfig ends in "[JasSkipVerificationArg]", which is "" unless JENKINS_SKIP_VERIFICATION=true.
         var parsed = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", ""]);
 
         parsed.Should().NotBeNull();

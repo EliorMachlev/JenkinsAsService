@@ -197,7 +197,7 @@ $controllerUrl = "https://127.0.0.1:$(([System.Net.IPEndPoint]$listener.LocalEnd
 try {
     Invoke-Msi -LogName 'install-v1' `
         -Arguments (@('/i', $V1Msi) + $installProperties + "JENKINS_URL=$controllerUrl" + 'JENKINS_AGENT_NAME=ci-node' +
-            'JENKINS_DELAYED_AUTO_START=1' + 'JENKINS_SERVICE_DEPENDENCIES=Tcpip')
+            'JENKINS_DELAYED_AUTO_START=true' + 'JENKINS_SERVICE_DEPENDENCIES=Tcpip')
 }
 finally {
     $listener.Stop()
@@ -260,7 +260,7 @@ function Assert-ServiceLifecycle([string]$When) {
     $key = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName" -ErrorAction SilentlyContinue
     Assert-That ($key.PreshutdownTimeout -eq 25000) `
         "SCM pre-shutdown timeout is 25000 ms $When - found '$($key.PreshutdownTimeout)'"
-    Assert-That ($key.DelayedAutostart -eq 1) "delayed automatic start is on $When (JENKINS_DELAYED_AUTO_START=1)"
+    Assert-That ($key.DelayedAutostart -eq 1) "delayed automatic start is on $When (JENKINS_DELAYED_AUTO_START=true)"
     Assert-That (@($key.DependOnService) -contains 'Tcpip') `
         "the service depends on Tcpip $When (JENKINS_SERVICE_DEPENDENCIES=Tcpip)"
 }

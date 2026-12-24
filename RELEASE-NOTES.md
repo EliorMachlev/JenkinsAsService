@@ -39,6 +39,14 @@ left out.
   Every on/off MSI property now starts as `default`, and an empty value (as the bundle forwards an
   unset one) is read as `default`: a silent install that sets none writes none of their keys. Before, an
   unset `JENKINS_DEBUG`, `JENKINS_COMPACT_LOG`, `JENKINS_EXIT_ON_OOM` and the like wrote `false`.
+- **Breaking: on/off values are `true` / `false` only.** `update-secret`, `setup-ssh`, `remove-ssh` and
+  every on/off MSI property (including `JENKINS_SKIP_VERIFICATION`, `JENKINS_SSH_FIREWALL`, the
+  `JENKINS_SSH_*` uninstall choices) take `true` or
+  `false` (any case; the config switches also `default`). Any other value, `1` / `0`, `yes` / `no`
+  and `on` / `off` included, is refused: by a launch condition before an MSI install, uninstall or
+  wizard starts, and by `update-secret` from the command line (`setup-ssh` / `remove-ssh` treat it
+  as not on). Replace `=1` with `=true`. `APPROVE_ACCOUNT_CHANGE` and `FORCE_UPGRADE` are still
+  on for any non-empty value; the docs now spell them `=true`.
 - **The wizard's trust store is a list of every choice**: Default, each KeyStore type
   (`Windows-ROOT-Auto`, ..., `PKCS12`, `JKS`, ..., `PKCS11`) and Off. A file type takes its file in the
   field below the list, and Next refuses a file type without one. New MSI property

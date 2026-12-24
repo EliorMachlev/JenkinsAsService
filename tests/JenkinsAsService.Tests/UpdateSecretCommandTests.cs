@@ -288,8 +288,8 @@ public class UpdateSecretCommandTests : IDisposable
             ["update-secret", "--silent", "--merge",
              "--method", "WebSocket",
              "--max-retries", "4",
-             "--debug", "1",
-             "--via-file", "0",
+             "--debug", "true",
+             "--via-file", "false",
              "--custom-args", "-noCertificateCheck"],
             _tempDir);
 
@@ -310,7 +310,7 @@ public class UpdateSecretCommandTests : IDisposable
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{\"Logging\":{\"Level\":\"Debug\"}}");
 
         var code = RunCommand(
-            ["update-secret", "--silent", "--merge", "--debug", "", "--sanitize-env", "1"],
+            ["update-secret", "--silent", "--merge", "--debug", "", "--sanitize-env", "true"],
             _tempDir);
 
         code.Should().Be(0);
@@ -325,7 +325,7 @@ public class UpdateSecretCommandTests : IDisposable
 
         var code = RunCommand(
             ["update-secret", "--silent", "--merge",
-             "--stop-timeout", "45", "--delayed-auto-start", "1", "--dependencies", " Tcpip , Dnscache;tcpip "],
+             "--stop-timeout", "45", "--delayed-auto-start", "true", "--dependencies", " Tcpip , Dnscache;tcpip "],
             _tempDir);
 
         code.Should().Be(0);
@@ -382,15 +382,25 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("1", true)]
     [InlineData("true", true)]
-    [InlineData("YES", true)]
-    [InlineData("0", false)]
+    [InlineData("TRUE", true)]
     [InlineData("false", false)]
     [InlineData("", false)]
     public void ParseBool_maps_known_values(string input, bool expected)
     {
         UpdateSecretOptions.ParseBool(input).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("0")]
+    [InlineData("yes")]
+    [InlineData("no")]
+    [InlineData("on")]
+    [InlineData("off")]
+    public void ParseBool_refuses_every_spelling_but_true_and_false(string input)
+    {
+        UpdateSecretOptions.ParseBool(input).Should().BeNull("only true / false mean anything (#190)");
     }
 
     [Fact]
@@ -1007,7 +1017,7 @@ public class UpdateSecretCommandTests : IDisposable
     {
         var code = RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443",
-             "--mode", "Unprotected", "--method", "WebSocket", "--max-retries", "4", "--debug", "1"],
+             "--mode", "Unprotected", "--method", "WebSocket", "--max-retries", "4", "--debug", "true"],
             _tempDir);
 
         code.Should().Be(0);

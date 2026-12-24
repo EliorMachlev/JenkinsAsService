@@ -127,7 +127,7 @@ $baselineArguments = @(
     # A closed port: without this the install's URL verification fails it, by design (Test-MsiLifecycle.ps1
     # asserts that). The bundle run below is an upgrade over a config that already has a secret, so it writes,
     # and therefore verifies, nothing.
-    'JENKINS_SKIP_VERIFICATION=1')
+    'JENKINS_SKIP_VERIFICATION=true')
 
 # INSTALLFOLDER is passed ONLY when the caller named one, never as "the default, stated explicitly". The
 # defaults contain spaces (C:\Program Files\Jenkins, and the (x86) variant also brackets), and these
@@ -158,7 +158,7 @@ Set-Content -Path $sentinel -Value 'must survive the architecture migration' -En
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 2. Run the bundle - it must migrate $BaselineArchitecture -> $ExpectedArchitecture unprompted ==="
-# No properties at all, and no force flag: the bundle supplies FORCE_UPGRADE=1 itself, because installing the
+# No properties at all, and no force flag: the bundle supplies FORCE_UPGRADE=true itself, because installing the
 # machine's native architecture is its policy rather than an option. Anything the install needs beyond that
 # has to come from what is already on disk.
 $log = Get-MsiLogPath -Name 'bundle-migrate'

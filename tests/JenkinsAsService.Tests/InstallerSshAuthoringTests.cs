@@ -121,8 +121,8 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Theory]
-    [InlineData("", "jenkins", "1", true)]
-    [InlineData(@"CORP\svc-jenkins", "svc-jenkins", "0", false)]
+    [InlineData("", "jenkins", "true", true)]
+    [InlineData(@"CORP\svc-jenkins", "svc-jenkins", "false", false)]
     public void SetupSsh_parses_what_the_wizard_collected(string account, string user, string firewall, bool open)
     {
         var values = new Dictionary<string, string>
@@ -146,9 +146,9 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Theory]
-    [InlineData("", "1", null, true, null)]
+    [InlineData("", "true", null, true, null)]
     [InlineData("2222", "10.0.0.0/24, 10.0.1.5", 2222, true, "10.0.0.0/24,10.0.1.5")]
-    [InlineData("65535", "off", 65535, false, null)]
+    [InlineData("65535", "false", 65535, false, null)]
     public void SetupSsh_takes_the_port_and_the_firewall_addresses(string port, string firewall, int? expectedPort, bool open,
         string? remote)
     {
@@ -177,7 +177,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
         {
             ["JENKINS_SSH_KEY_FILE"] = @"C:\keys\controller.pub",
             ["JENKINS_SSH_SHELL"] = "keep",
-            ["JENKINS_SSH_FIREWALL"] = "1",
+            ["JENKINS_SSH_FIREWALL"] = "true",
         };
 
         var (options, error) = SetupSshCommand.Parse(Expand("SetupSsh", values),
@@ -190,16 +190,16 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Theory]
-    [InlineData("1", @"C:\jdk\bin", true, @"C:\jdk\bin")]
+    [InlineData("true", @"C:\jdk\bin", true, @"C:\jdk\bin")]
     [InlineData("", @"C:\jdk\bin\", false, @"C:\jdk\bin")]
-    [InlineData("0", "", false, null)]
+    [InlineData("false", "", false, null)]
     public void SetupSsh_takes_the_skip_switch_and_the_java_path(string skip, string javaPath, bool skipped, string? expected)
     {
         var values = new Dictionary<string, string>
         {
             ["JENKINS_SSH_KEY"] = Key,
             ["JENKINS_SSH_SHELL"] = "keep",
-            ["JENKINS_SSH_FIREWALL"] = "1",
+            ["JENKINS_SSH_FIREWALL"] = "true",
             ["JENKINS_SKIP_VERIFICATION"] = skip,
             ["JENKINS_JAVA_PATH"] = javaPath,
         };
@@ -247,9 +247,9 @@ public sealed class InstallerSshAuthoringTests : IDisposable
 
     [Theory]
     [InlineData("", "", "", false, false, false)]
-    [InlineData("1", "", "", true, false, false)]
-    [InlineData("", "1", "1", false, true, true)]
-    [InlineData("stray", "1", "", false, true, false)]
+    [InlineData("true", "", "", true, false, false)]
+    [InlineData("", "true", "true", false, true, true)]
+    [InlineData("stray", "true", "", false, true, false)]
     public void RemoveSsh_passes_uninstalls_opt_in_choices(string server, string shell, string account, bool removeServer,
         bool restoreShell, bool deleteAccount)
     {

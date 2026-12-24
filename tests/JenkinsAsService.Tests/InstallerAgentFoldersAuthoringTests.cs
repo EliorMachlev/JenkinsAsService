@@ -85,7 +85,7 @@ public class InstallerAgentFoldersAuthoringTests
     {
         var values = new Dictionary<string, string>
         {
-            ["JENKINS_INTERNAL_DIR"] = "remoting-int", ["JENKINS_FAIL_IF_WORKDIR_MISSING"] = "1",
+            ["JENKINS_INTERNAL_DIR"] = "remoting-int", ["JENKINS_FAIL_IF_WORKDIR_MISSING"] = "true",
             ["JENKINS_NO_RECONNECT_AFTER"] = "12h", ["JENKINS_TUNNEL"] = "tunnel.example:50000",
             ["JENKINS_JAR_CACHE"] = "jar-cache", ["JENKINS_TEMP_DIR"] = "temp", ["JENKINS_HOME_DIR"] = "home",
         };

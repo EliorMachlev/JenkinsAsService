@@ -122,7 +122,7 @@ public class InstallerConnectionOptionsAuthoringTests
             ["JENKINS_REMOTING_LOG"] = "logs\\remoting.log", ["JENKINS_LOGGING_CONFIG"] = "logging.properties",
             ["JENKINS_PRIORITY_CLASS"] = "BelowNormal", ["JENKINS_JOB_MEMORY_LIMIT_MB"] = "4096",
             ["JENKINS_CPU_RATE_PERCENT"] = "50", ["JENKINS_SOCKET_TIMEOUT_MS"] = "600000",
-            ["JENKINS_FAIL_ON_SOCKET_TIMEOUT"] = "1", ["JENKINS_DISABLE_NIO_HUB"] = "1",
+            ["JENKINS_FAIL_ON_SOCKET_TIMEOUT"] = "true", ["JENKINS_DISABLE_NIO_HUB"] = "true",
             ["JENKINS_BASIC_AUTH_USER"] = "agent", [Password] = "s3cret-value",
         };
 

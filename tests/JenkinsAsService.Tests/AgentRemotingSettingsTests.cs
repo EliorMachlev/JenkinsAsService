@@ -253,7 +253,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         UpdateSecretOptions.Aliases["--home-dir"].Should().Be("--hom", "chosen, so --help keeps --h");
         UpdateSecretOptions.Aliases["--tunnel"].Should().Be("--tu");
 
-        var parsed = Parse("--in", "meta", "--f", "1", "--n", "1h", "--ja", "jc", "--te", "t", "--hom", "h", "--tu", ":1");
+        var parsed = Parse("--in", "meta", "--f", "true", "--n", "1h", "--ja", "jc", "--te", "t", "--hom", "h", "--tu", ":1");
         parsed!.Fields.InternalDir.Should().Be("meta");
         parsed.Fields.FailIfWorkDirIsMissing.Should().BeTrue();
         parsed.Fields.NoReconnectAfter.Should().Be("1h");
@@ -366,7 +366,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         WriteJson("""{"Version":2,"Folders":{"Internal":"keep"}}""");
 
         var code = UpdateSecretCommand.Run(
-            [UpdateSecretCommand.Name, "--silent", "--merge", "--fail-if-workdir-missing", "1", "--no-reconnect-after", "PT10M",
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--fail-if-workdir-missing", "true", "--no-reconnect-after", "PT10M",
              "--temp-dir", "temp", "--internal-dir", "", "--tunnel", "tunnel:"],
             _tempDir, TestVerifiers.AlwaysReachable());
 

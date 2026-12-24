@@ -564,7 +564,7 @@ $profileFolder = (Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq 
 $since = Get-Date
 $log = Get-MsiLogPath -Name 'uninstall-ssh-everything'
 $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
-    -Arguments @('/x', $Msi, 'JENKINS_SSH_REMOVE_SERVER=1', 'JENKINS_SSH_RESTORE_SHELL=1', 'JENKINS_SSH_DELETE_ACCOUNT=1', '/quiet', '/norestart', '/l*v', $log)
+    -Arguments @('/x', $Msi, 'JENKINS_SSH_REMOVE_SERVER=true', 'JENKINS_SSH_RESTORE_SHELL=true', 'JENKINS_SSH_DELETE_ACCOUNT=true', '/quiet', '/norestart', '/l*v', $log)
 Assert-UninstallClean -ExitCode $code -LogPath $log -Activity 'Ssh-mode uninstall with every removal'
 $failures = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $eventSource; StartTime = $since } -ErrorAction SilentlyContinue |
         Where-Object { $_.Message -match 'remove-ssh failed' } | ForEach-Object { $_.Message })

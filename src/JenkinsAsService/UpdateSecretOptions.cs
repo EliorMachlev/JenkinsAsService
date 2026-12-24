@@ -493,7 +493,7 @@ internal static class UpdateSecretOptions
         {
             // An empty argument where an option is expected is neither an option nor a misplaced value: it is
             // what a quoted, unset MSI property expands to when it stands on its own. The installer passes
-            // "[JasSkipVerificationArg]", which is "--svs" when JENKINS_SKIP_VERIFICATION=1 and "" otherwise -
+            // "[JasSkipVerificationArg]", which is "--svs" when JENKINS_SKIP_VERIFICATION=true and "" otherwise -
             // the 255-character custom-action limit leaves no room for a second, flag-less copy of WriteConfig.
             // An empty VALUE never reaches this line: the option before it has already consumed it.
             if (args[i].Length == 0)
@@ -739,8 +739,10 @@ internal static class UpdateSecretOptions
     internal static bool? ParseBool(string? value) =>
         value?.Trim().ToLowerInvariant() switch
         {
-            "1" or "true" or "yes" or "on" => true,
-            "0" or "false" or "no" or "off" or "" => false,
+            // Only true / false (#190): 1 / 0, yes / no and on / off are refused, so a value means one thing
+            // everywhere (the config file holds JSON true / false).
+            "true" => true,
+            "false" or "" => false,
             null => null,
             _ => null
         };
