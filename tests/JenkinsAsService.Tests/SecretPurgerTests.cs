@@ -99,7 +99,7 @@ public class SecretPurgerTests
     [Fact]
     public void Uses_the_configured_target_not_the_default()
     {
-        // Secret:Value IS the target name for the pointer modes, and an operator may have changed it. Reading
+        // Secret IS the target name for the pointer modes, and an operator may have changed it. Reading
         // the default instead would leave the real secret in place while reporting success.
         var name = "JAS_TEST_CUSTOM_" + Guid.NewGuid().ToString("N")[..8];
 

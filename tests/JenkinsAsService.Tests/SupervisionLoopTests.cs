@@ -199,12 +199,12 @@ public sealed class SupervisionLoopTests : IDisposable
 
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
-            s.Secret.ViaFile = true;
-            s.Connection.Proxy = "proxy:3128";
-            s.Connection.ProxyUsername = "svc";
-            s.Connection.ProxyPassword = "stored";
-            s.Agent.UseConnectionProxy = true;
-            s.Agent.PassProxyCredentials = true;
+            s.Inbound.SecretViaFile = true;
+            s.Proxy.Url = "proxy:3128";
+            s.Proxy.Username = "svc";
+            s.Proxy.Password = "stored";
+            s.Proxy.ForAgent = true;
+            s.Proxy.PassCredentials = true;
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -231,9 +231,9 @@ public sealed class SupervisionLoopTests : IDisposable
         _launcher.Enqueue(new FakeAgentProcess());
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
-            s.Connection.Url = "https://jenkins.corp:8443";
-            s.Connection.Proxy = proxy;
-            s.Connection.ProxyBypass = bypass;
+            s.Url = "https://jenkins.corp:8443";
+            s.Proxy.Url = proxy;
+            s.Proxy.Bypass = bypass.Length == 0 ? [] : [bypass];
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -317,7 +317,7 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
-    // ─── Graceful stop (Service:StopTimeoutSeconds) ─────────────────────────────
+    // ─── Graceful stop (Service:StopTimeout) ─────────────────────────────
 
     [Fact]
     public async Task Stop_signals_the_agent_and_cuts_nothing_off_when_it_exits_in_time()
@@ -704,12 +704,12 @@ public sealed class SupervisionLoopTests : IDisposable
         _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns(sentinel);
         var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx256m", configure: s =>
         {
-            s.Connection.Proxy = "proxy:3128";
-            s.Connection.ProxyUsername = "svc";
-            s.Connection.ProxyPassword = "stored";
-            s.Agent.UseWindowsTrustStore = true;
-            s.Agent.UseConnectionProxy = true;
-            s.Agent.PassProxyCredentials = true;
+            s.Proxy.Url = "proxy:3128";
+            s.Proxy.Username = "svc";
+            s.Proxy.Password = "stored";
+            s.TrustStore.Type = TrustStoreSettings.Version1On;
+            s.Proxy.ForAgent = true;
+            s.Proxy.PassCredentials = true;
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -742,10 +742,10 @@ public sealed class SupervisionLoopTests : IDisposable
         _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("S3ntinel-Pr0xy-Pa55");
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
-            s.Connection.Proxy = "proxy:3128";
-            s.Connection.ProxyUsername = "svc";
-            s.Connection.ProxyPassword = "stored";
-            s.Agent.UseConnectionProxy = true;
+            s.Proxy.Url = "proxy:3128";
+            s.Proxy.Username = "svc";
+            s.Proxy.Password = "stored";
+            s.Proxy.ForAgent = true;
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -771,11 +771,11 @@ public sealed class SupervisionLoopTests : IDisposable
 
         var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx4g -Dhttps.proxyHost=proxy", configure: s =>
         {
-            s.Agent.JavaPath = bin;
-            s.Agent.MaxHeap = "1g";
-            s.Agent.ExitOnOutOfMemory = true;
-            s.Agent.HeapDumpOnOutOfMemory = true;
-            s.Agent.Encoding = "UTF-8";
+            s.Jvm.Path = bin;
+            s.Jvm.MaxHeap = "1g";
+            s.Jvm.OnOutOfMemory = OutOfMemoryAction.Both;
+            s.Jvm.Encoding = "UTF-8";
+            s.TrustStore.Type = SettingValues.Off;
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -790,7 +790,7 @@ public sealed class SupervisionLoopTests : IDisposable
             "-XX:+HeapDumpOnOutOfMemoryError",
             "-XX:HeapDumpPath=" + dumpDir,
             "-Dfile.encoding=UTF-8", // JDK 17: no sun.jnu.encoding (ignored since 11), no stdout.encoding (19+)
-            "-Xmx4g",                // the operator's -Xmx replaced Agent:MaxHeap's
+            "-Xmx4g",                // the operator's -Xmx replaced Jvm:MaxHeap's
             "-Dhttps.proxyHost=proxy");
         Directory.Exists(dumpDir).Should().BeTrue("the JVM writes a dump only into a folder that already exists");
         psi.StandardOutputEncoding!.WebName.Should().Be("utf-8", "the agent's output is decoded in the charset it now writes");
@@ -806,20 +806,20 @@ public sealed class SupervisionLoopTests : IDisposable
         // rendering it threw FormatException. Capture the formatted text instead.
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Xmx4g", logger: logger,
-            configure: s => s.Agent.MaxHeap = "1g");
+            configure: s => s.Jvm.MaxHeap = "1g");
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
 
         logger.Messages.Should().ContainSingle(m => m.Contains("is overridden by", StringComparison.Ordinal))
-            .Which.Should().Contain("-Xmx").And.Contain(ConfigKeys.Agent.JvmArgumentsPath);
+            .Which.Should().Contain("-Xmx").And.Contain(ConfigKeys.Jvm.ArgumentsPath);
 
         await StopQuietly(worker);
     }
 
     [Fact]
-    public async Task Default_jvm_settings_change_nothing_on_the_command_line()
+    public async Task Default_settings_launch_with_the_release_default_jvm_flags()
     {
         var worker = CreateWorker(maxRetries: 0);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -828,8 +828,15 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _launcher.StartCount == 1);
 
         var psi = _launcher.LastStartInfo!;
-        psi.ArgumentList[0].Should().Be("-jar", "an upgraded config carries the defaults and must launch exactly as before");
-        psi.StandardOutputEncoding.Should().BeNull();
+        // An empty config launches with the release defaults: Windows-ROOT-Auto (here the account's root store, as
+        // the stub java has no release file to tell its version), the system proxy for the agent, and UTF-8. No heap
+        // or out-of-memory flags.
+        var jvmFlags = psi.ArgumentList.TakeWhile(a => a != "-jar").ToList();
+        jvmFlags.Should().StartWith(
+            ["-Djavax.net.ssl.trustStoreType=" + TrustStoreSettings.UserRoot, "-Djavax.net.ssl.trustStore=NONE"]);
+        jvmFlags.Should().Contain("-D" + AgentProxyJvmOptions.UseSystemProxiesName + "=true")
+            .And.Contain("-Dfile.encoding=" + JvmSettings.DefaultEncoding)
+            .And.NotContain(a => a.StartsWith("-Xmx", StringComparison.Ordinal) || a.StartsWith("-XX:", StringComparison.Ordinal));
         Directory.Exists(Path.Combine(_dataDir, DataPaths.HeapDumpFolderName)).Should().BeFalse();
 
         await StopQuietly(worker);
@@ -842,13 +849,13 @@ public sealed class SupervisionLoopTests : IDisposable
     {
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Https, configure: s =>
         {
-            s.Connection.Tunnel = " tunnel:50000 ";
-            s.Agent.InternalDir = "meta";
-            s.Agent.FailIfWorkDirIsMissing = true;
-            s.Agent.NoReconnectAfter = "10m";
-            s.Agent.JarCacheDirectory = "jar-cache";
-            s.Agent.TempDirectory = "temp";
-            s.Agent.HomeDirectory = "home";
+            s.Inbound.Tunnel = " tunnel:50000 ";
+            s.Folders.Internal = "meta";
+            s.Remoting.FailIfWorkDirIsMissing = true;
+            s.Remoting.NoReconnectAfter = "10m";
+            s.Folders.JarCache = "jar-cache";
+            s.Folders.Temp = "temp";
+            s.Folders.Home = "home";
         });
         Directory.CreateDirectory(Path.Combine(_dataDir, DataPaths.WorkFolderName, "meta"));
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -884,8 +891,8 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Auto, logger: logger, configure: s =>
         {
-            s.Connection.Tunnel = "tunnel:50000";
-            s.Agent.NoReconnectAfter = "10m";
+            s.Inbound.Tunnel = "tunnel:50000";
+            s.Remoting.NoReconnectAfter = "10m";
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -896,7 +903,7 @@ public sealed class SupervisionLoopTests : IDisposable
         args.Should().Contain("-webSocket", "Auto starts on WebSocket").And.Contain("-noReconnect");
         args.Should().NotContain("-tunnel", "remoting refuses -tunnel with -webSocket");
         args.Should().NotContain("-noReconnectAfter", "remoting refuses it with -noReconnect");
-        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Agent.NoReconnectAfterPath, StringComparison.Ordinal));
+        logger.Messages.Should().ContainSingle(m => m.Contains(ConfigKeys.Remoting.NoReconnectAfterPath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
     }
@@ -906,7 +913,7 @@ public sealed class SupervisionLoopTests : IDisposable
     {
         _launcher.Enqueue(ExitedProcess()); // A fast WebSocket crash: Auto falls back to direct TCP.
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Auto,
-            configure: s => s.Connection.Tunnel = "tunnel:50000");
+            configure: s => s.Inbound.Tunnel = "tunnel:50000");
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -923,7 +930,7 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task A_missing_work_directory_with_FailIfWorkDirIsMissing_stops_the_service_without_starting_the_agent()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
-        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.FailIfWorkDirIsMissing = true);
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Remoting.FailIfWorkDirIsMissing = true);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -932,7 +939,7 @@ public sealed class SupervisionLoopTests : IDisposable
         _launcher.StartCount.Should().Be(0, "retrying cannot bring a missing volume back");
         Directory.Exists(Path.Combine(_dataDir, DataPaths.WorkFolderName)).Should().BeFalse("the service must not paper over it");
         _exitStatus.Failed.Should().BeTrue("a restart by SCM recovery re-checks for the volume");
-        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Remoting.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
     }
@@ -943,8 +950,8 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            s.Agent.FailIfWorkDirIsMissing = true;
-            s.Agent.TempDirectory = DataPaths.WorkFolderName + "/temp";
+            s.Remoting.FailIfWorkDirIsMissing = true;
+            s.Folders.Temp = DataPaths.WorkFolderName + "/temp";
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -954,7 +961,7 @@ public sealed class SupervisionLoopTests : IDisposable
         _launcher.StartCount.Should().Be(0);
         Directory.Exists(Path.Combine(_dataDir, DataPaths.WorkFolderName))
             .Should().BeFalse("preparing the temp folder must not create the missing work folder");
-        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Remoting.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
     }
@@ -966,8 +973,8 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            s.Agent.FailIfWorkDirIsMissing = true;
-            s.Agent.InternalDir = "meta";
+            s.Remoting.FailIfWorkDirIsMissing = true;
+            s.Folders.Internal = "meta";
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -975,7 +982,7 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
 
         _launcher.StartCount.Should().Be(0, "remoting would fail on the missing internal folder at every relaunch");
-        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.InternalDirPath, StringComparison.Ordinal)
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Folders.InternalPath, StringComparison.Ordinal)
             && m.Contains(Path.Join(DataPaths.WorkFolderName, "meta"), StringComparison.Ordinal));
 
         await StopQuietly(worker);
@@ -999,7 +1006,7 @@ public sealed class SupervisionLoopTests : IDisposable
                 throw new InvalidOperationException("controller unreachable");
             });
         var logger = new CapturingLogger<JenkinsAgentWorker>();
-        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.FailIfWorkDirIsMissing = true);
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Remoting.FailIfWorkDirIsMissing = true);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -1007,7 +1014,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
         attempts.Should().Be(2, "the next bring-up reports the missing folder before trying the network again");
         _launcher.StartCount.Should().Be(0);
-        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Agent.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
+        logger.Messages.Should().Contain(m => m.Contains(ConfigKeys.Remoting.FailIfWorkDirIsMissingPath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
     }
@@ -1023,8 +1030,8 @@ public sealed class SupervisionLoopTests : IDisposable
         File.WriteAllText(Path.Combine(remoting, "logs", "remoting.log"), "x");
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
-            s.Agent.InternalDir = internalDir;
-            s.Agent.TempDirectory = DataPaths.WorkFolderName + "/" + effective;
+            s.Folders.Internal = internalDir;
+            s.Folders.Temp = DataPaths.WorkFolderName + "/" + effective;
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -1042,7 +1049,7 @@ public sealed class SupervisionLoopTests : IDisposable
         var temp = Path.Combine(_dataDir, "temp");
         Directory.CreateDirectory(Path.Combine(temp, "old-build"));
         File.WriteAllText(Path.Combine(temp, "old-build", "left.tmp"), "x");
-        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.TempDirectory = "temp");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Folders.Temp = "temp");
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -1063,8 +1070,8 @@ public sealed class SupervisionLoopTests : IDisposable
         File.WriteAllText(backup, "previous run");
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
-            s.Agent.TempDirectory = "temp";
-            s.Agent.RemotingLogFile = "temp/remoting.log";
+            s.Folders.Temp = "temp";
+            s.Remoting.LogFile = "temp/remoting.log";
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -1097,8 +1104,8 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ConfigKeys.Agent.LoggingConfigPath, AgentSecretFile.WebSocketHeadersFileName)]
-    [InlineData(ConfigKeys.Connection.CaCertificatePath, AgentSecretFile.CertificateArgsFileName)]
+    [InlineData(ConfigKeys.Remoting.LoggingConfigPath, AgentSecretFile.WebSocketHeadersFileName)]
+    [InlineData(ConfigKeys.CaCertificate, AgentSecretFile.CertificateArgsFileName)]
     public async Task An_input_naming_a_launch_file_stops_the_service_before_it_is_deleted(string setting, string launchFile)
     {
         var path = Path.Combine(_dataDir, launchFile);
@@ -1106,13 +1113,13 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            if (setting == ConfigKeys.Agent.LoggingConfigPath)
+            if (setting == ConfigKeys.Remoting.LoggingConfigPath)
             {
-                s.Agent.LoggingConfig = launchFile;
+                s.Remoting.LoggingConfig = launchFile;
             }
             else
             {
-                s.Connection.CaCertificate = launchFile;
+                s.CaCertificate = launchFile;
             }
         });
 
@@ -1128,8 +1135,8 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ConfigKeys.Agent.LoggingConfigPath, AgentPidFile.FileName)]
-    [InlineData(ConfigKeys.Connection.CaCertificatePath, "ca.pem")]
+    [InlineData(ConfigKeys.Remoting.LoggingConfigPath, AgentPidFile.FileName)]
+    [InlineData(ConfigKeys.CaCertificate, "ca.pem")]
     public async Task An_input_inside_the_service_only_folder_stops_the_service(string setting, string name)
     {
         // agent.pid lives there and start-up deletes it; nothing an operator configures belongs among it.
@@ -1140,13 +1147,13 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            if (setting == ConfigKeys.Agent.LoggingConfigPath)
+            if (setting == ConfigKeys.Remoting.LoggingConfigPath)
             {
-                s.Agent.LoggingConfig = relative;
+                s.Remoting.LoggingConfig = relative;
             }
             else
             {
-                s.Connection.CaCertificate = relative;
+                s.CaCertificate = relative;
             }
         });
 
@@ -1171,8 +1178,8 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            s.Logging.DebugMode = true;
-            s.Connection.CaCertificate = RemotingLog.DebugConfigFileName;
+            s.Logging.Level = ServiceLogLevel.Debug;
+            s.CaCertificate = RemotingLog.DebugConfigFileName;
         });
 
         await worker.StartAsync(CancellationToken.None);
@@ -1180,7 +1187,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
         _launcher.StartCount.Should().Be(0);
         File.ReadAllText(path).Should().Be(before);
-        logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Logging.DebugModePath, StringComparison.Ordinal));
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Logging.LevelPath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
     }
@@ -1194,12 +1201,12 @@ public sealed class SupervisionLoopTests : IDisposable
         {
             if (endpoint == "direct")
             {
-                s.Connection.Direct = host + ":" + port;
-                s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+                s.Inbound.Direct = host + ":" + port;
+                s.Inbound.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
             }
             else
             {
-                s.Connection.JnlpUrl = $"https://{host}:{port}/computer/a/jenkins-agent.jnlp";
+                s.Inbound.JnlpUrl = $"https://{host}:{port}/computer/a/jenkins-agent.jnlp";
             }
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -1209,6 +1216,32 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await _connectivity.Received().Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>());
         await _connectivity.Received().Check(host, port, Arg.Any<int>(), Arg.Any<CancellationToken>());
+
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData(true, "proxy.corp", 3128)]
+    [InlineData(false, "agents.corp", 50000)]
+    public async Task A_direct_endpoint_is_probed_through_the_proxy_the_agent_is_given(bool forAgent, string host, int port)
+    {
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            s.Inbound.Direct = "agents.corp:50000";
+            s.Inbound.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+            s.Proxy.Url = "http://proxy.corp:3128";
+            s.Proxy.ForAgent = forAgent;
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        await _connectivity.Received().Check(host, port, Arg.Any<int>(), Arg.Any<CancellationToken>());
+        if (forAgent)
+        {
+            await _connectivity.DidNotReceive().Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>());
+        }
 
         await StopQuietly(worker);
     }
@@ -1230,8 +1263,8 @@ public sealed class SupervisionLoopTests : IDisposable
         _launcher.Enqueue(new FakeAgentProcess());
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
-            s.Connection.Direct = "agents.corp:50000";
-            s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+            s.Inbound.Direct = "agents.corp:50000";
+            s.Inbound.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -1256,8 +1289,8 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            s.Connection.Direct = "agents.corp:50000";
-            s.Connection.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+            s.Inbound.Direct = "agents.corp:50000";
+            s.Inbound.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -1281,14 +1314,14 @@ public sealed class SupervisionLoopTests : IDisposable
     public async Task A_remoting_log_among_files_the_service_manages_is_refused(string log, string named)
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
-        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.RemotingLogFile = log);
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Remoting.LogFile = log);
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
 
         _launcher.StartCount.Should().Be(0);
         logger.Exceptions.Should().Contain(e =>
-            e.Message.Contains(ConfigKeys.Agent.RemotingLogFilePath, StringComparison.Ordinal)
+            e.Message.Contains(ConfigKeys.Remoting.LogFilePath, StringComparison.Ordinal)
             && e.Message.Contains(named, StringComparison.Ordinal));
         Directory.Exists(Path.Combine(_dataDir, "agent", "logs")).Should().BeFalse("the folder is refused before it is created");
 
@@ -1303,8 +1336,8 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            s.Logging.DebugMode = true;
-            s.Agent.RemotingLogFile = RemotingLog.DebugConfigFileName;
+            s.Logging.Level = ServiceLogLevel.Debug;
+            s.Remoting.LogFile = RemotingLog.DebugConfigFileName;
         });
 
         await worker.StartAsync(CancellationToken.None);
@@ -1312,7 +1345,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
         _launcher.StartCount.Should().Be(0);
         File.ReadAllText(path).Should().Be("previous run's log");
-        logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Agent.RemotingLogFilePath, StringComparison.Ordinal));
+        logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Remoting.LogFilePath, StringComparison.Ordinal));
 
         await StopQuietly(worker);
     }
@@ -1324,7 +1357,7 @@ public sealed class SupervisionLoopTests : IDisposable
         // then point a java.util.logging FileHandler anywhere the service account can write.
         var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
         File.WriteAllText(path, "handlers=java.util.logging.FileHandler\n");
-        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.DebugMode = true);
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.Level = ServiceLogLevel.Debug);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -1355,7 +1388,7 @@ public sealed class SupervisionLoopTests : IDisposable
             return; // Windows needs Developer Mode or the privilege to create a symbolic link
         }
 
-        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.DebugMode = true);
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.Level = ServiceLogLevel.Debug);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -1380,7 +1413,7 @@ public sealed class SupervisionLoopTests : IDisposable
         }
 
         var logger = new CapturingLogger<JenkinsAgentWorker>();
-        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Agent.LoggingConfig = "logging.properties");
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Remoting.LoggingConfig = "logging.properties");
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
@@ -1388,7 +1421,7 @@ public sealed class SupervisionLoopTests : IDisposable
         _launcher.StartCount.Should().Be(0);
         _exitStatus.Failed.Should().BeTrue("a non-transient failure stops the service with a failure exit code");
         logger.Exceptions.Should().Contain(e =>
-            e.Message.Contains(ConfigKeys.Agent.LoggingConfigPath, StringComparison.Ordinal)
+            e.Message.Contains(ConfigKeys.Remoting.LoggingConfigPath, StringComparison.Ordinal)
             && e.Message.Contains("not owned by", StringComparison.Ordinal));
 
         await StopQuietly(worker);
@@ -1400,7 +1433,7 @@ public sealed class SupervisionLoopTests : IDisposable
         // The refusal side is the test above (it needs an elevated run to hand the file to another owner); this
         // pins that the operator's own file is not caught by ServiceFolderAcl.UntrustedOwnerProblem.
         File.WriteAllText(Path.Combine(_dataDir, "logging.properties"), ".level=INFO\n");
-        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.LoggingConfig = "logging.properties");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Remoting.LoggingConfig = "logging.properties");
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -1413,9 +1446,9 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Theory]
-    [InlineData("caf\u00e9.pem", "", false)]
+    [InlineData("caf\u00e9.pem", "Off", false)]
     [InlineData("caf\u00e9.pem", "UTF-8", true)]
-    [InlineData("ca.pem", "", true)]
+    [InlineData("ca.pem", "Off", true)]
     public async Task A_ca_certificate_path_goes_through_the_argument_file_charset_check(string name, string encoding, bool starts)
     {
         File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
@@ -1423,8 +1456,8 @@ public sealed class SupervisionLoopTests : IDisposable
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
         {
-            s.Connection.CaCertificate = name;
-            s.Agent.Encoding = encoding;
+            s.CaCertificate = name;
+            s.Jvm.Encoding = encoding;
         });
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -1437,7 +1470,7 @@ public sealed class SupervisionLoopTests : IDisposable
         {
             await WaitUntil(() => _lifetime.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IHostApplicationLifetime.StopApplication)));
             _launcher.StartCount.Should().Be(0);
-            logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.Connection.CaCertificatePath, StringComparison.Ordinal));
+            logger.Exceptions.Should().Contain(e => e.Message.Contains(ConfigKeys.CaCertificate, StringComparison.Ordinal));
         }
 
         await StopQuietly(worker);
@@ -1450,7 +1483,7 @@ public sealed class SupervisionLoopTests : IDisposable
         File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
         var path = Path.Combine(_dataDir, "ca.pem"); // deliberately never written: a second Load would throw
         using var certificate = TestCertificates.SelfSigned("Preloaded CA");
-        var worker = CreateWorker(maxRetries: 0, configure: s => s.Connection.CaCertificate = "ca.pem",
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.CaCertificate = "ca.pem",
             preloadedCaCertificate: new LoadedCaCertificate(path, certificate, ExtraCertificates: false));
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
@@ -1467,7 +1500,7 @@ public sealed class SupervisionLoopTests : IDisposable
         var temp = Path.Combine(_dataDir, "temp");
         Directory.CreateDirectory(Path.Combine(temp, "left-by-an-earlier-run"));
         File.WriteAllText(Path.Combine(temp, "left-by-an-earlier-run", "big.tmp"), "x");
-        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.TempDirectory = "temp");
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Folders.Temp = "temp");
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -1485,7 +1518,7 @@ public sealed class SupervisionLoopTests : IDisposable
         var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);
         Directory.CreateDirectory(work);
         File.WriteAllText(Path.Combine(work, "workspace.txt"), "x");
-        var worker = CreateWorker(maxRetries: 0, configure: s => s.Agent.TempDirectory = DataPaths.WorkFolderName);
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Folders.Temp = DataPaths.WorkFolderName);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
         await worker.StartAsync(CancellationToken.None);
@@ -1570,7 +1603,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
     [Theory]
     [InlineData(true, false, false)]  // a build process is running
-    [InlineData(false, true, false)]  // Agent:AutoUpdateJar off
+    [InlineData(false, true, false)]  // JarUpdate:Enabled off
     [InlineData(false, false, true)]  // plain http controller (JENKINS-39237)
     public async Task A_busy_agent_or_a_disabled_update_is_left_running(bool busy, bool disabled, bool http)
     {
@@ -1585,10 +1618,10 @@ public sealed class SupervisionLoopTests : IDisposable
         long minutes = 0;
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
-            s.Agent.AutoUpdateJar = !disabled;
+            s.JarUpdate.Enabled = !disabled;
             if (http)
             {
-                s.Connection.Url = "http://jenkins:8080";
+                s.Url = "http://jenkins:8080";
             }
         });
         worker.NowForJarUpdate = () => start.AddMinutes(Interlocked.Read(ref minutes));
@@ -1622,6 +1655,162 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    private const string PkixFailure =
+        "SEVERE: javax.net.ssl.SSLHandshakeException: PKIX path building failed: " +
+        "sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target";
+
+    [Fact]
+    public async Task Auto_trust_store_falls_back_to_the_account_store_when_the_machine_store_fails_trust()
+    {
+        var jdk = NewJdk("21.0.9");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            var third = new FakeAgentProcess();
+            _launcher.Enqueue(first, second, third);
+            var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+            // MaxRetries 1: the fallback relaunch is not a crash, so the next real crash still restarts the agent.
+            var worker = CreateWorker(maxRetries: 1, logger: logger, configure: s => s.Jvm.Path = jdk.Bin);
+            worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.MachineRoot,
+                "Java 21.0.9 reads the machine store, so Windows-ROOT-Auto tries it first");
+
+            worker.ParseAgentOutput(PkixFailure);
+            first.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 2);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.UserRoot);
+            _launcher.LastStartInfo!.ArgumentList.Should().Contain(AgentRemotingOptions.WebSocketOption,
+                "a trust failure is not a transport failure: Auto stays on WebSocket");
+            logger.Messages.Should().ContainSingle(m => m.Contains("was not trusted with " + TrustStoreSettings.MachineRoot));
+
+            // Sticky: a second trust failure keeps the account's store, and counts as the first crash.
+            worker.ParseAgentOutput(PkixFailure);
+            second.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 3);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.UserRoot);
+            _lifetime.DidNotReceive().StopApplication();
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    [Fact]
+    public async Task Auto_trust_store_does_not_fall_back_on_a_crash_without_a_trust_failure()
+    {
+        var jdk = NewJdk("21.0.9");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            _launcher.Enqueue(first, second);
+
+            var worker = CreateWorker(maxRetries: 0, configure: s => s.Jvm.Path = jdk.Bin);
+            worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            worker.ParseAgentOutput("SEVERE: java.net.ConnectException: Connection refused");
+            first.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 2);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.MachineRoot);
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    [Fact]
+    public async Task Auto_trust_store_restarts_a_fixed_transport_agent_that_retries_an_untrusted_handshake()
+    {
+        var jdk = NewJdk("17.0.17");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            _launcher.Enqueue(first, second);
+
+            var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.WebSocket, configure: s => s.Jvm.Path = jdk.Bin);
+            // The relaunch happens at the stability check, so the window must elapse; long enough that a slow runner
+            // still parses the failure line before it does.
+            worker.UseFastTimingForTests(stabilityMs: 1_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.MachineRoot);
+
+            // A fixed transport has no -noReconnect: the agent keeps retrying and never exits on its own.
+            worker.ParseAgentOutput(PkixFailure);
+            await WaitUntil(() => _launcher.StartCount == 2);
+            first.WasKilled.Should().BeTrue();
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.UserRoot);
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    [Fact]
+    public async Task Auto_trust_store_does_not_fall_back_when_Jvm_Arguments_set_the_trust_store()
+    {
+        var jdk = NewJdk("21.0.9");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            _launcher.Enqueue(first, second);
+            var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+            var worker = CreateWorker(maxRetries: 1, jvmArgs: "-D" + AgentProxyJvmOptions.TrustStoreTypeName + "=Windows-MY",
+                logger: logger, configure: s => s.Jvm.Path = jdk.Bin);
+            worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            worker.ParseAgentOutput(PkixFailure);
+            first.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 2);
+
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be("Windows-MY", "Jvm:Arguments wins over the derived flags");
+            logger.Messages.Should().NotContain(m => m.Contains("was not trusted with " + TrustStoreSettings.MachineRoot),
+                "the failure was not the machine store's");
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    // A JDK layout whose release file names `version`: home\bin\java.exe, home\release.
+    private static (string Home, string Bin) NewJdk(string version)
+    {
+        var home = NewTempDir("JAS_Sup_Jdk_");
+        var bin = Directory.CreateDirectory(Path.Combine(home, "bin")).FullName;
+        File.WriteAllText(Path.Combine(bin, "java.exe"), "stub");
+        File.WriteAllText(Path.Combine(home, "release"), $"JAVA_VERSION=\"{version}\"\n");
+        return (home, bin);
+    }
+
+    private static string? TrustStoreType(ProcessStartInfo psi) =>
+        psi.ArgumentList.FirstOrDefault(a => a.StartsWith("-D" + AgentProxyJvmOptions.TrustStoreTypeName + "=", StringComparison.Ordinal))
+            ?.Split('=', 2)[1];
+
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
         string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,
         int stopTimeoutSeconds = ServiceLifecycle.DefaultStopTimeoutSeconds, Action<ServiceSettings>? configure = null,
@@ -1629,12 +1818,13 @@ public sealed class SupervisionLoopTests : IDisposable
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins:8443", Method = method },
-            Secret = new() { Value = "cipher", Mode = SecretMode.Unprotected, ViaFile = false },
-            Agent = new() { JavaPath = _javaDir, DataDirectory = _dataDir, JvmArguments = jvmArgs, CustomArguments = customArgs },
-            Hardening = new() { SanitizeEnvironment = false },
+            Url = "https://jenkins:8443", Inbound = { Method = method, SecretViaFile = false },
+            Secret = "cipher",
+            Jvm = { Path = _javaDir, Arguments = [.. AgentArgumentParser.Parse(jvmArgs)] }, Folders = { Data = _dataDir },
+            Remoting = { Arguments = [.. AgentArgumentParser.Parse(customArgs)] },
+            Environment = { Sanitize = false },
             Recovery = new() { MaxRetries = maxRetries },
-            Service = new() { StopTimeoutSeconds = stopTimeoutSeconds }
+            Service = new() { StopTimeout = Duration.FromSeconds(stopTimeoutSeconds) }
         };
         configure?.Invoke(settings);
 

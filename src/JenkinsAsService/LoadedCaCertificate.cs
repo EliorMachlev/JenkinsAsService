@@ -5,7 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 namespace JenkinsAsService;
 
 /// <summary>
-/// <c>Connection:CaCertificate</c>, already read and validated by <see cref="CaCertificateFile.Load"/> when the host
+/// <c>CaCertificate</c>, already read and validated by <see cref="CaCertificateFile.Load"/> when the host
 /// was built for the jar download's trust. Registered so the worker does not read and parse the same file a second
 /// time at start. The certificate belongs to the jar download's handler for the life of the process: the worker
 /// only reads its subject and expiry and must not dispose it.

@@ -177,7 +177,7 @@ public class UninstallCleanupTests : IDisposable
         var install = CreateDirectory("install");
         var data = CreateDirectory("data", "JenkinsAsServiceData");
         var config = Path.Combine(install, "appsettings.json");
-        File.WriteAllText(config, """{"Jenkins":{"Secret":{"Value":"s3cret"}}}""");
+        File.WriteAllText(config, """{"Version":2,"Secret":"plain:s3cret"}""");
         Directory.CreateDirectory(Path.Combine(data, "agent"));
         File.WriteAllText(Path.Combine(data, "agent", "agent.jar"), "jar");
         File.WriteAllText(Path.Combine(data, "agent.log"), "log");
@@ -317,7 +317,7 @@ public class UninstallCleanupTests : IDisposable
     [Fact]
     public void The_purge_command_removes_the_configured_data_directory()
     {
-        // Not the default location: an operator who relocated Agent:DataDirectory must have THEIR tree
+        // Not the default location: an operator who relocated Folders:Data must have THEIR tree
         // removed, and reading it back out of the config is the only way the command can know that.
         var install = CreateDirectory("install");
         var data = CreateDirectory("relocated", "JenkinsData");

@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace JenkinsAsService;
 
-/// <summary>What <c>Connection:Proxy</c> asks the <c>agent.jar</c> download to do.</summary>
+/// <summary>What <c>Proxy:Url</c> asks the <c>agent.jar</c> download to do.</summary>
 internal enum ProxyMode
 {
     /// <summary>Inherit the machine/WinHTTP proxy configuration — the .NET default, and the default here.</summary>
@@ -20,7 +20,7 @@ internal enum ProxyMode
 }
 
 /// <summary>
-/// Turns the <c>Connection:Proxy</c> / <c>Connection:ProxyBypass</c> strings into an <see cref="IWebProxy"/>.
+/// Turns the <c>Proxy:Url</c> / <c>Proxy:Bypass</c> settings into an <see cref="IWebProxy"/>.
 /// <para>
 /// Split out from the HTTP wiring so the parsing rules are unit-testable: this is configuration a build node
 /// behind a corporate proxy depends on, and a silently-misparsed value looks exactly like an unreachable
@@ -28,7 +28,7 @@ internal enum ProxyMode
 /// </para>
 /// <para>
 /// This builds the .NET-side <c>agent.jar</c> download's proxy. The Java agent's own connection is given the
-/// same proxy as JVM flags by <see cref="AgentProxyJvmOptions"/> when <c>Agent:UseConnectionProxy</c> is on.
+/// same proxy as JVM flags by <see cref="AgentProxyJvmOptions"/> when <c>Proxy:ForAgent</c> is on.
 /// </para>
 /// </summary>
 internal static class ProxyResolver
@@ -107,7 +107,7 @@ internal static class ProxyResolver
         {
             // Echoed without any user:pass@ part: the value may carry credentials, and those are a secret.
             throw new InvalidOperationException(
-                $"{ConfigKeys.Connection.ProxyPath} is not a valid proxy address: '{ControllerUrl.WithoutUserInfo(address)}'. " +
+                $"{ConfigKeys.Proxy.UrlPath} is not a valid proxy address: '{ControllerUrl.WithoutUserInfo(address)}'. " +
                 "Use host:port, or a full URL such as http://proxy.example.com:8080. " +
                 "Leave it empty to use the system proxy, or set it to 'direct' to bypass proxies entirely.");
         }
@@ -117,27 +117,31 @@ internal static class ProxyResolver
         if (!string.IsNullOrEmpty(uri.UserInfo))
         {
             throw new InvalidOperationException(
-                $"{ConfigKeys.Connection.ProxyPath} must not contain credentials. Set {ConfigKeys.Connection.ProxyUsernamePath} and " +
-                $"{ConfigKeys.Connection.ProxyPasswordPath} (protected like the agent secret) instead.");
+                $"{ConfigKeys.Proxy.UrlPath} must not contain credentials. Set {ConfigKeys.Proxy.UsernamePath} and " +
+                $"{ConfigKeys.Proxy.PasswordPath} (protected like the agent secret) instead.");
         }
 
         return uri;
     }
 
-    /// <summary>Splits the semicolon/comma-separated bypass list, dropping blanks.</summary>
+    /// <summary>Splits a semicolon/comma-separated bypass list (the <c>--proxy-bypass</c> option), dropping blanks.</summary>
     internal static string[] ParseBypassList(string? bypass) =>
         string.IsNullOrWhiteSpace(bypass)
             ? []
             : [.. bypass.Split(BypassSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
 
+    /// <summary>The <c>Proxy:Bypass</c> list, trimmed, blanks dropped.</summary>
+    internal static string[] ParseBypassList(IEnumerable<string?>? bypass) =>
+        [.. (bypass ?? []).Select(e => e?.Trim() ?? "").Where(e => e.Length > 0)];
+
     /// <summary>
     /// The proxy to attach to the download handler, or <c>null</c> to leave the handler's default (system)
     /// behaviour alone. <see cref="ProxyMode.Direct"/> returns an empty <see cref="WebProxy"/>, which is how
     /// .NET expresses "no proxy" &mdash; the caller must still disable proxy use for a true bypass.
-    /// <paramref name="credentials"/> (from <c>Connection:ProxyUsername</c>/<c>ProxyPassword</c>) authenticate to
+    /// <paramref name="credentials"/> (from <c>Proxy:Username</c>/<c>Password</c>) authenticate to
     /// an explicit proxy; validation guarantees they are only ever configured with one.
     /// </summary>
-    internal static IWebProxy? Create(string? proxy, string? bypass, ICredentials? credentials = null)
+    internal static IWebProxy? Create(string? proxy, IEnumerable<string?>? bypass, ICredentials? credentials = null)
     {
         if (ClassifyMode(proxy) != ProxyMode.Explicit)
         {
@@ -163,7 +167,7 @@ internal static class ProxyResolver
     /// system (empty) &rarr; <see cref="HttpClient.DefaultProxy"/>, which is what the download's default handler
     /// inherits; <c>direct</c> &rarr; null.
     /// </summary>
-    internal static IWebProxy? ForReachability(string? proxy, string? bypass) => ClassifyMode(proxy) switch
+    internal static IWebProxy? ForReachability(string? proxy, IEnumerable<string?>? bypass) => ClassifyMode(proxy) switch
     {
         ProxyMode.Explicit => Create(proxy, bypass),
         ProxyMode.System => HttpClient.DefaultProxy,

@@ -5,7 +5,7 @@ namespace JenkinsAsService;
 /// <summary>Which candidate <see cref="JavaPathResolver.Resolve"/> found <c>java.exe</c> in.</summary>
 internal enum JavaSource
 {
-    /// <summary><c>Agent:JavaPath</c> itself.</summary>
+    /// <summary><c>Jvm:Path</c> itself.</summary>
     JavaPath,
 
     /// <summary><c>%JAVA_HOME%</c> itself (a <c>JAVA_HOME</c> pointing at a <c>bin</c> folder).</summary>
@@ -33,7 +33,7 @@ internal sealed record JavaRuntimeInfo(
     /// <summary>How <see cref="Source"/> reads in a log line.</summary>
     internal string SourceName => Source switch
     {
-        JavaSource.JavaPath => ConfigKeys.Agent.JavaPathPath,
+        JavaSource.JavaPath => ConfigKeys.Jvm.PathPath,
         JavaSource.JavaHome => "JAVA_HOME",
         _ => @"JAVA_HOME\bin",
     };
@@ -47,7 +47,7 @@ internal sealed record JavaRuntimeInfo(
     internal static JavaRuntimeInfo Read(string exePath, JavaSource source, Func<string, string?>? readFile = null,
         Func<string, bool>? fileExists = null)
     {
-        // Normalised first: a relative Agent:JavaPath ("bin") has no parent folder to find the release file in.
+        // Normalised first: a relative Jvm:Path ("bin") has no parent folder to find the release file in.
         var fullPath = FullPath(exePath);
         var release = JavaRuntimeVersion.ReadReleaseFile(fullPath, readFile) is { } content
             ? ParseProperties(content)
@@ -109,7 +109,7 @@ internal sealed record JavaRuntimeInfo(
         };
     }
 
-    // The log promises the full path; a relative Agent:JavaPath resolves against the working directory, as Process does.
+    // The log promises the full path; a relative Jvm:Path resolves against the working directory, as Process does.
     private static string FullPath(string path)
     {
         try

@@ -3,7 +3,7 @@
 namespace JenkinsAsService;
 
 /// <summary>
-/// The account the Jenkins controller logs on as over SSH (#113, Connection:Mode = Ssh): a local user the installer
+/// The account the Jenkins controller logs on as over SSH (#113, Mode = Ssh): a local user the installer
 /// creates when it does not exist, or an existing local or domain account. Parsed from <c>user</c>, <c>.\user</c>,
 /// <c>MACHINE\user</c> (all local) or <c>DOMAIN\user</c>; a UPN (<c>user@domain</c>) is refused, because sshd's
 /// <c>Match User</c> on Windows takes the <c>domain\user</c> form.

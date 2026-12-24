@@ -28,10 +28,10 @@ public sealed class ServiceLifecycleTests
     [InlineData(601)]
     public void FromSettings_refuses_an_out_of_range_stop_timeout_naming_the_setting_not_the_value(int seconds)
     {
-        ServiceLifecycle.FromSettings(new WindowsServiceSettings { StopTimeoutSeconds = seconds }, out var error)
+        ServiceLifecycle.FromSettings(new WindowsServiceSettings { StopTimeout = Duration.FromSeconds(seconds) }, out var error)
             .Should().BeNull();
 
-        error.Should().Contain(ConfigKeys.Service.StopTimeoutSecondsPath)
+        error.Should().Contain(ConfigKeys.Service.StopTimeoutPath)
             .And.NotContain(seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
@@ -60,8 +60,6 @@ public sealed class ServiceLifecycleTests
         ServiceLifecycle.TryParseDependencies(" Tcpip ; Dnscache,tcpip,, LanmanWorkstation ", out var error)
             .Should().Equal("Tcpip", "Dnscache", "LanmanWorkstation");
         error.Should().BeNull();
-
-        ServiceLifecycle.FormatDependencies(["Tcpip", "Dnscache"]).Should().Be("Tcpip;Dnscache");
     }
 
     [Theory]
@@ -86,7 +84,7 @@ public sealed class ServiceLifecycleTests
     public void FromSettings_resolves_every_field()
     {
         var options = ServiceLifecycle.FromSettings(
-            new WindowsServiceSettings { StopTimeoutSeconds = 30, DelayedAutoStart = true, Dependencies = "Tcpip" },
+            new WindowsServiceSettings { StopTimeout = Duration.FromSeconds(30), DelayedAutoStart = true, Dependencies = ["Tcpip"] },
             out var error);
 
         error.Should().BeNull();
@@ -98,7 +96,7 @@ public sealed class ServiceLifecycleTests
     [Fact]
     public void FromSettings_names_the_setting_when_the_dependency_list_is_malformed()
     {
-        ServiceLifecycle.FromSettings(new WindowsServiceSettings { Dependencies = "a/b" }, out var error)
+        ServiceLifecycle.FromSettings(new WindowsServiceSettings { Dependencies = ["a/b"] }, out var error)
             .Should().BeNull();
         error.Should().Contain("Service:Dependencies");
     }
@@ -108,7 +106,7 @@ public sealed class ServiceLifecycleTests
     {
         var settings = new ServiceSettings().Service;
 
-        settings.StopTimeoutSeconds.Should().Be(10);
+        settings.StopTimeout.Should().Be(Duration.FromSeconds(10));
         settings.DelayedAutoStart.Should().BeFalse();
         settings.Dependencies.Should().BeEmpty();
     }

@@ -51,7 +51,7 @@
 
     <h2 id="log-files">Log Files</h2>
 
-    <p>The primary diagnostic tool is <code>agent.log</code>, written to the <strong>data</strong> directory &mdash; <code>%ProgramData%\JenkinsAsService</code> by default, or wherever <a href="configuration.html#data-dir-split"><code>Agent:DataDirectory</code></a> points. It is <em>not</em> next to the executable: the install folder is deliberately read-only to the service account. Log format:</p>
+    <p>The primary diagnostic tool is <code>agent.log</code>, written to the <strong>data</strong> directory &mdash; <code>%ProgramData%\JenkinsAsService</code> by default, or wherever <a href="configuration.html#data-dir-split"><code>Folders:Data</code></a> points. It is <em>not</em> next to the executable: the install folder is deliberately read-only to the service account. Log format:</p>
 
     <pre data-lang="text"><code>&lt;PID&gt; | &lt;datetime&gt; | &lt;Level&gt; | &lt;message&gt;</code></pre>
 
@@ -93,29 +93,29 @@
         </thead>
         <tbody>
           <tr>
-            <td><code>'Connection:Url' is a mandatory field</code> / <code>'Secret:Value' is a mandatory field</code></td>
+            <td><code>'Url' is a mandatory field</code> / <code>'Secret' is a mandatory field</code></td>
             <td>Error</td>
             <td>A required field in <code>appsettings.json</code> is empty &mdash; fill it in.</td>
           </tr>
           <tr>
-            <td><code>Connection:Url must include an explicit port</code></td>
+            <td><code>Url must include an explicit port</code></td>
             <td>Error</td>
             <td>Write the port explicitly: <code>https://jenkins:8443</code>. A URL with no port is rejected; an explicit standard <code>:443</code> is accepted.</td>
           </tr>
           <tr>
-            <td><code>Connection:Url must not contain credentials</code></td>
+            <td><code>Url must not contain credentials</code></td>
             <td>Error</td>
             <td>Remove <code>user:password@</code> from the URL (<code>https://jenkins:8443</code>). The agent authenticates with its secret, which is configured separately; credentials in the URL are not used and would be stored in clear text.</td>
           </tr>
           <tr>
-            <td><code>Connection:Url is not a valid absolute URL</code></td>
+            <td><code>Url is not a valid absolute URL</code></td>
             <td>Error</td>
             <td>Malformed URL &mdash; fix the value.</td>
           </tr>
           <tr>
             <td><code>Cannot find java.exe</code></td>
             <td>Error</td>
-            <td>Set <code>Agent:JavaPath</code> to the JDK <code>bin</code> folder, or set <code>JAVA_HOME</code>.</td>
+            <td>Set <code>Jvm:Path</code> to the JDK <code>bin</code> folder, or set <code>JAVA_HOME</code>.</td>
           </tr>
           <tr>
             <td><code>DPAPI decryption failed</code> / <code>TPM decryption failed</code> / env var or credential not found</td>
@@ -135,22 +135,22 @@
           <tr>
             <td><code>Watchdog: Max retries (N) exceeded &mdash; the agent keeps crashing. Stopping the service.</code></td>
             <td>Error</td>
-            <td>A persistent crash-loop hit <code>Recovery:MaxRetries</code>; the service stops itself so Windows Service Recovery restarts it. Enable <code>DebugMode</code> and inspect the exit codes.</td>
+            <td>A persistent crash-loop hit <code>Recovery:MaxRetries</code>; the service stops itself so Windows Service Recovery restarts it. Set <code>Logging:Level</code> to <code>Debug</code> and inspect the exit codes.</td>
           </tr>
           <tr>
-            <td><code>Connection:Url uses http &mdash; agent secret will be sent unencrypted. Consider HTTPS.</code></td>
+            <td><code>Url uses http &mdash; agent secret will be sent unencrypted. Consider HTTPS.</code></td>
             <td>Warning</td>
             <td>Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.)</td>
           </tr>
           <tr>
-            <td><code>'Connection:JnlpUrl' uses http: the JNLP file the agent fetches from it ... travels unencrypted and can be read or altered. Consider HTTPS.</code></td>
+            <td><code>'Inbound:JnlpUrl' uses http: the JNLP file the agent fetches from it ... travels unencrypted and can be read or altered. Consider HTTPS.</code></td>
             <td>Warning</td>
             <td>The JNLP file names the endpoint the agent connects to and can carry the secret. Use an <code>https</code> JNLP URL. (Not blocked.)</td>
           </tr>
           <tr>
-            <td><code>'Secret:Mode' is EnvironmentVariable: ... which every local user and every process can read.</code></td>
+            <td><code>A secret is stored as an environment variable (env:): ... which every local user and every process can read.</code></td>
             <td>Warning</td>
-            <td>Machine environment variables are readable by every local user. Switch to <code>Dpapi</code>, <code>Tpm</code> or <code>CredentialManager</code> with <code>update-secret</code>. (Not blocked.)</td>
+            <td>Machine environment variables are readable by every local user. Switch to <code>dpapi:</code>, <code>tpm:</code> or <code>credman:</code> with <code>update-secret --mode</code>. (Not blocked.)</td>
           </tr>
           <tr>
             <td><code>Connectivity test to &lt;host&gt;:&lt;port&gt; timed out</code> / <code>failed</code></td>
@@ -170,7 +170,7 @@
           <tr>
             <td><code>Watchdog: &lt;transport&gt; transport failed to stabilise &mdash; falling back to &lt;other&gt;.</code></td>
             <td>Warning</td>
-            <td><code>Connection:Method = Auto</code> toggled WebSocket &harr; direct-TCP inbound. If it flip-flops, make sure the intended transport is enabled on the controller.</td>
+            <td><code>Inbound:Method = Auto</code> toggled WebSocket &harr; direct-TCP inbound. If it flip-flops, make sure the intended transport is enabled on the controller.</td>
           </tr>
           <tr>
             <td><code>Could not restrict ACL on agent secret file</code></td>
@@ -185,7 +185,7 @@
           <tr>
             <td>Agent connects then disconnects randomly</td>
             <td>Warning</td>
-            <td><code>Connection:AgentName</code> and <code>Secret:Value</code> must match the Jenkins node config exactly; check network stability.</td>
+            <td><code>AgentName</code> and <code>Secret</code> must match the Jenkins node config exactly; check network stability.</td>
           </tr>
         </tbody>
       </table>
@@ -199,15 +199,15 @@
     <h3 id="download-failures">Jar download problems</h3>
 
     <ul>
-      <li><strong>HTTP error during download</strong> &mdash; verify <code>Connection:Url</code> and that the controller serves <code>/jnlpJars/agent.jar</code>. The download is retried by the supervision loop with backoff; it never counts toward <code>MaxRetries</code>.</li>
+      <li><strong>HTTP error during download</strong> &mdash; verify <code>Url</code> and that the controller serves <code>/jnlpJars/agent.jar</code>. The download is retried by the supervision loop with backoff; it never counts toward <code>MaxRetries</code>.</li>
       <li><strong>Download hangs</strong> &mdash; network or proxy. The named <code>HttpClient</code> has a standard resilience handler (retry, circuit breaker, timeout) up to the response headers, and the body is read under limits of its own (no data for 60&nbsp;s, or 10 minutes in all: <code>The agent.jar download stalled</code> / <code>did not finish</code>), so a genuine hang shows up as repeated timeout warnings rather than a stuck service.</li>
       <li><strong>Repeated full downloads instead of 304s</strong> &mdash; the cached jar failed its SHA-256 check (tampered, or truncated by something outside the service) and was deliberately re-fetched, or the controller sends no <code>ETag</code>. Check what else writes to the <code>agent\</code> cache directory; nothing else should.</li>
-      <li><strong>TLS failure with a pin configured</strong> &mdash; <code>Connection:ControllerCertThumbprint</code> replaces chain trust for this download. After a controller certificate renewal the pin must be updated, or the download fails while everything else looks healthy.</li>
-      <li><strong>Behind a proxy: the jar downloads but the node never comes online</strong> &mdash; the classic symptom of configuring one side only. The Java agent's own long-lived connection is the <em>JVM's</em>: it follows <code>Connection:Proxy</code> only with <code>Agent:UseConnectionProxy</code> on, which a fresh install writes but an upgraded config keeps off. Turn it on (<code>update-secret --silent --merge --use-connection-proxy true</code>) or pass the flags by hand in <code>Agent:JvmArguments</code>. The startup log line <em>"Agent JVM: ... proxy from Connection:Proxy on/off"</em> says which applies, and any warning about a dropped flag group names the conflicting <code>-D</code> property.</li>
-      <li><strong>Authenticating proxy: the download works, the agent gets <code>407</code></strong> &mdash; the proxy credentials reach the agent only with <code>Agent:PassProxyCredentials</code> opted in (off by default; read <a href="configuration.html#proxy-credentials">Proxy credentials</a> first). Even then they are withheld, with a startup warning, for a SOCKS or <code>https://</code> proxy and when the controller host is loopback or matched by <code>ProxyBypass</code>.</li>
-      <li><strong>TLS <code>PKIX path building failed</code> from the agent, while the download works</strong> &mdash; the JVM does not trust the CA that signed the controller's certificate. With <code>Agent:UseWindowsTrustStore</code> on, the agent trusts the service identity's current-user Windows Trusted Root store; an upgraded config keeps it off until you turn it on (<code>--windows-trust-store true</code>). A CA deployed only to the computer store may not be visible there: run <code>keytool -list -storetype Windows-ROOT</code> as the service identity, and if the CA is missing, import it into that identity's store or add <code>-Djavax.net.ssl.trustStoreType=Windows-ROOT-LOCALMACHINE</code> to <code>Agent:JvmArguments</code> (JDK 19 or later).</li>
-      <li><strong>A <code>ProxyBypass</code> entry seems to be ignored</strong> &mdash; entries are turned into whole-URI anchored regexes for you, because <code>WebProxy.BypassList</code> matches the entire URI rather than the hostname. A pattern written by hand elsewhere as just a host would silently never match. Check the startup line that logs the chosen proxy: the selection is logged in the first few lines of <code>agent.log</code>, so a misrouted download is visible immediately.</li>
-      <li><strong>The service refuses to start with a proxy message</strong> &mdash; deliberate. <code>Connection:Proxy</code> is parsed at startup so a malformed address fails loudly instead of looking like an unreachable controller for the next hour. Use <code>host:port</code>, a full URL, empty for the system proxy, or <code>direct</code> to bypass. An address with <code>user:pass@</code> in it is refused too: move the credentials to <code>Connection:ProxyUsername</code> / <code>ProxyPassword</code>. Credentials without an explicit proxy, or a user name without a password, also stop the service, with a message that names the setting and never its value.</li>
+      <li><strong>TLS failure with a pin configured</strong> &mdash; <code>ControllerCertThumbprint</code> replaces chain trust for this download. After a controller certificate renewal the pin must be updated, or the download fails while everything else looks healthy.</li>
+      <li><strong>Behind a proxy: the jar downloads but the node never comes online</strong> &mdash; the classic symptom of configuring one side only. The Java agent's own long-lived connection is the <em>JVM's</em>: it follows <code>Proxy:Url</code> only with <code>Proxy:ForAgent</code> on, which a fresh install writes but an upgraded config keeps off. Turn it on (<code>update-secret --silent --merge --use-connection-proxy true</code>) or pass the flags by hand in <code>Jvm:Arguments</code>. The startup log line <em>"Agent JVM: ... proxy from Proxy:Url on/off"</em> says which applies, and any warning about a dropped flag group names the conflicting <code>-D</code> property.</li>
+      <li><strong>Authenticating proxy: the download works, the agent gets <code>407</code></strong> &mdash; the proxy credentials reach the agent only with <code>Proxy:PassCredentials</code> opted in (off by default; read <a href="configuration.html#proxy-credentials">Proxy credentials</a> first). Even then they are withheld, with a startup warning, for a SOCKS or <code>https://</code> proxy and when the controller host is loopback or matched by <code>Proxy:Bypass</code>.</li>
+      <li><strong>TLS <code>PKIX path building failed</code> from the agent, while the download works</strong> &mdash; the JVM does not trust the CA that signed the controller's certificate. By default (<code>TrustStore:Type</code> unset, <code>Windows-ROOT-Auto</code>) the agent trusts the computer's Windows Trusted Root store (<code>Windows-ROOT-LOCALMACHINE</code>) on Java 17.0.17, 21.0.9, 24 or later, and the service identity's current-user store (<code>Windows-ROOT</code>) on older or undetected Java. On the newer Java a trust failure with the computer store relaunches the agent once with the current-user store, which it keeps until the service restarts (a warning says so). The <em>Agent JVM: trust store</em> log line names the store in use. An upgraded version 1 config keeps what it had (<code>Windows-ROOT</code>, the service identity's current-user store, or <code>Off</code>). Check the store the type names: <code>keytool -list -storetype &lt;type&gt;</code> as the service identity. If the CA is missing, import it there, use Java 17.0.17, 21.0.9, 24 or later so the default reads the computer store, or point the agent at it with <code>update-secret --merge --trust-store Windows-ROOT-LOCALMACHINE</code> (an older Java opens that store only when the service account is elevated), or at a file with <code>--trust-store PKCS12 --trust-store-path FILE</code>.</li>
+      <li><strong>A <code>Proxy:Bypass</code> entry seems to be ignored</strong> &mdash; entries are turned into whole-URI anchored regexes for you, because <code>WebProxy.BypassList</code> matches the entire URI rather than the hostname. A pattern written by hand elsewhere as just a host would silently never match. Check the startup line that logs the chosen proxy: the selection is logged in the first few lines of <code>agent.log</code>, so a misrouted download is visible immediately.</li>
+      <li><strong>The service refuses to start with a proxy message</strong> &mdash; deliberate. <code>Proxy:Url</code> is parsed at startup so a malformed address fails loudly instead of looking like an unreachable controller for the next hour. Use <code>host:port</code>, a full URL, empty for the system proxy, or <code>direct</code> to bypass. An address with <code>user:pass@</code> in it is refused too: move the credentials to <code>Proxy:Username</code> / <code>ProxyPassword</code>. Credentials without an explicit proxy, or a user name without a password, also stop the service, with a message that names the setting and never its value.</li>
     </ul>
 
     <h3 id="agent-connects-but-disconnects-randomly">Agent connects but disconnects randomly</h3>
@@ -217,8 +217,8 @@
       <li>The watchdog will auto-recover with exponential backoff. Note a controller that is merely <em>unreachable</em> is retried indefinitely and does not count toward <code>MaxRetries</code> &mdash; only real agent crashes do.</li>
       <li>If <code>Watchdog: Max retries (N) exceeded &mdash; the agent keeps crashing. Stopping the service.</code> appears, consecutive crashes hit the limit and the service <strong>stops itself</strong> so Windows Service Recovery can restart it (see <a href="#service-recovery-windows-level">Service Recovery</a>). Set <code>Recovery:MaxRetries</code> to <code>0</code> for infinite retries. The issue is persistent &mdash; check:
         <ul>
-          <li><code>Connection:AgentName</code> matches the node name in Jenkins <strong>exactly</strong> (case-sensitive)</li>
-          <li><code>Secret:Value</code> is correct (regenerate in Jenkins if unsure)</li>
+          <li><code>AgentName</code> matches the node name in Jenkins <strong>exactly</strong> (case-sensitive)</li>
+          <li><code>Secret</code> is correct (regenerate in Jenkins if unsure)</li>
           <li>Jenkins controller logs for rejection reasons</li>
           <li>Network stability between the agent and controller</li>
         </ul>
@@ -229,18 +229,18 @@
 
     <p>If the agent repeatedly dies and recovers:</p>
     <ul>
-      <li>Enable <code>Logging:DebugMode: true</code> for detailed Java output</li>
+      <li>Enable <code>Logging:Level: true</code> for detailed Java output</li>
       <li>Look for patterns in <code>agent.log</code> &mdash; the watchdog logs exit codes before each restart</li>
-      <li>Common causes: Java OOM (increase heap via <code>Agent:CustomArguments</code>), Jenkins controller restarts, network drops</li>
+      <li>Common causes: Java OOM (increase heap via <code>Remoting:Arguments</code>), Jenkins controller restarts, network drops</li>
     </ul>
 
     <h2 id="debug-mode">Debug Mode</h2>
 
-    <p>Set <code>Logging:DebugMode</code> to <code>true</code> in <code>appsettings.json</code> to enable verbose Java agent output in the log file. This captures all Java stdout/stderr including remoting/JNLP handshake details.</p>
+    <p>Set <code>Logging:Level</code> to <code>true</code> in <code>appsettings.json</code> to enable verbose Java agent output in the log file. This captures all Java stdout/stderr including remoting/JNLP handshake details.</p>
 
     <div class="callout callout-tip">
       <div class="callout-title">No restart needed &mdash; that is the point</div>
-      <p>Save the file and the level changes within a second or two; the service logs <em>&ldquo;Logging:DebugMode changed to true &mdash; log level is now Debug. No restart required.&rdquo;</em> at Warning, so the change is visible in the log and the Event Log with a timestamp.</p>
+      <p>Save the file and the level changes within a second or two; the service logs <em>&ldquo;Logging:Level changed to true &mdash; log level is now Debug. No restart required.&rdquo;</em> at Warning, so the change is visible in the log and the Event Log with a timestamp.</p>
       <p>Restarting to enable debug logging would kill the agent and destroy the state you were trying to observe &mdash; and on a build node, drop a running build. Everything else in the config is still read at startup only. See <a href="configuration.html#live-debug">Configuration &rarr; Live debug logging</a>.</p>
     </div>
 

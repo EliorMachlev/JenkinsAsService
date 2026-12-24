@@ -35,11 +35,17 @@ public class InstallerAgentFoldersAuthoringTests
         Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == Page).Elements(Wix + "Control").ToList();
 
     [Fact]
-    public void The_properties_are_secure_with_no_default_and_no_empty_value_restore()
+    public void The_properties_are_secure_and_only_the_switch_has_a_default()
     {
         var package = Package();
         foreach (var name in Properties)
         {
+            if (WizardChoices.Switches.Contains(name))
+            {
+                WizardChoices.ShouldStartAsDefault(package, name);
+                continue;
+            }
+
             var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
             ((string?)property.Attribute("Secure")).Should().Be("yes", $"{name} must survive the UI-to-execute handoff");
             property.Attribute("Value").Should().BeNull($"{name}: empty is remoting's or the JVM's own default");
@@ -79,7 +85,7 @@ public class InstallerAgentFoldersAuthoringTests
     {
         var values = new Dictionary<string, string>
         {
-            ["JENKINS_INTERNAL_DIR"] = "remoting-int", ["JENKINS_FAIL_IF_WORKDIR_MISSING"] = "1",
+            ["JENKINS_INTERNAL_DIR"] = "remoting-int", ["JENKINS_FAIL_IF_WORKDIR_MISSING"] = "true",
             ["JENKINS_NO_RECONNECT_AFTER"] = "12h", ["JENKINS_TUNNEL"] = "tunnel.example:50000",
             ["JENKINS_JAR_CACHE"] = "jar-cache", ["JENKINS_TEMP_DIR"] = "temp", ["JENKINS_HOME_DIR"] = "home",
         };
@@ -135,17 +141,18 @@ public class InstallerAgentFoldersAuthoringTests
     public void The_page_collects_every_property_inside_its_bounds()
     {
         var controls = PageControls();
-        foreach (var name in Properties)
+        foreach (var name in Properties.Where(n => n != "JENKINS_FAIL_IF_WORKDIR_MISSING"))
         {
             var control = controls.Single(c => (string?)c.Attribute("Property") == name);
-            ((string?)control.Attribute("Type")).Should().Be(name == "JENKINS_FAIL_IF_WORKDIR_MISSING" ? "CheckBox" : "Edit", name);
+            ((string?)control.Attribute("Type")).Should().Be("Edit", name);
         }
 
-        ((string?)controls.Single(c => (string?)c.Attribute("Property") == "JENKINS_FAIL_IF_WORKDIR_MISSING")
-            .Attribute("CheckBoxValue")).Should().Be("1", "ParseBool reads 1 as true and empty as false");
+        WizardChoices.ShouldBeDefaultOnOffList(
+            controls.Single(c => (string?)c.Attribute("Property") == "JAS_FAIL_IF_WORKDIR_MISSING_CHOICE"),
+            "JAS_FAIL_IF_WORKDIR_MISSING_CHOICE");
 
         var bottom = (int)controls.Single(c => Id(c) == "BottomLine").Attribute("Y")!;
-        foreach (var control in controls.Where(c => (string?)c.Attribute("Type") is "Edit" or "CheckBox" or "Text"
+        foreach (var control in controls.Where(c => (string?)c.Attribute("Type") is "Edit" or "CheckBox" or "ComboBox" or "Text"
                                                    && Id(c) is not ("Title" or "Description")))
         {
             var y = (int)control.Attribute("Y")!;

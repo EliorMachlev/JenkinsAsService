@@ -6,7 +6,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// <c>Connection:ProxyUsername</c> / <c>Connection:ProxyPassword</c> (#122): the shared rules, the startup
+/// <c>Proxy:Username</c> / <c>Proxy:Password</c> (#122): the shared rules, the startup
 /// validator, protection at rest with the agent secret's mode, redaction, and the .NET download's credentials.
 /// </summary>
 public class ProxyCredentialTests
@@ -36,7 +36,7 @@ public class ProxyCredentialTests
     [InlineData("none")]
     public void Credentials_need_an_explicit_proxy(string proxy)
     {
-        ProxyCredentialRules.CheckSettings(proxy, "svc", hasPassword: true).Should().Contain("explicit Connection:Proxy");
+        ProxyCredentialRules.CheckSettings(proxy, "svc", hasPassword: true).Should().Contain("explicit Proxy:Url");
     }
 
     [Fact]
@@ -91,8 +91,8 @@ public class ProxyCredentialTests
 
     private static ServiceSettings Settings(string proxy, string username = "", string password = "") => new()
     {
-        Connection = new() { Url = "https://jenkins:8443", Proxy = proxy, ProxyUsername = username, ProxyPassword = password },
-        Secret = new() { Value = "secret" }
+        Url = "https://jenkins:8443", Proxy = { Url = proxy, Username = username, Password = password },
+        Secret = "secret"
     };
 
     [Fact]
@@ -106,7 +106,7 @@ public class ProxyCredentialTests
     public void Validator_refuses_an_unparseable_explicit_proxy()
     {
         var act = () => ServiceSettingsValidator.Validate(Settings("http://"));
-        act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:Proxy*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Proxy:Url*");
     }
 
     [Fact]
@@ -136,14 +136,15 @@ public class ProxyCredentialTests
     [Fact]
     public void Dpapi_protected_password_round_trips_through_the_writer_and_resolver()
     {
-        var stored = SecretWriter.ProcessProtected(
-            ProtectedSetting.ProxyPassword, Sentinel, SecretMode.Dpapi, DpapiScope.Machine, serviceAccount: null);
+        // The writer stores the ciphertext as a dpapi: reference, as SecretWriter's merge does.
+        var stored = SecretReference.Format(SecretMode.Dpapi, DpapiScope.Machine, SecretWriter.ProcessProtected(
+            ProtectedSetting.ProxyPassword, Sentinel, SecretMode.Dpapi, DpapiScope.Machine, serviceAccount: null));
         stored.Should().NotContain(Sentinel, "the password is encrypted at rest");
 
         var settings = new ServiceSettings
         {
-            Connection = new() { ProxyPassword = stored },
-            Secret = new() { Mode = SecretMode.Dpapi, DpapiScope = DpapiScope.Machine }
+            Proxy = { Password = stored },
+            Secret = SecretReference.Format(SecretMode.Dpapi, DpapiScope.Machine, "")
         };
         new SecretResolver().ResolveProtected(settings, ProtectedSetting.ProxyPassword).Should().Be(Sentinel);
     }
@@ -153,12 +154,12 @@ public class ProxyCredentialTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { ProxyPassword = "not-valid-base64!!!" },
-            Secret = new() { Mode = SecretMode.Dpapi }
+            Proxy = { Password = "dpapi:not-valid-base64!!!" },
+            Secret = SecretReference.Format(SecretMode.Dpapi, DpapiScope.Machine, "")
         };
 
         var act = () => new SecretResolver().ResolveProtected(settings, ProtectedSetting.ProxyPassword);
-        act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:ProxyPassword*not valid Base64*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Proxy:Password*not valid Base64*");
     }
 
     [Fact]

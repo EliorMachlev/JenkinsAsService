@@ -43,7 +43,7 @@ public class SanitizeEnvironmentTests
     {
         var env = SampleEnv();
 
-        EnvironmentSanitizer.Apply(env, extraAllowed: "GRADLE_USER_HOME;MAVEN_OPTS");
+        EnvironmentSanitizer.Apply(env, extraAllowed: ["GRADLE_USER_HOME", "MAVEN_OPTS"]);
 
         env.Should().ContainKey("GRADLE_USER_HOME");
         env.Should().NotContainKey("JENKINS_SECRET");
@@ -57,7 +57,7 @@ public class SanitizeEnvironmentTests
     {
         var env = SampleEnv();
 
-        EnvironmentSanitizer.Apply(env, allowed);
+        EnvironmentSanitizer.Apply(env, [allowed]);
 
         env.Should().ContainKey("GRADLE_USER_HOME");
     }

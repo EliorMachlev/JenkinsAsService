@@ -3,7 +3,7 @@
 namespace JenkinsAsService;
 
 /// <summary>
-/// CPU priority class of the agent and every build process under it (<c>Agent:PriorityClass</c>), applied through
+/// CPU priority class of the agent and every build process under it (<c>Limits:Priority</c>), applied through
 /// the agent's job object. Nothing above Normal: a build outranking interactive work is never wanted, and raising
 /// a job's priority needs a privilege the service account may not hold.
 /// </summary>
@@ -25,16 +25,16 @@ public enum AgentPriority
 /// <param name="CpuRatePercent">The hard CPU cap of the whole job, percent of the machine; 0 = none.</param>
 public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, int CpuRatePercent)
 {
-    /// <summary>Largest accepted <c>Agent:JobMemoryLimitMb</c>: 1 TiB in MB, far above any build host.</summary>
+    /// <summary>Largest accepted <c>Limits:MemoryMb</c>: 1 TiB in MB, far above any build host.</summary>
     internal const int MaxMemoryLimitMb = 1024 * 1024;
 
     /// <summary>
-    /// Largest <c>Agent:JobMemoryLimitMb</c> a 32-bit (x86) service can apply: the job object takes the cap as a
+    /// Largest <c>Limits:MemoryMb</c> a 32-bit (x86) service can apply: the job object takes the cap as a
     /// pointer-sized byte count, which tops out just under 4 GiB, so 4096 MB would wrap to 0.
     /// </summary>
     internal const int MaxMemoryLimitMb32Bit = 4095;
 
-    /// <summary>The largest <c>Agent:JobMemoryLimitMb</c> this process can apply.</summary>
+    /// <summary>The largest <c>Limits:MemoryMb</c> this process can apply.</summary>
     internal static int EffectiveMaxMemoryLimitMb => MaxMemoryLimitMbFor(IntPtr.Size);
 
     /// <summary>The largest cap a process with pointers of <paramref name="pointerSize"/> bytes can apply.</summary>
@@ -42,14 +42,14 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
         pointerSize == 4 ? MaxMemoryLimitMb32Bit : MaxMemoryLimitMb;
 
     /// <summary>
-    /// The accepted <c>Agent:JobMemoryLimitMb</c> values in words, for messages: 0, or 64 MB to
+    /// The accepted <c>Limits:MemoryMb</c> values in words, for messages: 0, or 64 MB to
     /// <see cref="EffectiveMaxMemoryLimitMb"/>, naming the 32-bit cap when it is the one that applies.
     /// </summary>
     internal static string MemoryLimitRange(int maxMb) =>
         $"0 (no cap) or a whole number of MB from {MinMemoryLimitMb} to {maxMb}"
         + (maxMb == MaxMemoryLimitMb32Bit ? ", the most a 32-bit (x86) installation can apply" : "");
 
-    /// <summary>Smallest non-zero <c>Agent:JobMemoryLimitMb</c>: below it a JVM cannot even start.</summary>
+    /// <summary>Smallest non-zero <c>Limits:MemoryMb</c>: below it a JVM cannot even start.</summary>
     internal const int MinMemoryLimitMb = 64;
 
     /// <summary>No limit: the job holds the tree for the graceful stop only.</summary>
@@ -59,11 +59,11 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     public bool Any => Priority != AgentPriority.Normal || MemoryLimitMb > 0 || CpuRatePercent > 0;
 
     /// <summary>The limits of <paramref name="agent"/>.</summary>
-    internal static AgentJobLimits From(AgentSettings agent) =>
-        new(agent.PriorityClass, agent.JobMemoryLimitMb, agent.CpuRatePercent);
+    internal static AgentJobLimits From(ServiceSettings agent) =>
+        new(agent.Limits.Priority, agent.Limits.MemoryMb, agent.Limits.CpuPercent);
 
     /// <summary>
-    /// True when <paramref name="value"/> is a valid <c>Agent:JobMemoryLimitMb</c>: 0 (none) or 64 MB to 1 TiB,
+    /// True when <paramref name="value"/> is a valid <c>Limits:MemoryMb</c>: 0 (none) or 64 MB to 1 TiB,
     /// or to <see cref="MaxMemoryLimitMb32Bit"/> in a 32-bit process.
     /// </summary>
     internal static bool IsValidMemoryLimit(int value) => IsValidMemoryLimit(value, EffectiveMaxMemoryLimitMb);
@@ -72,13 +72,13 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     internal static bool IsValidMemoryLimit(int value, int maxMb) =>
         value == 0 || (value >= MinMemoryLimitMb && value <= maxMb);
 
-    /// <summary>What <c>Agent:CpuRatePercent</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Limits:CpuPercent</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string CpuRateFormat = "0 (no cap) or a whole number from 1 to 100 (percent of the machine)";
 
-    /// <summary>The <c>Agent:PriorityClass</c> values for messages, from the enum so a new one cannot be left out.</summary>
+    /// <summary>The <c>Limits:Priority</c> values for messages, from the enum so a new one cannot be left out.</summary>
     internal static readonly string PriorityNames = OrList(Enum.GetNames<AgentPriority>());
 
-    /// <summary>True when <paramref name="value"/> is a valid <c>Agent:CpuRatePercent</c>: 0 (none) or 1-100.</summary>
+    /// <summary>True when <paramref name="value"/> is a valid <c>Limits:CpuPercent</c>: 0 (none) or 1-100.</summary>
     internal static bool IsValidCpuRate(int value) => value is >= 0 and <= 100;
 
     /// <summary>

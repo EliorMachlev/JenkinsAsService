@@ -29,7 +29,7 @@ internal sealed record AgentLaunchInputs(
 /// Builds the java.exe command line and environment for one agent launch (#166 D11), and writes the launch files
 /// it references: the secret, CA certificate, WebSocket header, HTTP credential and proxy credential argument
 /// files (<see cref="AgentSecretFile"/>, ACL-restricted, deleted by the worker at start, stop and exit). Secrets
-/// reach the agent only through those files unless <c>Secret:ViaFile</c> is off, and the logged command line is
+/// reach the agent only through those files unless <c>Inbound:SecretViaFile</c> is off, and the logged command line is
 /// redacted.
 /// </summary>
 internal sealed class AgentCommandLine
@@ -55,7 +55,7 @@ internal sealed class AgentCommandLine
     // The transport of the launch being built; set by Build.
     private ConnectionMethod _effectiveMethod;
 
-    // Agent:JvmArguments conflicts are said once per service run: the settings are startup-only.
+    // Jvm:Arguments conflicts are said once per service run: the settings are startup-only.
     private bool _jvmOptionConflictsLogged;
 
     public AgentCommandLine(ServiceSettings settings, AgentLaunchInputs inputs, AgentConnectionSecrets secrets, ILogger logger)
@@ -73,7 +73,7 @@ internal sealed class AgentCommandLine
         var jarPath = Path.Combine(_inputs.AgentDir, JarFilename);
         // Trimmed as Uri.TryCreate trims it when the URL is validated, probed and used for the download: a stray space
         // would otherwise reach remoting's -url and fail every controller request.
-        var normalizedUrl = $"{_settings.Connection.Url.Trim().TrimEnd(TrailingSlash)}{UrlPathSeparator}";
+        var normalizedUrl = $"{_settings.Url.Trim().TrimEnd(TrailingSlash)}{UrlPathSeparator}";
 
         var psi = new ProcessStartInfo(_inputs.JavaExe)
         {
@@ -89,15 +89,15 @@ internal sealed class AgentCommandLine
         // Strip the inherited service environment so build secrets can't leak into untrusted pipeline
         // scripts running inside the agent. UseShellExecute = false pre-populates psi.Environment with
         // the parent block; we deny-by-default and keep only what Java + tooling need.
-        if (_settings.Hardening.SanitizeEnvironment)
+        if (_settings.Environment.Sanitize)
         {
-            EnvironmentSanitizer.Apply(psi.Environment, _settings.Hardening.AllowedEnvironmentVariables);
+            EnvironmentSanitizer.Apply(psi.Environment, _settings.Environment.Allowed);
         }
 
         // Whatever the sanitizer keeps: the variables this service's own secrets live in are never the agent's.
         RemoveSecretVariables(psi.Environment, _settings);
 
-        // After the sanitizer, so the build steps the agent starts use Agent:TempDirectory whatever it keeps.
+        // After the sanitizer, so the build steps the agent starts use Folders:Temp whatever it keeps.
         if (_inputs.Folders.TempDir is { } tempDir)
         {
             psi.Environment[TempVariable] = tempDir;
@@ -118,8 +118,8 @@ internal sealed class AgentCommandLine
     {
         // JVM options must precede -jar: after it the JVM passes everything to the agent as program arguments.
         // The derived network flags first (AgentProxyJvmOptions has already dropped any group the operator sets by
-        // hand), then the native settings (MaxHeap, ExitOnOutOfMemory, HeapDumpOnOutOfMemory, Encoding), then the
-        // operator's JvmArguments; an option both would set is emitted once, from JvmArguments.
+        // hand), then the native settings (MaxHeap, OnOutOfMemory, Encoding), then the
+        // operator's Jvm:Arguments; an option both would set is emitted once, from Jvm:Arguments.
         foreach (var arg in _inputs.JvmPlan.Arguments)
         {
             psi.ArgumentList.Add(arg);
@@ -142,7 +142,7 @@ internal sealed class AgentCommandLine
         }
 
         // Decode the agent's output in the charset the options above made it write; left at the default when
-        // no encoding is configured or JvmArguments overrode one of its options (then it is not ours to know).
+        // no encoding is configured or Jvm:Arguments overrode one of its options (then it is not ours to know).
         if (AgentJvmOptions.ResolveOutputEncoding(jvm.OutputEncoding) is { } outputEncoding)
         {
             psi.StandardOutputEncoding = outputEncoding;
@@ -176,18 +176,18 @@ internal sealed class AgentCommandLine
         }
         else
         {
-            if (!string.IsNullOrWhiteSpace(_settings.Connection.Tunnel))
+            if (!string.IsNullOrWhiteSpace(_settings.Inbound.Tunnel))
             {
                 // Direct TCP only: remoting refuses -tunnel together with -webSocket (Auto alternates the two).
                 psi.ArgumentList.Add(AgentRemotingOptions.TunnelOption);
-                psi.ArgumentList.Add(_settings.Connection.Tunnel.Trim());
+                psi.ArgumentList.Add(_settings.Inbound.Tunnel.Trim());
             }
 
             if (_secrets.HasHttpCredentials)
             {
                 // Direct TCP only as well: remoting refuses -credentials together with -webSocket.
                 psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.HttpCredentialsFileName,
-                    AgentConnectionOptions.CredentialsArgumentFile(_settings.Connection.HttpUsername, _secrets.HttpPassword)));
+                    AgentConnectionOptions.CredentialsArgumentFile(_settings.HttpAuth.Username, _secrets.HttpPassword)));
             }
         }
 
@@ -200,12 +200,12 @@ internal sealed class AgentCommandLine
         {
             psi.ArgumentList.Add(AgentRemotingOptions.NoReconnectOption);
         }
-        else if (!string.IsNullOrWhiteSpace(_settings.Agent.NoReconnectAfter))
+        else if (!string.IsNullOrWhiteSpace(_settings.Remoting.NoReconnectAfter))
         {
             // A fixed transport keeps remoting's own reconnect loop; this bounds it, after which the agent exits
             // and the watchdog restarts it like any other exit.
             psi.ArgumentList.Add(AgentRemotingOptions.NoReconnectAfterOption);
-            psi.ArgumentList.Add(_settings.Agent.NoReconnectAfter.Trim());
+            psi.ArgumentList.Add(_settings.Remoting.NoReconnectAfter.Trim());
         }
 
         foreach (var arg in _inputs.CustomArguments)
@@ -218,18 +218,18 @@ internal sealed class AgentCommandLine
     // -jnlpUrl, which forbids -name (the JNLP file names the agent) and takes its URL from the controller instead.
     private void AddEndpointArguments(ProcessStartInfo psi, string normalizedUrl)
     {
-        var connection = _settings.Connection;
+        var inbound = _settings.Inbound;
         switch (_inputs.Endpoint)
         {
             case AgentEndpoint.Direct:
                 psi.ArgumentList.Add(AgentConnectionOptions.DirectOption);
-                psi.ArgumentList.Add(connection.Direct.Trim());
+                psi.ArgumentList.Add(inbound.Direct.Trim());
                 psi.ArgumentList.Add(AgentConnectionOptions.InstanceIdentityOption);
-                psi.ArgumentList.Add(connection.InstanceIdentity.Trim());
+                psi.ArgumentList.Add(inbound.InstanceIdentity.Trim());
                 break;
             case AgentEndpoint.JnlpUrl:
                 psi.ArgumentList.Add(AgentConnectionOptions.JnlpUrlOption);
-                psi.ArgumentList.Add(connection.JnlpUrl.Trim());
+                psi.ArgumentList.Add(inbound.JnlpUrl.Trim());
                 break;
             default:
                 psi.ArgumentList.Add(AgentRemotingOptions.UrlOption);
@@ -269,14 +269,13 @@ internal sealed class AgentCommandLine
     // The work-directory options of agent.jar: -internalDir, -failIfWorkDirIsMissing and -jar-cache.
     private void AddRemotingArguments(ProcessStartInfo psi)
     {
-        var agent = _settings.Agent;
-        if (!string.IsNullOrWhiteSpace(agent.InternalDir))
+        if (!string.IsNullOrWhiteSpace(_settings.Folders.Internal))
         {
             psi.ArgumentList.Add(AgentRemotingOptions.InternalDirOption);
-            psi.ArgumentList.Add(agent.InternalDir.Trim());
+            psi.ArgumentList.Add(_settings.Folders.Internal.Trim());
         }
 
-        if (agent.FailIfWorkDirIsMissing)
+        if (_settings.Remoting.FailIfWorkDirIsMissing)
         {
             psi.ArgumentList.Add(AgentRemotingOptions.FailIfWorkDirIsMissingOption);
         }
@@ -293,17 +292,17 @@ internal sealed class AgentCommandLine
         // Prepared (created, ACL-restricted, pruned to the newest dumps) before every start, so the folder the
         // JVM is pointed at exists and a crash loop cannot fill the disk with dumps. Null when the folder is not
         // trusted, which turns dumps off for the run (Build emits nothing without a folder).
-        var heapDumpDirectory = _settings.Agent.HeapDumpOnOutOfMemory
+        var heapDumpDirectory = _settings.Jvm.HeapDumpOnOutOfMemory
             ? HeapDumpDirectory.Prepare(_inputs.DataDir, msg => _logger.LogWarning("{Warning}", msg))
             : null;
-        if (!_settings.Agent.HeapDumpOnOutOfMemory)
+        if (!_settings.Jvm.HeapDumpOnOutOfMemory)
         {
             // Switched off: dumps from earlier runs hold the agent's heap (and its secret), so do not leave them.
             HeapDumpDirectory.Clear(_inputs.DataDir, msg => _logger.LogWarning("{Warning}", msg));
         }
 
         var jvm = AgentJvmOptions.Build(
-            _settings.Agent, _inputs.JavaMajor, heapDumpDirectory, userJvmArguments, _inputs.Folders.TempDir, _inputs.Folders.HomeDir, _settings.Remoting);
+            _settings.Jvm, _inputs.JavaMajor, heapDumpDirectory, userJvmArguments, _inputs.Folders.TempDir, _inputs.Folders.HomeDir, _settings.Remoting);
 
         // Once per service run: the settings are startup-only, so every restart would repeat the same lines.
         if (!_jvmOptionConflictsLogged)
@@ -313,7 +312,7 @@ internal sealed class AgentCommandLine
             {
                 _logger.LogWarning(
                     "{Setting} is overridden by {Flag} in {Source}; that value is used",
-                    conflict.Setting, conflict.Flag, ConfigKeys.Agent.JvmArgumentsPath);
+                    conflict.Setting, conflict.Flag, ConfigKeys.Jvm.ArgumentsPath);
             }
         }
 
@@ -321,22 +320,18 @@ internal sealed class AgentCommandLine
     }
 
     /// <summary>
-    /// Under <see cref="SecretMode.EnvironmentVariable"/> the agent secret and the protected connection settings are
-    /// machine variables (the stored values are their names), which the service inherits like any other. The
-    /// resolver reads them from the machine store, so the agent never needs them; passed on, every build step could
-    /// read the secret the launch files keep off the command line. Removed even with sanitization off or the name
-    /// allow-listed. Names compare case-insensitively, as Windows does.
+    /// A secret stored as <c>env:NAME</c> (<see cref="SecretMode.EnvironmentVariable"/>) is a machine variable, which
+    /// the service inherits like any other. The resolver reads it from the machine store, so the agent never needs
+    /// it; passed on, every build step could read the secret the launch files keep off the command line. Removed even
+    /// with sanitization off or the name allow-listed. Names compare case-insensitively, as Windows does.
     /// </summary>
     internal static void RemoveSecretVariables(IDictionary<string, string?> environment, ServiceSettings settings)
     {
-        if (settings.Secret.Mode != SecretMode.EnvironmentVariable)
-        {
-            return;
-        }
-
-        var names = ProtectedSetting.All.Select(p => p.StoredValue(settings.Connection))
-            .Prepend(settings.Secret.Value)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
+        var names = ProtectedSetting.All.Select(p => p.StoredValue(settings))
+            .Prepend(settings.Secret)
+            .Select(SecretReference.Parse)
+            .Where(r => r.Mode == SecretMode.EnvironmentVariable && !r.IsEmpty)
+            .Select(r => r.Payload.Trim())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var key in environment.Keys.Where(names.Contains).ToList())
         {
@@ -381,12 +376,12 @@ internal sealed class AgentCommandLine
 
     /// <summary>
     /// Returns the value passed after <c>-secret</c>: either <c>@&lt;file&gt;</c> (default, keeps the secret
-    /// off the process command line) or the raw secret when <see cref="SecretSettings.ViaFile"/>
+    /// off the process command line) or the raw secret when <see cref="InboundSettings.SecretViaFile"/>
     /// is disabled.
     /// </summary>
     private string ResolveSecretArgument()
     {
-        if (!_settings.Secret.ViaFile)
+        if (!_settings.Inbound.SecretViaFile)
         {
             return _secrets.AgentSecret;
         }
@@ -396,7 +391,7 @@ internal sealed class AgentCommandLine
 
     /// <summary>
     /// Returns <c>@&lt;file&gt;</c>: a java argument file holding <c>-DproxyCredentials=user:password</c>, written
-    /// with the secret file's ACL. Always a file, whatever <see cref="SecretSettings.ViaFile"/> says: remoting has no
+    /// with the secret file's ACL. Always a file, whatever <see cref="InboundSettings.SecretViaFile"/> says: remoting has no
     /// file form for <c>-proxyCredentials</c>, so the alternative is the process table, and every JDK that runs a
     /// current agent (9+) expands argument files. The path is not a secret; the file is deleted at shutdown.
     /// </summary>
@@ -404,6 +399,6 @@ internal sealed class AgentCommandLine
     {
         return SecretFileArgPrefix + AgentSecretFile.Write(
             _inputs.DataDir, AgentSecretFile.ProxyCredentialsFileName,
-            AgentProxyJvmOptions.ProxyCredentialsArgumentFile(_settings.Connection.ProxyUsername, _secrets.ProxyPassword));
+            AgentProxyJvmOptions.ProxyCredentialsArgumentFile(_settings.Proxy.Username, _secrets.ProxyPassword));
     }
 }

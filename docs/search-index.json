@@ -110,7 +110,7 @@
       {
         "title": "Graceful stop and system shutdown",
         "url": "configuration.html#graceful-stop",
-        "keywords": ["stop timeout", "StopTimeoutSeconds", "graceful", "ctrl+c", "pre-shutdown", "preshutdown", "shutdown", "reboot", "job object"]
+        "keywords": ["stop timeout", "StopTimeout", "graceful", "ctrl+c", "pre-shutdown", "preshutdown", "shutdown", "reboot", "job object"]
       },
       {
         "title": "Config migration on MSI upgrade",

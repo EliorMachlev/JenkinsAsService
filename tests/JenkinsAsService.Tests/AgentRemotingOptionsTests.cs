@@ -4,7 +4,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// The value rules behind Agent:InternalDir, Agent:NoReconnectAfter and Connection:Tunnel. Each mirrors what
+/// The value rules behind Folders:Internal, Remoting:NoReconnectAfter and Inbound:Tunnel. Each mirrors what
 /// agent.jar accepts (jenkinsci/remoting WorkDirManager, DurationStyle, HostPort): a value passed here and then
 /// refused by the agent shows only as a crash loop.
 /// </summary>
@@ -132,7 +132,7 @@ public sealed class AgentRemotingOptionsTests
     [Fact]
     public void A_direct_endpoint_without_a_port_is_not_probed() =>
         FluentActions.Invoking(() => JenkinsAgentWorker.DirectTarget("jenkins:"))
-            .Should().Throw<ArgumentException>().WithMessage($"*{ConfigKeys.Connection.DirectPath}*");
+            .Should().Throw<ArgumentException>().WithMessage($"*{ConfigKeys.Inbound.DirectPath}*");
 
     [Fact]
     public void Custom_arguments_override_the_work_directory_options_last_one_winning()
@@ -168,7 +168,7 @@ public sealed class AgentRemotingOptionsTests
         var problem = AgentRemotingOptions.OverridesProblem(
             new AgentRemotingOptions.CustomOverrides(workDir, internalDir, jarCache, false));
 
-        problem.Should().NotBeNull().And.Contain(ConfigKeys.Agent.CustomArgumentsPath).And.Contain(option);
+        problem.Should().NotBeNull().And.Contain(ConfigKeys.Remoting.ArgumentsPath).And.Contain(option);
         problem.Should().NotContain("\0").And.NotContain("\t", "the value is not echoed");
     }
 

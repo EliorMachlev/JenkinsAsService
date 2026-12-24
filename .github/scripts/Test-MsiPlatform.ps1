@@ -203,7 +203,7 @@ foreach ($package in $packages) {
 }
 
 # The verification escape hatch, end to end through the BUILT tables. update-secret verifies the URL and Java
-# path it writes and fails the install on a bad one, so JENKINS_SKIP_VERIFICATION=1 has to reach both custom
+# path it writes and fails the install on a bad one, so JENKINS_SKIP_VERIFICATION=true has to reach both custom
 # actions that can write them: WriteConfig (fresh install) and UpgradeConfig (its repair-write). It travels as
 # the private JasSkipVerificationArg, set to the flag by a type-51 row that must run in the EXECUTE sequence
 # before either is formatted - a /quiet install runs nothing else, and CI's real installs depend on it.

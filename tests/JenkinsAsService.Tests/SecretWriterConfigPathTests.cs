@@ -51,8 +51,8 @@ public class SecretWriterConfigPathTests : IDisposable
 
     private string ExpectedConfig => Path.Combine(_tempDir, ConfigKeys.FileName);
 
-    private JsonElement Jenkins() =>
-        JsonDocument.Parse(File.ReadAllText(ExpectedConfig)).RootElement.GetProperty(ConfigKeys.Section);
+    private JsonElement Config() =>
+        JsonDocument.Parse(File.ReadAllText(ExpectedConfig)).RootElement;
 
     [Theory]
     [MemberData(nameof(TrailingSeparator))]
@@ -73,9 +73,9 @@ public class SecretWriterConfigPathTests : IDisposable
         SecretWriter.MergeConfig(Base(trailingSeparator), new ConfigMergeFields { MaxRetries = 3 });
 
         Directory.GetFiles(_tempDir).Should().ContainSingle().Which.Should().Be(ExpectedConfig);
-        Jenkins().GetProperty(ConfigKeys.Agent.Name).GetProperty(ConfigKeys.Agent.DataDirectory).GetString()
+        Config().GetProperty(ConfigKeys.Folders.Name).GetProperty(ConfigKeys.Folders.Data).GetString()
             .Should().Be(@"D:\JenkinsData");
-        Jenkins().GetProperty(ConfigKeys.Recovery.Name).GetProperty(ConfigKeys.Recovery.MaxRetries).GetInt32()
+        Config().GetProperty(ConfigKeys.Recovery.Name).GetProperty(ConfigKeys.Recovery.MaxRetries).GetInt32()
             .Should().Be(3);
     }
 
@@ -85,11 +85,11 @@ public class SecretWriterConfigPathTests : IDisposable
     {
         File.WriteAllText(ExpectedConfig, """{"Jenkins":{"Secret":{"Value":"keep"}}}""");
 
-        var (added, _) = SecretWriter.NormalizeConfig(Base(trailingSeparator));
+        var (upgraded, _) = SecretWriter.NormalizeConfig(Base(trailingSeparator));
 
-        added.Should().NotBeEmpty();
+        upgraded.Should().BeTrue("a version 1 file is rewritten in the version 2 layout");
         Directory.GetFiles(_tempDir).Should().ContainSingle().Which.Should().Be(ExpectedConfig);
-        Jenkins().GetProperty(ConfigKeys.Secret.Name).GetProperty(ConfigKeys.Secret.Value).GetString()
+        Config().GetProperty(ConfigKeys.Secret).GetString()
             .Should().Be("keep");
     }
 }

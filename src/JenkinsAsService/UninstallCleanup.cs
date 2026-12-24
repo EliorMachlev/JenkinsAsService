@@ -157,7 +157,7 @@ internal static class UninstallCleanup
     /// <summary>
     /// Whether <paramref name="path"/> is safe to delete recursively.
     /// <para>
-    /// <c>Agent:DataDirectory</c> is operator-supplied, and this runs as SYSTEM during uninstall with a
+    /// <c>Folders:Data</c> is operator-supplied, and this runs as SYSTEM during uninstall with a
     /// recursive delete — the one place in this product where a bad config value could take the machine with
     /// it. A path is rejected unless it is absolute, is not a drive root, sits at least two levels below the
     /// root (so <c>C:\Data</c> is refused), is not a well-known system directory, does not lie inside

@@ -9,7 +9,8 @@ namespace JenkinsAsService.Tests;
 /// which is how the bundle passes one the operator did not set. Until 2026-12 the Security / Advanced Options
 /// properties (JENKINS_EDEP among them) were not forwarded at all, so the .exe dropped them silently; forwarding
 /// them as they were would have switched JENKINS_VIA_FILE and JENKINS_SANITIZE_ENV off, because both were
-/// checkbox properties with a default of 1 and an empty checkbox property is "unchecked".
+/// checkbox properties with a default of 1 and an empty checkbox property is "unchecked". Both now start as
+/// "default" (the key is left out, so the release default, on, applies), and the wizard shows Default / On / Off.
 /// </summary>
 public class InstallerBundleForwardingAuthoringTests
 {
@@ -94,7 +95,7 @@ public class InstallerBundleForwardingAuthoringTests
     [Theory]
     [InlineData("JENKINS_VIA_FILE")]
     [InlineData("JENKINS_SANITIZE_ENV")]
-    public void A_default_on_protection_forwarded_empty_is_written_on(string name)
+    public void A_default_on_protection_forwarded_empty_takes_the_release_default(string name)
     {
         var restore = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == name);
         var props = new Dictionary<string, string?> { [name] = "" };
@@ -106,7 +107,11 @@ public class InstallerBundleForwardingAuthoringTests
         var parsed = Parse(name == "JENKINS_VIA_FILE" ? "WriteAdvanced1" : "WriteAdvanced2", props);
 
         parsed.Failed.Should().BeFalse();
-        (name == "JENKINS_VIA_FILE" ? parsed.Fields.ViaFile : parsed.Fields.SanitizeEnvironment).Should().BeTrue();
+        var member = name == "JENKINS_VIA_FILE" ? nameof(ConfigMergeFields.ViaFile) : nameof(ConfigMergeFields.SanitizeEnvironment);
+        (name == "JENKINS_VIA_FILE" ? parsed.Fields.ViaFile : parsed.Fields.SanitizeEnvironment).Should().BeNull();
+        parsed.Fields.Defaulted.Should().Contain(member, "the key is left out, so the release default applies");
+        (name == "JENKINS_VIA_FILE" ? new InboundSettings().SecretViaFile : new EnvironmentSettings().Sanitize)
+            .Should().BeTrue("the release default of both protections is on");
     }
 
     [Theory]
@@ -119,48 +124,60 @@ public class InstallerBundleForwardingAuthoringTests
                 "an empty checkbox property is 'unchecked', so an unset forwarded value would turn it off");
     }
 
-    [Theory]
-    [InlineData(null, true)]
-    [InlineData("", true)]
-    [InlineData("1", true)]
-    [InlineData("true", true)]
-    [InlineData("0", false)]
-    [InlineData("false", false)]
-    [InlineData("No", false)]
-    [InlineData("OFF", false)]
-    public void The_boxes_are_ticked_unless_the_incoming_property_says_off(string? incoming, bool ticked)
+    [Fact]
+    public void Each_protection_is_a_default_on_off_list()
     {
-        foreach (var (box, property) in Boxes)
+        foreach (var (dialog, choice, _) in Choices)
         {
-            var seed = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == box);
-            ((string?)seed.Attribute("Sequence")).Should().Be("ui");
-            var props = new Dictionary<string, string?> { [property] = incoming };
-
-            MsiCondition.Evaluate((string)seed.Attribute("Condition")!, n => props.GetValueOrDefault(n))
-                .Should().Be(ticked, $"{property}='{incoming}'");
+            var control = Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == dialog)
+                .Elements(Wix + "Control").Single(c => (string?)c.Attribute("Property") == choice);
+            WizardChoices.ShouldBeDefaultOnOffList(control, choice);
         }
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Next_writes_1_or_0_which_update_secret_reads_back(bool ticked)
+    [InlineData(null, "Default")]
+    [InlineData("", "Default")]
+    [InlineData("default", "Default")]
+    [InlineData("true", "On")]
+    [InlineData("TRUE", "On")]
+    [InlineData("false", "Off")]
+    [InlineData("False", "Off")]
+    public void The_lists_start_from_the_incoming_property(string? incoming, string shown)
+    {
+        foreach (var (_, choice, property) in Choices)
+        {
+            WizardChoices.Seed(choice, new Dictionary<string, string?> { [property] = incoming })
+                .Should().Be(shown, $"{property}='{incoming}'");
+        }
+    }
+
+    [Theory]
+    [InlineData("Default")]
+    [InlineData("On")]
+    [InlineData("Off")]
+    public void Next_writes_default_true_or_false_which_update_secret_reads_back(string shown)
     {
         var props = new Dictionary<string, string?>
         {
-            ["JAS_VIA_FILE_BOX"] = ticked ? "1" : null,
-            ["JAS_SANITIZE_ENV_BOX"] = ticked ? "1" : null,
+            ["JAS_VIA_FILE_CHOICE"] = shown,
+            ["JAS_SANITIZE_ENV_CHOICE"] = shown,
         };
 
         RunNext("SecurityOptionsDlg", props);
         RunNext("AdvancedOptionsDlg", props);
 
+        props["JENKINS_VIA_FILE"].Should().Be(WizardChoices.Expected(shown));
+        props["JENKINS_SANITIZE_ENV"].Should().Be(WizardChoices.Expected(shown));
         var one = Parse("WriteAdvanced1", props);
         var two = Parse("WriteAdvanced2", props);
         one.Failed.Should().BeFalse();
         two.Failed.Should().BeFalse();
-        one.Fields.ViaFile.Should().Be(ticked);
-        two.Fields.SanitizeEnvironment.Should().Be(ticked);
+        bool? expected = shown switch { "On" => true, "Off" => false, _ => null };
+        one.Fields.ViaFile.Should().Be(expected);
+        two.Fields.SanitizeEnvironment.Should().Be(expected);
+        one.Fields.Defaulted.Contains(nameof(ConfigMergeFields.ViaFile)).Should().Be(shown == "Default");
+        two.Fields.Defaulted.Contains(nameof(ConfigMergeFields.SanitizeEnvironment)).Should().Be(shown == "Default");
     }
 
     [Theory]
@@ -172,27 +189,33 @@ public class InstallerBundleForwardingAuthoringTests
         var leave = publishes.Single(p => (string?)p.Attribute("Event") == "NewDialog");
 
         publishes.Where(p => (string?)p.Attribute("Property") == property)
-            .Should().HaveCount(2).And.OnlyContain(p => (int)p.Attribute("Order")! < (int)leave.Attribute("Order")!);
+            .Should().HaveCount(3).And.OnlyContain(p => (int)p.Attribute("Order")! < (int)leave.Attribute("Order")!);
     }
 
-    [Fact]
-    public void The_allowed_env_field_follows_the_sanitize_box()
+    [Theory]
+    [InlineData("Default", true)]
+    [InlineData("On", true)]
+    [InlineData("Off", false)]
+    public void The_allowed_env_field_follows_the_sanitize_list(string shown, bool enabled)
     {
         var page = Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg");
+        var props = new Dictionary<string, string?> { ["JAS_SANITIZE_ENV_CHOICE"] = shown };
         foreach (var id in new[] { "EnvLabel", "EnvEdit" })
         {
             var control = page.Elements(Wix + "Control").Single(c => Id(c) == id);
-            ((string?)control.Attribute("EnableCondition")).Should().Be("JAS_SANITIZE_ENV_BOX");
-            ((string?)control.Attribute("DisableCondition")).Should().Be("NOT JAS_SANITIZE_ENV_BOX");
+            MsiCondition.Evaluate((string)control.Attribute("EnableCondition")!, n => props.GetValueOrDefault(n))
+                .Should().Be(enabled, id);
+            MsiCondition.Evaluate((string)control.Attribute("DisableCondition")!, n => props.GetValueOrDefault(n))
+                .Should().Be(!enabled, id);
         }
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────
 
-    private static readonly (string Box, string Property)[] Boxes =
+    private static readonly (string Dialog, string Choice, string Property)[] Choices =
     [
-        ("JAS_VIA_FILE_BOX", "JENKINS_VIA_FILE"),
-        ("JAS_SANITIZE_ENV_BOX", "JENKINS_SANITIZE_ENV"),
+        ("SecurityOptionsDlg", "JAS_VIA_FILE_CHOICE", "JENKINS_VIA_FILE"),
+        ("AdvancedOptionsDlg", "JAS_SANITIZE_ENV_CHOICE", "JENKINS_SANITIZE_ENV"),
     ];
 
     private static IEnumerable<XElement> Next(string dialog) =>

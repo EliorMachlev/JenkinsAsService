@@ -4,10 +4,10 @@ namespace JenkinsAsService;
 
 /// <summary>
 /// The <c>configure-recovery</c> CLI command: sets the SCM failure actions on the installed service, plus the
-/// SCM-level lifecycle settings from <c>Jenkins:Service</c> (pre-shutdown timeout, delayed auto-start,
+/// SCM-level lifecycle settings from <c>Service</c> (pre-shutdown timeout, delayed auto-start,
 /// dependencies). A verb because the MSI invokes it as an EXE custom action (see the installer .wixproj), and
 /// because an operator needs it after a manual install, to restore actions someone has cleared, or to apply an
-/// edit to <c>Jenkins:Service</c> - the service cannot change its own SCM configuration.
+/// edit to <c>Service</c> - the service cannot change its own SCM configuration.
 /// </summary>
 internal static class ConfigureRecoveryCommand
 {
@@ -26,19 +26,19 @@ internal static class ConfigureRecoveryCommand
         agent; these actions cover the service process itself dying, and the case where the watchdog gives
         up after Recovery:MaxRetries and stops the service deliberately so SCM can take over.
 
-        It also applies the Jenkins:Service settings that live in the SCM rather than in the service, read
-        from appsettings.json beside this exe:
-          Service:StopTimeoutSeconds   sets the pre-shutdown timeout (the stop timeout plus 15 s), how long a
-                                       system shutdown waits for the agent to stop
+        It also applies the Service settings that live in the SCM rather than in the service, read from
+        appsettings.json beside this exe:
+          Service:StopTimeout          sets the pre-shutdown timeout (the stop timeout plus 15 s), how long a
+                                       system shutdown waits for the agent to stop (a duration such as 30s)
           Service:DelayedAutoStart     delayed automatic start (true/false)
-          Service:Dependencies         services to start first (; or , separated); each must exist, or
-                                       nothing is changed and the command exits 1
+          Service:Dependencies         list of services to start first; each must exist, or nothing is
+                                       changed and the command exits 1
         The config file is their source of truth: run this command again after editing them. If the file
         cannot be read, only the failure actions are applied.
 
         The MSI applies all of this for you on install, upgrade and repair. Run it by hand after a manual
         (non-MSI) install, to put the actions back after they have been cleared, or after editing
-        Jenkins:Service.
+        Service.
 
         Options:
           --service <name>        Service to configure (default: Jenkins)
@@ -87,16 +87,15 @@ internal static class ConfigureRecoveryCommand
         return ok ? 0 : 1;
     }
 
-    /// <summary>Each <c>Jenkins:Service</c> key with the scalar it must hold, for the structured-value check.</summary>
-    private static readonly (string Key, string Expected)[] StructuredValueChecks =
+    /// <summary>Each scalar <c>Service</c> key with what it must hold, for the structured-value check.</summary>
+    private static readonly (string Key, string Expected)[] ScalarChecks =
     [
-        (ConfigKeys.Service.StopTimeoutSeconds, "a whole number"),
+        (ConfigKeys.Service.StopTimeout, "a duration such as 30s"),
         (ConfigKeys.Service.DelayedAutoStart, "true or false"),
-        (ConfigKeys.Service.Dependencies, "a string of service names"),
     ];
 
     /// <summary>
-    /// The SCM settings from <c>Jenkins:Service</c> in the installed config. Null (failure actions only) when the
+    /// The SCM settings from <c>Service</c> in the installed config. Null (failure actions only) when the
     /// config cannot be read: a half-written file must not clear dependencies an operator set. A value that is
     /// present but unusable - a malformed dependency list, a non-numeric or out-of-range timeout - is an error instead, so it
     /// fails the custom action rather than being silently ignored.
@@ -106,7 +105,7 @@ internal static class ConfigureRecoveryCommand
         error = null;
         var jenkins = InstalledConfig.TryReadJenkinsSection(
             basePath,
-            readError => log($"Warning: {readError} {ConfigKeys.Section}:{ConfigKeys.Service.Name} was not applied; only the failure actions are."));
+            readError => log($"Warning: {readError} {ConfigKeys.Service.Name} was not applied; only the failure actions are."));
         if (jenkins is null)
         {
             return null;
@@ -115,14 +114,23 @@ internal static class ConfigureRecoveryCommand
         var serviceSection = jenkins.GetSection(ConfigKeys.Service.Name);
         // The binder leaves a scalar property at its default when the config holds an object or list there
         // (it does not throw), so a structured value would be silently ignored: refuse it by name instead.
-        foreach (var (key, expected) in StructuredValueChecks)
+        foreach (var (key, expected) in ScalarChecks)
         {
             if (serviceSection.GetSection(key).GetChildren().Any())
             {
-                error = $"Error: {ConfigKeys.Section}:{ConfigKeys.Service.Name}:{key} "
-                        + $"must be {expected}, not a list or object. Nothing was changed.";
+                error = $"Error: {ConfigKeys.Service.Name}:{key} must be {expected}, not a list or object. Nothing was changed.";
                 return null;
             }
+        }
+
+        // The list binder skips a scalar (and reads an object's values as if they were entries): refuse both.
+        var dependencies = serviceSection.GetSection(ConfigKeys.Service.Dependencies);
+        if (dependencies.Value is not null
+            || dependencies.GetChildren().Any(entry => !int.TryParse(entry.Key, out _)))
+        {
+            error = $"Error: {ConfigKeys.Service.DependenciesPath} must be a list of service names, "
+                    + "such as [\"Tcpip\", \"Dnscache\"]. Nothing was changed.";
+            return null;
         }
 
         WindowsServiceSettings settings;
@@ -133,8 +141,8 @@ internal static class ConfigureRecoveryCommand
         catch (InvalidOperationException)
         {
             // The binder's message quotes the offending value; name the section instead.
-            error = $"Error: {ConfigKeys.Section}:{ConfigKeys.Service.Name} holds a value of the wrong type "
-                    + $"(StopTimeoutSeconds is a whole number, DelayedAutoStart true or false). Nothing was changed.";
+            error = $"Error: {ConfigKeys.Service.Name} holds a value of the wrong type "
+                    + "(StopTimeout is a duration such as 30s, DelayedAutoStart true or false). Nothing was changed.";
             return null;
         }
 

@@ -4,7 +4,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// Agent:JarCacheDirectory / TempDirectory / HomeDirectory: the shared path rule, resolution under the data
+/// Folders:JarCache / TempDirectory / HomeDirectory: the shared path rule, resolution under the data
 /// directory, and the guard and best-effort delete behind emptying the temp folder at each service start.
 /// </summary>
 public sealed class AgentDirectoriesTests : IDisposable
@@ -244,7 +244,7 @@ public sealed class AgentDirectoriesTests : IDisposable
             File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.Agent.TempDirectoryPath).And.Contain("could not be listed");
+        warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.Folders.TempPath).And.Contain("could not be listed");
         File.Exists(Path.Join(temp, "left.tmp")).Should().BeTrue();
     }
 

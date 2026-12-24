@@ -2,7 +2,7 @@
 
 namespace JenkinsAsService;
 
-/// <summary>What <see cref="SshSetup.Apply"/> sets up (#113, Connection:Mode = Ssh).</summary>
+/// <summary>What <see cref="SshSetup.Apply"/> sets up (#113, Mode = Ssh).</summary>
 /// <param name="Account">The account the controller logs on as.</param>
 /// <param name="AuthorizedKeys">The controller's public key(s), normalized by <see cref="SshPublicKey.Normalize"/>.</param>
 /// <param name="Shell">The OpenSSH default shell to set, or null to leave it as it is.</param>
