@@ -217,6 +217,54 @@ public class ConfigFormatV2Tests
             """).Should().BeEquivalentTo("Urll", "Proxy:Ur1", "Url:Host", "Jvm:Arguments:1");
     }
 
+    private static IConfiguration Section(Dictionary<string, string?> values) =>
+        new ConfigurationBuilder().AddInMemoryCollection(values).Build().GetSection(ConfigKeys.Section);
+
+    [Fact]
+    public void A_version_1_key_outside_the_file_is_warned_about_with_its_new_key_not_refused()
+    {
+        // As a Jenkins__ variable reaches the configuration: the MSI upgrade rewrites the file only (#190).
+        var file = new Dictionary<string, string?> { ["Jenkins:Version"] = "2", ["Jenkins:Url"] = "https://ci" };
+        var all = new Dictionary<string, string?>(file)
+        {
+            ["Jenkins:Connection:Proxy"] = "http://proxy:3128",
+            ["Jenkins:Agent:JavaPath"] = @"C:\jdk\bin\java.exe",
+            ["Jenkins:Secret:Mode"] = "Dpapi",
+            ["Jenkins:Proxy:Ur1"] = "http://typo",
+        };
+
+        var (unknown, version1) = ConfigSchema.SortUnknownKeys(Section(all), Section(file));
+
+        version1.Should().BeEquivalentTo(new[]
+        {
+            ("Connection:Proxy", ConfigKeys.Proxy.UrlPath),
+            ("Agent:JavaPath", ConfigKeys.Jvm.PathPath),
+            ("Secret:Mode", ConfigKeys.Secret),
+        });
+        unknown.Should().Equal("Proxy:Ur1");
+    }
+
+    [Fact]
+    public void A_version_1_key_in_the_file_is_still_refused()
+    {
+        var file = new Dictionary<string, string?> { ["Jenkins:Connection:Proxy"] = "http://proxy:3128" };
+
+        var (unknown, version1) = ConfigSchema.SortUnknownKeys(Section(file), Section(file));
+
+        unknown.Should().Equal("Connection");
+        version1.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Connection:Url", ConfigKeys.Url)]
+    [InlineData("Agent:UseConnectionProxy", "Proxy:ForAgent")]
+    [InlineData("Logging:DebugMode", "Logging:Level")]
+    [InlineData("Remoting:SocketTimeoutMs", "Remoting:SocketTimeout")]
+    [InlineData("Proxy:Ur1", null)]
+    [InlineData("Connection:Nope", null)]
+    public void Version1Target_follows_the_upgrade(string key, string? target) =>
+        ConfigFormatUpgrade.Version1Target(key).Should().Be(target);
+
     [Fact]
     public void Every_setting_of_the_release_is_a_known_key()
     {

@@ -60,6 +60,51 @@ internal static class ConfigSchema
     /// (<c>Proxy:Ur1</c>). A misspelt key in a sparse file would otherwise be silently ignored and its setting left at
     /// the default, so the start refuses it. A key nested under a value is reported at its full path.
     /// </summary>
+    /// <summary>
+    /// <see cref="UnknownKeys"/> of the whole configuration <paramref name="jenkinsSection"/>, split. A key in the
+    /// config file (<paramref name="fileSection"/>, null when it was not read) is always <c>Unknown</c>: the upgrade
+    /// moves every version 1 key there, so one left is misspelt. A key from elsewhere (a <c>Jenkins__</c> variable,
+    /// the command line) that is a version 1 key is <c>Version1</c> with the key it moved to, since the upgrade
+    /// rewrites only the file and the service must still start after it; any other key is <c>Unknown</c>.
+    /// </summary>
+    internal static (IReadOnlyList<string> Unknown, IReadOnlyList<(string Key, string Target)> Version1) SortUnknownKeys(
+        IConfiguration jenkinsSection, IConfiguration? fileSection)
+    {
+        var inFile = new HashSet<string>(fileSection is null ? [] : UnknownKeys(fileSection),
+            StringComparer.OrdinalIgnoreCase);
+        var unknown = new List<string>();
+        var version1 = new List<(string, string)>();
+        foreach (var key in UnknownKeys(jenkinsSection))
+        {
+            if (inFile.Contains(key))
+            {
+                unknown.Add(key);
+                continue;
+            }
+
+            // A relative AsEnumerable leaves the section itself out, so a key that holds the value is added here.
+            var section = jenkinsSection.GetSection(key);
+            var leaves = section.AsEnumerable(makePathsRelative: true)
+                .Where(pair => pair.Value is not null)
+                .Select(pair => key + ":" + pair.Key)
+                .Prepend(section.Value is null ? null : key)
+                .OfType<string>();
+            foreach (var leaf in leaves)
+            {
+                if (ConfigFormatUpgrade.Version1Target(leaf) is { } target)
+                {
+                    version1.Add((leaf, target));
+                }
+                else
+                {
+                    unknown.Add(leaf);
+                }
+            }
+        }
+
+        return (unknown, version1);
+    }
+
     internal static IReadOnlyList<string> UnknownKeys(IConfiguration jenkinsSection)
     {
         var unknown = new List<string>();

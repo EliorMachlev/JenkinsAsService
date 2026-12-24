@@ -95,12 +95,27 @@ foreach (var problem in typeProblems)
 // A key no setting has (a misspelt Proxy:Ur1, in the file or a Jenkins__ variable) would otherwise be ignored and its
 // setting left at the default without a word, so it fails the start too. Not when the file could not be read: only its
 // reason is reported then. The MSI upgrade and every full write prune such keys (ServiceSettingsNormalizer), so a key a
-// later release drops does not stop the service.
-var unknownKeys = configFileError is null ? ConfigSchema.UnknownKeys(jenkinsSection) : [];
-foreach (var key in unknownKeys)
+// later release drops does not stop the service. A version 1 key outside the file (Jenkins__Connection__Proxy) is only
+// warned about: the upgrade rewrites the file alone, so refusing it would stop the service the upgrade just installed.
+IReadOnlyList<string> unknownKeys = [];
+if (configFileError is null)
 {
-    Log.Error("Invalid configuration: {Key} names no setting (misspelt?). Fix: {Path}", key,
-        Path.Combine(basePath, ConfigFileName));
+    var fileSection = new ConfigurationBuilder()
+        .AddJenkinsConfigFile(Path.Combine(basePath, ConfigFileName), optional: true)
+        .Build()
+        .GetSection(ConfigSectionName);
+    (unknownKeys, var version1Keys) = ConfigSchema.SortUnknownKeys(jenkinsSection, fileSection);
+    foreach (var key in unknownKeys)
+    {
+        Log.Error("Invalid configuration: {Key} names no setting (misspelt?). Fix: {Path}", key,
+            Path.Combine(basePath, ConfigFileName));
+    }
+
+    foreach (var (key, target) in version1Keys)
+    {
+        Log.Warning("{Key}, set outside {Path} (an environment variable or the command line), is a version 1 key and "
+            + "is ignored. Set {Target} instead.", key, Path.Combine(basePath, ConfigFileName), target);
+    }
 }
 
 // Harden the service process: block remote and low-integrity DLL loads, prefer System32 for system DLLs, and legacy

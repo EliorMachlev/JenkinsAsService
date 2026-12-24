@@ -190,6 +190,59 @@ internal static class ConfigFormatUpgrade
         return Stamp(result);
     }
 
+    /// <summary>
+    /// The version 2 path version 1 key <paramref name="path"/> (<c>Connection:Proxy</c>) moved to, or null when it is
+    /// no version 1 key. Found by upgrading a tree of that key alone, so it follows <see cref="FromVersion1"/>. Both
+    /// switch values are tried: one of them can be the target's default, which the upgrade drops.
+    /// </summary>
+    internal static string? Version1Target(string path)
+    {
+        if (string.Equals(path, "Secret:Mode", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "Secret:DpapiScope", StringComparison.OrdinalIgnoreCase))
+        {
+            return ConfigKeys.Secret;
+        }
+
+        foreach (var probe in new[] { "true", "false" })
+        {
+            var jenkins = new JsonObject();
+            ConfigSchema.Set(jenkins, path, JsonValue.Create(probe));
+            JsonObject upgraded;
+            try
+            {
+                upgraded = FromVersion1(new JsonObject { [Version1Section] = jenkins });
+            }
+            catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
+            {
+                return null;
+            }
+
+            upgraded.Remove(ConfigKeys.Schema);
+            upgraded.Remove(ConfigKeys.Version);
+            if (FirstLeaf(upgraded, "") is { } target)
+            {
+                return target;
+            }
+        }
+
+        return null;
+
+        static string? FirstLeaf(JsonObject node, string prefix)
+        {
+            foreach (var (key, value) in node)
+            {
+                var keyPath = prefix.Length == 0 ? key : prefix + ":" + key;
+                var leaf = value is JsonObject child ? FirstLeaf(child, keyPath) : keyPath;
+                if (leaf is not null)
+                {
+                    return leaf;
+                }
+            }
+
+            return null;
+        }
+    }
+
     /// <summary><paramref name="root"/> with <c>$schema</c> and <c>Version</c> first, the rest in its order.</summary>
     internal static JsonObject Stamp(JsonObject root)
     {

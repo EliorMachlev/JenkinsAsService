@@ -27,7 +27,9 @@ left out.
     the JVM default (the Windows ANSI code page before JDK 18).
 - **A key that names no setting fails the service start**, in the file or a `Jenkins__` environment
   variable (a misspelt `Proxy:Ur1` used to be ignored, leaving the setting at its default). The upgrade
-  removes such keys from the file first.
+  removes such keys from the file first. The upgrade does not touch environment variables: a version 1
+  key set that way (`Jenkins__Connection__Proxy`, `Jenkins__Agent__JavaPath`, ...) no longer applies. The
+  service still starts but logs a warning naming the new key (`Jenkins__Proxy__Url`); rename the variable.
 - **`update-secret` refuses a trust store the service would refuse** (a file type without
   `--trust-store-path`, a path with a Windows type) and writes nothing.
 - **On/off settings take `default`.** Every on/off option of `update-secret` (`--via-file`,
