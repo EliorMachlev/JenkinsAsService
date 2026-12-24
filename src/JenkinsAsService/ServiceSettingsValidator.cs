@@ -186,29 +186,38 @@ internal static class ServiceSettingsValidator
     /// </summary>
     internal static void ValidateTrustStore(TrustStoreSettings trustStore)
     {
+        if (TrustStoreProblem(trustStore) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+    }
+
+    /// <summary>
+    /// Why the start refuses <paramref name="trustStore"/> (<see cref="ValidateTrustStore"/>), or <see langword="null"/>;
+    /// also checked by <c>update-secret</c> before it writes. Pass the store as the start reads it
+    /// (<see cref="ServiceSettings.EffectiveTrustStore"/>).
+    /// </summary>
+    internal static string? TrustStoreProblem(TrustStoreSettings trustStore)
+    {
         if (!TrustStoreSettings.IsValidType(trustStore.Type))
         {
-            throw new InvalidOperationException(
-                $"'{ConfigKeys.TrustStore.TypePath}' must be one of {TrustStoreSettings.TypeNames}.");
+            return $"'{ConfigKeys.TrustStore.TypePath}' must be one of {TrustStoreSettings.TypeNames}.";
         }
 
         if (!AgentDirectories.IsValid(trustStore.Path))
         {
-            throw new InvalidOperationException(FileRule(ConfigKeys.TrustStore.PathPath, @"ca\truststore.p12"));
+            return FileRule(ConfigKeys.TrustStore.PathPath, @"ca\truststore.p12");
         }
 
         if (trustStore.IsFile && string.IsNullOrWhiteSpace(trustStore.Path))
         {
-            throw new InvalidOperationException(
-                $"'{ConfigKeys.TrustStore.TypePath}' {trustStore.EffectiveType} reads a file: set '{ConfigKeys.TrustStore.PathPath}'.");
+            return $"'{ConfigKeys.TrustStore.TypePath}' {trustStore.EffectiveType} reads a file: set '{ConfigKeys.TrustStore.PathPath}'.";
         }
 
-        if (!trustStore.IsFile && !string.IsNullOrWhiteSpace(trustStore.Path))
-        {
-            throw new InvalidOperationException(
-                $"'{ConfigKeys.TrustStore.PathPath}' is only read with a file '{ConfigKeys.TrustStore.TypePath}' " +
-                $"({string.Join(", ", TrustStoreSettings.FileTypes)}): clear it or change the type.");
-        }
+        return !trustStore.IsFile && !string.IsNullOrWhiteSpace(trustStore.Path)
+            ? $"'{ConfigKeys.TrustStore.PathPath}' is only read with a file '{ConfigKeys.TrustStore.TypePath}' " +
+              $"({string.Join(", ", TrustStoreSettings.FileTypes)}): clear it or change the type."
+            : null;
     }
 
     /// <summary>

@@ -25,3 +25,10 @@ left out.
     `-Djava.net.useSystemProxies=true`). `false` leaves the JVM's own default.
   - `Jvm:Encoding` = `UTF-8` (`-Dfile.encoding` and the related flags the JDK honours). `"Off"` leaves
     the JVM default (the Windows ANSI code page before JDK 18).
+- **A key that names no setting fails the service start**, in the file or a `Jenkins__` environment
+  variable (a misspelt `Proxy:Ur1` used to be ignored, leaving the setting at its default). The upgrade
+  removes such keys from the file first.
+- **`update-secret` refuses a trust store the service would refuse** (a file type without
+  `--trust-store-path`, a path with a Windows type) and writes nothing.
+- **The MSI accepts `JENKINS_CA_CERTIFICATE` with `JENKINS_TRUST_STORE` unset**: with a CA certificate
+  an unset trust store is `Off`. Only an explicit Windows type is refused before the install starts.

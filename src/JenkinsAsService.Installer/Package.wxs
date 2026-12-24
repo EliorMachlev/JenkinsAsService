@@ -264,15 +264,14 @@
             Message="The custom Java arguments and allowed environment variables cannot contain a double quote or end with a backslash when set through the installer. Set quoted arguments afterwards with: JenkinsAsService.exe update-secret --merge --custom-args VALUE." />
     <Property Id="JENKINS_TRUST_STORE" Secure="yes" />
     <Property Id="JENKINS_USE_CONNECTION_PROXY" Secure="yes" />
-    <!-- update-secret refuses a CA certificate while the Windows trust store is on, and a fresh install writes the
-         store on unless told otherwise, so JENKINS_CA_CERTIFICATE alone used to fail at WriteAdvanced8 and roll the
-         whole install back. Refuse it up front instead, unless JENKINS_TRUST_STORE is Off (any case), the value
-         the wizard seed reads as unticked. Not on an upgrade: WriteAdvanced8 does not run there, so the property is
-         ignored. In the wizard the property comes from the command line (no page sets it), so this refuses before
-         the first page; ticking the box afterwards trips the same condition in the execute sequence, still before
-         anything is changed. -->
-    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CA_CERTIFICATE OR JENKINS_TRUST_STORE ~= &quot;Off&quot;"
-            Message="JENKINS_CA_CERTIFICATE needs the agent's Windows trust store off: also set JENKINS_TRUST_STORE=Off (and leave that box unticked in the wizard), or import the CA into the Windows trust store instead." />
+    <!-- update-secret refuses a CA certificate with an explicit Windows trust store (TrustStore:Type), which would
+         fail WriteAdvanced8 and roll the whole install back, so that pair is refused up front. An unset type next to
+         a CA certificate reads as Off (TrustStoreSettings.For), so JENKINS_TRUST_STORE empty, "default" (what the
+         wizard's ticked box writes), Off or a file type is accepted; a Windows type or PKCS11 (the system stores,
+         TrustStoreSettings.IsSystemStore) is refused. A value that is no type at all is left to update-secret.
+         Not on an upgrade: WriteAdvanced8 does not run there, so the property is ignored. -->
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT JENKINS_CA_CERTIFICATE OR NOT (JENKINS_TRUST_STORE ~&lt;&lt; &quot;Windows-&quot; OR JENKINS_TRUST_STORE ~= &quot;PKCS11&quot;)"
+            Message="JENKINS_CA_CERTIFICATE cannot be used with JENKINS_TRUST_STORE=[JENKINS_TRUST_STORE]: leave JENKINS_TRUST_STORE unset, set it to Off or a file type, or import the CA into that Windows store and drop JENKINS_CA_CERTIFICATE." />
     <!-- Proxy:PassCredentials: opt-in, off by default on every install, so an ordinary checkbox property
          (empty = unchecked = off). Ticked, the proxy credentials are also handed to the agent JVM, where they are
          a system property; see AgentSettings.PassProxyCredentials for the exposure that opt-in accepts. -->

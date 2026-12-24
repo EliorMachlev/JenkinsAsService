@@ -1742,7 +1742,9 @@ public sealed class SupervisionLoopTests : IDisposable
             _launcher.Enqueue(first, second);
 
             var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.WebSocket, configure: s => s.Jvm.Path = jdk.Bin);
-            worker.UseFastTimingForTests(stabilityMs: 200, backoffBaseSec: 0, backoffMaxSec: 0);
+            // The relaunch happens at the stability check, so the window must elapse; long enough that a slow runner
+            // still parses the failure line before it does.
+            worker.UseFastTimingForTests(stabilityMs: 1_000, backoffBaseSec: 0, backoffMaxSec: 0);
 
             await worker.StartAsync(CancellationToken.None);
             await WaitUntil(() => _launcher.StartCount == 1);
@@ -1753,6 +1755,39 @@ public sealed class SupervisionLoopTests : IDisposable
             await WaitUntil(() => _launcher.StartCount == 2);
             first.WasKilled.Should().BeTrue();
             TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.UserRoot);
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    [Fact]
+    public async Task Auto_trust_store_does_not_fall_back_when_Jvm_Arguments_set_the_trust_store()
+    {
+        var jdk = NewJdk("21.0.9");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            _launcher.Enqueue(first, second);
+            var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+            var worker = CreateWorker(maxRetries: 1, jvmArgs: "-D" + AgentProxyJvmOptions.TrustStoreTypeName + "=Windows-MY",
+                logger: logger, configure: s => s.Jvm.Path = jdk.Bin);
+            worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            worker.ParseAgentOutput(PkixFailure);
+            first.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 2);
+
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be("Windows-MY", "Jvm:Arguments wins over the derived flags");
+            logger.Messages.Should().NotContain(m => m.Contains("was not trusted with " + TrustStoreSettings.MachineRoot),
+                "the failure was not the machine store's");
 
             await StopQuietly(worker);
         }

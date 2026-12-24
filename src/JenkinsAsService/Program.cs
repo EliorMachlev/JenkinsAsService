@@ -92,6 +92,17 @@ foreach (var problem in typeProblems)
     Log.Error("Invalid configuration: {Reason} Fix: {Path}", problem.Message, Path.Combine(basePath, ConfigFileName));
 }
 
+// A key no setting has (a misspelt Proxy:Ur1, in the file or a Jenkins__ variable) would otherwise be ignored and its
+// setting left at the default without a word, so it fails the start too. Not when the file could not be read: only its
+// reason is reported then. The MSI upgrade and every full write prune such keys (ServiceSettingsNormalizer), so a key a
+// later release drops does not stop the service.
+var unknownKeys = configFileError is null ? ConfigSchema.UnknownKeys(jenkinsSection) : [];
+foreach (var key in unknownKeys)
+{
+    Log.Error("Invalid configuration: {Key} names no setting (misspelt?). Fix: {Path}", key,
+        Path.Combine(basePath, ConfigFileName));
+}
+
 // Harden the service process: block remote and low-integrity DLL loads, prefer System32 for system DLLs, and legacy
 // extension-point injection. Best-effort - never blocks startup. These policies are INHERITED by the
 // Java child and everything the build spawns beneath it, which is why they are configurable at all;
@@ -119,7 +130,8 @@ try
 
     // Validated even after a type problem, so every refused setting is in the log at once. Not when the file could
     // not be read: every setting would be reported missing, burying the one reason logged above.
-    if (configFileError is not null || !ValidateBoundSettings(host, basePath) || typeProblems.Count > 0)
+    if (configFileError is not null || !ValidateBoundSettings(host, basePath) || typeProblems.Count > 0
+        || unknownKeys.Count > 0)
     {
         exitStatus.MarkFailed();
 

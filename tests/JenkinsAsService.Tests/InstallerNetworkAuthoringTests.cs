@@ -166,18 +166,29 @@ public class InstallerNetworkAuthoringTests
 
     [Theory]
     [InlineData(null, null, null, null, true)]
-    [InlineData("ca.pem", null, null, null, false)]
-    [InlineData("ca.pem", "", null, null, false)]
+    [InlineData(null, "Windows-ROOT", null, null, true)]
+    [InlineData("ca.pem", null, null, null, true)] // unset reads as Off next to a CA certificate
+    [InlineData("ca.pem", "", null, null, true)]
+    [InlineData("ca.pem", "default", null, null, true)] // the wizard's ticked box
     [InlineData("ca.pem", "Windows-ROOT", null, null, false)]
+    [InlineData("ca.pem", "Windows-ROOT-Auto", null, null, false)]
+    [InlineData("ca.pem", "Windows-ROOT-LOCALMACHINE", null, null, false)]
     [InlineData("ca.pem", "Off", null, null, true)]
     [InlineData("ca.pem", "OFF", null, null, true)]
-    [InlineData("ca.pem", null, "{GUID}", null, true)]
-    [InlineData("ca.pem", null, null, "00:00:00", true)]
-    public void A_ca_certificate_with_the_trust_store_left_on_is_refused_at_launch(
+    [InlineData("ca.pem", "PKCS12", null, null, true)] // a file type takes the CA beside it
+    [InlineData("ca.pem", "jks", null, null, true)]
+    [InlineData("ca.pem", "BCFKS", null, null, true)]
+    [InlineData("ca.pem", "PKCS11", null, null, false)] // a token: a system store, refused by update-secret
+    [InlineData("ca.pem", "Windows-MY", null, null, false)]
+    [InlineData("ca.pem", "windows-root", null, null, false)]
+    [InlineData("ca.pem", "Typo", null, null, true)] // not a type: update-secret refuses it
+    [InlineData("ca.pem", "Windows-ROOT", "{GUID}", null, true)]
+    [InlineData("ca.pem", "Windows-ROOT", null, "00:00:00", true)]
+    public void A_ca_certificate_with_an_explicit_Windows_trust_store_is_refused_at_launch(
         string? caCertificate, string? trustStore, string? upgrade, string? installed, bool allowed)
     {
-        // A fresh install uses a Windows trust store by default and update-secret refuses the pair, which failed
-        // WriteAdvanced8 and rolled the install back; an upgrade does not run WriteAdvanced8, so it is not refused there.
+        // update-secret refuses a CA certificate with an explicit Windows type, which would fail WriteAdvanced8 and roll
+        // the install back; an unset type reads as Off next to the CA. An upgrade does not run WriteAdvanced8.
         var props = new Dictionary<string, string?>
         {
             ["JENKINS_CA_CERTIFICATE"] = caCertificate, ["JENKINS_TRUST_STORE"] = trustStore,
@@ -190,6 +201,21 @@ public class InstallerNetworkAuthoringTests
     private static string CaLaunchCondition() =>
         Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
             .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
+
+    [Fact]
+    public void The_launch_condition_refuses_a_ca_certificate_with_exactly_the_system_trust_stores()
+    {
+        // The condition names the system stores by prefix; a type added to TrustStoreSettings must still land on the
+        // side update-secret puts it (CaCertificateTrustConflict).
+        foreach (var type in TrustStoreSettings.AllTypes)
+        {
+            var store = new TrustStoreSettings { Type = type };
+            Evaluate(CaLaunchCondition(), new Dictionary<string, string?>
+            {
+                ["JENKINS_CA_CERTIFICATE"] = "ca.pem", ["JENKINS_TRUST_STORE"] = type,
+            }).Should().Be(ServiceSettingsValidator.CaCertificateTrustConflict("ca.pem", store) is null, type);
+        }
+    }
 
     [Theory]
     [InlineData("Off")]

@@ -186,8 +186,9 @@ internal static class UpdateSecretPreflight
     /// system proxy or <c>direct</c> clears the stored ones, so only values supplied in this run survive it.</description></item>
     /// <item><description>The tunnel against the method (<see cref="AgentRemotingOptions.TunnelConflict"/>), naming
     /// both settings.</description></item>
-    /// <item><description>The connection (<see cref="AgentConnectionOptions.Conflict"/>), then a CA certificate
-    /// against the trust store (<see cref="ServiceSettingsValidator.CaCertificateTrustConflict"/>).</description></item>
+    /// <item><description>The connection (<see cref="AgentConnectionOptions.Conflict"/>), the trust store's type and
+    /// file (<see cref="ServiceSettingsValidator.TrustStoreProblem"/>), then a CA certificate against the trust store
+    /// (<see cref="ServiceSettingsValidator.CaCertificateTrustConflict"/>).</description></item>
     /// </list>
     /// </summary>
     /// <param name="url">For an interactive full write: the URL the operator entered, which <paramref name="args"/>
@@ -226,6 +227,7 @@ internal static class UpdateSecretPreflight
             ?? (judgesTunnel ? AgentRemotingOptions.TunnelConflict(settings.Inbound.Tunnel, settings.Inbound.Method) : null)
             ?? (judgesConnection
                 ? AgentConnectionOptions.Conflict(settings)
+                  ?? ServiceSettingsValidator.TrustStoreProblem(settings.EffectiveTrustStore)
                   ?? ServiceSettingsValidator.CaCertificateTrustConflict(settings.CaCertificate, settings.TrustStore)
                 : null)
             // The service refuses an unclosed quote or a malformed -workDir at start: not written in the first place.

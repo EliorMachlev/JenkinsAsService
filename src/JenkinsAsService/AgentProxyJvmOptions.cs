@@ -33,8 +33,11 @@ internal sealed record JvmPropertyGroup(string Setting, IReadOnlyList<JvmSystemP
 /// remoting's WebSocket transport proxies an <c>http://</c> controller from <c>http.proxyHost</c> unless <c>NO_PROXY</c>
 /// exempts the host as well as <c>http.nonProxyHosts</c>, so without it a bypassed controller is proxied anyway.
 /// </param>
+/// <param name="MachineStoreReachesAgent">The flags set <c>Windows-ROOT-LOCALMACHINE</c> as the agent's trust store:
+/// <c>Jvm:Arguments</c> did not set the trust-store properties itself. Only then can a trust failure be the machine
+/// store's (<see cref="TrustStoreFallback"/>).</param>
 internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings,
-    string? NoProxyHost = null);
+    string? NoProxyHost = null, bool MachineStoreReachesAgent = false);
 
 /// <summary>
 /// Turns the native agent settings (<c>TrustStore:Type</c>, <c>Proxy:ForAgent</c> with
@@ -146,9 +149,10 @@ internal static class AgentProxyJvmOptions
         var groups = new List<JvmPropertyGroup>();
         var userNames = UserPropertyNames(AgentArgumentParser.Parse(settings.Jvm.Arguments));
 
-        if (TrustStore(settings.EffectiveTrustStore, dataDirectory, java, trustStoreFellBack) is { } trustStore)
+        var trustGroup = TrustStore(settings.EffectiveTrustStore, dataDirectory, java, trustStoreFellBack);
+        if (trustGroup is not null)
         {
-            groups.Add(trustStore);
+            groups.Add(trustGroup);
         }
 
         if (settings.EffectiveTrustStore.IsMachineStore && java is { } version
@@ -175,6 +179,7 @@ internal static class AgentProxyJvmOptions
 
         var arguments = new List<string>();
         var proxyGroupDropped = false;
+        var trustGroupDropped = false;
         foreach (var group in groups)
         {
             var conflicts = group.OwnedNames.Where(userNames.Contains).Order(StringComparer.Ordinal).ToList();
@@ -185,6 +190,7 @@ internal static class AgentProxyJvmOptions
                     + string.Join(", ", conflicts.Select(n => "-D" + n))
                     + $"; the flags {group.Setting} derives are not added ({ConfigKeys.Jvm.ArgumentsPath} wins).");
                 proxyGroupDropped |= ReferenceEquals(group, proxyGroup);
+                trustGroupDropped |= ReferenceEquals(group, trustGroup);
                 continue;
             }
 
@@ -203,7 +209,10 @@ internal static class AgentProxyJvmOptions
 
         var noProxyHost = httpProxyFlagsReachAgent && controllerBypassed ? HostAsWritten(settings.Url) : null;
 
-        return new AgentJvmPlan(arguments, passCredentials, warnings, noProxyHost);
+        var machineStoreReachesAgent = trustGroup is not null && !trustGroupDropped
+            && settings.EffectiveTrustStore.JvmType(java, trustStoreFellBack) == TrustStoreSettings.MachineRoot;
+
+        return new AgentJvmPlan(arguments, passCredentials, warnings, noProxyHost, machineStoreReachesAgent);
     }
 
     // ─── NO_PROXY (#119) ───────────────────────────────────────────────────────

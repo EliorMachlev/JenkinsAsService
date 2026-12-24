@@ -61,6 +61,24 @@ public sealed class TrustStoreFallbackTests
     }
 
     [Fact]
+    public void The_plan_says_whether_the_machine_store_reaches_the_agent()
+    {
+        ServiceSettings With(string jvmArgs, string? type = null) => new()
+        {
+            Url = "https://ci:8443", Proxy = { ForAgent = false }, TrustStore = { Type = type },
+            Jvm = { Arguments = [.. AgentArgumentParser.Parse(jvmArgs)] },
+        };
+
+        AgentProxyJvmOptions.Build(With(""), false, java: Fixed).MachineStoreReachesAgent.Should().BeTrue();
+        AgentProxyJvmOptions.Build(With(""), false, java: Fixed, trustStoreFellBack: true).MachineStoreReachesAgent
+            .Should().BeFalse();
+        AgentProxyJvmOptions.Build(With(""), false, java: null).MachineStoreReachesAgent.Should().BeFalse();
+        AgentProxyJvmOptions.Build(With("-D" + AgentProxyJvmOptions.TrustStoreTypeName + "=Windows-MY"), false, java: Fixed)
+            .MachineStoreReachesAgent.Should().BeFalse("Jvm:Arguments sets the trust store itself");
+        AgentProxyJvmOptions.Build(With("", SettingValues.Off), false, java: Fixed).MachineStoreReachesAgent.Should().BeFalse();
+    }
+
+    [Fact]
     public void The_plan_carries_the_fallback()
     {
         var settings = new ServiceSettings { Url = "https://ci:8443", Proxy = { ForAgent = false } };

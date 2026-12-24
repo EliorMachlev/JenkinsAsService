@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using JenkinsAsService;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace JenkinsAsService.Tests;
@@ -202,6 +203,31 @@ public class ConfigFormatV2Tests
         JenkinsConfigFile.Flatten(root).Should().ContainKey("Jenkins:Url");
     }
 
+    private static IReadOnlyList<string> UnknownKeysIn(string json) =>
+        ConfigSchema.UnknownKeys(new ConfigurationBuilder()
+            .AddInMemoryCollection(JenkinsConfigFile.Flatten(JenkinsConfigFile.Parse(json, out _)))
+            .Build().GetSection(ConfigKeys.Section));
+
+    [Fact]
+    public void A_key_no_setting_has_is_reported_at_its_full_path()
+    {
+        UnknownKeysIn("""
+            {"$schema":"x","Version":2,"Urll":"https://ci","Proxy":{"Ur1":"http://p:3128"},"Url":{"Host":"ci"},
+             "Jvm":{"Arguments":["-Xss1m",{"Nested":"x"}]}}
+            """).Should().BeEquivalentTo("Urll", "Proxy:Ur1", "Url:Host", "Jvm:Arguments:1");
+    }
+
+    [Fact]
+    public void Every_setting_of_the_release_is_a_known_key()
+    {
+        UnknownKeysIn(ConfigSchema.Serialize(new ServiceSettings()).ToJsonString()).Should().BeEmpty();
+        UnknownKeysIn("""
+            {"version":2,"url":"https://ci","proxy":{"url":"http://p:3128","bypass":["a","b"]},
+             "Inbound":{"WebSocketHeaders":{"X-A":"1"}},"TrustStore":{"Type":"PKCS12","Path":"t.p12"},
+             "Service":{"Dependencies":["Tcpip"]}}
+            """).Should().BeEmpty("keys are matched without case, and lists and headers are values");
+    }
+
     [Fact]
     public void The_provider_reports_an_unread_format_as_a_parse_error()
     {
@@ -221,7 +247,7 @@ public class ConfigFormatV2Tests
         {
             File.WriteAllText(Path.Join(dir, ConfigKeys.FileName), """{"Version":3}""");
 
-            var act = () => new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            var act = () => new ConfigurationBuilder()
                 .AddJenkinsConfigFile(Path.Join(dir, ConfigKeys.FileName), optional: true).Build();
 
             act.Should().Throw<InvalidDataException>()

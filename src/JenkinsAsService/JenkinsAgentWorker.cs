@@ -1385,13 +1385,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    /// <summary>
-    /// Auto-mode transport fallback: when a <em>real</em> agent process exits before reaching the
-    /// stability window, switch to the other transport for the next attempt (WebSocket ↔ Https).
-    /// Delegates the decision to <see cref="AgentTransport.ShouldFallback"/>.
-    /// </summary>
+    // Not when Jvm:Arguments set the trust store itself: the failure is not the machine store's, and the fallback
+    // would change nothing the agent reads.
     private bool TrustFallbackDue() =>
-        TrustStoreFallback.ShouldFallback(_settings.EffectiveTrustStore, _javaVersion, _trustStoreFellBack,
+        _jvmPlan.MachineStoreReachesAgent && TrustStoreFallback.ShouldFallback(_settings.EffectiveTrustStore, _javaVersion, _trustStoreFellBack,
             _currentRunReachedStability, _trustFailureSeen);
 
     /// <summary>
@@ -1410,6 +1407,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _commandLine = CreateCommandLine();
     }
 
+    /// <summary>
+    /// Auto-mode transport fallback: when a <em>real</em> agent process exits before reaching the
+    /// stability window, switch to the other transport for the next attempt (WebSocket ↔ Https).
+    /// Delegates the decision to <see cref="AgentTransport.ShouldFallback"/>.
+    /// </summary>
     private void ApplyAutoTransportFallback(bool agentActuallyExited)
     {
         if (!AgentTransport.ShouldFallback(_transportMethod, _currentRunReachedStability, agentActuallyExited))

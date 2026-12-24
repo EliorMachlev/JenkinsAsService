@@ -423,6 +423,44 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{"Version":2}""", new[] { "--trust-store", "PKCS12" })] // a file type with no file
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store-path", "default" })]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--trust-store-path", "ca.p12" })]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store", "Off" })]
+    public void A_merge_leaving_a_trust_store_the_service_refuses_writes_nothing(string existing, string[] options)
+    {
+        WriteJson(existing);
+
+        var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", .. options],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1, "the service would refuse to start with this trust store");
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(existing);
+    }
+
+    [Theory]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store", "Off", "--trust-store-path", "default" })]
+    [InlineData("""{"Version":2}""", new[] { "--trust-store", "PKCS12", "--trust-store-path", "ca.p12" })]
+    public void A_merge_leaving_a_usable_trust_store_is_written(string existing, string[] options)
+    {
+        WriteJson(existing);
+
+        UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", .. options],
+            _tempDir, TestVerifiers.AlwaysReachable()).Should().Be(0);
+    }
+
+    [Fact]
+    public void A_first_write_judges_a_file_trust_store_without_its_file()
+    {
+        var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
+                "--url", "https://jenkins:8443", "--trust-store", "JKS"],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1, "the service would refuse to start without the file");
+        File.Exists(SecretWriter.ConfigPath(_tempDir)).Should().BeFalse();
+    }
+
+    [Theory]
     [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "ca.pem", "--trust-store", "Off" })]
     [InlineData("""{"Version":2,"TrustStore":{"Type":"Off"}}""", new[] { "--ca-certificate", "ca.pem" })]
     [InlineData("""{"Version":2}""", new[] { "--ca-certificate", "ca.pem" })] // unset reads as Off next to a CA
