@@ -28,17 +28,100 @@ public class AgentProxyJvmOptionsTests
     // ─── Defaults ───────────────────────────────────────────────────────
 
     [Fact]
-    public void A_fresh_config_uses_the_machine_root_store_and_hands_the_proxy_to_the_agent()
+    public void A_fresh_config_uses_the_auto_root_store_and_hands_the_proxy_to_the_agent()
     {
         var defaults = new ServiceSettings();
-        defaults.TrustStore.EffectiveType.Should().Be(TrustStoreSettings.DefaultType);
+        defaults.TrustStore.EffectiveType.Should().Be(TrustStoreSettings.Auto);
+        TrustStoreSettings.DefaultType.Should().Be("Windows-ROOT-Auto");
         defaults.Proxy.ForAgent.Should().BeTrue();
         defaults.Proxy.PassCredentials.Should().BeFalse();
 
-        var plan = AgentProxyJvmOptions.Build(new ServiceSettings(), hasProxyCredentials: false);
+        var plan = AgentProxyJvmOptions.Build(new ServiceSettings(), hasProxyCredentials: false, java: new JavaVersion(21, 9));
         plan.Arguments.Should().Contain("-Djavax.net.ssl.trustStoreType=Windows-ROOT-LOCALMACHINE");
         plan.PassProxyCredentials.Should().BeFalse();
         plan.Warnings.Should().BeEmpty();
+    }
+
+    // Windows-ROOT-Auto: the machine store from the Java updates that open it read-only (JDK-8313367: 17.0.17, 21.0.9,
+    // 24), else the account's. The type itself is never handed to the JVM, which would refuse it.
+    [Theory]
+    [InlineData(null, null, "Windows-ROOT")]
+    [InlineData(8, 392, "Windows-ROOT")]
+    [InlineData(11, 18, "Windows-ROOT")]
+    [InlineData(11, 29, "Windows-ROOT")]
+    [InlineData(17, 5, "Windows-ROOT")]
+    [InlineData(17, 16, "Windows-ROOT")]
+    [InlineData(17, 17, "Windows-ROOT-LOCALMACHINE")]
+    [InlineData(17, 20, "Windows-ROOT-LOCALMACHINE")]
+    [InlineData(19, 0, "Windows-ROOT")]
+    [InlineData(21, 0, "Windows-ROOT")]
+    [InlineData(21, 8, "Windows-ROOT")]
+    [InlineData(21, 9, "Windows-ROOT-LOCALMACHINE")]
+    [InlineData(22, 2, "Windows-ROOT")]
+    [InlineData(23, 1, "Windows-ROOT")]
+    [InlineData(24, 0, "Windows-ROOT-LOCALMACHINE")]
+    [InlineData(25, 1, "Windows-ROOT-LOCALMACHINE")]
+    public void Auto_reads_the_machine_store_only_on_a_Java_that_opens_it_unelevated(int? feature, int? update, string expected)
+    {
+        JavaVersion? java = feature is { } f ? new JavaVersion(f, update!.Value) : null;
+        foreach (var type in new string?[] { null, "", "windows-root-auto", TrustStoreSettings.Auto })
+        {
+            // The proxy off, so the plan holds the trust-store group only.
+            var settings = new ServiceSettings { TrustStore = { Type = type }, Proxy = { ForAgent = false } };
+
+            var plan = AgentProxyJvmOptions.Build(settings, hasProxyCredentials: false, java: java);
+
+            plan.Arguments.Should().Equal("-Djavax.net.ssl.trustStoreType=" + expected, "-Djavax.net.ssl.trustStore=NONE");
+            plan.Warnings.Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData("Windows-ROOT-LOCALMACHINE", 17, 16, true)]
+    [InlineData("Windows-MY-LOCALMACHINE", 21, 1, true)]
+    [InlineData("windows-root-localmachine", 11, 20, true)]
+    [InlineData("Windows-ROOT-LOCALMACHINE", 17, 17, false)]
+    [InlineData("Windows-ROOT-LOCALMACHINE", 24, 0, false)]
+    [InlineData("Windows-ROOT", 8, 0, false)]
+    [InlineData("Windows-ROOT-Auto", 8, 0, false)]
+    public void An_explicit_machine_store_on_an_older_Java_is_kept_with_a_warning(string type, int feature, int update,
+        bool warned)
+    {
+        var settings = new ServiceSettings { TrustStore = { Type = type } };
+
+        var plan = AgentProxyJvmOptions.Build(settings, hasProxyCredentials: false, java: new JavaVersion(feature, update));
+
+        plan.Arguments.Should().Contain(a => a.StartsWith("-Djavax.net.ssl.trustStoreType=Windows-", StringComparison.Ordinal));
+        if (warned)
+        {
+            plan.Arguments.Should().Contain("-Djavax.net.ssl.trustStoreType=" + settings.TrustStore.EffectiveType);
+            plan.Warnings.Should().ContainSingle().Which.Should().Contain(ConfigKeys.TrustStore.TypePath)
+                .And.Contain("17.0.17").And.Contain(TrustStoreSettings.Auto);
+        }
+        else
+        {
+            plan.Warnings.Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public void An_explicit_machine_store_with_an_undetected_Java_is_not_warned_about()
+    {
+        var settings = new ServiceSettings { TrustStore = { Type = TrustStoreSettings.MachineRoot } };
+
+        AgentProxyJvmOptions.Build(settings, hasProxyCredentials: false).Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Auto_is_a_Windows_system_store_for_the_CA_certificate_rule()
+    {
+        var auto = new TrustStoreSettings { Type = TrustStoreSettings.Auto };
+
+        auto.IsWindows.Should().BeTrue();
+        auto.IsSystemStore.Should().BeTrue();
+        auto.IsFile.Should().BeFalse();
+        auto.IsMachineStore.Should().BeFalse();
+        TrustStoreSettings.TypeNames.Should().StartWith("Windows-ROOT-Auto, ");
     }
 
     [Fact]

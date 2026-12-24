@@ -1,6 +1,23 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Globalization;
+
 namespace JenkinsAsService;
+
+/// <summary>
+/// A Java runtime's feature and update numbers: <c>17.0.12</c> is (17, 12), <c>1.8.0_392</c> (8, 392), <c>21</c>
+/// (21, 0). Enough to tell which update brought a fix (<see cref="TrustStoreSettings.OpensMachineStore"/>).
+/// </summary>
+internal readonly record struct JavaVersion(int Feature, int Update)
+{
+    /// <summary>Whether this is <paramref name="feature"/> at <paramref name="update"/> or later on that line.</summary>
+    internal bool OnLineAtLeast(int feature, int update) => Feature == feature && Update >= update;
+
+    /// <summary>As a log line shows it.</summary>
+    public override string ToString() => Update == 0
+        ? Feature.ToString(CultureInfo.InvariantCulture)
+        : string.Create(CultureInfo.InvariantCulture, $"{Feature} (update {Update})");
+}
 
 /// <summary>
 /// Detects the feature (major) version of the Java runtime behind a resolved <c>java.exe</c>, so the agent
@@ -36,6 +53,13 @@ internal static class JavaRuntimeVersion
 
         return ReadReleaseFile(javaExe, readFile) is { } content ? ParseReleaseFile(content) : null;
     }
+
+    /// <summary>
+    /// The feature and update version of the runtime that owns <paramref name="javaExe"/>, or <see langword="null"/>
+    /// when it cannot be determined. Reads the same file as <see cref="Detect"/>.
+    /// </summary>
+    internal static JavaVersion? DetectVersion(string? javaExe, Func<string, string?>? readFile = null) =>
+        ReadReleaseFile(javaExe, readFile) is { } content ? ParseVersion(VersionText(content)) : null;
 
     /// <summary>
     /// The text of the <c>release</c> file that describes <paramref name="javaExe"/>'s runtime (the first, of
@@ -75,18 +99,47 @@ internal static class JavaRuntimeVersion
     }
 
     /// <summary>The major version from a <c>release</c> file's <c>JAVA_VERSION</c> line, or null.</summary>
-    internal static int? ParseReleaseFile(string content)
+    internal static int? ParseReleaseFile(string content) => ParseMajor(VersionText(content));
+
+    // The JAVA_VERSION value of a release file, or null.
+    private static string? VersionText(string content)
     {
         foreach (var rawLine in content.Split('\n'))
         {
             var line = rawLine.Trim();
             if (line.StartsWith(VersionKey, StringComparison.Ordinal))
             {
-                return ParseMajor(line[VersionKey.Length..].Trim().Trim('"'));
+                return line[VersionKey.Length..].Trim().Trim('"');
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The feature and update numbers of a Java version string: <c>17.0.12</c> → (17, 12), <c>21.0.5+11</c> →
+    /// (21, 5), <c>22-ea</c> → (22, 0), <c>1.8.0_392</c> → (8, 392). Null when <see cref="ParseMajor"/> is; an
+    /// update that does not parse reads as 0, the oldest.
+    /// </summary>
+    internal static JavaVersion? ParseVersion(string? version)
+    {
+        if (ParseMajor(version) is not { } feature)
+        {
+            return null;
+        }
+
+        var text = version!.Trim();
+        // A build or pre-release suffix is not part of the number: 21.0.5+11-LTS, 22-ea, 1.8.0_392-b08.
+        if (text.IndexOfAny(['+', '-']) is var end and >= 0)
+        {
+            text = text[..end];
+        }
+
+        var updateText = text.StartsWith("1.", StringComparison.Ordinal)
+            ? text.Split('_') is [_, var legacyUpdate, ..] ? legacyUpdate : ""
+            : text.Split('.') is [_, _, var update, ..] ? update : "";
+        return new JavaVersion(feature,
+            int.TryParse(updateText, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : 0);
     }
 
     /// <summary>

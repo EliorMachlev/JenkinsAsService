@@ -102,6 +102,15 @@ jobs:
           echo "VERSION=$version" >> $env:GITHUB_OUTPUT
           echo "TAG=$tag" >> $env:GITHUB_OUTPUT
 
+      # The hand-written notes (changed defaults, anything an upgrade must know), checked before the packages are
+      # built: the release fails while RELEASE-NOTES.md's Unreleased section still holds notes.
+      - name: Release notes
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          python -I .github/scripts/release_notes.py $env:VERSION release-notes.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Publish x64
         uses: $/.github/actions/publish
         with:
@@ -267,7 +276,7 @@ jobs:
           $missing = @($names | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
           if ($missing) { throw "Missing release assets: $($missing -join ', ')" }
 
-      # Exactly the files the release publishes, handed to the publish job.
+      # Exactly the files the release publishes, and its hand-written notes, handed to the publish job.
       - name: Upload release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -285,6 +294,7 @@ jobs:
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_arm64.7z
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_sbom.json
             JenkinsAsService_${{ steps.version.outputs.VERSION }}_checksums.json
+            release-notes.md
 
   # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
   # the release. No checkout and no build step: it only handles the files the build job produced. The
@@ -402,7 +412,7 @@ jobs:
 
       # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists
       # by now (step above), so the release cannot create an unsigned one. Every asset the build job
-      # uploaded is published, nothing else.
+      # uploaded is published, nothing else; release-notes.md (not an asset) goes above the generated notes.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -410,4 +420,5 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           shopt -s failglob
-          gh release create "$TAG" --verify-tag --generate-notes assets/JenkinsAsService_*
+          gh release create "$TAG" --verify-tag --generate-notes --notes-file assets/release-notes.md \
+            assets/JenkinsAsService_*

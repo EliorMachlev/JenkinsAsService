@@ -226,8 +226,8 @@
           <tr>
             <td><code>TrustStore:Type</code></td>
             <td>No</td>
-            <td><code>Windows-ROOT-LOCALMACHINE</code>; <code>Off</code> when <code>CaCertificate</code> is set</td>
-            <td>The KeyStore type the agent JVM trusts for TLS, passed as <code>-Djavax.net.ssl.trustStoreType</code>: a Windows store (<code>Windows-ROOT</code>, <code>Windows-ROOT-CURRENTUSER</code>, <code>Windows-ROOT-LOCALMACHINE</code>, <code>Windows-MY</code>, <code>Windows-MY-CURRENTUSER</code>, <code>Windows-MY-LOCALMACHINE</code>), a file type read from <code>TrustStore:Path</code> (<code>PKCS12</code>, <code>JKS</code>, <code>CaseExactJKS</code>, <code>DKS</code>, <code>JCEKS</code>, <code>BCFKS</code>), <code>PKCS11</code> (a hardware token configured in the JVM), or <code>Off</code> for the JDK&rsquo;s own <code>cacerts</code>. The default is the <em>computer</em> Trusted Root store (JDK 19 or later); <code>Windows-ROOT</code> is the <em>current-user</em> store, read as the service identity (<code>NT SERVICE\Jenkins</code> by default). A version 1 <code>UseWindowsTrustStore: true</code> becomes <code>Windows-ROOT</code> and <code>false</code> becomes <code>Off</code>, so an upgrade trusts what it trusted before. Not with <code>CaCertificate</code> and a Windows or <code>PKCS11</code> type; with <code>CaCertificate</code> and no type set, the trust store is off. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
+            <td><code>Windows-ROOT-Auto</code>; <code>Off</code> when <code>CaCertificate</code> is set</td>
+            <td>The KeyStore type the agent JVM trusts for TLS, passed as <code>-Djavax.net.ssl.trustStoreType</code>: a Windows store (<code>Windows-ROOT-Auto</code>, <code>Windows-ROOT</code>, <code>Windows-ROOT-CURRENTUSER</code>, <code>Windows-ROOT-LOCALMACHINE</code>, <code>Windows-MY</code>, <code>Windows-MY-CURRENTUSER</code>, <code>Windows-MY-LOCALMACHINE</code>), a file type read from <code>TrustStore:Path</code> (<code>PKCS12</code>, <code>JKS</code>, <code>CaseExactJKS</code>, <code>DKS</code>, <code>JCEKS</code>, <code>BCFKS</code>), <code>PKCS11</code> (a hardware token configured in the JVM), or <code>Off</code> for the JDK&rsquo;s own <code>cacerts</code>. The default, <code>Windows-ROOT-Auto</code>, is chosen at each start from the agent&rsquo;s Java: the <em>computer</em> Trusted Root store (<code>Windows-ROOT-LOCALMACHINE</code>) on Java 17.0.17, 21.0.9, 24 or later, which open it read-only from a service account that is not an administrator, and otherwise (or when the Java version cannot be detected) <code>Windows-ROOT</code>, the <em>current-user</em> store, read as the service identity (<code>NT SERVICE\Jenkins</code> by default). The service log names the store it chose. Set <code>Windows-ROOT-LOCALMACHINE</code> explicitly only with such a Java or an elevated service account: Java 17.0.5 to 17.0.16 and 21.0.0 to 21.0.8 know the type but cannot open the store without elevation, and the start logs a warning. A version 1 <code>UseWindowsTrustStore: true</code> becomes <code>Windows-ROOT</code> and <code>false</code> becomes <code>Off</code>, so an upgrade trusts what it trusted before. Not with <code>CaCertificate</code> and a Windows or <code>PKCS11</code> type; with <code>CaCertificate</code> and no type set, the trust store is off. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
           </tr>
           <tr>
             <td><code>TrustStore:Path</code></td>
@@ -442,7 +442,7 @@
     "JnlpUrl": null, "WebSocketHeaders": null, "SecretViaFile": true
   },
   "Jvm": { "Path": null, "Arguments": [], "MaxHeap": null, "OnOutOfMemory": "Off", "Encoding": "UTF-8" },
-  "TrustStore": { "Type": "Windows-ROOT-LOCALMACHINE", "Path": null },
+  "TrustStore": { "Type": "Windows-ROOT-Auto", "Path": null },
   "Remoting": {
     "Arguments": [], "FailIfWorkDirIsMissing": false, "NoReconnectAfter": null, "LogFile": null,
     "LoggingConfig": null, "SocketTimeout": "30m", "FailOnSocketTimeout": false, "DisableNioChannelHub": false
@@ -692,7 +692,7 @@
         <tbody>
           <tr>
             <td><code>TrustStore:Type</code></td>
-            <td><code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code> &mdash; the JVM trusts the service identity's current-user Windows Trusted Root store, not the computer store (<code>NONE</code> stops JSSE looking for a <code>cacerts</code> file to load as that store).</td>
+            <td><code>-Djavax.net.ssl.trustStoreType=&lt;type&gt; -Djavax.net.ssl.trustStore=NONE</code> for a Windows store &mdash; <code>Windows-ROOT-Auto</code> (the default) is passed as <code>Windows-ROOT-LOCALMACHINE</code> on Java 17.0.17, 21.0.9, 24 or later and as <code>Windows-ROOT</code> (the service identity's current-user store) otherwise. When the agent reports a certificate-trust failure (<code>PKIX path building failed</code>) with the machine store before it stabilises, it is relaunched with <code>Windows-ROOT</code>, which it keeps until the service restarts (<code>NONE</code> stops JSSE looking for a <code>cacerts</code> file to load as that store). A file type passes its <code>TrustStore:Path</code> instead of <code>NONE</code>.</td>
           </tr>
           <tr>
             <td><code>Proxy:ForAgent</code>, proxy empty</td>

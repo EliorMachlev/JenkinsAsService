@@ -593,8 +593,9 @@
            unless an incoming JENKINS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY says off. Next writes the real
            properties, because an unticked box leaves its property empty and empty means "not specified" to
            update-secret for these two settings (both default on). Unticked, the trust store is Off; ticked, an
-           incoming Windows or PKCS11 type is kept, and anything else becomes "default" (the release default,
-           Windows-ROOT-LOCALMACHINE, left out of the file).
+           incoming type is kept (a file type too: its TrustStore:Path is already in the file, and replacing it
+           would silently drop the operator's store), and empty or Off becomes "default" (the release default,
+           Windows-ROOT-Auto, left out of the file). update-secret checks the type, as on a silent install.
            The credentials are only meaningful with an explicit proxy, so they grey out without one, and Next
            clears them in that case: a value typed before the proxy was cleared would otherwise fail the install
            (update-secret refuses credentials without an explicit proxy). -->
@@ -657,7 +658,7 @@
           <Publish Event="NewDialog" Value="AdvancedOptionsDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Property="JENKINS_TRUST_STORE" Value="default" Order="1" Condition="JAS_TRUST_STORE_BOX AND NOT (JENKINS_TRUST_STORE ~&lt;&lt; &quot;Windows-&quot; OR JENKINS_TRUST_STORE ~= &quot;PKCS11&quot;)" />
+          <Publish Property="JENKINS_TRUST_STORE" Value="default" Order="1" Condition="JAS_TRUST_STORE_BOX AND (NOT JENKINS_TRUST_STORE OR JENKINS_TRUST_STORE ~= &quot;Off&quot;)" />
           <Publish Property="JENKINS_TRUST_STORE" Value="Off" Order="2" Condition="NOT JAS_TRUST_STORE_BOX" />
           <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="1" Order="3" Condition="JAS_AGENT_PROXY_BOX" />
           <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="0" Order="4" Condition="NOT JAS_AGENT_PROXY_BOX" />

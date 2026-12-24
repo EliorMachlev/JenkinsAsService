@@ -28,6 +28,20 @@ public class ServiceSettingsNormalizerTests
         upgraded.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("""{"Version":3,"Url":"https://j:8443","Future":{"Key":1}}""")]
+    [InlineData("""{"Version":1,"Jenkins":{"Connection":{"Url":"https://j:8443"}}}""")]
+    public void A_file_declaring_a_format_this_release_does_not_read_is_left_as_written(string existing)
+    {
+        // Pruned as version 2, the newer file would lose its unknown keys and the version 1 one its whole group.
+        var (json, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(existing, out var upgraded);
+
+        json.Should().Be(existing);
+        removed.Should().BeEmpty();
+        changed.Should().BeFalse();
+        upgraded.Should().BeFalse();
+    }
+
     [Fact]
     public void Schema_and_version_are_stamped_first()
     {

@@ -175,7 +175,67 @@ public class ConfigFormatV2Tests
         ConfigFormatUpgrade.IsVersion1(JsonNode.Parse("""{"Version":2,"Jenkins":{}}""")!.AsObject()).Should().BeFalse();
 
     [Theory]
+    [InlineData("""{"Version":3,"Url":"https://ci:8443"}""", "*declares format version 3*")]
+    [InlineData("""{"Version":0}""", "*declares format version 0*")]
+    [InlineData("""{"Version":1,"Jenkins":{"Connection":{"Url":"https://ci:8443"}}}""", "*declares format version 1*")]
+    [InlineData("""{"Version":"two"}""", "*Version that is not a number*")]
+    [InlineData("""{"Version":2.5}""", "*Version that is not a number*")]
+    public void A_file_declaring_a_format_this_release_does_not_read_is_refused(string json, string message)
+    {
+        var act = () => JenkinsConfigFile.Parse(json, out _);
+
+        act.Should().Throw<JsonException>().WithMessage(message).And.Message.Should().NotContain("two");
+    }
+
+    [Theory]
+    [InlineData("""{"Version":2,"Url":"https://ci:8443"}""", false)]
+    [InlineData("""{"Version":"2","Url":"https://ci:8443"}""", false)]
+    [InlineData("""{"Version":null,"Url":"https://ci:8443"}""", false)]
+    [InlineData("""{"Url":"https://ci:8443"}""", false)]
+    [InlineData("""{"Version":null,"Jenkins":{"Connection":{"Url":"https://ci:8443"}}}""", true)]
+    [InlineData("""{"Jenkins":{"Connection":{"Url":"https://ci:8443"}}}""", true)]
+    public void Version_2_files_and_files_declaring_none_are_read(string json, bool upgraded)
+    {
+        var root = JenkinsConfigFile.Parse(json, out var wasUpgraded);
+
+        wasUpgraded.Should().Be(upgraded);
+        JenkinsConfigFile.Flatten(root).Should().ContainKey("Jenkins:Url");
+    }
+
+    [Fact]
+    public void The_provider_reports_an_unread_format_as_a_parse_error()
+    {
+        // Program catches the provider's InvalidDataException around this FormatException and fails the start with it.
+        var act = () => new JenkinsConfigProvider(new JenkinsConfigSource())
+            .Load(new MemoryStream("""{"Version":3}"""u8.ToArray()));
+
+        act.Should().Throw<FormatException>().WithMessage("*declares format version 3*");
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_read_fails_the_build_as_the_type_Program_catches()
+    {
+        // Program's boot read catches InvalidDataException (the file provider's wrapper) and logs its inner message.
+        var dir = Directory.CreateTempSubdirectory("jas-v2-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Join(dir, ConfigKeys.FileName), """{"Version":3}""");
+
+            var act = () => new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddJenkinsConfigFile(Path.Join(dir, ConfigKeys.FileName), optional: true).Build();
+
+            act.Should().Throw<InvalidDataException>()
+                .WithInnerException<FormatException>().WithMessage("*declares format version 3*");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(null, null, TrustStoreSettings.DefaultType)]
+    [InlineData("windows-root-auto", null, "Windows-ROOT-Auto")]
     [InlineData(null, @"C:\ca.pem", null)]
     [InlineData("off", null, null)]
     [InlineData("windows-root", null, "Windows-ROOT")]

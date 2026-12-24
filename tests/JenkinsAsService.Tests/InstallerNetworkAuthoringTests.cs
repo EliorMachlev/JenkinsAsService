@@ -214,6 +214,9 @@ public class InstallerNetworkAuthoringTests
     [InlineData(true, "Off", "default")]
     [InlineData(true, "Windows-MY", "Windows-MY")]
     [InlineData(true, "pkcs11", "pkcs11")]
+    [InlineData(true, "PKCS12", "PKCS12")]
+    [InlineData(true, "JKS", "JKS")]
+    [InlineData(true, "Windows-ROOT-Auto", "Windows-ROOT-Auto")]
     [InlineData(false, null, "Off")]
     [InlineData(false, "Windows-ROOT", "Off")]
     public void Next_writes_the_trust_store_type_which_update_secret_reads_back(bool ticked, string? incoming,

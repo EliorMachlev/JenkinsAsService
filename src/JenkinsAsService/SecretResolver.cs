@@ -115,7 +115,7 @@ public sealed class SecretResolver : ISecretResolver
         {
             throw new InvalidOperationException(
                 $"The Windows Credential Manager entry named by {settingName} was not found or has no password. " +
-                "Re-run the installer with Credential Manager mode, or add it manually via cmdkey.");
+                "Write the setting again with update-secret --mode CredentialManager, or add it manually via cmdkey.");
         }
 
         return credential.Password;

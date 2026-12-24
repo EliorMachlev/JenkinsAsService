@@ -50,6 +50,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private AgentRemotingOptions.CustomOverrides _customOverrides = new(null, null, null, false);
     private string _javaExe = "";
     private int? _javaMajor;
+    private JavaVersion? _javaVersion;
     private string _agentName = "";
     // Decrypted once at start; the patterns are kept apart so output parsed before a start redacts nothing.
     private AgentConnectionSecrets _secrets = null!;
@@ -67,6 +68,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private ConnectionMethod _transportMethod;
     private ConnectionMethod _effectiveMethod;
     private bool _currentRunReachedStability;
+    // Windows-ROOT-Auto: this run reported a certificate-trust failure; set by the output readers, reset per launch.
+    private volatile bool _trustFailureSeen;
+    // Windows-ROOT-Auto fell back from the machine store to the account's for the rest of the service run.
+    private bool _trustStoreFellBack;
     private bool _hasStartedOnce;
     private volatile bool _stopping;
     private IAgentProcess? _agent;
@@ -198,11 +203,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             ValidateSettings(stoppingToken);
             ResolveJavaPath();
+            // After the Java version is known: the default trust store (Windows-ROOT-Auto) depends on it.
+            PlanJvmOptions();
             CheckArgumentFileCharset();
-            _commandLine = new AgentCommandLine(_settings, new AgentLaunchInputs(
-                _dataDir, _agentDir, _workDir, _javaExe, _javaMajor, _agentName, _folders, _userJvmArguments,
-                _customArguments, _caCertificatePath, _remotingLogFile, _loggingConfigFile, _endpoint, _transportMethod,
-                _jvmPlan), _secrets, _logger);
+            _commandLine = CreateCommandLine();
 
             // A crash, kill or power loss skips the delete in StopAsync and leaves the files below on disk -
             // possibly holding a credential from before the operator changed how it is stored. Start clean.
@@ -517,8 +521,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _settings.Inbound.Method, _effectiveMethod);
         LogEndpoint();
         LogRemotingOptions();
-
-        PlanJvmOptions();
     }
 
     // Startup-only settings whose effect depends on the transport: said once, at start.
@@ -780,11 +782,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    // The JVM flags derived from the native settings, decided once: none of their inputs change while the
-    // service runs. Each warning is a conflict with Jvm:Arguments or a setting the JVM cannot express.
+    private AgentCommandLine CreateCommandLine() =>
+        new(_settings, new AgentLaunchInputs(
+            _dataDir, _agentDir, _workDir, _javaExe, _javaMajor, _agentName, _folders, _userJvmArguments,
+            _customArguments, _caCertificatePath, _remotingLogFile, _loggingConfigFile, _endpoint, _transportMethod,
+            _jvmPlan), _secrets, _logger);
+
+    // The JVM flags derived from the native settings, decided at start and again only when Windows-ROOT-Auto falls
+    // back to the account's store (ApplyTrustStoreFallback). Each warning is a conflict with Jvm:Arguments or a
+    // setting the JVM cannot express.
     private void PlanJvmOptions()
     {
-        _jvmPlan = AgentProxyJvmOptions.Build(_settings, _secrets.HasProxyCredentials, _dataDir);
+        _jvmPlan = AgentProxyJvmOptions.Build(_settings, _secrets.HasProxyCredentials, _dataDir, _javaVersion,
+            _trustStoreFellBack);
         foreach (var warning in _jvmPlan.Warnings)
         {
             _logger.LogWarning("{Warning}", warning);
@@ -792,7 +802,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         _logger.LogInformation(
             $"Agent JVM: trust store {{TrustStore}}, proxy from {ConfigKeys.Proxy.UrlPath} {{Proxy}}, proxy credentials {{Credentials}}",
-            _settings.EffectiveTrustStore.EffectiveType ?? "JDK cacerts",
+            TrustStoreDescription(),
             _settings.Proxy.ForAgent ? "on" : "off",
             _jvmPlan.PassProxyCredentials ? "passed via argument file" : "not passed");
 
@@ -803,6 +813,31 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 $"Agent JVM: the controller host {{Host}} bypasses the proxy, so it is added to the agent's {AgentProxyJvmOptions.NoProxyVariable}",
                 noProxyHost);
         }
+    }
+
+    // The trust store the agent JVM is given, and for Windows-ROOT-Auto which store it chose and why.
+    private string TrustStoreDescription()
+    {
+        var trustStore = _settings.EffectiveTrustStore;
+        if (trustStore.JvmType(_javaVersion, _trustStoreFellBack) is not { } type)
+        {
+            return "JDK cacerts";
+        }
+
+        if (!trustStore.IsAuto)
+        {
+            return type;
+        }
+
+        if (_trustStoreFellBack)
+        {
+            return $"{type} ({TrustStoreSettings.Auto}: {TrustStoreSettings.MachineRoot} did not establish trust)";
+        }
+
+        var java = _javaVersion is { } version ? $"Java {version}" : "an undetected Java version";
+        return TrustStoreSettings.OpensMachineStore(_javaVersion)
+            ? $"{type} ({TrustStoreSettings.Auto}: {java} reads the machine store; {TrustStoreSettings.UserRoot} if it fails trust)"
+            : $"{type} ({TrustStoreSettings.Auto}: the machine store needs Java 17.0.17, 21.0.9 or 24 or later, found {java})";
     }
 
     private void ResolveJavaPath()
@@ -821,7 +856,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         // Decides which encoding options the JVM is given; unknown is safe (it gets all of them, see AgentJvmOptions).
-        _javaMajor = JavaRuntimeVersion.Detect(_javaExe);
+        _javaVersion = JavaRuntimeVersion.DetectVersion(_javaExe);
+        _javaMajor = _javaVersion?.Feature;
         if (_javaMajor is null)
         {
             _logger.LogInformation("Java runtime version could not be detected (no readable 'release' file); " +
@@ -892,6 +928,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _folders.EnsureStartingFolder();
         var psi = _commandLine.Build(_effectiveMethod);
         _currentRunReachedStability = false;
+        _trustFailureSeen = false;
         _stdoutRecord.Reset(); // the last run's FINE record must not hide this run's start-up errors
         _stderrRecord.Reset();
         if (_remotingLogFile is not null)
@@ -927,6 +964,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (string.IsNullOrWhiteSpace(line))
         {
             return;
+        }
+
+        // Whatever level it is logged at: Windows-ROOT-Auto's fallback reads it (ApplyTrustStoreFallback).
+        if (!_trustFailureSeen && TrustStoreFallback.IsTrustFailure(line))
+        {
+            _trustFailureSeen = true;
         }
 
         // Read per line, not from the start-up settings: Logging:Level is live (LogLevelController), so this is
@@ -1084,6 +1127,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             if (!agent.Exited.IsCompleted && StillRunning(agent))
             {
+                // A fixed transport keeps retrying a handshake the machine store cannot trust instead of exiting:
+                // relaunch it on the account's store rather than call that run stable.
+                if (TrustFallbackDue())
+                {
+                    await RestartForTrustStoreFallback(agent, ct);
+                    continue;
+                }
+
                 // Stability window elapsed, agent still running.
                 _currentRunReachedStability = true;
                 if (crashCount > 0)
@@ -1127,6 +1178,15 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             KillTakenAgent(exited, deliberateStop: false);
+
+            if (TrustFallbackDue())
+            {
+                // The certificate was not trusted, not the transport: keep it, switch the store, and relaunch at
+                // once. Not a crash: the store is tried once and the fallback cannot recur.
+                ApplyTrustStoreFallback($"the agent exited with code {exitCode}");
+                continue;
+            }
+
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
             crashCount++;
@@ -1195,6 +1255,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _logger.LogWarning(
             "Watchdog: restarting the agent onto the new {Jar}: no build process has run under it for {Minutes} min.",
             AgentJar.FileName, (int)update.IdleFor(NowForJarUpdate())!.Value.TotalMinutes);
+        if (await StopForRestart(agent, $"the {AgentJar.FileName} update", ct))
+        {
+            _jarUpdate = null;
+        }
+    }
+
+    /// <summary>
+    /// Stops <paramref name="agent"/> (graceful, then killed) so the loop brings up a new one. False when a service stop
+    /// that began meanwhile owns it, or it is no longer the current agent.
+    /// </summary>
+    /// <exception cref="LeftoverAgentException">The agent did not exit.</exception>
+    private async Task<bool> StopForRestart(IAgentProcess agent, string reason, CancellationToken ct)
+    {
         await StopAgentGracefully(agent, ct);
 
         // A service stop that began during the wait owns the agent now (its own wait, then its kill): leave it alone.
@@ -1203,24 +1276,36 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             if (_stopping)
             {
-                return;
+                return false;
             }
 
             taken = Interlocked.CompareExchange(ref _agent, null, agent);
         }
 
-        if (ReferenceEquals(taken, agent))
+        if (!ReferenceEquals(taken, agent))
         {
-            _jarUpdate = null;
-            var pid = agent.Id; // read now: KillTakenAgent disposes it, and a disposed Process has no Id
-            if (!KillTakenAgent(taken, deliberateStop: true))
-            {
-                // The bring-up would start a second agent beside this one and overwrite its record. Stop instead,
-                // as the start-up guard does; SCM recovery restarts the service, whose guard then tries again.
-                throw new LeftoverAgentException(
-                    $"The agent (PID {pid}) did not exit when stopped for the {AgentJar.FileName} update. Not " +
-                    "starting a second agent beside it: end that process, then start the service again.");
-            }
+            return false;
+        }
+
+        var pid = agent.Id; // read now: KillTakenAgent disposes it, and a disposed Process has no Id
+        if (!KillTakenAgent(taken, deliberateStop: true))
+        {
+            // The bring-up would start a second agent beside this one and overwrite its record. Stop instead,
+            // as the start-up guard does; SCM recovery restarts the service, whose guard then tries again.
+            throw new LeftoverAgentException(
+                $"The agent (PID {pid}) did not exit when stopped for {reason}. Not " +
+                "starting a second agent beside it: end that process, then start the service again.");
+        }
+
+        return true;
+    }
+
+    // Windows-ROOT-Auto on a fixed transport: the agent retries the untrusted handshake instead of exiting.
+    private async Task RestartForTrustStoreFallback(IAgentProcess agent, CancellationToken ct)
+    {
+        if (await StopForRestart(agent, $"the {TrustStoreSettings.Auto} fallback", ct))
+        {
+            ApplyTrustStoreFallback("the agent kept retrying its connection");
         }
     }
 
@@ -1305,6 +1390,26 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// stability window, switch to the other transport for the next attempt (WebSocket ↔ Https).
     /// Delegates the decision to <see cref="AgentTransport.ShouldFallback"/>.
     /// </summary>
+    private bool TrustFallbackDue() =>
+        TrustStoreFallback.ShouldFallback(_settings.EffectiveTrustStore, _javaVersion, _trustStoreFellBack,
+            _currentRunReachedStability, _trustFailureSeen);
+
+    /// <summary>
+    /// <c>Windows-ROOT-Auto</c>: the machine store did not establish trust, so the next launch and every one after it
+    /// in this service run take the account's store (<see cref="TrustStoreFallback"/>).
+    /// </summary>
+    private void ApplyTrustStoreFallback(string how)
+    {
+        _trustStoreFellBack = true;
+        _logger.LogWarning(
+            "Watchdog: the controller's certificate was not trusted with {Machine} ({How}). {Auto} falls back to " +
+            $"{{User}}, the service account's roots, until the service restarts; set {ConfigKeys.TrustStore.TypePath} " +
+            "to choose a store yourself.",
+            TrustStoreSettings.MachineRoot, how, TrustStoreSettings.Auto, TrustStoreSettings.UserRoot);
+        PlanJvmOptions();
+        _commandLine = CreateCommandLine();
+    }
+
     private void ApplyAutoTransportFallback(bool agentActuallyExited)
     {
         if (!AgentTransport.ShouldFallback(_transportMethod, _currentRunReachedStability, agentActuallyExited))

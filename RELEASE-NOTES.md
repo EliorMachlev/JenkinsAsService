@@ -1,0 +1,27 @@
+# Release notes
+
+What a pull request title does not tell: a changed default, a setting that now behaves differently,
+anything an upgrade must know. The release workflow puts the section headed with the release's version
+above GitHub's generated list of pull requests.
+
+Write entries under **Unreleased**. Before a release, rename that heading to the version (`## 1.16`) and
+add an empty `## Unreleased` above it: a release fails while `## Unreleased` still holds notes, so none is
+left out.
+
+## Unreleased
+
+- **Configuration format version 2 (#190).** `appsettings.json` is now sparse root-level keys
+  (`Url`, `Secret`, `Proxy:Url`, ...): a missing or `null` key takes the release default. A version 1
+  file is upgraded in place on install. A file declaring a version this release does not read (a newer
+  one) is refused, at service start and by `update-secret`, never rewritten.
+- **Release defaults apply to settings a configuration does not set.** On an upgrade, a setting the
+  existing file does not name takes this release's default, as on a fresh install; set it to keep the
+  previous behaviour. Settings that were absent before this release and are now on by default:
+  - `TrustStore:Type` = `Windows-ROOT-Auto`: the agent JVM trusts the Windows root certificates (the
+    machine store on Java 17.0.17, 21.0.9, 24 or later, falling back to the service account's store for
+    the rest of the service run if the machine store does not trust the controller's certificate; the
+    service account's store on older Java), in place of the JDK's `cacerts`. `"Off"` keeps `cacerts`. Unset with `CaCertificate` set is `Off`.
+  - `Proxy:ForAgent` = `true`: the agent JVM is given proxy flags from `Proxy:Url` (none set =
+    `-Djava.net.useSystemProxies=true`). `false` leaves the JVM's own default.
+  - `Jvm:Encoding` = `UTF-8` (`-Dfile.encoding` and the related flags the JDK honours). `"Off"` leaves
+    the JVM default (the Windows ANSI code page before JDK 18).

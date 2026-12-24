@@ -24,11 +24,43 @@ internal static class ConfigFormatUpgrade
 {
     private const string Version1Section = "Jenkins";
 
-    /// <summary>Whether <paramref name="root"/> is a version 1 file: a <c>Jenkins</c> object and no <c>Version</c>.</summary>
+    /// <summary>
+    /// Whether <paramref name="root"/> is a version 1 file: a <c>Jenkins</c> object and no <c>Version</c> (missing
+    /// or <c>null</c>; version 1 files never had one).
+    /// </summary>
     internal static bool IsVersion1(JsonObject root) =>
-        ConfigSchema.FindKey(root, ConfigKeys.Version) is null
+        DeclaredVersion(root) is null
         && ConfigSchema.FindKey(root, Version1Section) is { } key
         && root[key] is JsonObject;
+
+    /// <summary>
+    /// Refuses a file that declares a format other than <see cref="ServiceSettings.CurrentVersion"/> (missing or
+    /// <c>null</c> declares none: version 1, or a version 2 file written by hand). Read as the current format, a file
+    /// from a newer release would lose every key this release does not know on its next write, and its values could
+    /// mean something else. Throws <see cref="JsonException"/>, as for any file that cannot be read.
+    /// </summary>
+    internal static void CheckVersion(JsonObject root)
+    {
+        if (DeclaredVersion(root) is not { } text
+            || text == ServiceSettings.CurrentVersion.ToString(CultureInfo.InvariantCulture))
+        {
+            return;
+        }
+
+        // The value is shown only when it is a number: anything else could be text pasted in the wrong place.
+        var shown = int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var version)
+            ? $"declares format version {version}"
+            : "has a Version that is not a number";
+        throw new JsonException(
+            $"{ConfigKeys.FileName} {shown}; this release reads version {ServiceSettings.CurrentVersion} (and version 1, "
+            + "which has no Version). A file written by a newer release needs that release, or deleting and writing anew with update-secret.");
+    }
+
+    // The Version value as text, or null when the file declares none.
+    private static string? DeclaredVersion(JsonObject root) =>
+        ConfigSchema.FindKey(root, ConfigKeys.Version) is { } key && root[key] is { } value
+            ? ConfigSchema.ScalarText(value).Trim()
+            : null;
 
     /// <summary>
     /// The version 2 tree of version 1 <paramref name="root"/>. Throws <see cref="JsonException"/> when its secret

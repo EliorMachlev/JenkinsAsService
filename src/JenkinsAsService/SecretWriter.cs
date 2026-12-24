@@ -807,6 +807,16 @@ public static class SecretWriter
                 $"The config file {configPath} does not hold a JSON object. {UnreadableAdvice}");
         }
 
+        try
+        {
+            ConfigFormatUpgrade.CheckVersion(root);
+        }
+        catch (JsonException ex)
+        {
+            // CheckVersion's own message, which shows the version only when it is a number.
+            throw new InvalidOperationException($"The config file {configPath} cannot be written: {ex.Message} {UnreadableAdvice}", ex);
+        }
+
         if (ConfigFormatUpgrade.IsVersion1(root))
         {
             try

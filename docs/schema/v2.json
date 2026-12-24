@@ -402,7 +402,7 @@
           "additionalProperties": false,
           "properties": {
             "Type": {
-              "description": "A KeyStore type (Windows-ROOT-LOCALMACHINE, Windows-ROOT, Windows-MY, PKCS12, JKS, ...) or Off. Unset: Windows-ROOT-LOCALMACHINE, or Off when CaCertificate is set.",
+              "description": "A KeyStore type (Windows-ROOT-Auto, Windows-ROOT-LOCALMACHINE, Windows-ROOT, Windows-MY, PKCS12, JKS, ...) or Off. Unset: Windows-ROOT-Auto (the machine store when the agent's Java reads it, falling back to the service account's when that store does not trust the controller; else the service account's), or Off when CaCertificate is set.",
               "anyOf": [
                 {
                   "type": "string"

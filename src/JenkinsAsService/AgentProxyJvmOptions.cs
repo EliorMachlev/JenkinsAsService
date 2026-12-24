@@ -135,17 +135,31 @@ internal static class AgentProxyJvmOptions
 
     /// <summary>
     /// The flags for <paramref name="settings"/>. <paramref name="hasProxyCredentials"/> says whether a proxy user
-    /// name and a resolved password exist; the values themselves never enter this class.
+    /// name and a resolved password exist; the values themselves never enter this class. <paramref name="java"/> is
+    /// the agent's Java version (null when undetected), which resolves <c>Windows-ROOT-Auto</c>;
+    /// <paramref name="trustStoreFellBack"/> says it has fallen back to the account's store (<see cref="TrustStoreFallback"/>).
     /// </summary>
-    internal static AgentJvmPlan Build(ServiceSettings settings, bool hasProxyCredentials, string? dataDirectory = null)
+    internal static AgentJvmPlan Build(ServiceSettings settings, bool hasProxyCredentials, string? dataDirectory = null,
+        JavaVersion? java = null, bool trustStoreFellBack = false)
     {
         var warnings = new List<string>();
         var groups = new List<JvmPropertyGroup>();
         var userNames = UserPropertyNames(AgentArgumentParser.Parse(settings.Jvm.Arguments));
 
-        if (TrustStore(settings.EffectiveTrustStore, dataDirectory) is { } trustStore)
+        if (TrustStore(settings.EffectiveTrustStore, dataDirectory, java, trustStoreFellBack) is { } trustStore)
         {
             groups.Add(trustStore);
+        }
+
+        if (settings.EffectiveTrustStore.IsMachineStore && java is { } version
+            && !TrustStoreSettings.OpensMachineStore(version))
+        {
+            // Not refused: an elevated account (LocalSystem, an administrator) opens it on 17.0.5 and later.
+            warnings.Add(
+                $"{ConfigKeys.TrustStore.TypePath} {settings.EffectiveTrustStore.EffectiveType}: Java {version} opens the "
+                + "machine store only in an elevated process; under a service account that is not an administrator the "
+                + "agent's TLS connection fails. Use Java 17.0.17, 21.0.9 or 24 or later, or "
+                + $"{TrustStoreSettings.Auto} (the default).");
         }
 
         JvmPropertyGroup? proxyGroup = null;
@@ -367,11 +381,13 @@ internal static class AgentProxyJvmOptions
     /// <summary>
     /// The trust-store flags for <paramref name="trustStore"/> (#189), <see langword="null"/> for <c>Off</c> (the
     /// JDK's <c>cacerts</c>). A Windows or PKCS11 type has no file (<see cref="NoTrustStoreFile"/>); a file type
-    /// names its file, a relative path under <paramref name="dataDirectory"/>.
+    /// names its file, a relative path under <paramref name="dataDirectory"/>. <c>Windows-ROOT-Auto</c> is resolved
+    /// for <paramref name="java"/> and <paramref name="fellBack"/> (<see cref="TrustStoreSettings.JvmType"/>).
     /// </summary>
-    internal static JvmPropertyGroup? TrustStore(TrustStoreSettings trustStore, string? dataDirectory = null)
+    internal static JvmPropertyGroup? TrustStore(TrustStoreSettings trustStore, string? dataDirectory = null,
+        JavaVersion? java = null, bool fellBack = false)
     {
-        if (trustStore.EffectiveType is not { } type)
+        if (trustStore.JvmType(java, fellBack) is not { } type)
         {
             return null;
         }

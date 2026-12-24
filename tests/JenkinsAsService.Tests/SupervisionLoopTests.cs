@@ -828,11 +828,12 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _launcher.StartCount == 1);
 
         var psi = _launcher.LastStartInfo!;
-        // An empty config launches with the release defaults: the Windows machine root store, the system proxy
-        // for the agent, and UTF-8. No heap or out-of-memory flags.
+        // An empty config launches with the release defaults: Windows-ROOT-Auto (here the account's root store, as
+        // the stub java has no release file to tell its version), the system proxy for the agent, and UTF-8. No heap
+        // or out-of-memory flags.
         var jvmFlags = psi.ArgumentList.TakeWhile(a => a != "-jar").ToList();
         jvmFlags.Should().StartWith(
-            ["-Djavax.net.ssl.trustStoreType=" + TrustStoreSettings.DefaultType, "-Djavax.net.ssl.trustStore=NONE"]);
+            ["-Djavax.net.ssl.trustStoreType=" + TrustStoreSettings.UserRoot, "-Djavax.net.ssl.trustStore=NONE"]);
         jvmFlags.Should().Contain("-D" + AgentProxyJvmOptions.UseSystemProxiesName + "=true")
             .And.Contain("-Dfile.encoding=" + JvmSettings.DefaultEncoding)
             .And.NotContain(a => a.StartsWith("-Xmx", StringComparison.Ordinal) || a.StartsWith("-XX:", StringComparison.Ordinal));
@@ -1653,6 +1654,127 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await StopQuietly(worker);
     }
+
+    private const string PkixFailure =
+        "SEVERE: javax.net.ssl.SSLHandshakeException: PKIX path building failed: " +
+        "sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target";
+
+    [Fact]
+    public async Task Auto_trust_store_falls_back_to_the_account_store_when_the_machine_store_fails_trust()
+    {
+        var jdk = NewJdk("21.0.9");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            var third = new FakeAgentProcess();
+            _launcher.Enqueue(first, second, third);
+            var logger = new CapturingLogger<JenkinsAgentWorker>();
+
+            // MaxRetries 1: the fallback relaunch is not a crash, so the next real crash still restarts the agent.
+            var worker = CreateWorker(maxRetries: 1, logger: logger, configure: s => s.Jvm.Path = jdk.Bin);
+            worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.MachineRoot,
+                "Java 21.0.9 reads the machine store, so Windows-ROOT-Auto tries it first");
+
+            worker.ParseAgentOutput(PkixFailure);
+            first.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 2);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.UserRoot);
+            _launcher.LastStartInfo!.ArgumentList.Should().Contain(AgentRemotingOptions.WebSocketOption,
+                "a trust failure is not a transport failure: Auto stays on WebSocket");
+            logger.Messages.Should().ContainSingle(m => m.Contains("was not trusted with " + TrustStoreSettings.MachineRoot));
+
+            // Sticky: a second trust failure keeps the account's store, and counts as the first crash.
+            worker.ParseAgentOutput(PkixFailure);
+            second.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 3);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.UserRoot);
+            _lifetime.DidNotReceive().StopApplication();
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    [Fact]
+    public async Task Auto_trust_store_does_not_fall_back_on_a_crash_without_a_trust_failure()
+    {
+        var jdk = NewJdk("21.0.9");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            _launcher.Enqueue(first, second);
+
+            var worker = CreateWorker(maxRetries: 0, configure: s => s.Jvm.Path = jdk.Bin);
+            worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            worker.ParseAgentOutput("SEVERE: java.net.ConnectException: Connection refused");
+            first.SignalExit(exitCode: 1);
+            await WaitUntil(() => _launcher.StartCount == 2);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.MachineRoot);
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    [Fact]
+    public async Task Auto_trust_store_restarts_a_fixed_transport_agent_that_retries_an_untrusted_handshake()
+    {
+        var jdk = NewJdk("17.0.17");
+        try
+        {
+            var first = new FakeAgentProcess();
+            var second = new FakeAgentProcess();
+            _launcher.Enqueue(first, second);
+
+            var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.WebSocket, configure: s => s.Jvm.Path = jdk.Bin);
+            worker.UseFastTimingForTests(stabilityMs: 200, backoffBaseSec: 0, backoffMaxSec: 0);
+
+            await worker.StartAsync(CancellationToken.None);
+            await WaitUntil(() => _launcher.StartCount == 1);
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.MachineRoot);
+
+            // A fixed transport has no -noReconnect: the agent keeps retrying and never exits on its own.
+            worker.ParseAgentOutput(PkixFailure);
+            await WaitUntil(() => _launcher.StartCount == 2);
+            first.WasKilled.Should().BeTrue();
+            TrustStoreType(_launcher.LastStartInfo!).Should().Be(TrustStoreSettings.UserRoot);
+
+            await StopQuietly(worker);
+        }
+        finally
+        {
+            TryDeleteDir(jdk.Home);
+        }
+    }
+
+    // A JDK layout whose release file names `version`: home\bin\java.exe, home\release.
+    private static (string Home, string Bin) NewJdk(string version)
+    {
+        var home = NewTempDir("JAS_Sup_Jdk_");
+        var bin = Directory.CreateDirectory(Path.Combine(home, "bin")).FullName;
+        File.WriteAllText(Path.Combine(bin, "java.exe"), "stub");
+        File.WriteAllText(Path.Combine(home, "release"), $"JAVA_VERSION=\"{version}\"\n");
+        return (home, bin);
+    }
+
+    private static string? TrustStoreType(ProcessStartInfo psi) =>
+        psi.ArgumentList.FirstOrDefault(a => a.StartsWith("-D" + AgentProxyJvmOptions.TrustStoreTypeName + "=", StringComparison.Ordinal))
+            ?.Split('=', 2)[1];
 
     private JenkinsAgentWorker CreateWorker(int maxRetries, ConnectionMethod method = ConnectionMethod.Auto,
         string jvmArgs = "", string customArgs = "", ILogger<JenkinsAgentWorker>? logger = null,

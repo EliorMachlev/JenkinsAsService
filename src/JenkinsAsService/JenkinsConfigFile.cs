@@ -38,7 +38,8 @@ internal static class JenkinsConfigFile
 
     /// <summary>
     /// Parses a settings file's text into its version 2 tree: a version 1 file is upgraded in memory and
-    /// <paramref name="upgraded"/> set. Throws <see cref="JsonException"/> for text that is not a JSON object.
+    /// <paramref name="upgraded"/> set. Throws <see cref="JsonException"/> for text that is not a JSON object, and
+    /// for a file declaring a format version this release does not read (<see cref="ConfigFormatUpgrade.CheckVersion"/>).
     /// </summary>
     internal static JsonObject Parse(string json, out bool upgraded)
     {
@@ -47,6 +48,7 @@ internal static class JenkinsConfigFile
             throw new JsonException($"{ConfigKeys.FileName} must hold a JSON object.");
         }
 
+        ConfigFormatUpgrade.CheckVersion(root);
         upgraded = ConfigFormatUpgrade.IsVersion1(root);
         return upgraded ? ConfigFormatUpgrade.FromVersion1(root) : root;
     }

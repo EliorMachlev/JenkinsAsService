@@ -190,9 +190,10 @@
          fails the install. The password is Hidden, like the agent secret, and reaches update-secret on the
          WriteNetwork2 command line (HideTarget) - the same handling as WriteConfig (see below);
          update-secret protects it with the agent secret's mode before it is written.
-         JENKINS_TRUST_STORE is TrustStore:Type: a KeyStore type (Windows-ROOT-LOCALMACHINE, Windows-ROOT, ...)
-         or Off for the JVM's own cacerts. Empty means "not specified", which keeps the release default
-         (Windows-ROOT-LOCALMACHINE). JENKINS_USE_CONNECTION_PROXY is Proxy:ForAgent: empty keeps the default (on),
+         JENKINS_TRUST_STORE is TrustStore:Type: a KeyStore type (Windows-ROOT-Auto, Windows-ROOT-LOCALMACHINE,
+         Windows-ROOT, ...) or Off for the JVM's own cacerts. Empty means "not specified", which keeps the value
+         written, or on a fresh install the release default (Windows-ROOT-Auto: the machine's roots when the
+         agent's Java can read them, else the service account's). JENKINS_USE_CONNECTION_PROXY is Proxy:ForAgent: empty keeps the default (on),
          0 / false turns it off. NO default and no empty-value restore for either. They are not checkbox
          properties themselves - the wizard's boxes are JAS_TRUST_STORE_BOX / JAS_AGENT_PROXY_BOX (UI-only, seeded
          below), and Next writes the real properties - because for a checkbox empty means "unchecked", and an unset

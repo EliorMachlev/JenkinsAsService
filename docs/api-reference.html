@@ -80,7 +80,7 @@
           <tr><td><code>Jvm.Path</code></td><td><code>string</code></td><td><code>""</code></td><td>JDK <code>bin</code> folder; empty falls back to <code>JAVA_HOME</code></td></tr>
           <tr><td><code>Jvm.Arguments</code></td><td><code>string[]</code></td><td><code>[]</code></td><td>One JVM option per element</td></tr>
           <tr><td><code>Jvm.OnOutOfMemory</code></td><td><code>OutOfMemoryAction</code></td><td><code>Off</code></td><td><code>Off</code> / <code>Exit</code> / <code>HeapDump</code> / <code>Both</code></td></tr>
-          <tr><td><code>TrustStore.Type</code></td><td><code>string?</code></td><td><code>null</code></td><td><code>null</code> = <code>Windows-ROOT-LOCALMACHINE</code> (<code>Off</code> with a <code>CaCertificate</code>); see <code>EffectiveType</code></td></tr>
+          <tr><td><code>TrustStore.Type</code></td><td><code>string?</code></td><td><code>null</code></td><td><code>null</code> = <code>Windows-ROOT-Auto</code> (<code>Off</code> with a <code>CaCertificate</code>); see <code>EffectiveType</code>, and <code>JvmType</code> for the type the JVM is given</td></tr>
           <tr><td><code>Remoting.Arguments</code></td><td><code>string[]</code></td><td><code>[]</code></td><td>Extra <code>agent.jar</code> arguments</td></tr>
           <tr><td><code>Remoting.SocketTimeout</code></td><td><code>Duration</code></td><td><code>30m</code></td><td><code>Duration</code>: a number with <code>ms</code>/<code>s</code>/<code>m</code>/<code>h</code>/<code>d</code></td></tr>
           <tr><td><code>Folders.Data</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty resolves to <code>%ProgramData%\JenkinsAsService</code></td></tr>

@@ -312,8 +312,10 @@ internal static class UpdateSecretOptions
           --proxy-password-env <var>              Read the proxy password from the named environment variable (keeps it
                                                   off this command line). The proxy-password options have no short alias.
           --ts, --trust-store <type>              TrustStore:Type - the agent JVM's trust store: a KeyStore type
-                                                  (Windows-ROOT-LOCALMACHINE, Windows-ROOT, PKCS12, JKS, ...), Off for
-                                                  the JDK's own cacerts; "default" clears it (Windows-ROOT-LOCALMACHINE).
+                                                  (Windows-ROOT-Auto, Windows-ROOT-LOCALMACHINE, Windows-ROOT, PKCS12,
+                                                  JKS, ...), Off for the JDK's own cacerts; "default" clears it
+                                                  (Windows-ROOT-Auto: the machine store when the agent's Java reads it,
+                                                  else the service account's).
           --tsp, --trust-store-path <file>        TrustStore:Path - the KeyStore file of a file-based type (PKCS12,
                                                   JKS, ...); relative is under the data folder. "default" clears it.
           --ucp, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Proxy:Url (true/false)

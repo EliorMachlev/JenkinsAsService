@@ -119,6 +119,9 @@ public class SecretWriterPreviewTests : IDisposable
     [InlineData("[ \"s3cr3t-value\" ]", "does not hold a JSON object")]
     [InlineData("{ \"Version\": 2, \"Proxy\": \"s3cr3t-value\" }", "group of the config file")]
     [InlineData("{ \"Jenkins\": {}, \"Jenkins\": { \"Secret\": { \"Value\": \"s3cr3t-value\" } } }", "could not be parsed")]
+    [InlineData("{ \"Version\": 3, \"Url\": \"s3cr3t-value\" }", "declares format version 3")]
+    [InlineData("{ \"Version\": 1, \"Jenkins\": { \"Secret\": { \"Value\": \"s3cr3t-value\" } } }", "declares format version 1")]
+    [InlineData("{ \"Version\": \"s3cr3t-value\" }", "Version that is not a number")]
     public void A_file_no_write_can_start_from_is_named_but_its_content_never_echoed(string content, string reason)
     {
         WriteFile(content);

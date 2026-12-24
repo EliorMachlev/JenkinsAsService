@@ -292,18 +292,34 @@ public sealed class JvmSettings
 /// <summary>Which certificates the agent JVM trusts (<c>TrustStore</c>, #189).</summary>
 public sealed class TrustStoreSettings
 {
-    internal const string DefaultType = "Windows-ROOT-LOCALMACHINE";
+    /// <summary>
+    /// The machine's trusted roots when the agent's Java can open them from the service account
+    /// (<see cref="OpensMachineStore"/>), else the account's own (<c>Windows-ROOT</c>). On such a Java the machine store
+    /// is tried first: a run that fails certificate trust with it falls back to the account's store for the rest of the
+    /// service run (<see cref="TrustStoreFallback"/>). Not a JVM type: resolved by <see cref="JvmType"/>.
+    /// </summary>
+    internal const string Auto = "Windows-ROOT-Auto";
+
+    internal const string DefaultType = Auto;
+
+    /// <summary>The machine's trusted roots (Java 17.0.5, 11.0.18, 19 and later; JDK-6782021).</summary>
+    internal const string MachineRoot = "Windows-ROOT-LOCALMACHINE";
+
+    /// <summary>The account's trusted roots: what every Java with SunMSCAPI reads.</summary>
+    internal const string UserRoot = "Windows-ROOT";
 
     /// <summary>What a version 1 <c>UseWindowsTrustStore: true</c> meant, kept on upgrade.</summary>
-    internal const string Version1On = "Windows-ROOT";
+    internal const string Version1On = UserRoot;
 
     /// <summary>
     /// The KeyStore type the agent JVM reads its trusted certificates from (<c>javax.net.ssl.trustStoreType</c>):
-    /// <c>Windows-ROOT-LOCALMACHINE</c> (default: the machine's trusted roots, where a CA deployed by GPO lands),
+    /// <c>Windows-ROOT-Auto</c> (default: <c>Windows-ROOT-LOCALMACHINE</c>, the machine's trusted roots where a CA
+    /// deployed by GPO lands, when the agent's Java can open it from a service account that is not elevated, else
+    /// <c>Windows-ROOT</c>; see <see cref="OpensMachineStore"/>), <c>Windows-ROOT-LOCALMACHINE</c>,
     /// <c>Windows-ROOT</c>, <c>Windows-ROOT-CURRENTUSER</c>, <c>Windows-MY</c>, <c>Windows-MY-CURRENTUSER</c>,
     /// <c>Windows-MY-LOCALMACHINE</c>, or a file store (<c>PKCS12</c>, <c>JKS</c>, <c>CaseExactJKS</c>, <c>DKS</c>,
     /// <c>JCEKS</c>, <c>BCFKS</c>) read from <see cref="Path"/>, or <c>PKCS11</c> (a token configured in the JVM). <c>Off</c> = the JDK's own
-    /// <c>cacerts</c>. Unset = <c>Windows-ROOT-LOCALMACHINE</c>, or <c>Off</c> when <c>CaCertificate</c> is set: remoting
+    /// <c>cacerts</c>. Unset = <c>Windows-ROOT-Auto</c>, or <c>Off</c> when <c>CaCertificate</c> is set: remoting
     /// adds that certificate to the trust store, and added to a Windows store it would land in the machine's store.
     /// </summary>
     public string? Type { get; set; }
@@ -312,10 +328,11 @@ public sealed class TrustStoreSettings
     /// Windows type.</summary>
     public string Path { get; set; } = "";
 
-    /// <summary>The Windows certificate-store types: read by SunMSCAPI, no file and no password.</summary>
+    /// <summary>The Windows certificate-store types: read by SunMSCAPI, no file and no password
+    /// (<see cref="Auto"/> is one of the two root stores).</summary>
     internal static readonly IReadOnlyList<string> WindowsTypes =
     [
-        "Windows-ROOT", "Windows-ROOT-CURRENTUSER", "Windows-ROOT-LOCALMACHINE",
+        Auto, UserRoot, "Windows-ROOT-CURRENTUSER", MachineRoot,
         "Windows-MY", "Windows-MY-CURRENTUSER", "Windows-MY-LOCALMACHINE",
     ];
 
@@ -332,8 +349,38 @@ public sealed class TrustStoreSettings
     /// <summary>Every accepted <see cref="Type"/>, for messages and the schema.</summary>
     internal static string TypeNames => string.Join(", ", AllTypes.Append(SettingValues.Off));
 
-    /// <summary><see cref="Type"/> as the JVM spells it, <see langword="null"/> when off or unknown.</summary>
+    /// <summary><see cref="Type"/> in its canonical spelling (<see cref="Auto"/> unresolved), <see langword="null"/>
+    /// when off or unknown.</summary>
     internal string? EffectiveType => Canonical(TypeOrDefault);
+
+    /// <summary>Whether the type is <see cref="Auto"/>, set or by default.</summary>
+    internal bool IsAuto => EffectiveType == Auto;
+
+    /// <summary>
+    /// The KeyStore type handed to a JVM of version <paramref name="java"/> (null when undetected): <see cref="EffectiveType"/>,
+    /// with <see cref="Auto"/> resolved to <see cref="MachineRoot"/> or <see cref="UserRoot"/>. <paramref name="fellBack"/>:
+    /// the machine store failed to establish trust this service run, so <see cref="Auto"/> takes the account's store.
+    /// </summary>
+    internal string? JvmType(JavaVersion? java, bool fellBack = false) =>
+        IsAuto ? TriesMachineStore(java) && !fellBack ? MachineRoot : UserRoot : EffectiveType;
+
+    /// <summary>Whether <see cref="Auto"/> starts with the machine store on Java <paramref name="java"/>, so a trust
+    /// failure can fall back to <see cref="UserRoot"/>.</summary>
+    internal bool TriesMachineStore(JavaVersion? java) => IsAuto && OpensMachineStore(java);
+
+    /// <summary>
+    /// Whether Java <paramref name="java"/> opens a <c>Windows-*-LOCALMACHINE</c> store from a process that is not
+    /// elevated, as a service account is. The type arrived in 19 (17.0.5, 11.0.18; JDK-6782021), but opened the store
+    /// for writing, which only an administrator may; read-only opening came in 24, 21.0.9 and 17.0.17
+    /// (JDK-8313367; not in 11 as of 11.0.29). Unknown (null) = no: the account's store is what every Java reads.
+    /// </summary>
+    internal static bool OpensMachineStore(JavaVersion? java) =>
+        java is { } version
+        && (version.Feature >= 24 || version.OnLineAtLeast(21, 9) || version.OnLineAtLeast(17, 17));
+
+    /// <summary>Whether the type names a <c>Windows-*-LOCALMACHINE</c> store explicitly.</summary>
+    internal bool IsMachineStore =>
+        EffectiveType?.EndsWith("-LOCALMACHINE", StringComparison.Ordinal) == true;
 
     /// <summary>Whether the JVM keeps its own <c>cacerts</c>: <see cref="Type"/> is <c>Off</c>.</summary>
     internal bool IsOff => string.Equals(TypeOrDefault.Trim(), SettingValues.Off, StringComparison.OrdinalIgnoreCase);

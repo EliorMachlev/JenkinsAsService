@@ -47,11 +47,20 @@ var basePath = AppContext.BaseDirectory;
 // Read config early to determine log level. The same sources, in the same order, as the host (BuildHost): its
 // environment variables and command line, then the file, which wins. Otherwise a mistyped Jenkins__... variable
 // would pass the type check below and throw in the binder instead, before the service lifetime could report it.
-var bootConfig = new ConfigurationBuilder()
-    .AddEnvironmentVariables()
-    .AddCommandLine(args)
-    .AddJenkinsConfigFile(Path.Combine(basePath, ConfigFileName), optional: true)
-    .Build();
+// A file that cannot be read at all (not JSON, a key repeated, a format version this release does not read, a version 1
+// secret mode naming none) must not end the process here, before the logger exists and with nothing logged: the start
+// goes on without it, its reason is logged as below, and the start fails like any refused setting.
+Exception? configFileError = null;
+IConfigurationRoot bootConfig;
+try
+{
+    bootConfig = BootConfiguration(args, basePath, readFile: true);
+}
+catch (InvalidDataException ex)
+{
+    configFileError = ex;
+    bootConfig = BootConfiguration(args, basePath, readFile: false);
+}
 
 var jenkinsSection = bootConfig.GetSection(ConfigSectionName);
 // Never throws: this runs before the logger and outside the try below, where an exception would end the process
@@ -71,6 +80,13 @@ Log.Logger = BuildLogger(bootLogging.DebugMode, bootLogging.CompactLog, bootLogg
 // A setting whose value is not of its type (a number that is not a number, ...) fails the start: logged here as an
 // error, and its default bound in its place only so the host can be built and the failure reported as below.
 var typeProblems = ConfigValueTypes.Check(bootConfig);
+if (configFileError is not null)
+{
+    // The provider wraps the reason (FormatException: the parser's or the upgrade's message) in InvalidDataException.
+    Log.Error("Invalid configuration: {Reason} Fix: {Path}",
+        configFileError.InnerException?.Message ?? configFileError.Message, Path.Combine(basePath, ConfigFileName));
+}
+
 foreach (var problem in typeProblems)
 {
     Log.Error("Invalid configuration: {Reason} Fix: {Path}", problem.Message, Path.Combine(basePath, ConfigFileName));
@@ -96,13 +112,14 @@ if (edepMask != ExternalDllExeProtectionMask.All)
 
 try
 {
-    var host = BuildHost(args, basePath, ConfigValueTypes.Overrides(typeProblems));
+    var host = BuildHost(args, basePath, ConfigValueTypes.Overrides(typeProblems), readConfigFile: configFileError is null);
 
     // Resolved before RunAsync, which disposes the host and its services.
     var exitStatus = host.Services.GetRequiredService<ServiceExitStatus>();
 
-    // Validated even after a type problem, so every refused setting is in the log at once.
-    if (!ValidateBoundSettings(host, basePath) || typeProblems.Count > 0)
+    // Validated even after a type problem, so every refused setting is in the log at once. Not when the file could
+    // not be read: every setting would be reported missing, burying the one reason logged above.
+    if (configFileError is not null || !ValidateBoundSettings(host, basePath) || typeProblems.Count > 0)
     {
         exitStatus.MarkFailed();
 
@@ -190,7 +207,23 @@ static void ConfigureFileSink(LoggerConfiguration logConfig, bool compactLog, in
     }
 }
 
-static IHost BuildHost(string[] args, string basePath, IEnumerable<KeyValuePair<string, string?>> typeOverrides)
+// The boot configuration: the host's environment variables and command line, then the file (unless it could not be
+// read), which wins.
+static IConfigurationRoot BootConfiguration(string[] args, string basePath, bool readFile)
+{
+    var builder = new ConfigurationBuilder()
+        .AddEnvironmentVariables()
+        .AddCommandLine(args);
+    if (readFile)
+    {
+        builder.AddJenkinsConfigFile(Path.Combine(basePath, ConfigFileName), optional: true);
+    }
+
+    return builder.Build();
+}
+
+static IHost BuildHost(string[] args, string basePath, IEnumerable<KeyValuePair<string, string?>> typeOverrides,
+    bool readConfigFile)
 {
     var builder = Host.CreateApplicationBuilder(args);
 
@@ -199,8 +232,12 @@ static IHost BuildHost(string[] args, string basePath, IEnumerable<KeyValuePair<
     // this the bound settings come back empty and the service dies claiming Url is missing while
     // naming a config file that is fully populated. reloadOnChange also makes Logging:Level live-toggleable
     // (see LogLevelController); it is added last so it wins over the default source.
-    builder.Configuration.AddJenkinsConfigFile(
-        Path.Combine(basePath, ConfigFileName), optional: true, reloadOnChange: true);
+    // Not when the boot read failed: the start fails on that (logged), and reading it again would throw here.
+    if (readConfigFile)
+    {
+        builder.Configuration.AddJenkinsConfigFile(
+            Path.Combine(basePath, ConfigFileName), optional: true, reloadOnChange: true);
+    }
 
     // Defaults in place of values ConfigValueTypes refused (the start fails on those), after the file so they win.
     // Without them the binder throws while the host is built, before the service lifetime connects.
