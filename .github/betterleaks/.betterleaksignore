@@ -47,3 +47,17 @@ d648b3a6b2dec39f5145e3afe27d14d2e47e62e78e853ca5dcdb52779846436b
 0f261272b615b525f78b7ab1574568ef3feebc3ca91c0445f4bdd95713e8d455
 # generic-password: 'stored-proxy' in CachingSecretResolverTests.cs
 22f0656b48c3508683e31b8441ff8450397dfe98493205249169f4f364ee4660
+# generic-password: 'Password' in ConfigKeys.cs and the test files that use it (a config key name)
+e7cf3ef4f17c3999a94f2c6f612e8a888e5b1026878e4e19398b23bd38ec221a
+# generic-password: 'PASSWORD' in SshModeTests.cs (part of a variable name)
+0be64ae89ddd24e225434de95d501711339baeee18f009ba9b4369af27d30d60
+# generic-password: 'env:LOOKS' in SecretWriterAgentNetworkTests.cs (a secret-reference fixture)
+16c473267f0bb660d4fe236d2bd7c8ec800a73b3821f07a4394767aa9d7edbb4
+# generic-password: 'dpapi:a' in CachingSecretResolverTests.cs (a secret-reference fixture)
+1707f17fb5c216ff616df17cb73d002df3ea237c9d6d128838efb5866dee5515
+# generic-password: 'plain:stored-form' in SecretWriterPreviewTests.cs (a secret-reference fixture)
+75a95cd31bba10c458a8eefc66fc0fe11239e0b61429653d239f4d9773bac5f2
+# generic-password: 'dpapi:not-valid-base64!!!' in ProxyCredentialTests.cs (an invalid-input fixture)
+912562647f5a5517fb4984d219299ee1c23fe430f71642333d0e97bc56ffb2ab
+# generic-api-key: the base64 of "pre-written" (a DPAPI payload fixture) in UpdateSecretNetworkOptionsTests.cs
+9dadac8fa2c08c3762b5ec72f737da0301811f0048913073eb4a58ccbe7fdaa7

@@ -136,8 +136,9 @@ public class ProxyCredentialTests
     [Fact]
     public void Dpapi_protected_password_round_trips_through_the_writer_and_resolver()
     {
-        var stored = SecretWriter.ProcessProtected(
-            ProtectedSetting.ProxyPassword, Sentinel, SecretMode.Dpapi, DpapiScope.Machine, serviceAccount: null);
+        // The writer stores the ciphertext as a dpapi: reference, as SecretWriter's merge does.
+        var stored = SecretReference.Format(SecretMode.Dpapi, DpapiScope.Machine, SecretWriter.ProcessProtected(
+            ProtectedSetting.ProxyPassword, Sentinel, SecretMode.Dpapi, DpapiScope.Machine, serviceAccount: null));
         stored.Should().NotContain(Sentinel, "the password is encrypted at rest");
 
         var settings = new ServiceSettings
