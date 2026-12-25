@@ -167,7 +167,10 @@ def fresh_dir(path: Path) -> Path:
 
 
 def validate_spdx(tools: Tools, path: Path) -> None:
-    result = run(["java", "-jar", tools.tools_java, "Verify", path])
+    # The SPDX library fetches the license list from spdx.org unless told otherwise; the jar's own copy keeps
+    # validation offline and the same on every run. Both names: the current one and the legacy one.
+    offline = ["-Dorg.spdx.useJARLicenseInfoOnly=true", "-DSPDXParser.OnlyUseLocalLicenses=true"]
+    result = run(["java", *offline, "-jar", tools.tools_java, "Verify", path])
     if SPDX_VALID_MESSAGE not in result.stdout + result.stderr:
         raise SbomError(f"{path.name} did not validate")
 
