@@ -31,11 +31,30 @@ jobs:
       security-events: write  # upload the SARIF
       id-token: write         # sign the published result
     steps:
-      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      # Outbound traffic is blocked outside this list. The action's image is pulled before this step runs.
+      # Scorecard's checks call GitHub's API, OSV (Vulnerabilities), deps.dev, the OpenSSF Best Practices
+      # badge (CII-Best-Practices) and the OSS-Fuzz build logs (Fuzzing); publish_results signs the result
+      # with Sigstore (Fulcio, Rekor, the TUF root) and sends it to the Scorecard API. The artifact and the
+      # SARIF go to GitHub (results service, blob storage, the code scanning API).
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            uploads.github.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            api.osv.dev:443
+            api.deps.dev:443
+            www.bestpractices.dev:443
+            oss-fuzz-build-logs.storage.googleapis.com:443
+            fulcio.sigstore.dev:443
+            rekor.sigstore.dev:443
+            tuf-repo-cdn.sigstore.dev:443
+            api.scorecard.dev:443
+            api.securityscorecards.dev:443
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -321,7 +321,7 @@ dotnet build src/JenkinsAsService.Installer -c Release `
 - Unit tests run on every push and PR
 - 8 security scans: **CodeQL** (C# SAST + Actions YAML), **Semgrep** (pattern SAST + secrets), **Gitleaks**, **Betterleaks** and **TruffleHog** (git history), **PSScriptAnalyzer** (PowerShell, via direct `pwsh` step), **Dependency Review** (CVE gate), **Trivy** (SCA, NVD + GHSA + OSV); all actions SHA-pinned against tag mutation
 - Automated tri-arch release pipeline with signed SHA256 checksums (ECDSA, pinned key), signed release tags (same key), immutable releases and signed build provenance (`gh attestation verify`)
-- Hardened workflows: egress blocked to an allow-list on Ubuntu jobs (harden-runner; Scorecard and the release's publish job only audit it, as do the Windows jobs), read-only tokens by default, no persisted checkout credentials, checked by **zizmor**, **arbitre** and **OpenSSF Scorecard**; a daily audit flags recent commits on `main` (the last 90 days and the newest 50, after a baseline; [scope](https://jenkinsasservice.machlev.org/ci-cd.html#audit-main)) that are not signed by the maintainer or a merged pull request
+- Hardened workflows: egress blocked to an allow-list on every Ubuntu job, Scorecard and the release's publish job included (harden-runner; the Windows jobs only audit it), read-only tokens by default, no persisted checkout credentials, checked by **zizmor**, **arbitre** and **OpenSSF Scorecard**; a daily audit flags recent commits on `main` (the last 90 days and the newest 50, after a baseline; [scope](https://jenkinsasservice.machlev.org/ci-cd.html#audit-main)) that are not signed by the maintainer or a merged pull request
 
 See [Security Policy](Security.md) for vulnerability reporting.
 
