@@ -16,7 +16,7 @@ public class AgentTempCleanupTests : IDisposable
 
     private AgentFolderResolver Resolver()
     {
-        var settings = new ServiceSettings { Agent = new() { TempDirectory = "temp" } };
+        var settings = new ServiceSettings { Folders = { Temp = "temp" } };
         var work = Path.Join(_data, "work");
         Directory.CreateDirectory(work);
         return new AgentFolderResolver(settings, _data, Path.Join(_data, "agent"), work,
@@ -159,7 +159,7 @@ public class AgentTempCleanupTests : IDisposable
         try
         {
             File.WriteAllText(Path.Join(outside, "keep.txt"), "x");
-            var settings = new ServiceSettings { Agent = new() { TempDirectory = outside } };
+            var settings = new ServiceSettings { Folders = { Temp = outside } };
             var work = Path.Join(_data, "work");
             Directory.CreateDirectory(work);
             var resolver = new AgentFolderResolver(settings, _data, Path.Join(_data, "agent"), work,

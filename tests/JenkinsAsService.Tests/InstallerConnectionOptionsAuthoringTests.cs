@@ -47,11 +47,17 @@ public class InstallerConnectionOptionsAuthoringTests
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim()).ToList();
 
     [Fact]
-    public void The_properties_are_secure_with_no_default_and_the_password_is_hidden()
+    public void The_properties_are_secure_only_the_switches_have_a_default_and_the_password_is_hidden()
     {
         var package = Package();
         foreach (var name in Settings.Append(Password))
         {
+            if (WizardChoices.Switches.Contains(name))
+            {
+                WizardChoices.ShouldStartAsDefault(package, name);
+                continue;
+            }
+
             var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
             ((string?)property.Attribute("Secure")).Should().Be("yes", $"{name} must survive the UI-to-execute handoff");
             property.Attribute("Value").Should().BeNull($"{name}: empty means not specified");
@@ -116,7 +122,7 @@ public class InstallerConnectionOptionsAuthoringTests
             ["JENKINS_REMOTING_LOG"] = "logs\\remoting.log", ["JENKINS_LOGGING_CONFIG"] = "logging.properties",
             ["JENKINS_PRIORITY_CLASS"] = "BelowNormal", ["JENKINS_JOB_MEMORY_LIMIT_MB"] = "4096",
             ["JENKINS_CPU_RATE_PERCENT"] = "50", ["JENKINS_SOCKET_TIMEOUT_MS"] = "600000",
-            ["JENKINS_FAIL_ON_SOCKET_TIMEOUT"] = "1", ["JENKINS_DISABLE_NIO_HUB"] = "1",
+            ["JENKINS_FAIL_ON_SOCKET_TIMEOUT"] = "true", ["JENKINS_DISABLE_NIO_HUB"] = "true",
             ["JENKINS_BASIC_AUTH_USER"] = "agent", [Password] = "s3cret-value",
         };
 

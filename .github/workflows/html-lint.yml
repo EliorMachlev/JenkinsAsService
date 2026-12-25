@@ -3,7 +3,7 @@ name: HTML & CSS Lint
 on:
   push:
     branches: [ "main" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py", ".github/html-lint/**" ]
+    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py", ".github/html-lint/**", "RELEASE-NOTES.md", ".github/scripts/release_notes.py", ".github/scripts/test_release_notes.py" ]
   pull_request:
     branches: [ "main" ]
 
@@ -31,6 +31,9 @@ jobs:
         .github/scripts/check_doc_links.py
         .github/scripts/security_txt.py
         .github/html-lint/**
+        RELEASE-NOTES.md
+        .github/scripts/release_notes.py
+        .github/scripts/test_release_notes.py
         .github/workflows/changed-paths.yml
 
   lint:
@@ -85,3 +88,8 @@ jobs:
       # it is overdue.
       - name: Check security.txt
         run: python .github/scripts/security_txt.py check
+
+      # RELEASE-NOTES.md parses the way the release workflow reads it (no heading repeated), and the reader's
+      # tests pass. Its Unreleased section holding notes is normal between releases.
+      - name: Check release notes
+        run: python -I -m unittest discover -s .github/scripts -p 'test_release_notes.py'

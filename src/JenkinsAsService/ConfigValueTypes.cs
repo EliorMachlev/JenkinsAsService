@@ -9,8 +9,8 @@ namespace JenkinsAsService;
 /// <summary>
 /// Refuses a setting whose value is not of its type: a number that is not a whole number (<c>"three"</c>, <c>7.5</c>),
 /// a switch that is not <c>true</c>/<c>false</c> (<c>"yes"</c>), an enum value that names no member, a list or object
-/// where a single value belongs, a <c>Hardening:ExternalDllExeProtection</c> that is not a
-/// mitigation list. Such a value is a
+/// where a single value belongs, a single value where a list belongs, a duration that is not one (<c>"15"</c>, <c>"2w"</c>),
+/// an <c>ExternalDllExeProtection</c> that is not a mitigation list. Such a value is a
 /// parse error and fails the start, never a warning plus a default: a warning is easily missed, and the service
 /// would run with a setting the operator did not choose.
 /// <para>
@@ -34,17 +34,14 @@ internal static class ConfigValueTypes
         Walk(configuration.GetSection(ConfigKeys.Section), typeof(ServiceSettings), new ServiceSettings(), problems);
 
         // A string to the binder, but a closed set of names to the service: refused here like any other parse error.
-        var mitigations = ExternalDllExeProtection.Setting(configuration.GetSection(ConfigKeys.Section), out _);
+        var mitigations = ExternalDllExeProtection.Setting(configuration.GetSection(ConfigKeys.Section));
         var mitigationProblem = mitigations.GetChildren().Any()
-            ? $"'{ConfigKeys.Hardening.ExternalDllExeProtectionPath}' must be {ExternalDllExeProtectionMask.ValidForms}, not a list or object."
+            ? $"'{ConfigKeys.ExternalDllExeProtection}' must be {ExternalDllExeProtectionMask.ValidForms}, not a list or object."
             : ExternalDllExeProtection.Problem(mitigations.Value);
         if (mitigationProblem is not null)
         {
             problems.Add(new Problem(mitigations.Path, mitigationProblem, ExternalDllExeProtectionMask.All.ToString()));
         }
-
-        Walk(configuration.GetSection(ConfigKeys.TelemetrySection), typeof(TelemetrySettings), new TelemetrySettings(),
-            problems);
         return problems;
     }
 
@@ -54,7 +51,7 @@ internal static class ConfigValueTypes
 
     private static void Walk(IConfigurationSection section, Type type, object defaults, List<Problem> problems)
     {
-        // The binder ignores a single value or a list where a section belongs ("Hardening": "off" or [1]),
+        // The binder ignores a single value or a list where a section belongs ("Proxy": "off" or [1]),
         // keeping every default without a word. An empty object ({}) reads as null and a JSON null as "", so
         // only a real value is reported.
         if (!string.IsNullOrEmpty(section.Value))
@@ -85,9 +82,9 @@ internal static class ConfigValueTypes
             {
                 // The binder leaves a string setting at its default for a list or object, without a word: an
                 // array-valued ControllerCertThumbprint would turn certificate pinning off.
-                // Hardening:ExternalDllExeProtection is checked on its own in Check, under whichever name it is set.
-                if (child.GetChildren().Any() && !(type == typeof(HardeningSettings)
-                        && property.Name == nameof(HardeningSettings.ExternalDllExeProtection)))
+                // ExternalDllExeProtection is checked on its own in Check.
+                if (child.GetChildren().Any() && !(type == typeof(ServiceSettings)
+                        && property.Name == nameof(ServiceSettings.ExternalDllExeProtection)))
                 {
                     problems.Add(new Problem(child.Path,
                         $"'{DisplayName(child.Path)}' must be a single value, not a list or object.",
@@ -97,7 +94,23 @@ internal static class ConfigValueTypes
                 continue;
             }
 
-            if (valueType.IsPrimitive || valueType.IsEnum || valueType == typeof(decimal))
+            if (valueType.IsArray)
+            {
+                // A list of values: the binder ignores a single value or an object here, keeping the default.
+                var items = child.GetChildren().ToList();
+                if (!string.IsNullOrEmpty(child.Value)
+                    || items.Any(i => !int.TryParse(i.Key, NumberStyles.None, CultureInfo.InvariantCulture, out _)
+                                      || i.GetChildren().Any()))
+                {
+                    problems.Add(new Problem(child.Path,
+                        $"'{DisplayName(child.Path)}' must be a list of values, like [\"a\", \"b\"].", ""));
+                }
+
+                continue;
+            }
+
+            if (valueType.IsPrimitive || valueType.IsEnum || valueType == typeof(decimal)
+                || valueType == typeof(Duration))
             {
                 // The binder leaves the default in place of a list or object here, without a word.
                 if (child.GetChildren().Any())
@@ -172,6 +185,7 @@ internal static class ConfigValueTypes
         _ when type == typeof(bool) => "true or false",
         _ when type.IsEnum => $"one of {string.Join(", ", Enum.GetNames(type))}",
         _ when type == typeof(int) || type == typeof(long) => "a whole number",
+        _ when type == typeof(Duration) => Duration.Format,
         _ => "a number",
     };
 

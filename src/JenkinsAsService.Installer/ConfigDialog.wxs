@@ -121,7 +121,7 @@
                (Return="ignore"), and the page then goes on to the install-time check as before. -->
           <Publish Property="JAS_CHECK_PROBLEM" Value="{}" Order="7" />
           <Publish Event="DoAction" Value="JasCheckWizardInputs" Order="8"
-                   Condition="JENKINS_URL AND JENKINS_SECRET AND NOT JAS_URL_PROBLEM AND NOT (JENKINS_SKIP_VERIFICATION = &quot;1&quot;)" />
+                   Condition="JENKINS_URL AND JENKINS_SECRET AND NOT JAS_URL_PROBLEM AND NOT (JENKINS_SKIP_VERIFICATION ~= &quot;true&quot;)" />
           <Publish Event="SpawnDialog" Value="RequiredFieldDlg" Order="9"
                    Condition="NOT JENKINS_URL OR NOT JENKINS_SECRET" />
           <Publish Event="SpawnDialog" Value="UrlFormatDlg" Order="10"
@@ -186,9 +186,9 @@
            shell and the firewall rule; the Java path is the one the SSH session's launch command runs. Next needs
            exactly one key source, as the silent install's launch condition does; setup-ssh checks the key itself at
            install time. The firewall box is the UI-only JAS_SSH_FIREWALL_BOX, seeded by Package.wxs and written back
-           as 1 or 0, for the same reason as the Security Options boxes: an empty forwarded property must keep its
+           as true or false, for the same reason as the Security Options boxes: an empty forwarded property must keep its
            default-on. A ticked box keeps remote addresses given on the command line (JENKINS_SSH_FIREWALL=10.0.0.5):
-           1 is written only over an off value. The port field is JENKINS_SSH_PORT itself (blank: leave sshd's port),
+           true is written only over an off value. The port field is JENKINS_SSH_PORT itself (blank: leave sshd's port),
            checked on Next like the launch condition does for a silent install. -->
       <Dialog Id="SshAgentDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Title" Type="Text" X="15" Y="6" Width="250" Height="15"
@@ -241,9 +241,9 @@
           <Publish Event="NewDialog" Value="ConnectionModeDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Property="JENKINS_SSH_FIREWALL" Value="1" Order="1"
-                   Condition="JAS_SSH_FIREWALL_BOX AND (NOT JENKINS_SSH_FIREWALL OR JENKINS_SSH_FIREWALL ~= &quot;0&quot; OR JENKINS_SSH_FIREWALL ~= &quot;false&quot; OR JENKINS_SSH_FIREWALL ~= &quot;no&quot; OR JENKINS_SSH_FIREWALL ~= &quot;off&quot;)" />
-          <Publish Property="JENKINS_SSH_FIREWALL" Value="0" Order="2" Condition="NOT JAS_SSH_FIREWALL_BOX" />
+          <Publish Property="JENKINS_SSH_FIREWALL" Value="true" Order="1"
+                   Condition="JAS_SSH_FIREWALL_BOX AND (NOT JENKINS_SSH_FIREWALL OR JENKINS_SSH_FIREWALL ~= &quot;false&quot;)" />
+          <Publish Property="JENKINS_SSH_FIREWALL" Value="false" Order="2" Condition="NOT JAS_SSH_FIREWALL_BOX" />
           <Publish Event="SpawnDialog" Value="SshKeyRequiredDlg" Order="3"
                    Condition="NOT ((JENKINS_SSH_KEY AND NOT JENKINS_SSH_KEY_FILE) OR (JENKINS_SSH_KEY_FILE AND NOT JENKINS_SSH_KEY))" />
           <Publish Event="SpawnDialog" Value="SshPortInvalidDlg" Order="4"
@@ -260,6 +260,26 @@
       <Dialog Id="SshPortInvalidDlg" Width="260" Height="85" Title="[ProductName] Setup" NoMinimize="yes">
         <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="40" NoPrefix="yes"
                  Text="The sshd port must be a number from 1 to 65535. Leave it blank to keep sshd's port as it is (22 by default)." />
+        <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes"
+                 Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <!-- Modal shown when the network page's trust-store box is ticked next to a JENKINS_CA_CERTIFICATE. -->
+      <Dialog Id="CaTrustStoreConflictDlg" Width="260" Height="85" Title="[ProductName] Setup" NoMinimize="yes">
+        <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="40" NoPrefix="yes"
+                 Text="JENKINS_CA_CERTIFICATE cannot be used with a Windows or PKCS11 trust store. Choose Default, Off or a file type, or import the CA into that store and run setup without JENKINS_CA_CERTIFICATE." />
+        <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes"
+                 Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <!-- Modal shown when the Agent Network page has a file trust store type and no file. -->
+      <Dialog Id="TrustStorePathRequiredDlg" Width="260" Height="85" Title="[ProductName] Setup" NoMinimize="yes">
+        <Control Id="Text" Type="Text" X="15" Y="15" Width="230" Height="40" NoPrefix="yes"
+                 Text="A file trust store type (PKCS12, JKS, CaseExactJKS, DKS, JCEKS, BCFKS) reads its certificates from a file: enter the trust store file, or choose another type." />
         <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes"
                  Text="OK">
           <Publish Event="EndDialog" Value="Return" />
@@ -317,12 +337,20 @@
         <!-- No DPAPI scope choice: the installer writes as SYSTEM, so it can only produce Machine scope (see the
              JENKINS_DPAPI_SCOPE launch condition in Package.wxs). User scope is set afterwards with update-secret. -->
 
-        <!-- Pass secret to the agent via an ACL-restricted file instead of the command line. The box is UI-only
-             (JAS_VIA_FILE_BOX, seeded by Package.wxs) and Next writes 1 or 0 into JENKINS_VIA_FILE: for a
-             default-on setting an empty property must not mean "off". -->
-        <Control Id="ViaFileCheck" Type="CheckBox" X="20" Y="217" Width="330" Height="16"
-                 Property="JAS_VIA_FILE_BOX" CheckBoxValue="1"
-                 Text="Pass secret to agent via file (keeps it off the process table)" />
+        <!-- Pass secret to the agent via an ACL-restricted file instead of the command line. Every setting the
+             wizard offers on or off is a Default / On / Off list rather than a checkbox, which has two states: the
+             list is UI-only (JAS_*_CHOICE, seeded by Package.wxs from the incoming property) and Next writes
+             default, true or false into the real property. default removes the key, so the release default applies. -->
+        <Control Id="ViaFileLabel" Type="Text" X="20" Y="219" Width="270" Height="13" NoPrefix="yes"
+                 Text="Pass secret via file (keeps it off the process table):" />
+        <Control Id="ViaFileChoice" Type="ComboBox" X="300" Y="217" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_VIA_FILE_CHOICE">
+          <ComboBox Property="JAS_VIA_FILE_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
 
@@ -330,9 +358,10 @@
           <Publish Event="NewDialog" Value="JenkinsConfigDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Property="JENKINS_VIA_FILE" Value="1" Order="1" Condition="JAS_VIA_FILE_BOX" />
-          <Publish Property="JENKINS_VIA_FILE" Value="0" Order="2" Condition="NOT JAS_VIA_FILE_BOX" />
-          <Publish Event="NewDialog" Value="AdvancedOptionsDlg" Order="3" />
+          <Publish Property="JENKINS_VIA_FILE" Value="default" Order="1" Condition="NOT (JAS_VIA_FILE_CHOICE = &quot;On&quot; OR JAS_VIA_FILE_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_VIA_FILE" Value="true" Order="2" Condition="JAS_VIA_FILE_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_VIA_FILE" Value="false" Order="3" Condition="JAS_VIA_FILE_CHOICE = &quot;Off&quot;" />
+          <Publish Event="NewDialog" Value="AdvancedOptionsDlg" Order="4" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -389,7 +418,7 @@
           <Publish Event="NewDialog" Value="JenkinsConfigDlg" />
         </Control>
         <Control Id="Skip" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Skip">
-          <Publish Property="JENKINS_SKIP_VERIFICATION" Value="1" Order="1" />
+          <Publish Property="JENKINS_SKIP_VERIFICATION" Value="true" Order="1" />
           <Publish Event="NewDialog" Value="SecurityOptionsDlg" Order="2" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
@@ -426,9 +455,9 @@
              JAS_SANITIZE_ENV_BOX property toggles. Sanitize defaults on, so the field starts enabled. -->
         <Control Id="EnvLabel" Type="Text" X="15" Y="83" Width="130" Height="13" NoPrefix="yes"
                  Text="Allowed Env Vars:"
-                 DisableCondition="NOT JAS_SANITIZE_ENV_BOX" EnableCondition="JAS_SANITIZE_ENV_BOX" />
+                 DisableCondition="JAS_SANITIZE_ENV_CHOICE = &quot;Off&quot;" EnableCondition="JAS_SANITIZE_ENV_CHOICE &lt;&gt; &quot;Off&quot;" />
         <Control Id="EnvEdit" Type="Edit" X="150" Y="81" Width="205" Height="16" Property="JENKINS_ALLOWED_ENV"
-                 DisableCondition="NOT JAS_SANITIZE_ENV_BOX" EnableCondition="JAS_SANITIZE_ENV_BOX" />
+                 DisableCondition="JAS_SANITIZE_ENV_CHOICE = &quot;Off&quot;" EnableCondition="JAS_SANITIZE_ENV_CHOICE &lt;&gt; &quot;Off&quot;" />
 
         <!-- Services the agent needs started first (Jenkins:Service:Dependencies), e.g. a VPN client or a
              mapped-drive helper. Separated by ; or commas. Written by WriteAdvanced5 and applied by
@@ -480,22 +509,49 @@
                  DisableCondition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;"
                  EnableCondition="JENKINS_EDEP_MODE = &quot;Custom&quot;" />
 
-        <!-- Checkboxes -->
-        <!-- Sanitize shares its row with delayed start (Jenkins:Service:DelayedAutoStart), so its text is shorter.
-             UI-only like the via-file box: Next writes 1 or 0 into JENKINS_SANITIZE_ENV. -->
-        <Control Id="SanitizeCheck" Type="CheckBox" X="15" Y="149" Width="165" Height="16"
-                 Property="JAS_SANITIZE_ENV_BOX" CheckBoxValue="1"
-                 Text="Sanitize child environment" />
-        <Control Id="DelayedStartCheck" Type="CheckBox" X="185" Y="149" Width="170" Height="16"
-                 Property="JENKINS_DELAYED_AUTO_START" CheckBoxValue="1"
-                 Text="Delayed automatic start" />
-        <!-- The two logging boxes share a row to make room for the verification box below. -->
-        <Control Id="DebugCheck" Type="CheckBox" X="15" Y="166" Width="165" Height="16"
-                 Property="JENKINS_DEBUG" CheckBoxValue="1"
-                 Text="Verbose (debug) agent logging" />
-        <Control Id="CompactCheck" Type="CheckBox" X="185" Y="166" Width="170" Height="16"
-                 Property="JENKINS_COMPACT_LOG" CheckBoxValue="1"
-                 Text="Compact JSON log format" />
+        <!-- Default / On / Off lists, two to a row (see the via-file list on the Security page): Next writes
+             default, true or false into JENKINS_SANITIZE_ENV, JENKINS_DELAYED_AUTO_START, JENKINS_DEBUG and
+             JENKINS_COMPACT_LOG. -->
+        <Control Id="SanitizeLabel" Type="Text" X="15" Y="151" Width="110" Height="13" NoPrefix="yes"
+                 Text="Sanitize child env:" />
+        <Control Id="SanitizeChoice" Type="ComboBox" X="128" Y="149" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_SANITIZE_ENV_CHOICE">
+          <ComboBox Property="JAS_SANITIZE_ENV_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
+        <Control Id="DelayedStartLabel" Type="Text" X="185" Y="151" Width="115" Height="13" NoPrefix="yes"
+                 Text="Delayed automatic start:" />
+        <Control Id="DelayedStartChoice" Type="ComboBox" X="305" Y="149" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_DELAYED_AUTO_START_CHOICE">
+          <ComboBox Property="JAS_DELAYED_AUTO_START_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
+        <Control Id="DebugLabel" Type="Text" X="15" Y="168" Width="110" Height="13" NoPrefix="yes"
+                 Text="Debug agent logging:" />
+        <Control Id="DebugChoice" Type="ComboBox" X="128" Y="166" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_DEBUG_CHOICE">
+          <ComboBox Property="JAS_DEBUG_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
+        <Control Id="CompactLabel" Type="Text" X="185" Y="168" Width="115" Height="13" NoPrefix="yes"
+                 Text="Compact JSON log:" />
+        <Control Id="CompactChoice" Type="ComboBox" X="305" Y="166" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_COMPACT_LOG_CHOICE">
+          <ComboBox Property="JAS_COMPACT_LOG_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
 
         <!-- Verification of the URL and Java path happens when the install WRITES them (WriteConfig); unticked
              (the default), a URL that is malformed or unreachable, or a Java path without java.exe, fails the
@@ -508,21 +564,36 @@
              every search once per session and a re-run AppSearch replays the first run's results (measured
              through Session.DoAction). -->
         <Control Id="SkipVerificationCheck" Type="CheckBox" X="15" Y="183" Width="340" Height="16"
-                 Property="JENKINS_SKIP_VERIFICATION" CheckBoxValue="1"
+                 Property="JENKINS_SKIP_VERIFICATION" CheckBoxValue="true"
                  Text="Skip verifying the URL and Java path (controller offline or proxy-only)" />
 
-        <!-- Agent JVM runtime: Agent:MaxHeap (-Xmx; free text, so a malformed size is refused by update-secret
+        <!-- Agent JVM runtime: Jvm:MaxHeap (-Xmx; free text, so a malformed size is refused by update-secret
              and fails the install, like a malformed JENKINS_EDEP on a silent one) and the two opt-in
-             OutOfMemoryError boxes. Both boxes start cleared: empty is "unchecked" and also the ServiceSettings
-             default, so neither needs a Property row. Applied by WriteAdvanced4. The rows above were
-             tightened by a few units each to make room for this one. -->
-        <Control Id="HeapLabel" Type="Text" X="15" Y="202" Width="82" Height="13" NoPrefix="yes"
+             OutOfMemoryError lists (Default / On / Off, written as default, true or false). Applied by WriteAdvanced4. The
+             rows above were tightened by a few units each to make room for this one. -->
+        <Control Id="HeapLabel" Type="Text" X="15" Y="202" Width="45" Height="13" NoPrefix="yes"
                  Text="Max heap:" />
-        <Control Id="HeapEdit" Type="Edit" X="100" Y="200" Width="40" Height="16" Property="JENKINS_MAX_HEAP" />
-        <Control Id="ExitOnOomCheck" Type="CheckBox" X="150" Y="200" Width="98" Height="16"
-                 Property="JENKINS_EXIT_ON_OOM" CheckBoxValue="1" Text="Exit JVM on OOM" />
-        <Control Id="HeapDumpCheck" Type="CheckBox" X="252" Y="200" Width="103" Height="16"
-                 Property="JENKINS_HEAP_DUMP_ON_OOM" CheckBoxValue="1" Text="Heap dump on OOM" />
+        <Control Id="HeapEdit" Type="Edit" X="62" Y="200" Width="36" Height="16" Property="JENKINS_MAX_HEAP" />
+        <Control Id="ExitOnOomLabel" Type="Text" X="104" Y="202" Width="52" Height="13" NoPrefix="yes"
+                 Text="Exit on OOM:" />
+        <Control Id="ExitOnOomChoice" Type="ComboBox" X="158" Y="200" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_EXIT_ON_OOM_CHOICE">
+          <ComboBox Property="JAS_EXIT_ON_OOM_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
+        <Control Id="HeapDumpLabel" Type="Text" X="214" Y="202" Width="88" Height="13" NoPrefix="yes"
+                 Text="Heap dump on OOM:" />
+        <Control Id="HeapDumpChoice" Type="ComboBox" X="305" Y="200" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_HEAP_DUMP_ON_OOM_CHOICE">
+          <ComboBox Property="JAS_HEAP_DUMP_ON_OOM_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
 
         <!-- Numeric fields on one row. Integer="yes" is load-bearing: these are the only free-text inputs
              parsed as a number, so they were the only way the wizard could reach update-secret's
@@ -576,9 +647,25 @@
                    Condition="JENKINS_EDEP_MODE = &quot;Custom&quot; AND NOT JENKINS_EDEP_REMOTE AND NOT JENKINS_EDEP_LOWLABEL AND NOT JENKINS_EDEP_SYS32" />
           <Publish Property="JENKINS_EDEP" Value="All" Order="9"
                    Condition="JENKINS_EDEP_MODE &lt;&gt; &quot;Custom&quot;" />
-          <Publish Property="JENKINS_SANITIZE_ENV" Value="1" Order="10" Condition="JAS_SANITIZE_ENV_BOX" />
-          <Publish Property="JENKINS_SANITIZE_ENV" Value="0" Order="11" Condition="NOT JAS_SANITIZE_ENV_BOX" />
-          <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="12" />
+          <Publish Property="JENKINS_SANITIZE_ENV" Value="default" Order="10" Condition="NOT (JAS_SANITIZE_ENV_CHOICE = &quot;On&quot; OR JAS_SANITIZE_ENV_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_SANITIZE_ENV" Value="true" Order="11" Condition="JAS_SANITIZE_ENV_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_SANITIZE_ENV" Value="false" Order="12" Condition="JAS_SANITIZE_ENV_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_DELAYED_AUTO_START" Value="default" Order="13" Condition="NOT (JAS_DELAYED_AUTO_START_CHOICE = &quot;On&quot; OR JAS_DELAYED_AUTO_START_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_DELAYED_AUTO_START" Value="true" Order="14" Condition="JAS_DELAYED_AUTO_START_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_DELAYED_AUTO_START" Value="false" Order="15" Condition="JAS_DELAYED_AUTO_START_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_DEBUG" Value="default" Order="16" Condition="NOT (JAS_DEBUG_CHOICE = &quot;On&quot; OR JAS_DEBUG_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_DEBUG" Value="true" Order="17" Condition="JAS_DEBUG_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_DEBUG" Value="false" Order="18" Condition="JAS_DEBUG_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_COMPACT_LOG" Value="default" Order="19" Condition="NOT (JAS_COMPACT_LOG_CHOICE = &quot;On&quot; OR JAS_COMPACT_LOG_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_COMPACT_LOG" Value="true" Order="20" Condition="JAS_COMPACT_LOG_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_COMPACT_LOG" Value="false" Order="21" Condition="JAS_COMPACT_LOG_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_EXIT_ON_OOM" Value="default" Order="22" Condition="NOT (JAS_EXIT_ON_OOM_CHOICE = &quot;On&quot; OR JAS_EXIT_ON_OOM_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_EXIT_ON_OOM" Value="true" Order="23" Condition="JAS_EXIT_ON_OOM_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_EXIT_ON_OOM" Value="false" Order="24" Condition="JAS_EXIT_ON_OOM_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="default" Order="25" Condition="NOT (JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;On&quot; OR JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="true" Order="26" Condition="JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_HEAP_DUMP_ON_OOM" Value="false" Order="27" Condition="JAS_HEAP_DUMP_ON_OOM_CHOICE = &quot;Off&quot;" />
+          <Publish Event="NewDialog" Value="NetworkOptionsDlg" Order="28" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -589,10 +676,14 @@
       <!-- ════════════════════════════════════════════════════════════════════
            Page 4: Agent Network (TLS trust, proxy, proxy credentials)
            ════════════════════════════════════════════════════════════════════ -->
-      <!-- The two boxes are UI-only (JAS_TRUST_STORE_BOX / JAS_AGENT_PROXY_BOX), seeded ticked by Package.wxs
-           unless an incoming JENKINS_WINDOWS_TRUST_STORE / JENKINS_USE_CONNECTION_PROXY says off. Next writes 1
-           or 0 into the real properties, because an unticked box leaves its property empty and empty means
-           "not specified" to update-secret for these two settings (the fresh-install default is on).
+      <!-- The three lists are UI-only (JAS_TRUST_STORE_CHOICE, JAS_AGENT_PROXY_CHOICE,
+           JAS_PASS_PROXY_CREDENTIALS_CHOICE), seeded by Package.wxs from the incoming properties, and Next writes the
+           real ones. Default writes "default", which removes the key, so the release default applies. The trust
+           store list offers Default, every KeyStore type (TrustStoreSettings.AllTypes) and Off, and Next writes the
+           chosen name as it is. A file type (PKCS12, JKS, CaseExactJKS, DKS, JCEKS, BCFKS) reads the file named in
+           the path field, which is greyed out for every other choice and cleared by Next then (update-secret refuses
+           a path beside a type that reads none); a file type with no path is refused on Next. The other two lists
+           write default, true or false.
            The credentials are only meaningful with an explicit proxy, so they grey out without one, and Next
            clears them in that case: a value typed before the proxy was cleared would otherwise fail the install
            (update-secret refuses credentials without an explicit proxy). -->
@@ -607,47 +698,90 @@
                  TabSkip="no" Text="WixUI_Bmp_Banner" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
 
-        <Control Id="TrustStoreCheck" Type="CheckBox" X="15" Y="54" Width="340" Height="16"
-                 Property="JAS_TRUST_STORE_BOX" CheckBoxValue="1"
-                 Text="Agent trusts the Windows certificate store (corporate / internal CAs)" />
+        <Control Id="TrustStoreLabel" Type="Text" X="15" Y="54" Width="110" Height="13" NoPrefix="yes"
+                 Text="Agent trust store:" />
+        <Control Id="TrustStoreChoice" Type="ComboBox" X="130" Y="52" Width="225" Height="16" ComboList="yes"
+                 Property="JAS_TRUST_STORE_CHOICE">
+          <ComboBox Property="JAS_TRUST_STORE_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="Windows-ROOT-Auto" Text="Windows-ROOT-Auto" />
+            <ListItem Value="Windows-ROOT" Text="Windows-ROOT" />
+            <ListItem Value="Windows-ROOT-CURRENTUSER" Text="Windows-ROOT-CURRENTUSER" />
+            <ListItem Value="Windows-ROOT-LOCALMACHINE" Text="Windows-ROOT-LOCALMACHINE" />
+            <ListItem Value="Windows-MY" Text="Windows-MY" />
+            <ListItem Value="Windows-MY-CURRENTUSER" Text="Windows-MY-CURRENTUSER" />
+            <ListItem Value="Windows-MY-LOCALMACHINE" Text="Windows-MY-LOCALMACHINE" />
+            <ListItem Value="PKCS12" Text="PKCS12" />
+            <ListItem Value="JKS" Text="JKS" />
+            <ListItem Value="CaseExactJKS" Text="CaseExactJKS" />
+            <ListItem Value="DKS" Text="DKS" />
+            <ListItem Value="JCEKS" Text="JCEKS" />
+            <ListItem Value="BCFKS" Text="BCFKS" />
+            <ListItem Value="PKCS11" Text="PKCS11" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
+        <Control Id="TrustStorePathLabel" Type="Text" X="15" Y="74" Width="110" Height="13" NoPrefix="yes"
+                 Text="Trust store file:"
+                 DisableCondition="NOT (JAS_TRUST_STORE_CHOICE = &quot;PKCS12&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;CaseExactJKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;DKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JCEKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;BCFKS&quot;)"
+                 EnableCondition="JAS_TRUST_STORE_CHOICE = &quot;PKCS12&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;CaseExactJKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;DKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JCEKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;BCFKS&quot;" />
+        <Control Id="TrustStorePathEdit" Type="Edit" X="130" Y="72" Width="225" Height="16" Property="JENKINS_TRUST_STORE_PATH"
+                 DisableCondition="NOT (JAS_TRUST_STORE_CHOICE = &quot;PKCS12&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;CaseExactJKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;DKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JCEKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;BCFKS&quot;)"
+                 EnableCondition="JAS_TRUST_STORE_CHOICE = &quot;PKCS12&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;CaseExactJKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;DKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;JCEKS&quot; OR JAS_TRUST_STORE_CHOICE = &quot;BCFKS&quot;" />
 
-        <Control Id="ProxyLabel" Type="Text" X="15" Y="80" Width="110" Height="13" NoPrefix="yes"
+        <Control Id="ProxyLabel" Type="Text" X="15" Y="96" Width="110" Height="13" NoPrefix="yes"
                  Text="Proxy:" />
-        <Control Id="ProxyEdit" Type="Edit" X="130" Y="78" Width="225" Height="16" Property="JENKINS_PROXY" />
-        <Control Id="ProxyHint" Type="Text" X="130" Y="95" Width="225" Height="13" Transparent="yes" NoPrefix="yes"
+        <Control Id="ProxyEdit" Type="Edit" X="130" Y="94" Width="225" Height="16" Property="JENKINS_PROXY" />
+        <Control Id="ProxyHint" Type="Text" X="130" Y="111" Width="225" Height="13" Transparent="yes" NoPrefix="yes"
                  Text="Blank = system proxy, direct = none, or host:port" />
 
-        <Control Id="BypassLabel" Type="Text" X="15" Y="113" Width="110" Height="13" NoPrefix="yes"
+        <Control Id="BypassLabel" Type="Text" X="15" Y="127" Width="110" Height="13" NoPrefix="yes"
                  Text="Bypass hosts:" />
-        <Control Id="BypassEdit" Type="Edit" X="130" Y="111" Width="225" Height="16" Property="JENKINS_PROXY_BYPASS" />
+        <Control Id="BypassEdit" Type="Edit" X="130" Y="125" Width="225" Height="16" Property="JENKINS_PROXY_BYPASS" />
 
-        <Control Id="AgentProxyCheck" Type="CheckBox" X="15" Y="134" Width="340" Height="16"
-                 Property="JAS_AGENT_PROXY_BOX" CheckBoxValue="1"
-                 Text="Agent uses this proxy too (not only the agent.jar download)" />
+        <Control Id="AgentProxyLabel" Type="Text" X="15" Y="147" Width="285" Height="13" NoPrefix="yes"
+                 Text="Agent uses this proxy too (not only the agent.jar download):" />
+        <Control Id="AgentProxyChoice" Type="ComboBox" X="305" Y="145" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_AGENT_PROXY_CHOICE">
+          <ComboBox Property="JAS_AGENT_PROXY_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
 
-        <Control Id="UserLabel" Type="Text" X="15" Y="162" Width="110" Height="13" NoPrefix="yes"
+        <Control Id="UserLabel" Type="Text" X="15" Y="167" Width="110" Height="13" NoPrefix="yes"
                  Text="Proxy user name:"
                  DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
                  EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
-        <Control Id="UserEdit" Type="Edit" X="130" Y="160" Width="225" Height="16" Property="JENKINS_PROXY_USERNAME"
+        <Control Id="UserEdit" Type="Edit" X="130" Y="165" Width="225" Height="16" Property="JENKINS_PROXY_USERNAME"
                  DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
                  EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
-        <Control Id="PasswordLabel" Type="Text" X="15" Y="186" Width="110" Height="13" NoPrefix="yes"
+        <Control Id="PasswordLabel" Type="Text" X="15" Y="187" Width="110" Height="13" NoPrefix="yes"
                  Text="Proxy password:"
                  DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
                  EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
-        <Control Id="PasswordEdit" Type="Edit" Password="yes" X="130" Y="184" Width="225" Height="16"
+        <Control Id="PasswordEdit" Type="Edit" Password="yes" X="130" Y="185" Width="225" Height="16"
                  Property="JENKINS_PROXY_PASSWORD"
                  DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
                  EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
-        <!-- Opt-in, unticked by default: the credentials always serve the agent.jar download; ticked, they also go
-             to the agent JVM, where they become a system property (readable by code in the agent, shown on the
+        <!-- Opt-in, off by default: the credentials always serve the agent.jar download; ticked, they also go
+             to the agent JVM (On), where they become a system property (readable by code in the agent, shown on the
              controller's node System Information page, offered to any HTTP authentication challenge). -->
-        <Control Id="PassCredentialsCheck" Type="CheckBox" X="15" Y="207" Width="340" Height="16"
-                 Property="JENKINS_PASS_PROXY_CREDENTIALS" CheckBoxValue="1"
-                 Text="Also give the credentials to the agent JVM (visible to code in it and controller admins)"
+        <Control Id="PassCredentialsLabel" Type="Text" X="15" Y="207" Width="285" Height="13" NoPrefix="yes"
+                 Text="Give the credentials to the agent JVM (visible to code and admins):"
                  DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
                  EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)" />
+        <Control Id="PassCredentialsChoice" Type="ComboBox" X="305" Y="205" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_PASS_PROXY_CREDENTIALS_CHOICE"
+                 DisableCondition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;"
+                 EnableCondition="JENKINS_PROXY AND NOT (JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;)">
+          <ComboBox Property="JAS_PASS_PROXY_CREDENTIALS_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
 
@@ -655,19 +789,42 @@
           <Publish Event="NewDialog" Value="AdvancedOptionsDlg" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
-          <Publish Property="JENKINS_WINDOWS_TRUST_STORE" Value="1" Order="1" Condition="JAS_TRUST_STORE_BOX" />
-          <Publish Property="JENKINS_WINDOWS_TRUST_STORE" Value="0" Order="2" Condition="NOT JAS_TRUST_STORE_BOX" />
-          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="1" Order="3" Condition="JAS_AGENT_PROXY_BOX" />
-          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="0" Order="4" Condition="NOT JAS_AGENT_PROXY_BOX" />
-          <Publish Property="JENKINS_PROXY_USERNAME" Value="{}" Order="5"
+          <Publish Property="JENKINS_TRUST_STORE" Value="default" Order="1"
+                   Condition="NOT JAS_TRUST_STORE_CHOICE OR JAS_TRUST_STORE_CHOICE = &quot;Default&quot;" />
+          <Publish Property="JENKINS_TRUST_STORE" Value="[JAS_TRUST_STORE_CHOICE]" Order="2"
+                   Condition="JAS_TRUST_STORE_CHOICE AND JAS_TRUST_STORE_CHOICE &lt;&gt; &quot;Default&quot;" />
+          <!-- JAS_TRUST_STORE_FILE: the type just written reads a file. A helper, so the conditions below stay under
+               the 255 characters ControlEvent.Condition holds. -->
+          <Publish Property="JAS_TRUST_STORE_FILE" Value="{}" Order="3" Condition="1" />
+          <Publish Property="JAS_TRUST_STORE_FILE" Value="1" Order="4"
+                   Condition="JENKINS_TRUST_STORE = &quot;PKCS12&quot; OR JENKINS_TRUST_STORE = &quot;JKS&quot; OR JENKINS_TRUST_STORE = &quot;CaseExactJKS&quot; OR JENKINS_TRUST_STORE = &quot;DKS&quot; OR JENKINS_TRUST_STORE = &quot;JCEKS&quot; OR JENKINS_TRUST_STORE = &quot;BCFKS&quot;" />
+          <Publish Property="JENKINS_TRUST_STORE_PATH" Value="{}" Order="5" Condition="NOT JAS_TRUST_STORE_FILE" />
+          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="default" Order="6" Condition="NOT (JAS_AGENT_PROXY_CHOICE = &quot;On&quot; OR JAS_AGENT_PROXY_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="true" Order="7" Condition="JAS_AGENT_PROXY_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_USE_CONNECTION_PROXY" Value="false" Order="8" Condition="JAS_AGENT_PROXY_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="default" Order="9" Condition="NOT (JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;On&quot; OR JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="true" Order="10" Condition="JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="false" Order="11" Condition="JAS_PASS_PROXY_CREDENTIALS_CHOICE = &quot;Off&quot;" />
+          <Publish Property="JENKINS_PROXY_USERNAME" Value="{}" Order="12"
                    Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
-          <Publish Property="JENKINS_PROXY_PASSWORD" Value="{}" Order="6"
+          <Publish Property="JENKINS_PROXY_PASSWORD" Value="{}" Order="13"
                    Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
           <!-- The opt-in ends with the credentials: kept, it would re-arm for whatever explicit proxy and
-               credentials a later update-secret adds, without the operator opting in again. -->
-          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="{}" Order="7"
+               credentials a later update-secret adds, without the operator opting in again. default removes the
+               key (off), whatever the greyed-out list shows. -->
+          <Publish Property="JENKINS_PASS_PROXY_CREDENTIALS" Value="default" Order="14"
                    Condition="NOT JENKINS_PROXY OR JENKINS_PROXY ~= &quot;direct&quot; OR JENKINS_PROXY ~= &quot;none&quot; OR JENKINS_PROXY ~= &quot;system&quot;" />
-          <Publish Event="NewDialog" Value="AgentFoldersDlg" Order="8" />
+          <!-- A CA certificate (command line only) beside a system store (a Windows type or PKCS11) is refused by
+               update-secret: ask the operator to choose. A file type takes the CA, and Default is allowed: an unset
+               type next to a CA certificate is Off (the service logs a warning). -->
+          <Publish Property="JAS_TRUST_STORE_CONFLICT" Value="{}" Order="15" Condition="1" />
+          <Publish Property="JAS_TRUST_STORE_CONFLICT" Value="1" Order="16"
+                   Condition="JENKINS_CA_CERTIFICATE AND (JENKINS_TRUST_STORE &lt;&lt; &quot;Windows-&quot; OR JENKINS_TRUST_STORE = &quot;PKCS11&quot;)" />
+          <Publish Event="SpawnDialog" Value="CaTrustStoreConflictDlg" Order="17" Condition="JAS_TRUST_STORE_CONFLICT" />
+          <Publish Event="SpawnDialog" Value="TrustStorePathRequiredDlg" Order="18"
+                   Condition="NOT JAS_TRUST_STORE_CONFLICT AND JAS_TRUST_STORE_FILE AND NOT JENKINS_TRUST_STORE_PATH" />
+          <Publish Event="NewDialog" Value="AgentFoldersDlg" Order="19"
+                   Condition="NOT JAS_TRUST_STORE_CONFLICT AND NOT (JAS_TRUST_STORE_FILE AND NOT JENKINS_TRUST_STORE_PATH)" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -679,7 +836,7 @@
            Page 5: Agent Folders &amp; Remoting (#116, #117, #118, #123, #124, #132)
            ════════════════════════════════════════════════════════════════════ -->
       <!-- Every field defaults to empty = remoting's or the JVM's own default, and the box is opt-in, so nothing
-           here changes an agent unless the operator types or ticks it (WriteAdvanced6/7 skip an empty value).
+           here changes an agent unless the operator types or chooses it (WriteAdvanced6/7 skip an empty value).
            The tunnel is direct-TCP only - remoting refuses -tunnel with -webSocket - so it greys out for the
            WebSocket method and Next clears it then, as the network page does for proxy credentials. -->
       <Dialog Id="AgentFoldersDlg" Width="370" Height="270" Title="[ProductName] Setup">
@@ -715,9 +872,16 @@
         <Control Id="TunnelHint" Type="Text" X="235" Y="104" Width="125" Height="13" Transparent="yes"
                  NoPrefix="yes" Text="HOST:PORT, HOST: or :PORT" />
 
-        <Control Id="FailIfWorkDirMissingCheck" Type="CheckBox" X="15" Y="126" Width="340" Height="16"
-                 Property="JENKINS_FAIL_IF_WORKDIR_MISSING" CheckBoxValue="1"
-                 Text="Refuse to start if the work folder is missing (e.g. an unmounted drive)" />
+        <Control Id="FailIfWorkDirMissingLabel" Type="Text" X="15" Y="128" Width="285" Height="13" NoPrefix="yes"
+                 Text="Refuse to start if the work folder is missing (unmounted drive):" />
+        <Control Id="FailIfWorkDirMissingChoice" Type="ComboBox" X="305" Y="126" Width="50" Height="16" ComboList="yes"
+                 Property="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE">
+          <ComboBox Property="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE">
+            <ListItem Value="Default" Text="Default" />
+            <ListItem Value="On" Text="On" />
+            <ListItem Value="Off" Text="Off" />
+          </ComboBox>
+        </Control>
 
         <Control Id="JarCacheLabel" Type="Text" X="15" Y="152" Width="110" Height="13" NoPrefix="yes"
                  Text="Remoting jar cache:" />
@@ -740,7 +904,10 @@
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
           <Publish Property="JENKINS_TUNNEL" Value="{}" Order="1" Condition="JENKINS_METHOD = &quot;WebSocket&quot;" />
-          <Publish Event="NewDialog" Value="BeforeStartDlg" Order="2" />
+          <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="default" Order="2" Condition="NOT (JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;On&quot; OR JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;Off&quot;)" />
+          <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="true" Order="3" Condition="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;On&quot;" />
+          <Publish Property="JENKINS_FAIL_IF_WORKDIR_MISSING" Value="false" Order="4" Condition="JAS_FAIL_IF_WORKDIR_MISSING_CHOICE = &quot;Off&quot;" />
+          <Publish Event="NewDialog" Value="BeforeStartDlg" Order="5" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" />
@@ -771,19 +938,19 @@
                  Text="Uninstall removes the agent's block from sshd_config, its keys file and its firewall rule. Setup also left the items below, which other users or programs may rely on. Tick one to remove it too; only what setup added or changed is removed." />
 
         <Control Id="RemoveServerCheck" Type="CheckBox" X="25" Y="98" Width="320" Height="16"
-                 Property="JENKINS_SSH_REMOVE_SERVER" CheckBoxValue="1"
+                 Property="JENKINS_SSH_REMOVE_SERVER" CheckBoxValue="true"
                  Text="Remove OpenSSH Server, if setup installed it" />
         <Control Id="RemoveServerNote" Type="Text" X="40" Y="114" Width="305" Height="18" NoPrefix="yes"
                  Text="Stops SSH for every user of this computer. Can take several minutes." />
 
         <Control Id="RestoreShellCheck" Type="CheckBox" X="25" Y="136" Width="320" Height="16"
-                 Property="JENKINS_SSH_RESTORE_SHELL" CheckBoxValue="1"
+                 Property="JENKINS_SSH_RESTORE_SHELL" CheckBoxValue="true"
                  Text="Restore the OpenSSH default shell setup replaced" />
         <Control Id="RestoreShellNote" Type="Text" X="40" Y="152" Width="305" Height="18" NoPrefix="yes"
                  Text="Left as it is if it was changed after setup. Applies to every SSH user." />
 
         <Control Id="DeleteAccountCheck" Type="CheckBox" X="25" Y="174" Width="320" Height="16"
-                 Property="JENKINS_SSH_DELETE_ACCOUNT" CheckBoxValue="1"
+                 Property="JENKINS_SSH_DELETE_ACCOUNT" CheckBoxValue="true"
                  Text="Delete the local agent account setup created" />
         <Control Id="DeleteAccountNote" Type="Text" X="40" Y="190" Width="305" Height="28" NoPrefix="yes"
                  Text="Deletes its profile folder too, with any workspaces and files in it. An account that existed before setup is never deleted." />
@@ -838,7 +1005,7 @@
                  ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
                  Text="This repair changes the service account from [JasPreviousServiceAccount] to [SERVICE_ACCOUNT]. The old account loses the config, its key and the data folder to the new one." />
         <Control Id="ApproveAccountChange" Type="CheckBox" X="25" Y="212" Width="320" Height="17" Hidden="yes"
-                 Property="APPROVE_ACCOUNT_CHANGE" CheckBoxValue="1" ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
+                 Property="APPROVE_ACCOUNT_CHANGE" CheckBoxValue="true" ShowCondition="WixUI_InstallMode = &quot;Repair&quot; AND JasPreviousServiceAccount AND NOT (JasPreviousServiceAccount ~= SERVICE_ACCOUNT)"
                  Text="I approve changing the service account" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />

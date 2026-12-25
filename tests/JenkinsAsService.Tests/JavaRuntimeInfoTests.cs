@@ -59,7 +59,7 @@ public class JavaRuntimeInfoTests
 
         info.Major.Should().BeNull();
         info.Describe().Should().Be(
-            $"Unknown distribution (version unknown) JRE at '{Path.GetFullPath(Exe)}', found through {ConfigKeys.Agent.JavaPathPath}");
+            $"Unknown distribution (version unknown) JRE at '{Path.GetFullPath(Exe)}', found through {ConfigKeys.Jvm.PathPath}");
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public class JavaRuntimeInfoTests
     [Fact]
     public void A_relative_path_finds_its_release_file()
     {
-        // Agent:JavaPath = "bin": the resolver returns bin/java.exe, whose release file is in the working directory.
+        // Jvm:Path = "bin": the resolver returns bin/java.exe, whose release file is in the working directory.
         var exe = Path.Join("bin", "java.exe");
         var release = Path.Join(Path.GetFullPath("bin"), "..", "release");
         var info = JavaRuntimeInfo.Read(exe, JavaSource.JavaPath,

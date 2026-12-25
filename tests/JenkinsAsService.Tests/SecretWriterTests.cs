@@ -16,7 +16,11 @@ public class SecretWriterTests : IDisposable
 
     public void Dispose() => _tempDir.Dispose();
 
-    private JsonElement Jenkins() => ReadConfig().RootElement.GetProperty("Jenkins");
+    private JsonElement Config() => ReadConfig().RootElement;
+
+    private string StoredSecret() => Config().GetProperty(ConfigKeys.Secret).GetString()!;
+
+    private void Seed(string json) => File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), json);
 
     [Fact]
     public void Dpapi_writes_base64_encrypted_secret()
@@ -24,10 +28,12 @@ public class SecretWriterTests : IDisposable
         SecretWriter.WriteConfig(_tempDir, "my-secret", SecretMode.Dpapi,
             "https://jenkins:8443", null, null);
 
-        var agentSecret = Jenkins().GetProperty("Secret").GetProperty("Value").GetString()!;
+        var stored = SecretReference.Parse(StoredSecret());
+        stored.Mode.Should().Be(SecretMode.Dpapi);
+        stored.Scope.Should().Be(DpapiScope.Machine);
 
         // Verify it's valid base64 and can be decrypted back
-        var encrypted = Convert.FromBase64String(agentSecret);
+        var encrypted = Convert.FromBase64String(stored.Payload);
         var decrypted = ProtectedData.Unprotect(encrypted, SecretResolver.DpapiEntropy, DataProtectionScope.LocalMachine);
         Encoding.UTF8.GetString(decrypted).Should().Be("my-secret");
     }
@@ -38,42 +44,35 @@ public class SecretWriterTests : IDisposable
         SecretWriter.WriteConfig(_tempDir, "user-secret", SecretMode.Dpapi,
             "https://jenkins:8443", null, null, DpapiScope.User);
 
-        var secret = Jenkins().GetProperty("Secret");
-        secret.GetProperty("DpapiScope").GetString().Should().Be("User");
-
-        var encrypted = Convert.FromBase64String(secret.GetProperty("Value").GetString()!);
+        StoredSecret().Should().StartWith("dpapi-user:");
+        var encrypted = Convert.FromBase64String(SecretReference.Parse(StoredSecret()).Payload);
         var decrypted = ProtectedData.Unprotect(encrypted, SecretResolver.DpapiEntropy, DataProtectionScope.CurrentUser);
         Encoding.UTF8.GetString(decrypted).Should().Be("user-secret");
     }
 
     [Fact]
-    public void Writes_dpapi_scope_and_controller_thumbprint_fields()
+    public void Writes_the_controller_thumbprint_at_the_root()
     {
         SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Unprotected,
             "https://jenkins:8443", null, null, DpapiScope.Machine, "AB:CD:EF");
 
-        var jenkins = Jenkins();
-        jenkins.GetProperty("Secret").GetProperty("DpapiScope").GetString().Should().Be("Machine");
-        jenkins.GetProperty("Connection").GetProperty("ControllerCertThumbprint").GetString().Should().Be("AB:CD:EF");
+        Config().GetProperty(ConfigKeys.ControllerCertThumbprint).GetString().Should().Be("AB:CD:EF");
     }
 
-    // Every key a fresh write does not take from its arguments is the POCO default, apart from the documented
-    // fresh-install choices - so the writer cannot drift from the defaults the service binds.
+    // Every key a fresh write does not take from its arguments is the POCO default, so the writer cannot drift
+    // from the defaults the service binds.
     [Fact]
-    public void A_fresh_write_holds_the_POCO_defaults_apart_from_the_fresh_install_choices()
+    public void A_fresh_write_holds_the_POCO_defaults()
     {
         SecretWriter.WriteConfig(_tempDir, "plain-secret", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
         var written = new ConfigurationBuilder()
-            .AddJsonFile(SecretWriter.ConfigPath(_tempDir)).Build()
+            .AddJenkinsConfigFile(SecretWriter.ConfigPath(_tempDir), optional: false).Build()
             .GetSection(ConfigKeys.Section).Get<ServiceSettings>();
 
         var expected = new ServiceSettings();
-        expected.Connection.Url = "https://jenkins:8443";
-        expected.Secret.Value = "plain-secret";
-        expected.Agent.Encoding = SecretWriter.NewConfigEncoding;
-        expected.Agent.UseWindowsTrustStore = SecretWriter.FreshInstallUseWindowsTrustStore;
-        expected.Agent.UseConnectionProxy = SecretWriter.FreshInstallUseConnectionProxy;
+        expected.Url = "https://jenkins:8443";
+        expected.Secret = "plain-secret";
         written.Should().BeEquivalentTo(expected);
     }
 
@@ -83,111 +82,133 @@ public class SecretWriterTests : IDisposable
         SecretWriter.WriteConfig(_tempDir, "plain-secret", SecretMode.Unprotected,
             "https://jenkins:8443", "my-agent", "/usr/lib/jvm");
 
-        var jenkins = Jenkins();
+        var config = Config();
 
-        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("plain-secret");
-        jenkins.GetProperty("Secret").GetProperty("Mode").GetString().Should().Be("Unprotected");
-        jenkins.GetProperty("Connection").GetProperty("Url").GetString().Should().Be("https://jenkins:8443");
-        jenkins.GetProperty("Connection").GetProperty("AgentName").GetString().Should().Be("my-agent");
-        jenkins.GetProperty("Agent").GetProperty("JavaPath").GetString().Should().Be("/usr/lib/jvm");
+        config.GetProperty("Secret").GetString().Should().Be("plain-secret", "an unprotected secret carries no scheme");
+        config.GetProperty("Url").GetString().Should().Be("https://jenkins:8443");
+        config.GetProperty("AgentName").GetString().Should().Be("my-agent");
+        config.GetProperty("Jvm").GetProperty("Path").GetString().Should().Be("/usr/lib/jvm");
+    }
+
+    [Fact]
+    public void An_unprotected_secret_that_looks_like_a_scheme_is_written_with_plain()
+    {
+        SecretWriter.WriteConfig(_tempDir, "env:NOT_A_VARIABLE", SecretMode.Unprotected, "https://jenkins:8443", null, null);
+
+        SecretReference.Parse(StoredSecret()).Should().Be(
+            new SecretReference(SecretMode.Unprotected, DpapiScope.Machine, "env:NOT_A_VARIABLE"));
     }
 
     [Fact]
     public void Preserves_existing_config_fields()
     {
-        // Seed a nested config with custom values in sub-sections the writer does not explicitly set.
-        const string existingJson =
-            "{\"Jenkins\":{" +
-            "\"Connection\":{\"Url\":\"https://old:8443\",\"AgentName\":\"\"}," +
-            "\"Secret\":{\"Value\":\"old-secret\",\"Mode\":\"Unprotected\"}," +
-            "\"Agent\":{\"CustomArguments\":\"-noCertificateCheck\",\"JvmArguments\":\"-Xmx256m\"}," +
-            "\"Logging\":{\"DebugMode\":true,\"CompactLog\":true}," +
-            "\"Recovery\":{\"MaxRetries\":5}}}";
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), existingJson);
+        // Seed a config with custom values in groups the writer does not explicitly set.
+        Seed("""
+            {
+              "Version": 2,
+              "Url": "https://old:8443",
+              "Secret": "old-secret",
+              "Remoting": { "Arguments": ["-noCertificateCheck"] },
+              "Jvm": { "Arguments": ["-Xmx256m"] },
+              "Logging": { "Level": "Debug", "Compact": true },
+              "Recovery": { "MaxRetries": 5 }
+            }
+            """);
 
-        // Update secret — should preserve CustomArguments, DebugMode, CompactLog, MaxRetries
-        SecretWriter.WriteConfig(_tempDir, "new-secret", SecretMode.Unprotected,
-            "https://new:8443", null, null);
+        SecretWriter.WriteConfig(_tempDir, "new-secret", SecretMode.Unprotected, "https://new:8443", null, null);
 
-        var jenkins = Jenkins();
-
-        jenkins.GetProperty("Connection").GetProperty("Url").GetString().Should().Be("https://new:8443");
-        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("new-secret");
-        jenkins.GetProperty("Agent").GetProperty("CustomArguments").GetString().Should().Be("-noCertificateCheck");
-        jenkins.GetProperty("Agent").GetProperty("JvmArguments").GetString().Should().Be("-Xmx256m");
-        jenkins.GetProperty("Logging").GetProperty("DebugMode").GetBoolean().Should().BeTrue();
-        jenkins.GetProperty("Logging").GetProperty("CompactLog").GetBoolean().Should().BeTrue();
-        jenkins.GetProperty("Recovery").GetProperty("MaxRetries").GetInt32().Should().Be(5);
+        var config = Config();
+        config.GetProperty("Url").GetString().Should().Be("https://new:8443");
+        config.GetProperty("Secret").GetString().Should().Be("new-secret");
+        config.GetProperty("Remoting").GetProperty("Arguments")[0].GetString().Should().Be("-noCertificateCheck");
+        config.GetProperty("Jvm").GetProperty("Arguments")[0].GetString().Should().Be("-Xmx256m");
+        config.GetProperty("Logging").GetProperty("Level").GetString().Should().Be("Debug");
+        config.GetProperty("Logging").GetProperty("Compact").GetBoolean().Should().BeTrue();
+        config.GetProperty("Recovery").GetProperty("MaxRetries").GetInt32().Should().Be(5);
     }
 
     [Fact]
-    public void Writes_default_connection_method_when_absent()
+    public void A_version_1_config_is_rewritten_in_the_version_2_layout_keeping_its_values()
     {
-        SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Unprotected,
-            "https://jenkins:8443", null, null);
+        Seed("{\"Jenkins\":{" +
+             "\"Connection\":{\"Url\":\"https://old:8443\",\"Method\":\"WebSocket\"}," +
+             "\"Secret\":{\"Value\":\"old\",\"Mode\":\"Unprotected\"}," +
+             "\"Agent\":{\"DataDirectory\":\"D:\\\\JenkinsData\",\"CustomArguments\":\"-x -y\"}," +
+             "\"Logging\":{\"DebugMode\":true,\"RetainedLogs\":3}}}");
 
-        Jenkins().GetProperty("Connection").GetProperty("Method").GetString().Should().Be("Auto");
+        SecretWriter.WriteConfig(_tempDir, "new", SecretMode.Unprotected, "https://new:8443", null, null);
+
+        var config = Config();
+        config.TryGetProperty("Jenkins", out _).Should().BeFalse();
+        config.GetProperty(ConfigKeys.Version).GetInt32().Should().Be(ServiceSettings.CurrentVersion);
+        config.GetProperty("Inbound").GetProperty("Method").GetString().Should().Be("WebSocket");
+        config.GetProperty("Folders").GetProperty("Data").GetString().Should().Be(@"D:\JenkinsData");
+        config.GetProperty("Remoting").GetProperty("Arguments").EnumerateArray().Select(e => e.GetString())
+            .Should().Equal("-x", "-y");
+        config.GetProperty("Logging").GetProperty("Level").GetString().Should().Be("Debug");
+        config.GetProperty("Logging").TryGetProperty("Retained", out _).Should().BeFalse("3 was the default, so it is left out");
+    }
+
+    [Fact]
+    public void A_fresh_write_leaves_the_connection_method_out_so_it_reads_as_the_default()
+    {
+        SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Unprotected, "https://jenkins:8443", null, null);
+
+        Config().TryGetProperty("Inbound", out _).Should().BeFalse();
+        TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir))).Inbound.Method.Should().Be(ConnectionMethod.Auto);
     }
 
     [Fact]
     public void Preserves_existing_connection_method()
     {
-        const string existingJson =
-            "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\",\"Method\":\"WebSocket\"}," +
-            "\"Secret\":{\"Value\":\"old\",\"Mode\":\"Unprotected\"}}}";
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), existingJson);
+        Seed("""{ "Version": 2, "Url": "https://old:8443", "Secret": "old", "Inbound": { "Method": "WebSocket" } }""");
 
         SecretWriter.WriteConfig(_tempDir, "new", SecretMode.Unprotected, "https://new:8443", null, null);
 
-        Jenkins().GetProperty("Connection").GetProperty("Method").GetString().Should().Be("WebSocket");
+        Config().GetProperty("Inbound").GetProperty("Method").GetString().Should().Be("WebSocket");
     }
 
     [Fact]
-    public void Writes_correct_SecretMode_string()
+    public void Writes_correct_secret_scheme()
     {
         SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Dpapi,
             "https://jenkins:8443", null, null);
 
-        Jenkins().GetProperty("Secret").GetProperty("Mode").GetString().Should().Be("Dpapi");
+        StoredSecret().Should().StartWith("dpapi:");
     }
 
     [Fact]
     public void WriteConfig_preserves_existing_data_directory()
     {
-        const string existingJson =
-            "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"}," +
-            "\"Secret\":{\"Value\":\"old\",\"Mode\":\"Unprotected\"}," +
-            "\"Agent\":{\"DataDirectory\":\"D:\\\\JenkinsData\"}}}";
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), existingJson);
+        Seed("""{ "Version": 2, "Url": "https://old:8443", "Secret": "old", "Folders": { "Data": "D:\\JenkinsData" } }""");
 
         SecretWriter.WriteConfig(_tempDir, "new", SecretMode.Unprotected, "https://new:8443", null, null);
 
-        Jenkins().GetProperty("Agent").GetProperty("DataDirectory").GetString().Should().Be(@"D:\JenkinsData");
+        Config().GetProperty("Folders").GetProperty("Data").GetString().Should().Be(@"D:\JenkinsData");
     }
 
     [Fact]
     public void WriteConfig_keeps_a_wrong_typed_existing_field_as_written_instead_of_replacing_it()
     {
-        // A hand-edited config where RetainedLogs is a word, CustomArguments a number and DebugMode a list. The write
-        // must not throw, and must not replace them with defaults without a word: a mistyped value stays as written
-        // (update-secret refuses it before writing; the service refuses it at start), and a number where text
-        // belongs is kept as the text the service binds.
-        const string existingJson =
-            "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"}," +
-            "\"Secret\":{\"Value\":\"old\",\"Mode\":\"Unprotected\"}," +
-            "\"Agent\":{\"CustomArguments\":123}," +
-            "\"Logging\":{\"RetainedLogs\":\"three\",\"DebugMode\":[true],\"CompactLog\":\"True\"}}}";
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), existingJson);
+        // A hand-edited config where Retained is a word, Arguments a number and Compact a list. The write must not
+        // throw, and must not replace them with defaults without a word: a mistyped value stays as written
+        // (update-secret refuses it before writing; the service refuses it at start).
+        Seed("""
+            {
+              "Version": 2, "Url": "https://old:8443", "Secret": "old",
+              "Logging": { "Retained": "three", "Compact": [true] },
+              "Recovery": { "MaxRetries": "five" }
+            }
+            """);
 
         var act = () => SecretWriter.WriteConfig(_tempDir, "new", SecretMode.Unprotected, "https://new:8443", null, null);
 
         act.Should().NotThrow();
-        var jenkins = Jenkins();
-        jenkins.GetProperty("Logging").GetProperty("RetainedLogs").GetString().Should().Be("three");
-        jenkins.GetProperty("Logging").GetProperty("DebugMode")[0].GetBoolean().Should().BeTrue();
-        jenkins.GetProperty("Logging").GetProperty("CompactLog").GetBoolean().Should().BeTrue("a value the binder reads is normalized");
-        jenkins.GetProperty("Agent").GetProperty("CustomArguments").GetString().Should().Be("123");
-        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("new");
+        var config = Config();
+        config.GetProperty("Logging").GetProperty("Retained").GetString().Should().Be("three");
+        config.GetProperty("Logging").GetProperty("Compact")[0].GetBoolean().Should().BeTrue();
+        config.GetProperty("Recovery").GetProperty("MaxRetries").GetString().Should().Be("five");
+        config.GetProperty("Secret").GetString().Should().Be("new");
     }
 
     [Theory]
@@ -195,13 +216,12 @@ public class SecretWriterTests : IDisposable
     [InlineData(false)]
     public void PreviewTypeProblems_reports_a_kept_mistyped_value_but_not_one_this_write_replaces(bool fullWrite)
     {
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            """{ "Jenkins": { "Logging": { "RetainedLogs": "three" }, "Recovery": { "MaxRetries": 7.5 } }, "Telemetry": { "Enabled": "on" } }""");
+        Seed("""{ "Logging": { "Retained": "three" }, "Recovery": { "MaxRetries": 7.5 }, "Telemetry": { "Enabled": "on" } }""");
 
         SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite).Select(p => p.Key)
-            .Should().BeEquivalentTo("Jenkins:Logging:RetainedLogs", "Jenkins:Recovery:MaxRetries", "Telemetry:Enabled");
+            .Should().BeEquivalentTo("Jenkins:Logging:Retained", "Jenkins:Recovery:MaxRetries", "Jenkins:Telemetry:Enabled");
         SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields { RetainedLogs = 5, MaxRetries = 2 }, fullWrite)
-            .Select(p => p.Key).Should().Equal("Telemetry:Enabled");
+            .Select(p => p.Key).Should().Equal("Jenkins:Telemetry:Enabled");
     }
 
     [Theory]
@@ -210,77 +230,68 @@ public class SecretWriterTests : IDisposable
     public void PreviewTypeProblems_keeps_a_structured_enum_or_text_value_instead_of_its_default(bool fullWrite)
     {
         // A full write once read {"bad":true} as empty and wrote Auto in its place, so the write passed.
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
-            """{ "Jenkins": { "Connection": { "Method": { "bad": true }, "ControllerCertThumbprint": ["AAAA"] } } }""");
+        Seed("""{ "Inbound": { "Method": { "bad": true } }, "ControllerCertThumbprint": ["AAAA"] }""");
 
         SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite).Select(p => p.Key)
-            .Should().BeEquivalentTo("Jenkins:Connection:Method", "Jenkins:Connection:ControllerCertThumbprint");
+            .Should().BeEquivalentTo("Jenkins:Inbound:Method", "Jenkins:ControllerCertThumbprint");
         SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields { Method = ConnectionMethod.WebSocket }, fullWrite)
-            .Select(p => p.Key).Should().Equal("Jenkins:Connection:ControllerCertThumbprint");
+            .Select(p => p.Key).Should().Equal("Jenkins:ControllerCertThumbprint");
     }
 
     [Fact]
-    public void WriteConfig_fresh_install_emits_every_schema_key()
+    public void WriteConfig_fresh_install_writes_only_what_it_was_given()
     {
-        // A fresh install has no existing file: the hand-built section must still be reconciled to the full
-        // POCO schema, so keys the writer doesn't set and the whole Telemetry section are present at their
-        // defaults — matching what an MSI upgrade would produce.
+        // Missing keys read as the release default, so a later release's default reaches this install too (#190).
         SecretWriter.WriteConfig(_tempDir, "fresh-secret", SecretMode.Unprotected,
             "https://jenkins:8443", "agent-x", @"C:\jdk");
 
         var root = ReadConfig().RootElement;
-        var jenkins = root.GetProperty("Jenkins");
 
-        var hardening = jenkins.GetProperty("Hardening");
-        hardening.GetProperty("SanitizeEnvironment").GetBoolean().Should().BeTrue("default is deny-by-default");
-        jenkins.GetProperty("Secret").GetProperty("ViaFile").GetBoolean().Should().BeTrue("default keeps the secret off argv");
+        root.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            ConfigKeys.Schema, ConfigKeys.Version, "Url", "AgentName", "Secret", "Jvm");
+        root.GetProperty(ConfigKeys.Schema).GetString().Should().Be(ConfigKeys.SchemaUrl);
+        root.GetProperty("Secret").GetString().Should().Be("fresh-secret");
+        root.GetProperty("Url").GetString().Should().Be("https://jenkins:8443");
+        root.GetProperty("AgentName").GetString().Should().Be("agent-x");
 
-        root.TryGetProperty("Telemetry", out _).Should().BeTrue("the Telemetry section is part of the schema");
-
-        // The reconcile must not disturb the values the writer set — especially the secret.
-        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("fresh-secret");
-        jenkins.GetProperty("Connection").GetProperty("Url").GetString().Should().Be("https://jenkins:8443");
-        jenkins.GetProperty("Connection").GetProperty("AgentName").GetString().Should().Be("agent-x");
+        var bound = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        bound.Environment.Sanitize.Should().BeTrue("default is deny-by-default");
+        bound.Inbound.SecretViaFile.Should().BeTrue("default keeps the secret off argv");
     }
 
     [Fact]
     public void WriteConfig_fresh_install_output_binds_and_needs_no_further_reconcile()
     {
-        // The fresh-install file should already be schema-complete: a follow-up NormalizeConfig must be a
-        // no-op (nothing added, nothing removed), proving the writer and the upgrade path now agree.
+        // A fresh write is already in the current layout: a follow-up NormalizeConfig must be a no-op
+        // (nothing upgraded, nothing removed), proving the writer and the upgrade path agree.
         SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
-        var (added, removed) = SecretWriter.NormalizeConfig(_tempDir);
+        var (upgraded, removed) = SecretWriter.NormalizeConfig(_tempDir);
 
-        added.Should().BeEmpty("fresh install already emitted every schema key");
+        upgraded.Should().BeFalse("a fresh write is already version 2");
         removed.Should().BeEmpty("fresh install emitted no keys outside the schema");
     }
 
     [Fact]
-    public void SetDataDirectory_sets_field_and_preserves_other_fields_and_sections()
+    public void SetDataDirectory_sets_field_and_preserves_other_fields_and_groups()
     {
-        const string existingJson =
-            "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://j:8443\"}," +
-            "\"Secret\":{\"Value\":\"keep\"},\"Agent\":{\"CustomArguments\":\"-x\"}}," +
-            "\"Telemetry\":{\"Enabled\":true}}";
-        File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), existingJson);
+        Seed("""{ "Version": 2, "Url": "https://j:8443", "Secret": "keep", "Remoting": { "Arguments": ["-x"] }, "Telemetry": { "Enabled": true } }""");
 
         SecretWriter.SetDataDirectory(_tempDir, @"C:\ProgramData\JenkinsAsService");
 
-        var root = ReadConfig().RootElement;
-        var jenkins = root.GetProperty("Jenkins");
-        jenkins.GetProperty("Agent").GetProperty("DataDirectory").GetString().Should().Be(@"C:\ProgramData\JenkinsAsService");
-        jenkins.GetProperty("Secret").GetProperty("Value").GetString().Should().Be("keep", "the secret must be untouched");
-        jenkins.GetProperty("Agent").GetProperty("CustomArguments").GetString().Should().Be("-x");
-        root.GetProperty("Telemetry").GetProperty("Enabled").GetBoolean().Should().BeTrue("other sections survive");
+        var root = Config();
+        root.GetProperty("Folders").GetProperty("Data").GetString().Should().Be(@"C:\ProgramData\JenkinsAsService");
+        root.GetProperty("Secret").GetString().Should().Be("keep", "the secret must be untouched");
+        root.GetProperty("Remoting").GetProperty("Arguments")[0].GetString().Should().Be("-x");
+        root.GetProperty("Telemetry").GetProperty("Enabled").GetBoolean().Should().BeTrue("other groups survive");
     }
 
     [Fact]
-    public void SetDataDirectory_creates_section_when_file_absent()
+    public void SetDataDirectory_creates_the_group_when_file_absent()
     {
         SecretWriter.SetDataDirectory(_tempDir, @"C:\Data");
 
-        Jenkins().GetProperty("Agent").GetProperty("DataDirectory").GetString().Should().Be(@"C:\Data");
+        Config().GetProperty("Folders").GetProperty("Data").GetString().Should().Be(@"C:\Data");
     }
 
     [Fact]

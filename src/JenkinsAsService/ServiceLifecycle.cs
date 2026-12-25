@@ -3,7 +3,7 @@
 namespace JenkinsAsService;
 
 /// <summary>
-/// The rules for <c>Jenkins:Service</c>, stated once. The stop timeout is read by four parties that must agree -
+/// The rules for <c>Service</c>, stated once. The stop timeout is read by four parties that must agree -
 /// the worker (how long a stop waits), <c>Program</c> (the host's shutdown timeout, which must outlast that wait
 /// or the host abandons the stop half-way), <see cref="PreshutdownServiceLifetime"/> (the wait hint it reports)
 /// and <c>configure-recovery</c> (the SCM pre-shutdown timeout, which must outlast it at system shutdown) - so
@@ -20,11 +20,16 @@ internal static class ServiceLifecycle
 
     internal const int DefaultStopTimeoutSeconds = 10;
 
+    /// <summary>The default of <c>Service:StopTimeout</c>.</summary>
+    internal static readonly Duration DefaultStopTimeout = Duration.FromSeconds(DefaultStopTimeoutSeconds);
+
     /// <summary>
-    /// Upper bound for <c>Service:StopTimeoutSeconds</c>. The same number also holds up a system shutdown (the
+    /// Upper bound for <c>Service:StopTimeout</c>, in seconds. The same number also holds up a system shutdown (the
     /// pre-shutdown timeout is derived from it), so it is capped rather than left open.
     /// </summary>
     internal const int MaxStopTimeoutSeconds = 600;
+
+    internal static readonly Duration MaxStopTimeout = Duration.FromSeconds(MaxStopTimeoutSeconds);
 
     /// <summary>
     /// Time allowed on top of the stop timeout for what follows it: killing whatever is left of the process
@@ -35,15 +40,24 @@ internal static class ServiceLifecycle
     /// <summary>The SCM's limit on a service name (MAX_SERVICE_NAME_LENGTH is 256 characters).</summary>
     internal const int MaxServiceNameLength = 256;
 
-    /// <summary>Whether <paramref name="seconds"/> is a usable <c>Service:StopTimeoutSeconds</c>.</summary>
+    /// <summary>Whether <paramref name="seconds"/> is a usable stop timeout, in seconds.</summary>
     internal static bool IsValidStopTimeoutSeconds(int seconds) => seconds is >= 0 and <= MaxStopTimeoutSeconds;
 
-    /// <summary>The range of <c>Service:StopTimeoutSeconds</c>, for help and error text.</summary>
-    internal static readonly string StopTimeoutRange = $"a whole number from 0 to {MaxStopTimeoutSeconds}";
+    /// <summary>Whether <paramref name="timeout"/> is a usable <c>Service:StopTimeout</c>: whole seconds, 0 to the
+    /// maximum.</summary>
+    internal static bool IsValidStopTimeout(Duration timeout) =>
+        timeout.Value.Ticks % TimeSpan.TicksPerSecond == 0 && timeout >= default(Duration) && timeout <= MaxStopTimeout;
 
-    /// <summary>The refusal of an out-of-range <c>Service:StopTimeoutSeconds</c>. Names the setting, not the value.</summary>
+    /// <summary>The range of <c>Service:StopTimeout</c>, for help and error text.</summary>
+    internal static readonly string StopTimeoutRange = $"a duration of whole seconds from 0 to {MaxStopTimeout}, such as 30s";
+
+    /// <summary>The refusal of an out-of-range <c>Service:StopTimeout</c>. Names the setting, not the value.</summary>
     internal static string StopTimeoutProblem =>
-        $"'{ConfigKeys.Service.StopTimeoutSecondsPath}' must be {StopTimeoutRange} (default {DefaultStopTimeoutSeconds}).";
+        $"'{ConfigKeys.Service.StopTimeoutPath}' must be {StopTimeoutRange} (default {DefaultStopTimeout}).";
+
+    /// <summary><paramref name="timeout"/> in whole seconds, held to the valid range.</summary>
+    internal static int StopTimeoutSeconds(Duration timeout) =>
+        ClampStopTimeoutSeconds((int)Math.Min(int.MaxValue, Math.Ceiling(Math.Max(0, timeout.TotalSeconds))));
 
     /// <summary>
     /// <paramref name="configured"/> held to the valid range. Not a fallback: an out-of-range value fails the start
@@ -69,9 +83,8 @@ internal static class ServiceLifecycle
         (stopTimeoutSeconds + ShutdownMarginSeconds) * 1000;
 
     /// <summary>
-    /// Parses <c>Service:Dependencies</c> (and <c>update-secret --dependencies</c>): service names separated by
-    /// <c>;</c> or <c>,</c>, blanks dropped, duplicates removed (SCM names are case-insensitive). Empty or blank is
-    /// "no dependencies". Returns null with <paramref name="error"/> set when an entry cannot be a service name;
+    /// Parses <c>update-secret --dependencies</c>: service names separated by <c>;</c> or <c>,</c>, blanks dropped,
+    /// duplicates removed (SCM names are case-insensitive). Empty or blank is "no dependencies". Returns null with <paramref name="error"/> set when an entry cannot be a service name;
     /// the message does not echo the entry. Whether each named service EXISTS is checked where the list is
     /// applied, by <c>configure-recovery</c>.
     /// </summary>
@@ -83,8 +96,19 @@ internal static class ServiceLifecycle
             return [];
         }
 
+        return TryParseDependencies(
+            value.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), out error);
+    }
+
+    /// <summary>
+    /// Checks the list <c>Service:Dependencies</c>: blanks dropped, duplicates removed. Null with
+    /// <paramref name="error"/> set when an entry cannot be a service name; the message does not echo the entry.
+    /// </summary>
+    internal static IReadOnlyList<string>? TryParseDependencies(IEnumerable<string?>? value, out string? error)
+    {
+        error = null;
         var names = new List<string>();
-        foreach (var name in value.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var name in (value ?? []).Select(n => n?.Trim() ?? "").Where(n => n.Length > 0))
         {
             if (name.Length > MaxServiceNameLength || name.IndexOfAny(['/', '\\', '"', '%']) >= 0 || name.Any(char.IsControl))
             {
@@ -102,16 +126,13 @@ internal static class ServiceLifecycle
         return names;
     }
 
-    /// <summary>The stored form of a dependency list: names joined with <c>;</c>.</summary>
-    internal static string FormatDependencies(IEnumerable<string> names) => string.Join(';', names);
-
     /// <summary>
     /// The SCM-level settings <c>configure-recovery</c> applies, from the bound section. Null with
     /// <paramref name="error"/> set when the stop timeout is out of range or the dependency list is malformed.
     /// </summary>
     internal static ServiceLifecycleOptions? FromSettings(WindowsServiceSettings settings, out string? error)
     {
-        if (!IsValidStopTimeoutSeconds(settings.StopTimeoutSeconds))
+        if (!IsValidStopTimeout(settings.StopTimeout))
         {
             error = StopTimeoutProblem;
             return null;
@@ -125,9 +146,9 @@ internal static class ServiceLifecycle
         }
 
         return new ServiceLifecycleOptions(
-            settings.StopTimeoutSeconds, settings.DelayedAutoStart, dependencies);
+            StopTimeoutSeconds(settings.StopTimeout), settings.DelayedAutoStart, dependencies);
     }
 }
 
-/// <summary>The SCM configuration derived from <c>Jenkins:Service</c>.</summary>
+/// <summary>The SCM configuration derived from <c>Service</c>.</summary>
 internal sealed record ServiceLifecycleOptions(int StopTimeoutSeconds, bool DelayedAutoStart, IReadOnlyList<string> Dependencies);

@@ -80,8 +80,8 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         // One rule, two callers: the startup validator and the verifier must agree on every input.
         var startup = () => ServiceSettingsValidator.Validate(new ServiceSettings
         {
-            Connection = new() { Url = url },
-            Secret = new() { Value = "s" }
+            Url = url,
+            Secret = "s"
         });
 
         startup.Should().Throw<InvalidOperationException>()
@@ -144,7 +144,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         failure.Should().NotBeNull();
         failure!.Value.Should().Be(VerifiedValue.Url);
         failure.Message.Should().Contain("--url").And.Contain("not reachable").And.Contain(_unreachableUrl)
-            .And.Contain("SYSTEM").And.Contain("Connection:Proxy").And.Contain("--svs");
+            .And.Contain("SYSTEM").And.Contain(ConfigKeys.Proxy.UrlPath).And.Contain("--svs");
     }
 
     [Fact]
@@ -211,7 +211,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Fact]
     public void A_jdk_root_is_pointed_at_its_bin_folder()
     {
-        // JAVA_HOME holds the JDK root; Agent:JavaPath is the folder containing java.exe.
+        // JAVA_HOME holds the JDK root; Jvm:Path is the folder containing java.exe.
         var bin = Path.Combine(_tempDir, "bin");
         Directory.CreateDirectory(bin);
         File.WriteAllBytes(Path.Combine(bin, "java.exe"), []);
@@ -293,10 +293,10 @@ public sealed class UpdateSecretVerificationTests : IDisposable
 
         code.Should().Be(0);
         stdout.Should().Contain("Verified --url");
-        Jenkins().GetProperty("Connection").GetProperty("Url").GetString().Should().Be(_reachableUrl);
+        Config().GetProperty("Url").GetString().Should().Be(_reachableUrl);
     }
 
-    // ─── Reachability follows Connection:Proxy (#112) ─────────────────────────
+    // ─── Reachability follows Proxy:Url (#112) ─────────────────────────
 
     [Fact]
     public void Behind_an_explicit_proxy_the_proxy_is_what_must_answer()
@@ -402,7 +402,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
             new UpdateSecretVerifier(checker, 100));
 
         code.Should().Be(0);
-        stdout.Should().Contain("Verified Connection:Url through the proxy route");
+        stdout.Should().Contain("Verified Url through the proxy route");
         checker.Received().Check("proxy.corp", 3128, 100, Arg.Any<CancellationToken>());
         checker.DidNotReceive().Check("jenkins.corp", Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
@@ -441,7 +441,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     {
         var checker = Substitute.For<IConnectivityChecker>();
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
-        Run(["--silent", "--merge", "--proxy", "", "--proxy-bypass", "", "--debug", "1"],
+        Run(["--silent", "--merge", "--proxy", "", "--proxy-bypass", "", "--debug", "true"],
             new UpdateSecretVerifier(checker, 100)).Code.Should().Be(0, "empty proxy options leave the route as it is");
 
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{}}");
@@ -479,7 +479,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         code.Should().Be(0);
         stdout.Should().Contain("Verification skipped (--skip-verification-steps)")
             .And.Contain("--url and --java-path");
-        Jenkins().GetProperty("Agent").GetProperty("JavaPath").GetString().Should().Be(missingJava);
+        Config().At(ConfigKeys.Jvm.PathPath).GetString().Should().Be(missingJava);
     }
 
     [Fact]
@@ -521,10 +521,9 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         Run(["--silent", "--merge", "--url", _reachableUrl, "--agent-name", "node-7"], TestVerifiers.RealTcp())
             .Code.Should().Be(0);
 
-        var connection = Jenkins().GetProperty("Connection");
-        connection.GetProperty("Url").GetString().Should().Be(_reachableUrl);
-        connection.GetProperty("AgentName").GetString().Should().Be("node-7");
-        Jenkins().GetProperty("Secret").GetProperty("Value").GetString().Should().Be("kept");
+        Config().GetProperty("Url").GetString().Should().Be(_reachableUrl);
+        Config().GetProperty("AgentName").GetString().Should().Be("node-7");
+        Config().GetProperty("Secret").GetString().Should().Be("kept");
     }
 
     [Fact]
@@ -534,7 +533,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{}}");
         var checker = Substitute.For<IConnectivityChecker>();
 
-        Run(["--silent", "--merge", "--url", "", "--java-path", "", "--agent-name", "", "--debug", "1"],
+        Run(["--silent", "--merge", "--url", "", "--java-path", "", "--agent-name", "", "--debug", "true"],
             new UpdateSecretVerifier(checker, 100)).Code.Should().Be(0);
 
         checker.ReceivedCalls().Should().BeEmpty();
@@ -576,10 +575,10 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     // ─── A mistyped value already in the file ───────────────────────────────
 
     private const string MistypedConfig =
-        """{ "Jenkins": { "Secret": { "Value": "live", "Mode": "Unprotected" }, "Logging": { "RetainedLogs": "three" } } }""";
+        """{ "Version": 2, "Secret": "plain:live", "Logging": { "Retained": "three" } }""";
 
     [Theory]
-    [InlineData("--merge", "--debug", "1")]
+    [InlineData("--merge", "--debug", "true")]
     [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected", "--svs")]
     public void A_write_over_a_mistyped_value_is_refused_by_name_and_writes_nothing(params string[] args)
     {
@@ -590,16 +589,16 @@ public sealed class UpdateSecretVerificationTests : IDisposable
 
         code.Should().Be(1);
         File.ReadAllText(ConfigPath).Should().Be(MistypedConfig);
-        stderr.Should().Contain("'Logging:RetainedLogs' must be a whole number").And.Contain("Nothing was written")
+        stderr.Should().Contain("'Logging:Retained' must be a whole number").And.Contain("Nothing was written")
             .And.NotContain("three");
-        recorded.Should().ContainSingle().Which.Should().Contain("Logging:RetainedLogs");
+        recorded.Should().ContainSingle().Which.Should().Contain("Logging:Retained");
     }
 
     [Fact]
     public void An_upgrade_repair_write_over_a_mistyped_value_leaves_the_file_unreconciled()
     {
         // No secret, so the upgrade repair-writes; the refusal must come before the reconcile touches the file.
-        const string sparse = """{ "Jenkins": { "Logging": { "RetainedLogs": "three" } } }""";
+        const string sparse = """{ "Version": 2, "Logging": { "Retained": "three" } }""";
         File.WriteAllText(ConfigPath, sparse);
         var recorded = new List<string>();
 
@@ -609,8 +608,8 @@ public sealed class UpdateSecretVerificationTests : IDisposable
 
         code.Should().Be(1);
         File.ReadAllText(ConfigPath).Should().Be(sparse);
-        stderr.Should().Contain("'Logging:RetainedLogs' must be a whole number");
-        recorded.Should().ContainSingle().Which.Should().Contain("Logging:RetainedLogs");
+        stderr.Should().Contain("'Logging:Retained' must be a whole number");
+        recorded.Should().ContainSingle().Which.Should().Contain("Logging:Retained");
     }
 
     [Fact]
@@ -648,46 +647,46 @@ public sealed class UpdateSecretVerificationTests : IDisposable
 
         Run(["--silent", "--merge", "--retained-logs", "5"], TestVerifiers.AlwaysReachable()).Code.Should().Be(0);
 
-        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath))!["Jenkins"]!["Logging"]!["RetainedLogs"]!
-            .GetValue<int>().Should().Be(5);
+        Config().At(ConfigKeys.Logging.RetainedPath).GetInt32().Should().Be(5);
     }
 
     // A stored mistyped value the run itself replaces is judged as replaced, or the run that repairs it is refused.
     [Theory]
-    [InlineData("Connection", "AgentName", "--merge", "--agent-name", "good-name")]
-    [InlineData("Connection", "AgentName", "--merge", "--cm", "Inbound", "--agent-name", "good-name")]
-    [InlineData("Connection", "Url", "--merge", "--url", "https://j:8443")]
-    [InlineData("Agent", "JavaPath", "--merge", "--java-path", "C:\\Java\\bin", "--svs")]
-    [InlineData("Connection", "AgentName", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
+    [InlineData("AgentName", "--merge", "--agent-name", "good-name")]
+    [InlineData("AgentName", "--merge", "--cm", "Inbound", "--agent-name", "good-name")]
+    [InlineData("Url", "--merge", "--url", "https://j:8443")]
+    [InlineData("Jvm:Path", "--merge", "--java-path", "C:\\Java\\bin", "--svs")]
+    [InlineData("AgentName", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
         "--agent-name", "good-name")]
-    [InlineData("Agent", "JavaPath", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
+    [InlineData("Jvm:Path", "--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected",
         "--java-path", "C:\\Java\\bin", "--svs")]
-    [InlineData("Connection", "ControllerCertThumbprint", "--secret", "s", "--url", "https://j:8443", "--mode",
+    [InlineData("ControllerCertThumbprint", "--secret", "s", "--url", "https://j:8443", "--mode",
         "Unprotected", "--thumbprint", "")]
-    public void A_write_that_supplies_a_mistyped_write_parameter_replaces_it(string section, string key,
-        params string[] args)
+    public void A_write_that_supplies_a_mistyped_write_parameter_replaces_it(string path, params string[] args)
     {
-        File.WriteAllText(ConfigPath, MistypedWriteParameter(section, key));
+        File.WriteAllText(ConfigPath, MistypedWriteParameter(path));
 
         var (code, _, stderr) = Run(["--silent", .. args], TestVerifiers.AlwaysReachable());
 
         code.Should().Be(0, stderr);
-        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath))!["Jenkins"]![section]![key]!
-            .GetValueKind().Should().Be(System.Text.Json.JsonValueKind.String);
+        // An empty value is left out of the sparse file (it reads as the default); any other is written as text.
+        var config = Config();
+        (!config.Has(path) || config.At(path).ValueKind == JsonValueKind.String).Should().BeTrue();
+        File.ReadAllText(ConfigPath).Should().NotContain("[\"bad\"]", "the mistyped value is replaced");
     }
 
     [Theory]
-    [InlineData("--merge", "--debug", "1")]
+    [InlineData("--merge", "--debug", "true")]
     [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected")]
     public void A_write_that_keeps_a_mistyped_write_parameter_is_refused(params string[] args)
     {
-        var config = MistypedWriteParameter("Connection", "AgentName");
+        var config = MistypedWriteParameter("AgentName");
         File.WriteAllText(ConfigPath, config);
 
         var (code, _, stderr) = Run(["--silent", .. args], TestVerifiers.AlwaysReachable());
 
         code.Should().Be(1);
-        stderr.Should().Contain("Connection:AgentName");
+        stderr.Should().Contain("'AgentName'");
         File.ReadAllText(ConfigPath).Should().Be(config, "nothing is written");
     }
 
@@ -698,7 +697,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("", "")]
     public void An_interactive_write_judges_the_prompted_agent_name_over_a_mistyped_one(string answer, string written)
     {
-        File.WriteAllText(ConfigPath, MistypedWriteParameter("Connection", "AgentName"));
+        File.WriteAllText(ConfigPath, MistypedWriteParameter("AgentName"));
         var originalIn = Console.In;
         using var stdin = new StringReader($"https://j:8443\n{answer}\n\n");
         Console.SetIn(stdin);
@@ -709,7 +708,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
 
             code.Should().Be(0, stderr);
             stdout.Should().Contain("Agent name (default: hostname)");
-            TestSettings.Bind(File.ReadAllText(ConfigPath)).Connection.AgentName.Should().Be(written);
+            TestSettings.Bind(File.ReadAllText(ConfigPath)).AgentName.Should().Be(written);
         }
         finally
         {
@@ -717,20 +716,16 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         }
     }
 
-    private static string MistypedWriteParameter(string section, string key)
+    private static string MistypedWriteParameter(string path)
     {
-        var jenkins = new System.Text.Json.Nodes.JsonObject
+        var root = new System.Text.Json.Nodes.JsonObject
         {
-            ["Connection"] = new System.Text.Json.Nodes.JsonObject { ["Url"] = "https://j:8443" },
-            ["Secret"] = new System.Text.Json.Nodes.JsonObject { ["Value"] = "live", ["Mode"] = "Unprotected" },
+            ["Version"] = 2,
+            ["Url"] = "https://j:8443",
+            ["Secret"] = "plain:live",
         };
-        if (jenkins[section] is not System.Text.Json.Nodes.JsonObject target)
-        {
-            jenkins[section] = target = new System.Text.Json.Nodes.JsonObject();
-        }
-
-        target[key] = new System.Text.Json.Nodes.JsonArray("bad");
-        return new System.Text.Json.Nodes.JsonObject { ["Jenkins"] = jenkins }.ToJsonString();
+        ConfigSchema.Set(root, path, new System.Text.Json.Nodes.JsonArray("bad"));
+        return root.ToJsonString();
     }
 
     [Fact]
@@ -757,7 +752,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Fact]
     public void An_empty_argument_at_an_option_position_is_ignored()
     {
-        // WriteConfig ends in "[JasSkipVerificationArg]", which is "" unless JENKINS_SKIP_VERIFICATION=1.
+        // WriteConfig ends in "[JasSkipVerificationArg]", which is "" unless JENKINS_SKIP_VERIFICATION=true.
         var parsed = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", ""]);
 
         parsed.Should().NotBeNull();
@@ -853,10 +848,10 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     public void Clearing_a_failing_java_path_really_clears_the_stored_one()
     {
         // The interactive flow offers the stored path as the default; clearing it after a failure must write
-        // an empty Agent:JavaPath, not fall back to the stored (failing) one.
+        // no Jvm:Path, not fall back to the stored (failing) one.
         var stale = Path.Combine(_tempDir, "old-jdk");
         File.WriteAllText(ConfigPath,
-            "{\"Jenkins\":{\"Agent\":{\"JavaPath\":" + JsonSerializer.Serialize(stale) + "}}}");
+            "{\"Version\":2,\"Jvm\":{\"Path\":" + JsonSerializer.Serialize(stale) + "}}");
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret");
 
@@ -877,7 +872,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
             Console.SetIn(originalIn);
         }
 
-        Jenkins().GetProperty("Agent").GetProperty("JavaPath").GetString().Should().BeEmpty();
+        Config().Has(ConfigKeys.Jvm.PathPath).Should().BeFalse("an empty path is the release default, so it is not written");
     }
 
     [Fact]
@@ -950,7 +945,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
             new StringReader($"r\n{_reachableUrl}\n"));
 
         code.Should().Be(0);
-        Jenkins().GetProperty("Connection").GetProperty("Url").GetString().Should().Be(_reachableUrl);
+        Config().GetProperty("Url").GetString().Should().Be(_reachableUrl);
     }
 
     [Fact]
@@ -962,7 +957,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         var (code, _, _) = Run(InteractiveArgs(_unreachableUrl, secretFile), TestVerifiers.RealTcp(), new StringReader("s\n"));
 
         code.Should().Be(0);
-        Jenkins().GetProperty("Connection").GetProperty("Url").GetString().Should().Be(_unreachableUrl);
+        Config().GetProperty("Url").GetString().Should().Be(_unreachableUrl);
     }
 
     [Fact]
@@ -1038,6 +1033,6 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         File.Exists(secretFile).Should().BeTrue();
     }
 
-    private JsonElement Jenkins() =>
-        JsonDocument.Parse(File.ReadAllText(ConfigPath)).RootElement.GetProperty("Jenkins");
+    private JsonElement Config() =>
+        JsonDocument.Parse(File.ReadAllText(ConfigPath)).RootElement;
 }

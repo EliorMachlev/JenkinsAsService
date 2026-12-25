@@ -7,7 +7,7 @@ using System.Text;
 namespace JenkinsAsService;
 
 /// <summary>
-/// Reads <c>Connection:CaCertificate</c> (#121) the way remoting's <c>-cert @file</c> does: one X.509 certificate,
+/// Reads <c>CaCertificate</c> (#121) the way remoting's <c>-cert @file</c> does: one X.509 certificate,
 /// PEM or DER, in a file under 64 KB; remoting skips (with only a log line) a file outside that range and parses
 /// just the first certificate of a PEM. Checked at service start so a bad file stops the service with a clear
 /// message instead of an agent that silently trusts nothing.
@@ -21,14 +21,14 @@ internal static class CaCertificateFile
 
     /// <summary>
     /// The certificate in <paramref name="path"/>. Throws <see cref="InvalidOperationException"/> naming
-    /// <c>Connection:CaCertificate</c> when the file is missing, (on Windows) not owned by SYSTEM, Administrators or
+    /// <c>CaCertificate</c> when the file is missing, (on Windows) not owned by SYSTEM, Administrators or
     /// the service identity, out of range or not a certificate.
     /// <paramref name="extraCertificates"/> is true when a PEM holds more than one (remoting uses only the first).
     /// </summary>
     internal static X509Certificate2 Load(string path, out bool extraCertificates)
     {
         extraCertificates = false;
-        var setting = ConfigKeys.Connection.CaCertificatePath;
+        var setting = ConfigKeys.CaCertificate;
         byte[] bytes;
         try
         {

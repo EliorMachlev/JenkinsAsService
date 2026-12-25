@@ -34,13 +34,13 @@ internal static class UpdateSecretOptions
         ("--java-path", (s, _, v) => s.JavaPath = SanitizePathArgument(v)),
         ("--username", (s, _, v) => s.Username = v),
         ("--method", (s, o, v) => s.Fields = s.Fields with { Method = ParseOrFail(s, o, v, ParseMethod) }),
-        ("--via-file", (s, o, v) => s.Fields = s.Fields with { ViaFile = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--custom-args", (s, _, v) => s.Fields = s.Fields with { CustomArguments = v }),
-        ("--sanitize-env", (s, o, v) => s.Fields = s.Fields with { SanitizeEnvironment = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--via-file", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.ViaFile), ParseBool, (f, b) => f with { ViaFile = b })),
+        ("--custom-args", (s, o, v) => s.Fields = s.Fields with { CustomArguments = CheckedOrFail(s, o, v, ServiceSettingsValidator.ArgumentLineProblem) }),
+        ("--sanitize-env", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.SanitizeEnvironment), ParseBool, (f, b) => f with { SanitizeEnvironment = b })),
         ("--allowed-env", (s, _, v) => s.Fields = s.Fields with { AllowedEnvironmentVariables = v }),
-        ("--debug", (s, o, v) => s.Fields = s.Fields with { DebugMode = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--compact-log", (s, o, v) => s.Fields = s.Fields with { CompactLog = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--retained-logs", (s, o, v) => s.Fields = s.Fields with { RetainedLogs = ParseOrFail(s, o, v, ParseRetainedLogs, LoggingSettings.RetainedLogsFormat) }),
+        ("--debug", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.DebugMode), ParseBool, (f, b) => f with { DebugMode = b })),
+        ("--compact-log", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.CompactLog), ParseBool, (f, b) => f with { CompactLog = b })),
+        ("--retained-logs", (s, o, v) => s.Fields = s.Fields with { RetainedLogs = ParseOrFail(s, o, v, ParseRetainedLogs, LoggingSettings.RetainedFormat) }),
         ("--max-retries", (s, o, v) => s.Fields = s.Fields with { MaxRetries = ParseOrFail(s, o, v, ParseMaxRetries, RecoverySettings.MaxRetriesFormat) }),
         // Appended, never inserted: allocation order decides aliases, so nothing above moves.
         ("--proxy", (s, o, v) => s.Fields = s.Fields with { Proxy = ParseProxyOption(s, o, v) }),
@@ -48,19 +48,19 @@ internal static class UpdateSecretOptions
         ("--proxy-username", (s, o, v) => s.Fields = s.Fields with { ProxyUsername = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckUsername) }),
         ("--proxy-password", (s, o, v) => s.ProxyPasswordArg = CheckedOrFail(s, o, NullIfBlank(v), ProxyCredentialRules.CheckPassword)),
         ("--proxy-password-env", (s, _, v) => s.ProxyPasswordEnv = NullIfBlank(v)),
-        ("--windows-trust-store", (s, o, v) => s.Fields = s.Fields with { UseWindowsTrustStore = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse) }),
-        ("--use-connection-proxy", (s, o, v) => s.Fields = s.Fields with { UseConnectionProxy = ParseOrFail(s, o, v, ParseOptionalBool, TrueOrFalse) }),
+        ("--trust-store", (s, o, v) => s.Fields = s.Fields with { TrustStoreType = ParseJvmSetting(s, o, v, TrustStoreSettings.IsValidType, TrustStoreExpected) }),
+        ("--use-connection-proxy", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.UseConnectionProxy), ParseOptionalBool, (f, b) => f with { UseConnectionProxy = b })),
         // A plain bool: off is its default everywhere, so an empty (unticked) value may mean false.
-        ("--pass-proxy-credentials", (s, o, v) => s.Fields = s.Fields with { PassProxyCredentials = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--pass-proxy-credentials", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.PassProxyCredentials), ParseBool, (f, b) => f with { PassProxyCredentials = b })),
         ("--max-heap", (s, o, v) => s.Fields = s.Fields with { MaxHeap = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidMaxHeap, MaxHeapExpected) }),
-        ("--exit-on-oom", (s, o, v) => s.Fields = s.Fields with { ExitOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--heap-dump-on-oom", (s, o, v) => s.Fields = s.Fields with { HeapDumpOnOutOfMemory = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--exit-on-oom", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.ExitOnOutOfMemory), ParseBool, (f, b) => f with { ExitOnOutOfMemory = b })),
+        ("--heap-dump-on-oom", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.HeapDumpOnOutOfMemory), ParseBool, (f, b) => f with { HeapDumpOnOutOfMemory = b })),
         ("--encoding", (s, o, v) => s.Fields = s.Fields with { Encoding = ParseJvmSetting(s, o, v, AgentJvmOptions.IsValidEncoding, EncodingExpected) }),
         ("--stop-timeout", (s, o, v) => s.Fields = s.Fields with { StopTimeoutSeconds = ParseOrFail(s, o, v, ParseStopTimeout, ServiceLifecycle.StopTimeoutRange) }),
-        ("--delayed-auto-start", (s, o, v) => s.Fields = s.Fields with { DelayedAutoStart = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--delayed-auto-start", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.DelayedAutoStart), ParseBool, (f, b) => f with { DelayedAutoStart = b })),
         ("--dependencies", (s, o, v) => s.Fields = s.Fields with { Dependencies = ParseDependenciesOrFail(s, o, v) }),
         ("--internal-dir", (s, o, v) => s.Fields = s.Fields with { InternalDir = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidInternalDir, InternalDirExpected) }),
-        ("--fail-if-workdir-missing", (s, o, v) => s.Fields = s.Fields with { FailIfWorkDirIsMissing = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--fail-if-workdir-missing", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.FailIfWorkDirIsMissing), ParseBool, (f, b) => f with { FailIfWorkDirIsMissing = b })),
         ("--no-reconnect-after", (s, o, v) => s.Fields = s.Fields with { NoReconnectAfter = ParseJvmSetting(s, o, v, AgentRemotingOptions.IsValidNoReconnectAfter, DurationExpected) }),
         ("--jar-cache", (s, o, v) => s.Fields = s.Fields with { JarCacheDirectory = ParsePathSetting(s, o, v, FolderExpected) }),
         ("--temp-dir", (s, o, v) => s.Fields = s.Fields with { TempDirectory = ParsePathSetting(s, o, v, FolderExpected) }),
@@ -89,16 +89,18 @@ internal static class UpdateSecretOptions
             ParseOrFail(s, o, v, ParseCpuRate, CpuRateExpected) }),
         ("--socket-timeout-ms", (s, o, v) => s.Fields = s.Fields with { SocketTimeoutMs =
             ParseOrFail(s, o, v, ParseSocketTimeout, SocketTimeoutExpected) }),
-        ("--fail-on-socket-timeout", (s, o, v) => s.Fields = s.Fields with { FailOnSocketTimeout = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        ("--disable-nio-hub", (s, o, v) => s.Fields = s.Fields with { DisableNioChannelHub = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
-        // Agent:AutoUpdateJar and its schedule. Explicit aliases, so adding them moved no allocated one.
-        ("--auto-update-jar", (s, o, v) => s.Fields = s.Fields with { AutoUpdateJar = ParseOrFail(s, o, v, ParseBool, TrueOrFalse) }),
+        ("--fail-on-socket-timeout", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.FailOnSocketTimeout), ParseBool, (f, b) => f with { FailOnSocketTimeout = b })),
+        ("--disable-nio-hub", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.DisableNioChannelHub), ParseBool, (f, b) => f with { DisableNioChannelHub = b })),
+        // JarUpdate:Enabled and its schedule. Explicit aliases, so adding them moved no allocated one.
+        ("--auto-update-jar", (s, o, v) => SetSwitch(s, o, v, nameof(ConfigMergeFields.AutoUpdateJar), ParseBool, (f, b) => f with { AutoUpdateJar = b })),
         ("--jar-check-interval", (s, o, v) => s.Fields = s.Fields with { JarCheckIntervalMinutes =
             ParseOrFail(s, o, v, ParseJarCheckInterval, JarCheckIntervalExpected) }),
         ("--jar-update-idle", (s, o, v) => s.Fields = s.Fields with { JarUpdateIdleMinutes =
             ParseOrFail(s, o, v, ParseJarUpdateIdle, JarUpdateIdleExpected) }),
-        // Connection:Mode (#113). --mode is Secret:Mode, so this one carries its section in its name.
+        // Mode (#113). --mode is the secret protection, so this one says what it sets.
         ("--connection-mode", (s, o, v) => s.Fields = s.Fields with { ConnectionMode = ParseOrFail(s, o, v, ParseConnectionMode) }),
+        // TrustStore:Path (#189), the KeyStore file of a file-based --trust-store type.
+        ("--trust-store-path", (s, o, v) => s.Fields = s.Fields with { TrustStorePath = ParsePathSetting(s, o, v, FileExpected) }),
     ];
 
     internal static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -149,6 +151,9 @@ internal static class UpdateSecretOptions
             ["--jar-check-interval"] = "--jci",
             ["--jar-update-idle"] = "--jui",
             ["--connection-mode"] = "--cm",
+            // Initials, like the other chosen ones.
+            ["--trust-store"] = "--ts",
+            ["--trust-store-path"] = "--tsp",
         };
 
     // The installer's hand-off from WriteConfig to WriteNetwork1 (#112). Full name only: it is not an operator
@@ -246,7 +251,9 @@ internal static class UpdateSecretOptions
                                                   Without --merge, the optional fields below are applied by the full
                                                   write too (silent or interactive). --set-data-dir, and --upgrade when
                                                   it preserves an existing secret, change nothing else.
-          --cm, --connection-mode <value>         Connection:Mode - Inbound (this service runs agent.jar) or Ssh
+                                                  Every <bool> below takes true, false or "default", which
+                                                  clears the key so the release default applies.
+          --cm, --connection-mode <value>         Mode - Inbound (this service runs agent.jar) or Ssh
                                                   (the controller starts the agent over SSH; the service only
                                                   monitors sshd and Java). Use with --merge to switch an install.
           --me, --method <value>                  Connection transport: Auto, WebSocket, Https
@@ -264,18 +271,18 @@ internal static class UpdateSecretOptions
                                                   add new settings at their defaults, prune settings the schema no longer
                                                   defines, and preserve existing values and the secret. If no secret is
                                                   present, falls back to a full write from --secret/--url/--mode.
-          --de, --debug <bool>                    Verbose Java agent logging (true/false)
+          --de, --debug <bool>                    Logging:Level Debug when true, Information when false
           --co, --compact-log <bool>              Compact JSON log format (true/false)
           --r, --retained-logs <int>              Number of rolled log files to keep (at least 1)
           --ma, --max-retries <int>               Max auto-recovery attempts (0 = infinite)
-          --max, --max-heap <size>                Agent:MaxHeap - maximum JVM heap (-Xmx), e.g. 512m or 1g;
+          --max, --max-heap <size>                Jvm:MaxHeap - maximum JVM heap (-Xmx), e.g. 512m or 1g;
                                                   "default" clears it (JVM default).
-          --e, --exit-on-oom <bool>               Agent:ExitOnOutOfMemory - end the JVM on OutOfMemoryError so the
+          --e, --exit-on-oom <bool>               Jvm:OnOutOfMemory Exit - end the JVM on OutOfMemoryError so the
                                                   watchdog restarts it (true/false)
-          --hd, --heap-dump-on-oom <bool>         Agent:HeapDumpOnOutOfMemory - heap dump into <data dir>\heapdumps
+          --hd, --heap-dump-on-oom <bool>         Jvm:OnOutOfMemory HeapDump - heap dump into <data dir>\heapdumps
                                                   on OutOfMemoryError (true/false)
-          --en, --encoding <charset>              Agent:Encoding - JVM character encoding, e.g. UTF-8 (the default
-                                                  for a new config); "default" clears it (JVM default).
+          --en, --encoding <charset>              Jvm:Encoding - JVM character encoding, e.g. windows-1252; Off for
+                                                  the JVM's own default; "default" clears it (UTF-8).
           --st, --stop-timeout <seconds>          How long a stop waits for the agent's processes to exit after the
                                                   stop signal before killing them, 0-600 (default 10; 0 = kill at once)
           --del, --delayed-auto-start <bool>      Delayed automatic start (true/false)
@@ -289,7 +296,7 @@ internal static class UpdateSecretOptions
                                                   credentials, and answer a TCP connect within 5 s; an explicit
                                                   --java-path must contain java.exe. Needed when the controller is
                                                   unreachable from here - the check runs as SYSTEM at install time
-                                                  (through Connection:Proxy when one applies), and the controller
+                                                  (through Proxy:Url when one applies), and the controller
                                                   may be down for maintenance. The URL's format is still enforced.
           --defer-reachability                    Installer use: skip only the URL's TCP check, because a later --merge
                                                   that writes --proxy checks the stored URL through that proxy. Any
@@ -297,7 +304,7 @@ internal static class UpdateSecretOptions
           --grant-config                          Installer use: give appsettings.json (and a Tpm secret's key) to
                                                   --service-account alone and write nothing else. A repair that changes the
                                                   service account runs it.
-          --px, --proxy <value>                   Connection:Proxy: host:port or http://host:port (no credentials in it),
+          --px, --proxy <value>                   Proxy:Url: host:port or http://host:port (no credentials in it),
                                                   'system' (write empty: the system proxy) or 'direct'. Format-checked
                                                   before it is written; --svs does not skip that.
           --pb, --proxy-bypass <value>            Hosts that skip an explicit proxy (semicolon/comma separated, * wildcards);
@@ -306,80 +313,86 @@ internal static class UpdateSecretOptions
           --proxy-password <value>                Proxy password (plaintext), stored protected with the --mode in force.
           --proxy-password-env <var>              Read the proxy password from the named environment variable (keeps it
                                                   off this command line). The proxy-password options have no short alias.
-          --w, --windows-trust-store <bool>       Agent JVM trusts the Windows certificate store (true/false)
-          --ucp, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Connection:Proxy (true/false)
+          --ts, --trust-store <type>              TrustStore:Type - the agent JVM's trust store: a KeyStore type
+                                                  (Windows-ROOT-Auto, Windows-ROOT-LOCALMACHINE, Windows-ROOT, PKCS12,
+                                                  JKS, ...), Off for the JDK's own cacerts; "default" clears it
+                                                  (Windows-ROOT-Auto: the machine store when the agent's Java reads it,
+                                                  else the service account's).
+          --tsp, --trust-store-path <file>        TrustStore:Path - the KeyStore file of a file-based type (PKCS12,
+                                                  JKS, ...); relative is under the data folder. "default" clears it.
+          --ucp, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Proxy:Url (true/false)
           --ppc, --pass-proxy-credentials <bool>  Also hand the proxy credentials to the agent JVM (default false). They
                                                   stay off the process table (java argument file) but become a JVM
                                                   system property: readable by code in the agent, shown on the
                                                   controller's node System Information page, and offered to any HTTP
                                                   auth challenge the agent receives. Never for a bypassed controller.
-          --in, --internal-dir <name>             Agent:InternalDir - remoting's metadata folder in the work directory
+          --in, --internal-dir <name>             Folders:Internal - remoting's metadata folder in the work directory
                                                   (-internalDir): one name of letters, digits and . _ -; "default"
                                                   clears it (remoting's own "remoting").
-          --f, --fail-if-workdir-missing <bool>   Agent:FailIfWorkDirIsMissing - stop instead of starting the agent
+          --f, --fail-if-workdir-missing <bool>   Remoting:FailIfWorkDirIsMissing - stop instead of starting the agent
                                                   in a fresh work\ when it is missing, e.g. an unmounted volume
-          --n, --no-reconnect-after <duration>    Agent:NoReconnectAfter - stop retrying after this long without a
+          --n, --no-reconnect-after <duration>    Remoting:NoReconnectAfter - stop retrying after this long without a
                                                   connection, at least 1m, e.g. 10m or PT10M (fixed --method only;
                                                   Auto ignores it); "default" clears it (retry for ever).
-          --ja, --jar-cache <folder>              Agent:JarCacheDirectory - folder for the jars the controller sends
-          --te, --temp-dir <folder>               Agent:TempDirectory - temp folder for the agent JVM and its build
+          --ja, --jar-cache <folder>              Folders:JarCache - folder for the jars the controller sends
+          --te, --temp-dir <folder>               Folders:Temp - temp folder for the agent JVM and its build
                                                   steps (TEMP/TMP), emptied at each service start when it is a
                                                   folder of its own inside the data directory
-          --hom, --home-dir <folder>              Agent:HomeDirectory - user.home of the agent JVM
+          --hom, --home-dir <folder>              Folders:Home - user.home of the agent JVM
                                                   The three folders: relative = under the data directory (e.g. temp),
                                                   or fully qualified; "default" clears it (the agent's default).
-          --tu, --tunnel <host:port>              Connection:Tunnel - route direct-TCP connections through HOST:PORT
+          --tu, --tunnel <host:port>              Inbound:Tunnel - route direct-TCP connections through HOST:PORT
                                                   (also HOST: or :PORT); not with --method WebSocket; "default"
                                                   clears it.
-          --ca, --ca-certificate <file>           Connection:CaCertificate - one PEM or DER X.509 certificate the agent
+          --ca, --ca-certificate <file>           CaCertificate - one PEM or DER X.509 certificate the agent
                                                   trusts for the controller (-cert), besides the JVM trust store, and
                                                   that the agent.jar download trusts too. Under 64 KB; not with
                                                   --jnlp-url.
-          --di, --direct <host:port>              Connection:Direct - connect straight to the controller's TCP agent
+          --di, --direct <host:port>              Inbound:Direct - connect straight to the controller's TCP agent
                                                   port (-direct) instead of resolving it from --url, which then serves
                                                   the agent.jar download only. Needs --instance-identity; direct TCP,
                                                   so not with --method WebSocket or --tunnel.
-          --ii, --instance-identity <base64>      Connection:InstanceIdentity - the controller's RSA public key, as its
+          --ii, --instance-identity <base64>      Inbound:InstanceIdentity - the controller's RSA public key, as its
                                                   X-Instance-Identity header shows it; required with --direct.
-          --jn, --jnlp-url <url>                  Connection:JnlpUrl - legacy: read the connection from the agent's
+          --jn, --jnlp-url <url>                  Inbound:JnlpUrl - legacy: read the connection from the agent's
                                                   .jnlp file (-jnlpUrl). Deprecated by remoting; prefer --url.
-          --whf, --websocket-headers-file <file>  Connection:WebSocketHeaders - extra headers on the WebSocket handshake
+          --whf, --websocket-headers-file <file>  Inbound:WebSocketHeaders - extra headers on the WebSocket handshake
                                                   (-webSocketHeader), one NAME=VALUE per line, read from the file and
                                                   stored protected with the --mode in force; "none" clears them.
                                                   WebSocket only (--method Auto or WebSocket, no --direct/--jnlp-url).
           --whe, --websocket-headers-env <var>    The same, read from the named environment variable.
-          --bau, --basic-auth-user <name>         Connection:HttpUsername - HTTP Basic user for the controller
+          --bau, --basic-auth-user <name>         HttpAuth:Username - HTTP Basic user for the controller
                                                   (-credentials, and the agent.jar download); "default" clears it and
                                                   the password. Direct TCP only: not with --method WebSocket.
-          --basic-auth-password <value>           Connection:HttpPassword (plaintext), stored protected like the secret.
+          --basic-auth-password <value>           HttpAuth:Password (plaintext), stored protected like the secret.
           --basic-auth-password-env <var>         Read it from the named environment variable. No short alias.
-          --re, --remoting-log <file>             Agent:RemotingLogFile - remoting's own log (-agentLog); the previous
-                                                  runs' files are kept per Logging:RetainedLogs. "default" clears it.
-          --l, --logging-config <file>            Agent:LoggingConfig - a java.util.logging properties file for the
+          --re, --remoting-log <file>             Remoting:LogFile - remoting's own log (-agentLog); the previous
+                                                  runs' files are kept per Logging:Retained. "default" clears it.
+          --l, --logging-config <file>            Remoting:LoggingConfig - a java.util.logging properties file for the
                                                   agent (-loggingConfig). Without it, --debug true logs remoting at FINE.
-          --pc, --priority-class <value>          Agent:PriorityClass - {AgentJobLimits.PriorityNames}, for the agent and
+          --pc, --priority-class <value>          Limits:Priority - {AgentJobLimits.PriorityNames}, for the agent and
                                                   every build process it starts.
-          --jo, --job-memory-limit-mb <n>         Agent:JobMemoryLimitMb - memory cap for the agent and all its build
+          --jo, --job-memory-limit-mb <n>         Limits:MemoryMb - memory cap for the agent and all its build
                                                   processes together (0 = none, else 64 or more; at most 4095 in the
                                                   x86 build). An allocation over it fails, which can end a build or
                                                   the agent.
-          --cp, --cpu-rate-percent <n>            Agent:CpuRatePercent - hard CPU cap for the same tree (0 = none, 1-100)
-          --so, --socket-timeout-ms <n>           Remoting:SocketTimeoutMs - the agent's socket read timeout (default
-                                                  {AgentRemotingProperties.DefaultSocketTimeoutMs}, 30 minutes)
+          --cp, --cpu-rate-percent <n>            Limits:CpuPercent - hard CPU cap for the same tree (0 = none, 1-100)
+          --so, --socket-timeout-ms <n>           Remoting:SocketTimeout - the agent's socket read timeout (default
+                                                  1800000, 30 minutes); written as a duration
           --fa, --fail-on-socket-timeout <bool>   Remoting:FailOnSocketTimeout - end the connection on that timeout
           --dis, --disable-nio-hub <bool>         Remoting:DisableNioChannelHub - one thread per channel instead of NIO
-          --auj, --auto-update-jar <bool>         Agent:AutoUpdateJar - restart a running agent onto a new agent.jar
+          --auj, --auto-update-jar <bool>         JarUpdate:Enabled - restart a running agent onto a new agent.jar
                                                   from the controller once no build has run for the idle time
-          --jci, --jar-check-interval <n>         Agent:JarCheckIntervalMinutes - how often to check for one
-                                                  ({AgentJarUpdate.CheckIntervalFormat}, default {AgentJarUpdate.DefaultCheckIntervalMinutes})
-          --jui, --jar-update-idle <n>            Agent:JarUpdateIdleMinutes - minutes with no build process before
-                                                  that restart ({AgentJarUpdate.IdleFormat}, default {AgentJarUpdate.DefaultIdleMinutes})
+          --jci, --jar-check-interval <n>         JarUpdate:CheckEvery - how often to check for one
+                                                  ({AgentJarUpdate.CheckIntervalFormat}, default {AgentJarUpdate.DefaultCheckInterval.TotalMinutes})
+          --jui, --jar-update-idle <n>            JarUpdate:IdleFor - minutes with no build process before
+                                                  that restart ({AgentJarUpdate.IdleFormat}, default {AgentJarUpdate.DefaultIdle.TotalMinutes})
           --h, --help                            Show this help
         """;
 
     // What an option accepts, for the two parsers that do not name their own valid values. Each is used
     // by several options, and this text is what an operator sees on a typo.
-    private const string TrueOrFalse = "true or false";
+    private const string TrueFalseOrDefault = "true, false or default";
     private const string WholeNumber = "a whole number";
     // The rest share the validator's words (the Format beside each predicate); "default" clears the setting.
     private const string OrDefault = ", or default";
@@ -388,6 +401,7 @@ internal static class UpdateSecretOptions
     private const string InternalDirExpected = AgentRemotingOptions.InternalDirFormat + OrDefault;
     private const string DurationExpected = AgentRemotingOptions.NoReconnectAfterFormat + OrDefault;
     private const string FolderExpected = AgentDirectories.FolderFormat + OrDefault;
+    private static string TrustStoreExpected => "one of " + TrustStoreSettings.TypeNames + OrDefault;
     private const string TunnelExpected = AgentRemotingOptions.TunnelFormat + OrDefault;
     private static string FileExpected => AgentDirectories.FileFormat("ca.pem") + OrDefault;
     private const string DirectExpected = AgentConnectionOptions.DirectFormat + OrDefault;
@@ -457,7 +471,7 @@ internal static class UpdateSecretOptions
 
     internal static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
-    /// <summary>The <c>--proxy-bypass</c> value that empties <c>Connection:ProxyBypass</c>.</summary>
+    /// <summary>The <c>--proxy-bypass</c> value that empties <c>Proxy:Bypass</c>.</summary>
     internal const string ClearProxyBypass = "none";
 
     /// <summary>
@@ -479,7 +493,7 @@ internal static class UpdateSecretOptions
         {
             // An empty argument where an option is expected is neither an option nor a misplaced value: it is
             // what a quoted, unset MSI property expands to when it stands on its own. The installer passes
-            // "[JasSkipVerificationArg]", which is "--svs" when JENKINS_SKIP_VERIFICATION=1 and "" otherwise -
+            // "[JasSkipVerificationArg]", which is "--svs" when JENKINS_SKIP_VERIFICATION=true and "" otherwise -
             // the 255-character custom-action limit leaves no room for a second, flag-less copy of WriteConfig.
             // An empty VALUE never reaches this line: the option before it has already consumed it.
             if (args[i].Length == 0)
@@ -542,6 +556,24 @@ internal static class UpdateSecretOptions
         Console.Error.WriteLine(CliOptionParser.MissingValue(option));
         state.Failed = true;
         return null;
+    }
+
+    /// <summary>
+    /// An on/off option. Besides the values <paramref name="parse"/> reads, it takes <c>default</c> (#190): the key is
+    /// removed, so the release default applies (<see cref="ConfigMergeFields.Defaulted"/>). The last occurrence wins.
+    /// </summary>
+    private static void SetSwitch(ParseState state, string option, string? raw, string name,
+        Func<string?, bool?> parse, Func<ConfigMergeFields, bool?, ConfigMergeFields> set)
+    {
+        var fields = state.Fields;
+        if (raw is not null && raw.Trim().Equals(AgentJvmOptions.DefaultKeyword, StringComparison.OrdinalIgnoreCase))
+        {
+            state.Fields = set(fields, null) with { Defaulted = fields.Defaulted.Add(name) };
+            return;
+        }
+
+        var value = ParseOrFail(state, option, raw, parse, TrueFalseOrDefault);
+        state.Fields = set(fields, value) with { Defaulted = fields.Defaulted.Remove(name) };
     }
 
     /// <summary>
@@ -707,8 +739,10 @@ internal static class UpdateSecretOptions
     internal static bool? ParseBool(string? value) =>
         value?.Trim().ToLowerInvariant() switch
         {
-            "1" or "true" or "yes" or "on" => true,
-            "0" or "false" or "no" or "off" or "" => false,
+            // Only true / false (#190): 1 / 0, yes / no and on / off are refused, so a value means one thing
+            // everywhere (the config file holds JSON true / false).
+            "true" => true,
+            "false" or "" => false,
             null => null,
             _ => null
         };
@@ -720,7 +754,7 @@ internal static class UpdateSecretOptions
         ParseInt(value) is { } n && RecoverySettings.IsValidMaxRetries(n) ? n : null;
 
     internal static int? ParseRetainedLogs(string? value) =>
-        ParseInt(value) is { } n && LoggingSettings.IsValidRetainedLogs(n) ? n : null;
+        ParseInt(value) is { } n && LoggingSettings.IsValidRetained(n) ? n : null;
 
     internal static int? ParseMemoryLimit(string? value) =>
         ParseInt(value) is { } n && AgentJobLimits.IsValidMemoryLimit(n) ? n : null;
@@ -729,13 +763,13 @@ internal static class UpdateSecretOptions
         ParseInt(value) is { } n && AgentJobLimits.IsValidCpuRate(n) ? n : null;
 
     internal static int? ParseJarCheckInterval(string? value) =>
-        ParseInt(value) is { } n && AgentJarUpdate.IsValidCheckInterval(n) ? n : null;
+        ParseInt(value) is { } n && AgentJarUpdate.IsValidCheckInterval(Duration.FromMinutes(n)) ? n : null;
 
     internal static int? ParseJarUpdateIdle(string? value) =>
-        ParseInt(value) is { } n && AgentJarUpdate.IsValidIdle(n) ? n : null;
+        ParseInt(value) is { } n && AgentJarUpdate.IsValidIdle(Duration.FromMinutes(n)) ? n : null;
 
     internal static int? ParseSocketTimeout(string? value) =>
-        ParseInt(value) is { } n && AgentRemotingProperties.IsValidSocketTimeout(n) ? n : null;
+        ParseInt(value) is { } n && AgentRemotingProperties.IsValidSocketTimeout(Duration.FromMilliseconds(n)) ? n : null;
 
     internal static int? ParseStopTimeout(string? value) =>
         ParseInt(value) is { } n && ServiceLifecycle.IsValidStopTimeoutSeconds(n) ? n : null;
@@ -745,7 +779,7 @@ internal static class UpdateSecretOptions
     /// anything else is normalised to the stored <c>;</c>-joined form. A malformed entry fails the run without
     /// echoing it. Whether the named services exist is checked by <c>configure-recovery</c>, which applies them.
     /// </summary>
-    internal static string? ParseDependenciesOrFail(ParseState state, string option, string? raw)
+    internal static string[]? ParseDependenciesOrFail(ParseState state, string option, string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -754,7 +788,7 @@ internal static class UpdateSecretOptions
 
         if (string.Equals(raw.Trim(), "none", StringComparison.OrdinalIgnoreCase))
         {
-            return "";
+            return [];
         }
 
         var names = ServiceLifecycle.TryParseDependencies(raw, out var error);
@@ -773,7 +807,7 @@ internal static class UpdateSecretOptions
             return null;
         }
 
-        return ServiceLifecycle.FormatDependencies(names);
+        return [.. names];
     }
 
     /// <summary>
@@ -902,7 +936,7 @@ internal static class UpdateSecretOptions
     }
 
     /// <summary>
-    /// Resolves <c>Connection:WebSocketHeaders</c> (#120) and <c>Connection:HttpPassword</c> (#127) into plaintext on
+    /// Resolves <c>Inbound:WebSocketHeaders</c> (#120) and <c>HttpAuth:Password</c> (#127) into plaintext on
     /// <paramref name="state"/>, checked as the service will check them. False (already reported) on a conflict,
     /// an unreadable source or a value the rules refuse. Neither a value nor a variable's name is printed.
     /// <c>--websocket-headers-file none</c> clears the headers; <c>--basic-auth-user default</c> clears the user

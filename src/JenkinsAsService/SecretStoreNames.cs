@@ -9,7 +9,7 @@ namespace JenkinsAsService;
 /// One definition, because <see cref="SecretWriter"/> writes to these and <see cref="SecretPurger"/> deletes
 /// them. Declared separately they would be free to drift, and the failure is silent in the worst direction:
 /// an uninstall reports success while leaving a usable Jenkins agent credential on the machine. The config's
-/// <c>Secret:Value</c> normally carries the live name — these are the fallbacks for when it is gone or blank.
+/// <c>Secret</c> normally carries the live name — these are the fallbacks for when it is gone or blank.
 /// </para>
 /// </summary>
 internal static class SecretStoreNames
@@ -24,24 +24,24 @@ internal static class SecretStoreNames
     internal const string CredentialUserName = "JenkinsAgent";
 
     /// <summary>
-    /// Machine-scoped environment variable holding <c>Connection:ProxyPassword</c> under
+    /// Machine-scoped environment variable holding <c>Proxy:Password</c> under
     /// <see cref="SecretMode.EnvironmentVariable"/>. The proxy password follows the agent secret's mode, so it
     /// needs a store of its own in each pointer mode; TPM shares the agent secret's key (ciphertext in the config).
     /// </summary>
     internal const string ProxyPasswordEnvironmentVariable = "JENKINS_PROXY_PASSWORD";
 
-    /// <summary>Credential Manager target holding <c>Connection:ProxyPassword</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
+    /// <summary>Credential Manager target holding <c>Proxy:Password</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
     internal const string ProxyPasswordCredentialTarget = "JenkinsAsService/ProxyPassword";
 
-    /// <summary>Machine environment variable holding <c>Connection:WebSocketHeaders</c> under <see cref="SecretMode.EnvironmentVariable"/>.</summary>
+    /// <summary>Machine environment variable holding <c>Inbound:WebSocketHeaders</c> under <see cref="SecretMode.EnvironmentVariable"/>.</summary>
     internal const string WebSocketHeadersEnvironmentVariable = "JENKINS_WEBSOCKET_HEADERS";
 
-    /// <summary>Credential Manager target holding <c>Connection:WebSocketHeaders</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
+    /// <summary>Credential Manager target holding <c>Inbound:WebSocketHeaders</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
     internal const string WebSocketHeadersCredentialTarget = "JenkinsAsService/WebSocketHeaders";
 
-    /// <summary>Machine environment variable holding <c>Connection:HttpPassword</c> under <see cref="SecretMode.EnvironmentVariable"/>.</summary>
+    /// <summary>Machine environment variable holding <c>HttpAuth:Password</c> under <see cref="SecretMode.EnvironmentVariable"/>.</summary>
     internal const string HttpPasswordEnvironmentVariable = "JENKINS_HTTP_PASSWORD";
 
-    /// <summary>Credential Manager target holding <c>Connection:HttpPassword</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
+    /// <summary>Credential Manager target holding <c>HttpAuth:Password</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
     internal const string HttpPasswordCredentialTarget = "JenkinsAsService/HttpPassword";
 }

@@ -14,7 +14,7 @@ namespace JenkinsAsService;
 /// At system shutdown SCM sends SERVICE_CONTROL_SHUTDOWN and gives every service a few seconds in total
 /// (WaitToKillServiceTimeout) before the process is killed - far too little for a graceful agent stop. A service
 /// that accepts SERVICE_CONTROL_PRESHUTDOWN is told first, and is waited for up to its own pre-shutdown timeout
-/// (SERVICE_PRESHUTDOWN_INFO, set by <c>configure-recovery</c> from <c>Service:StopTimeoutSeconds</c>). The
+/// (SERVICE_PRESHUTDOWN_INFO, set by <c>configure-recovery</c> from <c>Service:StopTimeout</c>). The
 /// pre-shutdown is turned into an ordinary stop, so a reboot gets exactly the graceful stop a <c>sc stop</c> does.
 /// </para>
 /// <para>

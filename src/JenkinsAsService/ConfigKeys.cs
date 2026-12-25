@@ -3,171 +3,200 @@
 namespace JenkinsAsService;
 
 /// <summary>
-/// Centralised configuration key names for the nested <c>Jenkins</c> section. These must match the
-/// <see cref="ServiceSettings"/> property names exactly (binding is by name), so keeping them in one
-/// place removes the typo risk of the same literal appearing across the writer, the CLI and startup.
-/// <c>*Path</c> constants are the section-relative colon paths used with configuration indexers.
+/// Centralised configuration key names, format version 2 (#190). These must match the <see cref="ServiceSettings"/>
+/// property names exactly (binding is by name), so keeping them in one place removes the typo risk of the same literal
+/// appearing across the writer, the CLI and startup. A top-level key's path is its name; <c>*Path</c> constants are
+/// the colon paths of keys inside a group, relative to the file's root, which is also how messages name them.
+/// <para>
+/// The file's root is loaded under the <see cref="Section"/> prefix (<see cref="JenkinsConfigFile"/>), so the
+/// configuration key of <c>Proxy:Url</c> is <c>Jenkins:Proxy:Url</c>, and its environment override
+/// <c>Jenkins__Proxy__Url</c>.
+/// </para>
 /// </summary>
 internal static class ConfigKeys
 {
+    /// <summary>The configuration prefix the file's root is loaded under.</summary>
     internal const string Section = "Jenkins";
-
-    /// <summary>Top-level telemetry section (sibling of <see cref="Section"/>, binds to <c>TelemetrySettings</c>).</summary>
-    internal const string TelemetrySection = "Telemetry";
 
     /// <summary>The settings file name, resolved relative to the application base directory. Single source
     /// of truth for the startup reader, the writer, and the CLI so the literal never drifts between them.</summary>
     internal const string FileName = "appsettings.json";
 
-    internal static class Connection
+    /// <summary>The key of the editor's schema link; ignored by the service.</summary>
+    internal const string Schema = "$schema";
+
+    /// <summary>Where the published JSON Schema of the current format lives.</summary>
+    internal const string SchemaUrl = "https://jenkinsasservice.machlev.org/schema/v2.json";
+
+    /// <summary>The configuration section <see cref="TelemetrySettings"/> binds from.</summary>
+    internal const string TelemetrySection = Section + ":" + Telemetry.Name;
+
+    internal const string Version = "Version";
+    internal const string Mode = "Mode";
+    internal const string Url = "Url";
+    internal const string AgentName = "AgentName";
+    internal const string Secret = "Secret";
+    internal const string ControllerCertThumbprint = "ControllerCertThumbprint";
+    internal const string CaCertificate = "CaCertificate";
+    internal const string ExternalDllExeProtection = "ExternalDllExeProtection";
+
+    internal static class Proxy
     {
-        internal const string Name = "Connection";
-        internal const string Mode = "Mode";
+        internal const string Name = "Proxy";
         internal const string Url = "Url";
+        internal const string Bypass = "Bypass";
+        internal const string Username = "Username";
+        internal const string Password = "Password";
+        internal const string ForAgent = "ForAgent";
+        internal const string PassCredentials = "PassCredentials";
+
+        internal const string UrlPath = Name + ":" + Url;
+        internal const string BypassPath = Name + ":" + Bypass;
+        internal const string UsernamePath = Name + ":" + Username;
+        internal const string PasswordPath = Name + ":" + Password;
+        internal const string ForAgentPath = Name + ":" + ForAgent;
+        internal const string PassCredentialsPath = Name + ":" + PassCredentials;
+    }
+
+    internal static class HttpAuth
+    {
+        internal const string Name = "HttpAuth";
+        internal const string Username = "Username";
+        internal const string Password = "Password";
+
+        internal const string UsernamePath = Name + ":" + Username;
+        internal const string PasswordPath = Name + ":" + Password;
+    }
+
+    internal static class Inbound
+    {
+        internal const string Name = "Inbound";
         internal const string Method = "Method";
-        internal const string AgentName = "AgentName";
-        internal const string ControllerCertThumbprint = "ControllerCertThumbprint";
-        internal const string Proxy = "Proxy";
-        internal const string ProxyBypass = "ProxyBypass";
-        internal const string ProxyUsername = "ProxyUsername";
-        internal const string ProxyPassword = "ProxyPassword";
         internal const string Tunnel = "Tunnel";
-        internal const string CaCertificate = "CaCertificate";
-        internal const string WebSocketHeaders = "WebSocketHeaders";
         internal const string Direct = "Direct";
         internal const string InstanceIdentity = "InstanceIdentity";
         internal const string JnlpUrl = "JnlpUrl";
-        internal const string HttpUsername = "HttpUsername";
-        internal const string HttpPassword = "HttpPassword";
+        internal const string WebSocketHeaders = "WebSocketHeaders";
+        internal const string SecretViaFile = "SecretViaFile";
 
-        internal const string ModePath = Name + ":" + Mode;
-        internal const string UrlPath = Name + ":" + Url;
         internal const string MethodPath = Name + ":" + Method;
-        internal const string AgentNamePath = Name + ":" + AgentName;
-        internal const string ControllerCertThumbprintPath = Name + ":" + ControllerCertThumbprint;
-        internal const string ProxyPath = Name + ":" + Proxy;
-        internal const string ProxyBypassPath = Name + ":" + ProxyBypass;
-        internal const string ProxyUsernamePath = Name + ":" + ProxyUsername;
-        internal const string ProxyPasswordPath = Name + ":" + ProxyPassword;
         internal const string TunnelPath = Name + ":" + Tunnel;
-        internal const string CaCertificatePath = Name + ":" + CaCertificate;
-        internal const string WebSocketHeadersPath = Name + ":" + WebSocketHeaders;
         internal const string DirectPath = Name + ":" + Direct;
         internal const string InstanceIdentityPath = Name + ":" + InstanceIdentity;
         internal const string JnlpUrlPath = Name + ":" + JnlpUrl;
-        internal const string HttpUsernamePath = Name + ":" + HttpUsername;
-        internal const string HttpPasswordPath = Name + ":" + HttpPassword;
+        internal const string WebSocketHeadersPath = Name + ":" + WebSocketHeaders;
+        internal const string SecretViaFilePath = Name + ":" + SecretViaFile;
     }
 
-    internal static class Secret
+    internal static class Jvm
     {
-        internal const string Name = "Secret";
-        internal const string Value = "Value";
-        internal const string Mode = "Mode";
-        internal const string DpapiScope = "DpapiScope";
-        internal const string ViaFile = "ViaFile";
-
-        internal const string ModePath = Name + ":" + Mode;
-        internal const string ValuePath = Name + ":" + Value;
-        internal const string DpapiScopePath = Name + ":" + DpapiScope;
-        internal const string ViaFilePath = Name + ":" + ViaFile;
-    }
-
-    internal static class Agent
-    {
-        internal const string Name = "Agent";
-        internal const string JavaPath = "JavaPath";
-        internal const string CustomArguments = "CustomArguments";
-        internal const string JvmArguments = "JvmArguments";
-        internal const string DataDirectory = "DataDirectory";
+        internal const string Name = "Jvm";
+        internal const string Path = "Path";
+        internal const string Arguments = "Arguments";
         internal const string MaxHeap = "MaxHeap";
-        internal const string ExitOnOutOfMemory = "ExitOnOutOfMemory";
-        internal const string HeapDumpOnOutOfMemory = "HeapDumpOnOutOfMemory";
+        internal const string OnOutOfMemory = "OnOutOfMemory";
         internal const string Encoding = "Encoding";
-        internal const string UseWindowsTrustStore = "UseWindowsTrustStore";
-        internal const string UseConnectionProxy = "UseConnectionProxy";
-        internal const string PassProxyCredentials = "PassProxyCredentials";
-        internal const string InternalDir = "InternalDir";
-        internal const string FailIfWorkDirIsMissing = "FailIfWorkDirIsMissing";
-        internal const string NoReconnectAfter = "NoReconnectAfter";
-        internal const string JarCacheDirectory = "JarCacheDirectory";
-        internal const string TempDirectory = "TempDirectory";
-        internal const string HomeDirectory = "HomeDirectory";
-        internal const string RemotingLogFile = "RemotingLogFile";
-        internal const string LoggingConfig = "LoggingConfig";
-        internal const string PriorityClass = "PriorityClass";
-        internal const string JobMemoryLimitMb = "JobMemoryLimitMb";
-        internal const string CpuRatePercent = "CpuRatePercent";
-        internal const string AutoUpdateJar = "AutoUpdateJar";
-        internal const string JarCheckIntervalMinutes = "JarCheckIntervalMinutes";
-        internal const string JarUpdateIdleMinutes = "JarUpdateIdleMinutes";
 
-        internal const string JavaPathPath = Name + ":" + JavaPath;
-        internal const string CustomArgumentsPath = Name + ":" + CustomArguments;
-        internal const string DataDirectoryPath = Name + ":" + DataDirectory;
-        internal const string JvmArgumentsPath = Name + ":" + JvmArguments;
+        internal const string PathPath = Name + ":" + Path;
+        internal const string ArgumentsPath = Name + ":" + Arguments;
         internal const string MaxHeapPath = Name + ":" + MaxHeap;
-        internal const string ExitOnOutOfMemoryPath = Name + ":" + ExitOnOutOfMemory;
-        internal const string HeapDumpOnOutOfMemoryPath = Name + ":" + HeapDumpOnOutOfMemory;
+        internal const string OnOutOfMemoryPath = Name + ":" + OnOutOfMemory;
         internal const string EncodingPath = Name + ":" + Encoding;
-        internal const string UseWindowsTrustStorePath = Name + ":" + UseWindowsTrustStore;
-        internal const string UseConnectionProxyPath = Name + ":" + UseConnectionProxy;
-        internal const string PassProxyCredentialsPath = Name + ":" + PassProxyCredentials;
-        internal const string InternalDirPath = Name + ":" + InternalDir;
-        internal const string FailIfWorkDirIsMissingPath = Name + ":" + FailIfWorkDirIsMissing;
-        internal const string NoReconnectAfterPath = Name + ":" + NoReconnectAfter;
-        internal const string JarCacheDirectoryPath = Name + ":" + JarCacheDirectory;
-        internal const string TempDirectoryPath = Name + ":" + TempDirectory;
-        internal const string HomeDirectoryPath = Name + ":" + HomeDirectory;
-        internal const string RemotingLogFilePath = Name + ":" + RemotingLogFile;
-        internal const string LoggingConfigPath = Name + ":" + LoggingConfig;
-        internal const string PriorityClassPath = Name + ":" + PriorityClass;
-        internal const string JobMemoryLimitMbPath = Name + ":" + JobMemoryLimitMb;
-        internal const string CpuRatePercentPath = Name + ":" + CpuRatePercent;
-        internal const string AutoUpdateJarPath = Name + ":" + AutoUpdateJar;
-        internal const string JarCheckIntervalMinutesPath = Name + ":" + JarCheckIntervalMinutes;
-        internal const string JarUpdateIdleMinutesPath = Name + ":" + JarUpdateIdleMinutes;
     }
 
-    /// <summary>Remoting's own tuning knobs: JVM system properties of <c>agent.jar</c>, not command-line options.</summary>
+    internal static class TrustStore
+    {
+        internal const string Name = "TrustStore";
+        internal const string Type = "Type";
+        internal const string Path = "Path";
+
+        internal const string TypePath = Name + ":" + Type;
+        internal const string PathPath = Name + ":" + Path;
+    }
+
+    /// <summary>Remoting's command-line options and its tuning knobs (JVM system properties of <c>agent.jar</c>).</summary>
     internal static class Remoting
     {
         internal const string Name = "Remoting";
-        internal const string SocketTimeoutMs = "SocketTimeoutMs";
+        internal const string Arguments = "Arguments";
+        internal const string FailIfWorkDirIsMissing = "FailIfWorkDirIsMissing";
+        internal const string NoReconnectAfter = "NoReconnectAfter";
+        internal const string LogFile = "LogFile";
+        internal const string LoggingConfig = "LoggingConfig";
+        internal const string SocketTimeout = "SocketTimeout";
         internal const string FailOnSocketTimeout = "FailOnSocketTimeout";
         internal const string DisableNioChannelHub = "DisableNioChannelHub";
 
-        internal const string SocketTimeoutMsPath = Name + ":" + SocketTimeoutMs;
+        internal const string ArgumentsPath = Name + ":" + Arguments;
+        internal const string FailIfWorkDirIsMissingPath = Name + ":" + FailIfWorkDirIsMissing;
+        internal const string NoReconnectAfterPath = Name + ":" + NoReconnectAfter;
+        internal const string LogFilePath = Name + ":" + LogFile;
+        internal const string LoggingConfigPath = Name + ":" + LoggingConfig;
+        internal const string SocketTimeoutPath = Name + ":" + SocketTimeout;
         internal const string FailOnSocketTimeoutPath = Name + ":" + FailOnSocketTimeout;
         internal const string DisableNioChannelHubPath = Name + ":" + DisableNioChannelHub;
     }
 
-    internal static class Hardening
+    internal static class Folders
     {
-        internal const string Name = "Hardening";
-        internal const string SanitizeEnvironment = "SanitizeEnvironment";
-        internal const string AllowedEnvironmentVariables = "AllowedEnvironmentVariables";
-        internal const string ExternalDllExeProtection = "ExternalDllExeProtection";
+        internal const string Name = "Folders";
+        internal const string Data = "Data";
+        internal const string JarCache = "JarCache";
+        internal const string Temp = "Temp";
+        internal const string Home = "Home";
+        internal const string Internal = "Internal";
 
-        /// <summary>The name earlier builds stored <see cref="ExternalDllExeProtection"/> under; moved on upgrade.</summary>
-        internal const string LegacyProcessMitigations = "ProcessMitigations";
+        internal const string DataPath = Name + ":" + Data;
+        internal const string JarCachePath = Name + ":" + JarCache;
+        internal const string TempPath = Name + ":" + Temp;
+        internal const string HomePath = Name + ":" + Home;
+        internal const string InternalPath = Name + ":" + Internal;
+    }
 
-        internal const string SanitizeEnvironmentPath = Name + ":" + SanitizeEnvironment;
-        internal const string AllowedEnvironmentVariablesPath = Name + ":" + AllowedEnvironmentVariables;
-        internal const string ExternalDllExeProtectionPath = Name + ":" + ExternalDllExeProtection;
-        internal const string LegacyProcessMitigationsPath = Name + ":" + LegacyProcessMitigations;
+    internal static class Limits
+    {
+        internal const string Name = "Limits";
+        internal const string MemoryMb = "MemoryMb";
+        internal const string CpuPercent = "CpuPercent";
+        internal const string Priority = "Priority";
+
+        internal const string MemoryMbPath = Name + ":" + MemoryMb;
+        internal const string CpuPercentPath = Name + ":" + CpuPercent;
+        internal const string PriorityPath = Name + ":" + Priority;
+    }
+
+    internal static class JarUpdate
+    {
+        internal const string Name = "JarUpdate";
+        internal const string Enabled = "Enabled";
+        internal const string CheckEvery = "CheckEvery";
+        internal const string IdleFor = "IdleFor";
+
+        internal const string EnabledPath = Name + ":" + Enabled;
+        internal const string CheckEveryPath = Name + ":" + CheckEvery;
+        internal const string IdleForPath = Name + ":" + IdleFor;
+    }
+
+    internal static class Environment
+    {
+        internal const string Name = "Environment";
+        internal const string Sanitize = "Sanitize";
+        internal const string Allowed = "Allowed";
+
+        internal const string SanitizePath = Name + ":" + Sanitize;
+        internal const string AllowedPath = Name + ":" + Allowed;
     }
 
     internal static class Logging
     {
         internal const string Name = "Logging";
-        internal const string DebugMode = "DebugMode";
-        internal const string CompactLog = "CompactLog";
-        internal const string RetainedLogs = "RetainedLogs";
+        internal const string Level = "Level";
+        internal const string Compact = "Compact";
+        internal const string Retained = "Retained";
 
-        internal const string DebugModePath = Name + ":" + DebugMode;
-        internal const string CompactLogPath = Name + ":" + CompactLog;
-        internal const string RetainedLogsPath = Name + ":" + RetainedLogs;
+        internal const string LevelPath = Name + ":" + Level;
+        internal const string CompactPath = Name + ":" + Compact;
+        internal const string RetainedPath = Name + ":" + Retained;
     }
 
     internal static class Recovery
@@ -181,12 +210,27 @@ internal static class ConfigKeys
     internal static class Service
     {
         internal const string Name = "Service";
-        internal const string StopTimeoutSeconds = "StopTimeoutSeconds";
+        internal const string StopTimeout = "StopTimeout";
         internal const string DelayedAutoStart = "DelayedAutoStart";
         internal const string Dependencies = "Dependencies";
 
-        internal const string StopTimeoutSecondsPath = Name + ":" + StopTimeoutSeconds;
+        internal const string StopTimeoutPath = Name + ":" + StopTimeout;
         internal const string DelayedAutoStartPath = Name + ":" + DelayedAutoStart;
         internal const string DependenciesPath = Name + ":" + Dependencies;
     }
+
+    internal static class Telemetry
+    {
+        internal const string Name = "Telemetry";
+        internal const string Enabled = "Enabled";
+        internal const string OtlpEndpoint = "OtlpEndpoint";
+        internal const string ServiceName = "ServiceName";
+
+        internal const string EnabledPath = Name + ":" + Enabled;
+        internal const string OtlpEndpointPath = Name + ":" + OtlpEndpoint;
+        internal const string ServiceNamePath = Name + ":" + ServiceName;
+    }
+
+    /// <summary>The configuration key of <paramref name="path"/>: the path under <see cref="Section"/>.</summary>
+    internal static string Key(string path) => Section + ":" + path;
 }

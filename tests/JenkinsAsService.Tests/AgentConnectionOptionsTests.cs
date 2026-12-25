@@ -28,10 +28,10 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [Fact]
     public void The_endpoint_is_direct_then_jnlp_then_url()
     {
-        AgentConnectionOptions.EndpointOf(new ConnectionSettings()).Should().Be(AgentEndpoint.Url);
-        AgentConnectionOptions.EndpointOf(new ConnectionSettings { JnlpUrl = "https://j:8443/x.jnlp" })
+        AgentConnectionOptions.EndpointOf(new ServiceSettings()).Should().Be(AgentEndpoint.Url);
+        AgentConnectionOptions.EndpointOf(new ServiceSettings { Inbound = { JnlpUrl = "https://j:8443/x.jnlp" } })
             .Should().Be(AgentEndpoint.JnlpUrl);
-        AgentConnectionOptions.EndpointOf(new ConnectionSettings { Direct = "j:50000", JnlpUrl = "https://j:8443/x.jnlp" })
+        AgentConnectionOptions.EndpointOf(new ServiceSettings { Inbound = { Direct = "j:50000", JnlpUrl = "https://j:8443/x.jnlp" } })
             .Should().Be(AgentEndpoint.Direct);
     }
 
@@ -41,10 +41,10 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [InlineData(ConnectionMethod.Https)]
     public void Only_the_url_endpoint_keeps_the_configured_method(ConnectionMethod method)
     {
-        AgentConnectionOptions.TransportMethod(new ConnectionSettings { Method = method }).Should().Be(method);
-        AgentConnectionOptions.TransportMethod(new ConnectionSettings { Method = method, Direct = "j:1" })
+        AgentConnectionOptions.TransportMethod(new ServiceSettings { Inbound = { Method = method } }).Should().Be(method);
+        AgentConnectionOptions.TransportMethod(new ServiceSettings { Inbound = { Method = method, Direct = "j:1" } })
             .Should().Be(ConnectionMethod.Https);
-        AgentConnectionOptions.TransportMethod(new ConnectionSettings { Method = method, JnlpUrl = "https://j:1/" })
+        AgentConnectionOptions.TransportMethod(new ServiceSettings { Inbound = { Method = method, JnlpUrl = "https://j:1/" } })
             .Should().Be(ConnectionMethod.Https);
     }
 
@@ -125,7 +125,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         (problem is null).Should().Be(valid);
         if (problem is not null && value.Length > 0)
         {
-            problem.Should().Contain(ConfigKeys.Connection.HttpPasswordPath).And.NotContain(value);
+            problem.Should().Contain(ConfigKeys.HttpAuth.PasswordPath).And.NotContain(value);
         }
     }
 
@@ -150,7 +150,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     public void A_line_that_is_not_a_header_is_reported_by_number_without_its_value(string text, int line)
     {
         AgentConnectionOptions.ParseWebSocketHeaders(text, out var problem).Should().BeNull();
-        problem.Should().Contain(ConfigKeys.Connection.WebSocketHeadersPath).And.Contain($"line {line} ")
+        problem.Should().Contain(ConfigKeys.Inbound.WebSocketHeadersPath).And.Contain($"line {line} ")
             .And.NotContain("value").And.NotContain("separator");
     }
 
@@ -162,17 +162,17 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
     public static TheoryData<string, string> Conflicts() => new()
     {
-        { "direct-without-identity", ConfigKeys.Connection.InstanceIdentityPath },
-        { "identity-without-direct", ConfigKeys.Connection.DirectPath },
-        { "direct-and-jnlp", ConfigKeys.Connection.JnlpUrlPath },
+        { "direct-without-identity", ConfigKeys.Inbound.InstanceIdentityPath },
+        { "identity-without-direct", ConfigKeys.Inbound.DirectPath },
+        { "direct-and-jnlp", ConfigKeys.Inbound.JnlpUrlPath },
         { "direct-websocket", "WebSocket" },
-        { "jnlp-tunnel", ConfigKeys.Connection.TunnelPath },
-        { "headers-https", ConfigKeys.Connection.WebSocketHeadersPath },
-        { "headers-direct", ConfigKeys.Connection.WebSocketHeadersPath },
-        { "user-without-password", ConfigKeys.Connection.HttpPasswordPath },
-        { "credentials-websocket", ConfigKeys.Connection.HttpUsernamePath },
-        { "credentials-jnlp", ConfigKeys.Connection.JnlpUrlPath },
-        { "ca-jnlp", ConfigKeys.Connection.CaCertificatePath },
+        { "jnlp-tunnel", ConfigKeys.Inbound.TunnelPath },
+        { "headers-https", ConfigKeys.Inbound.WebSocketHeadersPath },
+        { "headers-direct", ConfigKeys.Inbound.WebSocketHeadersPath },
+        { "user-without-password", ConfigKeys.HttpAuth.PasswordPath },
+        { "credentials-websocket", ConfigKeys.HttpAuth.UsernamePath },
+        { "credentials-jnlp", ConfigKeys.Inbound.JnlpUrlPath },
+        { "ca-jnlp", ConfigKeys.CaCertificate },
     };
 
     [Theory]
@@ -190,28 +190,28 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     public void Combinations_remoting_accepts_pass(string scenario) =>
         AgentConnectionOptions.Conflict(Scenario(scenario)).Should().BeNull();
 
-    private static ConnectionSettings Scenario(string name)
+    private static ServiceSettings Scenario(string name)
     {
         var identity = RsaIdentity();
         return name switch
         {
-            "direct-without-identity" => new() { Direct = "j:50000" },
-            "identity-without-direct" => new() { InstanceIdentity = identity },
-            "direct-and-jnlp" => new() { Direct = "j:50000", InstanceIdentity = identity, JnlpUrl = "https://j:8443/a.jnlp" },
-            "direct-websocket" => new() { Direct = "j:50000", InstanceIdentity = identity, Method = ConnectionMethod.WebSocket },
-            "jnlp-tunnel" => new() { JnlpUrl = "https://j:8443/a.jnlp", Tunnel = "t:1" },
-            "headers-https" => new() { WebSocketHeaders = "x", Method = ConnectionMethod.Https },
-            "headers-direct" => new() { WebSocketHeaders = "x", Direct = "j:50000", InstanceIdentity = identity },
-            "user-without-password" => new() { HttpUsername = "u" },
-            "credentials-websocket" => new() { HttpUsername = "u", HttpPassword = "p", Method = ConnectionMethod.WebSocket },
-            "credentials-jnlp" => new() { HttpUsername = "u", HttpPassword = "p", JnlpUrl = "https://j:8443/a.jnlp" },
-            "ca-jnlp" => new() { CaCertificate = "ca.pem", JnlpUrl = "https://j:8443/a.jnlp" },
-            "headers-auto" => new() { WebSocketHeaders = "x" },
-            "headers-websocket" => new() { WebSocketHeaders = "x", Method = ConnectionMethod.WebSocket },
-            "credentials-auto" => new() { HttpUsername = "u", HttpPassword = "p" },
-            "credentials-direct" => new() { HttpUsername = "u", HttpPassword = "p", Direct = "j:50000", InstanceIdentity = identity },
-            "ca-direct" => new() { CaCertificate = "ca.pem", Direct = "j:50000", InstanceIdentity = identity },
-            "direct-tunnel-free" => new() { Direct = "j:50000", InstanceIdentity = identity },
+            "direct-without-identity" => new() { Inbound = { Direct = "j:50000" } },
+            "identity-without-direct" => new() { Inbound = { InstanceIdentity = identity } },
+            "direct-and-jnlp" => new() { Inbound = { Direct = "j:50000", InstanceIdentity = identity, JnlpUrl = "https://j:8443/a.jnlp" } },
+            "direct-websocket" => new() { Inbound = { Direct = "j:50000", InstanceIdentity = identity, Method = ConnectionMethod.WebSocket } },
+            "jnlp-tunnel" => new() { Inbound = { JnlpUrl = "https://j:8443/a.jnlp", Tunnel = "t:1" } },
+            "headers-https" => new() { Inbound = { WebSocketHeaders = "x", Method = ConnectionMethod.Https } },
+            "headers-direct" => new() { Inbound = { WebSocketHeaders = "x", Direct = "j:50000", InstanceIdentity = identity } },
+            "user-without-password" => new() { HttpAuth = { Username = "u" } },
+            "credentials-websocket" => new() { HttpAuth = { Username = "u", Password = "p" }, Inbound = { Method = ConnectionMethod.WebSocket } },
+            "credentials-jnlp" => new() { HttpAuth = { Username = "u", Password = "p" }, Inbound = { JnlpUrl = "https://j:8443/a.jnlp" } },
+            "ca-jnlp" => new() { CaCertificate = "ca.pem", Inbound = { JnlpUrl = "https://j:8443/a.jnlp" } },
+            "headers-auto" => new() { Inbound = { WebSocketHeaders = "x" } },
+            "headers-websocket" => new() { Inbound = { WebSocketHeaders = "x", Method = ConnectionMethod.WebSocket } },
+            "credentials-auto" => new() { HttpAuth = { Username = "u", Password = "p" } },
+            "credentials-direct" => new() { HttpAuth = { Username = "u", Password = "p" }, Inbound = { Direct = "j:50000", InstanceIdentity = identity } },
+            "ca-direct" => new() { CaCertificate = "ca.pem", Inbound = { Direct = "j:50000", InstanceIdentity = identity } },
+            "direct-tunnel-free" => new() { Inbound = { Direct = "j:50000", InstanceIdentity = identity } },
             _ => throw new ArgumentOutOfRangeException(nameof(name)),
         };
     }
@@ -280,7 +280,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         {
             var act = () => CaCertificateFile.Load(path, out _);
             act.Should().Throw<InvalidOperationException>().Which.Message
-                .Should().Contain(ConfigKeys.Connection.CaCertificatePath);
+                .Should().Contain(ConfigKeys.CaCertificate);
         }
     }
 
@@ -299,7 +299,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         var act = () => CaCertificateFile.Load(path, out _);
 
         act.Should().Throw<InvalidOperationException>().Which.Message.Should()
-            .Contain(ConfigKeys.Connection.CaCertificatePath).And.Contain("not owned by").And.Contain(path);
+            .Contain(ConfigKeys.CaCertificate).And.Contain("not owned by").And.Contain(path);
     }
 
     // ─── Remoting log rotation ───────────────────────────────────────────────
@@ -371,11 +371,11 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     public void A_remoting_log_path_that_is_also_an_input_is_named()
     {
         var config = Path.Join(_tempDir, "logging.properties");
-        (string, string?)[] inputs = [("the secret", Path.Join(_tempDir, ".agent-secret")), ("Agent:LoggingConfig", config), ("none", null)];
+        (string, string?)[] inputs = [("the secret", Path.Join(_tempDir, ".agent-secret")), ("Remoting:LoggingConfig", config), ("none", null)];
 
-        RemotingLog.InputClash(Path.Join(_tempDir, "sub", "..", "LOGGING.properties"), inputs).Should().Be("Agent:LoggingConfig");
+        RemotingLog.InputClash(Path.Join(_tempDir, "sub", "..", "LOGGING.properties"), inputs).Should().Be("Remoting:LoggingConfig");
         RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs).Should().BeNull();
-        RemotingLog.InputClash(_tempDir + "\\logging.properties", inputs).Should().Be("Agent:LoggingConfig",
+        RemotingLog.InputClash(_tempDir + "\\logging.properties", inputs).Should().Be("Remoting:LoggingConfig",
             "either separator names the same file");
     }
 
@@ -417,7 +417,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
         var problem = RemotingLog.PrepareFolder(Path.Join(data, "logs", "agent", "remoting.log"), data);
 
-        problem.Should().Contain(ConfigKeys.Agent.RemotingLogFilePath).And.Contain("link");
+        problem.Should().Contain(ConfigKeys.Remoting.LogFilePath).And.Contain("link");
         Directory.EnumerateFileSystemEntries(outside).Should().BeEmpty();
     }
 
@@ -451,7 +451,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
         }
 
         RemotingLog.PrepareFolder(Path.Join(folder, "remoting.log"), Path.Join(_tempDir, "data")).Should()
-            .Contain(ConfigKeys.Agent.RemotingLogFilePath).And.Contain("not owned by").And.Contain(folder);
+            .Contain(ConfigKeys.Remoting.LogFilePath).And.Contain("not owned by").And.Contain(folder);
     }
 
     [Fact]
@@ -479,10 +479,10 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [InlineData("sub/remoting.1.log", false)]
     public void An_input_named_like_a_rotated_backup_of_the_log_clashes(string input, bool clashes)
     {
-        (string, string?)[] inputs = [("Connection:CaCertificate", Path.Join(_tempDir, input))];
+        (string, string?)[] inputs = [("CaCertificate", Path.Join(_tempDir, input))];
 
         RemotingLog.InputClash(Path.Join(_tempDir, "remoting.log"), inputs)
-            .Should().Be(clashes ? "Connection:CaCertificate" : null);
+            .Should().Be(clashes ? "CaCertificate" : null);
     }
 
     [Fact]
@@ -530,31 +530,31 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [Fact]
     public void Non_ASCII_secrets_are_refused_where_the_JVM_would_misread_them()
     {
-        (string, string?)[] values = [("Connection:HttpUsername", "agent"), ("Connection:HttpPassword", "p\u00e4ss")];
+        (string, string?)[] values = [("HttpAuth:Username", "agent"), ("HttpAuth:Password", "p\u00e4ss")];
 
-        AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], null, values).Should().Contain("Connection:HttpPassword");
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], null, values).Should().Contain("HttpAuth:Password");
         AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], "UTF-8", values).Should().BeNull();
         AgentConnectionOptions.ArgumentFileCharsetProblem(21, [], null, values).Should().BeNull();
-        AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], null, [("Connection:HttpPassword", "ascii"), ("x", null)]).Should().BeNull();
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, [], null, [("HttpAuth:Password", "ascii"), ("x", null)]).Should().BeNull();
     }
 
     [Fact]
     public void A_file_encoding_in_the_JVM_arguments_overrides_Agent_Encoding_for_the_charset_check()
     {
-        (string, string?)[] values = [("Connection:HttpPassword", "p\u00e4ss")];
+        (string, string?)[] values = [("HttpAuth:Password", "p\u00e4ss")];
 
         AgentConnectionOptions.ArgumentFileCharsetProblem(17, ["-Xmx1g", "-Dfile.encoding=UTF-8"], "windows-1252", values).Should().BeNull();
         AgentConnectionOptions.ArgumentFileCharsetProblem(21, ["-Dfile.encoding=COMPAT"], "UTF-8", values)
-            .Should().Contain("Agent:JvmArguments").And.Contain("COMPAT");
+            .Should().Contain("Jvm:Arguments").And.Contain("COMPAT");
         AgentConnectionOptions.ArgumentFileCharsetProblem(17, ["-Dfile.encoding=UTF-8", "-Dfile.encoding=Cp1252"], null, values)
             .Should().Contain("Cp1252");
-        AgentConnectionOptions.ArgumentFileCharsetProblem(17, ["-Dfile.encodingX=UTF-8"], null, values).Should().Contain("Agent:Encoding");
+        AgentConnectionOptions.ArgumentFileCharsetProblem(17, ["-Dfile.encodingX=UTF-8"], null, values).Should().Contain("Jvm:Encoding");
     }
 
     [Theory]
-    [InlineData(new string[0], "UTF-8", "UTF-8", "Agent:Encoding")]
-    [InlineData(new[] { "-Dfile.encoding=Cp1252" }, "UTF-8", "Cp1252", "Agent:JvmArguments")]
-    [InlineData(new[] { "-Dfile.encoding" }, "UTF-8", "", "Agent:JvmArguments")]
+    [InlineData(new string[0], "UTF-8", "UTF-8", "Jvm:Encoding")]
+    [InlineData(new[] { "-Dfile.encoding=Cp1252" }, "UTF-8", "Cp1252", "Jvm:Arguments")]
+    [InlineData(new[] { "-Dfile.encoding" }, "UTF-8", "", "Jvm:Arguments")]
     public void The_effective_encoding_prefers_the_JVM_arguments(string[] jvm, string? encoding, string expected, string setting) =>
         AgentConnectionOptions.EffectiveEncoding(jvm, encoding).Should().Be((expected, setting));
 
@@ -623,11 +623,11 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [Fact]
     public void Limits_come_from_the_agent_settings_and_default_to_none()
     {
-        AgentJobLimits.From(new AgentSettings()).Should().Be(AgentJobLimits.None);
+        AgentJobLimits.From(new ServiceSettings()).Should().Be(AgentJobLimits.None);
         AgentJobLimits.None.Any.Should().BeFalse();
 
-        var limits = AgentJobLimits.From(new AgentSettings
-            { PriorityClass = AgentPriority.Idle, JobMemoryLimitMb = 1024, CpuRatePercent = 50 });
+        var limits = AgentJobLimits.From(new ServiceSettings
+            { Limits = { Priority = AgentPriority.Idle, MemoryMb = 1024, CpuPercent = 50 } });
         limits.Should().Be(new AgentJobLimits(AgentPriority.Idle, 1024, 50));
         limits.Any.Should().BeTrue();
         new AgentJobLimits(AgentPriority.BelowNormal, 0, 0).Any.Should().BeTrue();
@@ -645,7 +645,7 @@ public sealed class AgentConnectionOptionsTests : IDisposable
 
         applied.Should().BeTrue();
         error.Should().BeNull();
-        limitError.Should().Be($"{ConfigKeys.Agent.PriorityClassPath} not applied: Access is denied.");
+        limitError.Should().Be($"{ConfigKeys.Limits.PriorityPath} not applied: Access is denied.");
         calls.Should().Equal(
             AgentJobLimits.None,
             new AgentJobLimits(AgentPriority.Idle, 0, 0),
@@ -663,12 +663,12 @@ public sealed class AgentConnectionOptionsTests : IDisposable
             return set.MemoryLimitMb > 0 ? "The parameter is incorrect." : null;
         }, out _, out var limitError).Should().BeTrue();
 
-        limitError.Should().Be($"{ConfigKeys.Agent.JobMemoryLimitMbPath} not applied: The parameter is incorrect.");
+        limitError.Should().Be($"{ConfigKeys.Limits.MemoryMbPath} not applied: The parameter is incorrect.");
         calls[^1].Should().Be(new AgentJobLimits(AgentPriority.BelowNormal, 0, 0), "the accepted priority is what the job keeps");
 
         AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 2048, 0),
                 set => set == AgentJobLimits.None ? null : "no", out _, out var both).Should().BeTrue();
-        both.Should().Contain(ConfigKeys.Agent.PriorityClassPath).And.Contain(ConfigKeys.Agent.JobMemoryLimitMbPath);
+        both.Should().Contain(ConfigKeys.Limits.PriorityPath).And.Contain(ConfigKeys.Limits.MemoryMbPath);
     }
 
     [Fact]
@@ -708,10 +708,10 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     public void Each_changed_setting_emits_its_property()
     {
         var options = AgentRemotingProperties.Options(new RemotingSettings
-            { SocketTimeoutMs = 60000, FailOnSocketTimeout = true, DisableNioChannelHub = true }).ToList();
+            { SocketTimeout = Duration.FromSeconds(60), FailOnSocketTimeout = true, DisableNioChannelHub = true }).ToList();
 
         options.Should().Equal(
-            (ConfigKeys.Remoting.SocketTimeoutMsPath, "-Dhudson.remoting.Engine.socketTimeout=60000"),
+            (ConfigKeys.Remoting.SocketTimeoutPath, "-Dhudson.remoting.Engine.socketTimeout=60000"),
             (ConfigKeys.Remoting.FailOnSocketTimeoutPath,
                 "-Dhudson.remoting.SynchronousCommandTransport.failOnSocketTimeoutInReader=true"),
             (ConfigKeys.Remoting.DisableNioChannelHubPath, "-Dorg.jenkinsci.remoting.nio.NioChannelHub.disabled=true"));
@@ -720,7 +720,6 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     [Theory]
     [InlineData(1, true)]
     [InlineData(0, false)]
-    [InlineData(-5, false)]
-    public void A_socket_timeout_must_be_positive(int value, bool valid) =>
-        AgentRemotingProperties.IsValidSocketTimeout(value).Should().Be(valid);
+    public void A_socket_timeout_must_be_positive(long ms, bool valid) =>
+        AgentRemotingProperties.IsValidSocketTimeout(Duration.FromMilliseconds(ms)).Should().Be(valid);
 }

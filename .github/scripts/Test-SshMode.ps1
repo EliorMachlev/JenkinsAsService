@@ -18,7 +18,7 @@
         RollbackSetupSsh: the firewall rule, the keys file and the block go, sshd_config is as it was
       * a fresh Ssh-mode install: sshd installed, automatic and running; the agent account created; the keys file
         holding the controller's key; the agent block in sshd_config; sshd -T's effective config for the account
-        naming that keys file with public-key logon only; the firewall rule; Connection:Mode = Ssh; the service
+        naming that keys file with public-key logon only; the firewall rule; Mode = Ssh; the service
         running
       * the controller's logon: ssh with the private key runs a command as the agent account, including java.exe;
         sshd offers the account public-key logon only
@@ -438,7 +438,7 @@ Assert-That ($effective.Output -match '(?m)^passwordauthentication no') "sshd re
 Assert-That ($effective.Output -match '(?m)^authenticationmethods publickey') "sshd requires public-key logon for $account"
 
 $cfg = Get-Content -Path $configPath -Raw | ConvertFrom-Json
-Assert-That ($cfg.Jenkins.Connection.Mode -eq 'Ssh') 'Connection:Mode = Ssh in appsettings.json'
+Assert-That ($cfg.Mode -eq 'Ssh') 'Mode = Ssh in appsettings.json'
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 Assert-That ($null -ne $service -and $service.Status -eq 'Running') "service '$serviceName' is running (SSH health checks)"
 
@@ -564,7 +564,7 @@ $profileFolder = (Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq 
 $since = Get-Date
 $log = Get-MsiLogPath -Name 'uninstall-ssh-everything'
 $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
-    -Arguments @('/x', $Msi, 'JENKINS_SSH_REMOVE_SERVER=1', 'JENKINS_SSH_RESTORE_SHELL=1', 'JENKINS_SSH_DELETE_ACCOUNT=1', '/quiet', '/norestart', '/l*v', $log)
+    -Arguments @('/x', $Msi, 'JENKINS_SSH_REMOVE_SERVER=true', 'JENKINS_SSH_RESTORE_SHELL=true', 'JENKINS_SSH_DELETE_ACCOUNT=true', '/quiet', '/norestart', '/l*v', $log)
 Assert-UninstallClean -ExitCode $code -LogPath $log -Activity 'Ssh-mode uninstall with every removal'
 $failures = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $eventSource; StartTime = $since } -ErrorAction SilentlyContinue |
         Where-Object { $_.Message -match 'remove-ssh failed' } | ForEach-Object { $_.Message })

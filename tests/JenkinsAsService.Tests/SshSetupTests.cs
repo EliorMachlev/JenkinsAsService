@@ -4,7 +4,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-/// <summary><c>Connection:Mode = Ssh</c> (issue #113), phase 2: the pieces of <c>setup-ssh</c> that run off Windows.</summary>
+/// <summary><c>Mode = Ssh</c> (issue #113), phase 2: the pieces of <c>setup-ssh</c> that run off Windows.</summary>
 [Collection(ConsoleCollection.Name)]
 public sealed class SshSetupTests
 {
@@ -912,8 +912,8 @@ public sealed class SshSetupTests
 
     [Theory]
     [InlineData(new[] { "remove-ssh", "--snapshot", "true" }, true, false)]
-    [InlineData(new[] { "remove-ssh", "--rollback", "1" }, false, true)]
-    [InlineData(new[] { "remove-ssh", "--snapshot", "", "--remove-server", "1" }, false, false)]
+    [InlineData(new[] { "remove-ssh", "--rollback", "true" }, false, true)]
+    [InlineData(new[] { "remove-ssh", "--snapshot", "", "--remove-server", "true" }, false, false)]
     public void Snapshot_and_rollback_parse(string[] args, bool snapshot, bool rollback)
     {
         var (options, error) = RemoveSshCommand.Parse(args);
@@ -922,13 +922,14 @@ public sealed class SshSetupTests
         options!.Snapshot.Should().Be(snapshot);
         options.Rollback.Should().Be(rollback);
         options.DiscardSnapshot.Should().BeFalse();
-        RemoveSshCommand.Parse(["remove-ssh", "--discard-snapshot", "yes"]).Options!.DiscardSnapshot.Should().BeTrue();
+        RemoveSshCommand.Parse(["remove-ssh", "--discard-snapshot", "true"]).Options!.DiscardSnapshot.Should().BeTrue();
+        RemoveSshCommand.Parse(["remove-ssh", "--discard-snapshot", "1"]).Options!.DiscardSnapshot.Should().BeFalse("only true is on");
     }
 
     [Theory]
-    [InlineData("--snapshot", "1", "--rollback", "1")]
-    [InlineData("--rollback", "1", "--delete-account", "1")]
-    [InlineData("--discard-snapshot", "1", "--snapshot", "1")]
+    [InlineData("--snapshot", "true", "--rollback", "true")]
+    [InlineData("--rollback", "true", "--delete-account", "true")]
+    [InlineData("--discard-snapshot", "true", "--snapshot", "true")]
     public void Snapshot_and_rollback_each_go_alone(params string[] args)
     {
         RemoveSshCommand.Parse(["remove-ssh", .. args]).Error.Should().Contain("each go alone");
@@ -1345,9 +1346,10 @@ public sealed class SshSetupTests
 
     [Theory]
     [InlineData(new[] { "remove-ssh" }, false, false, false)]
-    [InlineData(new[] { "remove-ssh", "--remove-server", "1", "--restore-shell", "", "--delete-account", "yes" }, true, false, true)]
+    [InlineData(new[] { "remove-ssh", "--remove-server", "true", "--restore-shell", "", "--delete-account", "TRUE" }, true, false, true)]
+    [InlineData(new[] { "remove-ssh", "--remove-server", "1", "--restore-shell", "yes", "--delete-account", "on" }, false, false, false)]
     [InlineData(new[] { "remove-ssh", "--remove-server", "maybe", "--restore-shell", "true", "--delete-account", "0" }, false, true, false)]
-    public void Remove_ssh_switches_are_on_only_for_yes_values(string[] args, bool server, bool shell, bool account)
+    public void Remove_ssh_switches_are_on_only_for_true(string[] args, bool server, bool shell, bool account)
     {
         var (options, error) = RemoveSshCommand.Parse(args);
 
@@ -1370,7 +1372,7 @@ public sealed class SshSetupTests
     [Fact]
     public void The_installer_command_line_parses_with_blank_optional_values()
     {
-        var (options, error) = Parse("--account", "\"\"", "--key", Ed25519, "--key-file", "", "--shell", "", "--firewall", "1");
+        var (options, error) = Parse("--account", "\"\"", "--key", Ed25519, "--key-file", "", "--shell", "", "--firewall", "true");
 
         error.Should().BeNull();
         options!.Account.User.Should().Be("jenkins");
@@ -1430,17 +1432,17 @@ public sealed class SshSetupTests
         var options = Parse("--key-file", "keys.pub", "--firewall", "10.0.0.5, LocalSubnet").Options!;
         options.Firewall.Should().BeTrue();
         options.FirewallRemote.Should().Be("10.0.0.5,LocalSubnet");
-        Parse("--key-file", "keys.pub", "--firewall", "1").Options!.FirewallRemote.Should().BeNull();
+        Parse("--key-file", "keys.pub", "--firewall", "true").Options!.FirewallRemote.Should().BeNull();
     }
 
     [Theory]
-    [InlineData("1", true)]
     [InlineData("true", true)]
     [InlineData("", false)]
-    [InlineData("0", false)]
+    [InlineData("false", false)]
+    [InlineData("1", false)]
     [InlineData("maybe", false)]
     [InlineData("2", false)]
-    public void Only_a_yes_value_skips_verification_and_no_value_is_an_error(string value, bool skip)
+    public void Only_true_skips_verification_and_no_value_is_an_error(string value, bool skip)
     {
         var (options, error) = Parse("--key-file", "keys.pub", "--skip-verification", value);
 
@@ -1497,7 +1499,7 @@ public sealed class SshSetupTests
         SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
 
         log.Should().Contain(l => l.Contains("does not answer on [::1]:22: connection refused", StringComparison.Ordinal)
-            && l.Contains("JENKINS_SKIP_VERIFICATION=1", StringComparison.Ordinal));
+            && l.Contains("JENKINS_SKIP_VERIFICATION=true", StringComparison.Ordinal));
         log.Should().NotContain(l => l.StartsWith("SSH agent ready", StringComparison.Ordinal));
     }
 

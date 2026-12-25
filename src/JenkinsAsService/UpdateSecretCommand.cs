@@ -284,7 +284,7 @@ public static class UpdateSecretCommand
         return ReportConfigWritten(basePath, args.Mode.Value);
     }
 
-    // A silent Ssh write with no secret. Secret:Mode stays what it was (--mode when given), so a secret and a proxy
+    // A silent Ssh write with no secret. The stored secret's scheme stays what it was (--mode when given), so a secret and a proxy
     // password already stored keep their protection and a later switch back to Inbound still finds the secret; a new
     // config gets DPAPI (machine scope), which needs no store, so the values the installer merges next (the proxy
     // password) are never written in plain text. An empty secret is never put in a store. --url is kept when given.
@@ -417,13 +417,13 @@ public static class UpdateSecretCommand
         }
 
         // An Ssh-mode config (#113) has no secret by design: it is configured, and kept like one that has a secret.
-        if (EnumNames.TryParse<ConnectionMode>(section[ConfigKeys.Connection.ModePath], out var mode)
+        if (EnumNames.TryParse<ConnectionMode>(section[ConfigKeys.Mode], out var mode)
             && mode == ConnectionMode.Ssh)
         {
             return ConfigState.HasSecret;
         }
 
-        return string.IsNullOrWhiteSpace(section[ConfigKeys.Secret.ValuePath]) ? ConfigState.NoSecret : ConfigState.HasSecret;
+        return string.IsNullOrWhiteSpace(section[ConfigKeys.Secret]) ? ConfigState.NoSecret : ConfigState.HasSecret;
     }
 
     // ─── Grant-config mode ───────────────────────────────────────────────────
@@ -460,8 +460,7 @@ public static class UpdateSecretCommand
         try
         {
             ConfigAclHardener.Harden(configPath, args.ServiceAccount);
-            if (InstalledConfig.ParseSecretMode(
-                    InstalledConfig.TryReadJenkinsSection(basePath)?[ConfigKeys.Secret.ModePath]) == SecretMode.Tpm)
+            if (InstalledConfig.StoredSecretMode(InstalledConfig.TryReadJenkinsSection(basePath)) == SecretMode.Tpm)
             {
                 TpmSecretProtector.ReplaceExistingKeyAccess(args.ServiceAccount);
             }
@@ -508,16 +507,16 @@ public static class UpdateSecretCommand
             }
         }
 
-        // 1. Reconcile appsettings.json to the current schema (add new keys, prune obsolete ones).
-        //    Secret-agnostic — the secret's value, being an in-schema key, is preserved untouched.
-        //    Best-effort: a normalize failure must not roll back the upgrade (the service still runs on
-        //    whatever config is already on disk / its own defaults).
+        // 1. Bring appsettings.json to the current format (a version 1 file becomes version 2, unknown keys are
+        //    pruned). Missing keys are not added: a missing key is the release default (#190). Secret-agnostic —
+        //    the stored secret is carried as it is. Best-effort: a normalize failure must not roll back the
+        //    upgrade (the service still runs on whatever config is already on disk / its own defaults).
         try
         {
-            var (added, removed) = SecretWriter.NormalizeConfig(basePath);
-            foreach (var path in added)
+            var (upgraded, removed) = SecretWriter.NormalizeConfig(basePath);
+            if (upgraded)
             {
-                Console.WriteLine($"Added missing setting: {path}");
+                Console.WriteLine("Upgraded appsettings.json to format version " + ServiceSettings.CurrentVersion + ".");
             }
             foreach (var path in removed)
             {
@@ -540,8 +539,7 @@ public static class UpdateSecretCommand
             {
                 ConfigAclHardener.Harden(SecretWriter.ConfigPath(basePath), args.ServiceAccount);
                 // The kept secret's TPM key, likewise: granted only to the account given when it was protected.
-                if (InstalledConfig.ParseSecretMode(
-                        InstalledConfig.TryReadJenkinsSection(basePath)?[ConfigKeys.Secret.ModePath]) == SecretMode.Tpm)
+                if (InstalledConfig.StoredSecretMode(InstalledConfig.TryReadJenkinsSection(basePath)) == SecretMode.Tpm)
                 {
                     try
                     {
@@ -710,17 +708,17 @@ public static class UpdateSecretCommand
     // ─── Shared helpers ───────────────────────────────────────────────────────
 
     // Reads the existing appsettings.json so the interactive prompts can offer its values as defaults. A missing,
-    // malformed (InvalidDataException) or unreadable file falls back to empty strings, and a Secret:Mode that names
-    // no mode to Dpapi; the mode is matched case-insensitively, as the service binds it.
+    // malformed (InvalidDataException) or unreadable file falls back to empty strings, and a config with no secret to
+    // Dpapi; the mode is the scheme of the stored secret (dpapi:, tpm:, ...).
     internal static void TryReadExistingConfig(string basePath,
         out string existingServer, out string existingAgentName, out string existingJavaPath,
         out SecretMode existingMode)
     {
         var section = InstalledConfig.TryReadJenkinsSection(basePath);
-        existingServer = section?[ConfigKeys.Connection.UrlPath] ?? "";
-        existingAgentName = section?[ConfigKeys.Connection.AgentNamePath] ?? "";
-        existingJavaPath = section?[ConfigKeys.Agent.JavaPathPath] ?? "";
-        existingMode = InstalledConfig.ParseSecretMode(section?[ConfigKeys.Secret.ModePath]) ?? SecretMode.Dpapi;
+        existingServer = section?[ConfigKeys.Url] ?? "";
+        existingAgentName = section?[ConfigKeys.AgentName] ?? "";
+        existingJavaPath = section?[ConfigKeys.Jvm.PathPath] ?? "";
+        existingMode = InstalledConfig.StoredSecretMode(section) ?? SecretMode.Dpapi;
     }
 
     private static string? ResolveSecretInput(string? secretArg, string? secretFile, string? secretEnv)

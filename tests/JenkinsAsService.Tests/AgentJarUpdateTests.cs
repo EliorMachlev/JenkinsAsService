@@ -98,14 +98,19 @@ public sealed class AgentJarUpdateTests
     }
 
     [Theory]
-    [InlineData(0, false, true)]
-    [InlineData(1, true, true)]
-    [InlineData(AgentJarUpdate.MaxMinutes, true, true)]
-    [InlineData(AgentJarUpdate.MaxMinutes + 1, false, false)]
-    [InlineData(-1, false, false)]
-    public void Validates_the_minutes(int minutes, bool validInterval, bool validIdle)
+    [InlineData("0", false, true)]
+    [InlineData("59s", false, true)]
+    [InlineData("1m", true, true)]
+    [InlineData("7d", true, true)]
+    [InlineData("10081m", false, false)]
+    public void Validates_the_durations(string text, bool validInterval, bool validIdle)
     {
-        AgentJarUpdate.IsValidCheckInterval(minutes).Should().Be(validInterval);
-        AgentJarUpdate.IsValidIdle(minutes).Should().Be(validIdle);
+        Duration.TryParse(text, out var value).Should().BeTrue();
+        AgentJarUpdate.IsValidCheckInterval(value).Should().Be(validInterval);
+        AgentJarUpdate.IsValidIdle(value).Should().Be(validIdle);
     }
+
+    [Fact]
+    public void A_negative_idle_is_refused() =>
+        AgentJarUpdate.IsValidIdle(Duration.FromMinutes(-1)).Should().BeFalse();
 }

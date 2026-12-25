@@ -6,7 +6,7 @@ namespace JenkinsAsService.Tests;
 
 /// <summary>
 /// A repair given a different SERVICE_ACCOUNT re-grants the kept config to it, but only once approved: the wizard
-/// asks on BeforeStartDlg, and a silent repair is refused without APPROVE_ACCOUNT_CHANGE=1.
+/// asks on BeforeStartDlg, and a silent repair is refused without APPROVE_ACCOUNT_CHANGE=true.
 /// </summary>
 public class InstallerRepairAccountChangeAuthoringTests
 {
@@ -72,7 +72,7 @@ public class InstallerRepairAccountChangeAuthoringTests
         Attr(block, "After").Should().Be("FlagRepairAccountChange");
         Action("BlockUnapprovedAccountChange").Attribute("Error").Should().NotBeNull();
         Attr(Action("BlockUnapprovedAccountChange"), "Error")!.Length.Should().BeLessThan(255, "ICE03");
-        Attr(Action("BlockUnapprovedAccountChange"), "Error").Should().Contain("APPROVE_ACCOUNT_CHANGE=1");
+        Attr(Action("BlockUnapprovedAccountChange"), "Error").Should().Contain("APPROVE_ACCOUNT_CHANGE=true");
     }
 
     [Fact]

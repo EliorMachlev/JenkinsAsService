@@ -21,10 +21,10 @@ public sealed class AgentCommandLineTests : IDisposable
         Action<ServiceSettings>? configure = null)
     {
         var settings = new ServiceSettings();
-        settings.Hardening.SanitizeEnvironment = sanitize;
-        settings.Connection.Url = "https://jenkins.example:8443/";
-        settings.Connection.HttpUsername = "bauser";
-        settings.Secret.ViaFile = viaFile;
+        settings.Environment.Sanitize = sanitize;
+        settings.Url = "https://jenkins.example:8443/";
+        settings.HttpAuth.Username = "bauser";
+        settings.Inbound.SecretViaFile = viaFile;
         configure?.Invoke(settings);
         var resolver = Substitute.For<ISecretResolver>();
         resolver.Resolve(settings).Returns(AgentSecret);
@@ -82,7 +82,7 @@ public sealed class AgentCommandLineTests : IDisposable
         File.Exists(Path.Join(_dataDir, AgentSecretFile.FileName)).Should().BeFalse();
     }
 
-    // ─── Secret variables (Secret:Mode EnvironmentVariable) ─────────────
+    // ─── Secret variables (env: secrets) ─────────────
 
     [Theory]
     [InlineData(false)]
@@ -97,9 +97,8 @@ public sealed class AgentCommandLineTests : IDisposable
         {
             var commandLine = Create(viaFile: true, sanitize: sanitize, configure: s =>
             {
-                s.Secret.Mode = SecretMode.EnvironmentVariable;
-                s.Secret.Value = name;
-                s.Hardening.AllowedEnvironmentVariables = name;
+                s.Secret = "env:" + name;
+                s.Environment.Allowed = [name];
             });
 
             var psi = commandLine.Build(ConnectionMethod.WebSocket);
@@ -117,11 +116,10 @@ public sealed class AgentCommandLineTests : IDisposable
     public void RemoveSecretVariables_drops_every_protected_setting_variable_in_any_case()
     {
         var settings = new ServiceSettings();
-        settings.Secret.Mode = SecretMode.EnvironmentVariable;
-        settings.Secret.Value = SecretStoreNames.EnvironmentVariable;
-        settings.Connection.ProxyPassword = SecretStoreNames.ProxyPasswordEnvironmentVariable;
-        settings.Connection.HttpPassword = SecretStoreNames.HttpPasswordEnvironmentVariable;
-        settings.Connection.WebSocketHeaders = SecretStoreNames.WebSocketHeadersEnvironmentVariable;
+        settings.Secret = "env:" + SecretStoreNames.EnvironmentVariable;
+        settings.Proxy.Password = "env:" + SecretStoreNames.ProxyPasswordEnvironmentVariable;
+        settings.HttpAuth.Password = "env:" + SecretStoreNames.HttpPasswordEnvironmentVariable;
+        settings.Inbound.WebSocketHeaders = "env:" + SecretStoreNames.WebSocketHeadersEnvironmentVariable;
         var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             [SecretStoreNames.EnvironmentVariable.ToLowerInvariant()] = "a",
@@ -139,10 +137,9 @@ public sealed class AgentCommandLineTests : IDisposable
     [Fact]
     public void RemoveSecretVariables_leaves_the_environment_alone_in_other_modes()
     {
-        // Outside EnvironmentVariable mode Secret:Value is the secret (or its ciphertext), never a variable name.
+        // Outside env: the Secret value is the secret (or its ciphertext), never a variable name.
         var settings = new ServiceSettings();
-        settings.Secret.Mode = SecretMode.Dpapi;
-        settings.Secret.Value = "PATH";
+        settings.Secret = "dpapi:PATH";
         var environment = new Dictionary<string, string?> { ["PATH"] = "x" };
 
         AgentCommandLine.RemoveSecretVariables(environment, settings);
