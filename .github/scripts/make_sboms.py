@@ -150,8 +150,11 @@ def install_tools(tools_dir: Path, environ: dict[str, str]) -> Tools:
 
 def run(args: list[str | Path], **kwargs) -> subprocess.CompletedProcess[str]:
     """Run a tool; its output is shown, and a non-zero exit is an error naming it."""
-    result = subprocess.run([str(a) for a in args], text=True, capture_output=True, check=False, **kwargs)
-    sys.stderr.write(result.stdout + result.stderr)
+    # UTF-8 with replacement, not the locale's code page: on Windows that is cp1252, which sbom-tool's output
+    # does not decode in, and a reader thread that fails leaves stdout None.
+    result = subprocess.run([str(a) for a in args], text=True, encoding="utf-8", errors="replace",
+                            capture_output=True, check=False, **kwargs)
+    sys.stderr.write((result.stdout or "") + (result.stderr or ""))
     if result.returncode != 0:
         raise SbomError(f"{Path(str(args[0])).name} {args[1]} exited with {result.returncode}")
     return result
