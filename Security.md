@@ -121,7 +121,7 @@ Agent secrets are scrubbed from all log output (file and Event Log) before being
 
 ### Build Integrity
 
-- Deterministic builds with locked NuGet restore (`packages.lock.json`)
+- Reproducible builds with locked NuGet restore (`packages.lock.json`): a release's commit and SDK rebuild the same `JenkinsAsService.exe` byte for byte; to check one, see [Reproducing a release](https://jenkinsasservice.machlev.org/installation.html#reproduce)
 - Embedded PDB symbols (no separate symbol files to tamper with)
 - SHA256 checksums published for all release artifacts (`SHA256SUMS` and the signed checksums file)
 - SBOMs: a CycloneDX SBOM of the service project, and per architecture CycloneDX 1.6 and SPDX 3.0.1 (Syft), SPDX 3.0 (Microsoft SBOM tool) and an SPDX 2.3 build view (locked NuGet packages, .NET packs and SDK, WiX, commit), each validated in CI
