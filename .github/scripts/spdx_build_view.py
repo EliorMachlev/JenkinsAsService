@@ -36,7 +36,6 @@ import json
 import re
 import sys
 import uuid
-import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -75,6 +74,7 @@ PACK_NAME = re.compile(r"[A-Za-z0-9.-]+")
 PINNED_RANGE = re.compile(r"\[(?P<low>[^,\]]+),\s*(?P<high>[^,\]]+)\]")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SPDX_ID_UNSAFE = re.compile(r"[^A-Za-z0-9.-]")
+PROJECT_SDK = re.compile(r'<Project\b[^>]*?\sSdk\s*=\s*["\'](?P<sdk>[^"\']*)["\']')
 WIX_SDK = re.compile(r"WixToolset\.Sdk/(?P<version>[0-9A-Za-z.+-]+)")
 
 Package = dict[str, Any]
@@ -252,10 +252,11 @@ def pack_packages(build: dict[str, Any]) -> tuple[list[Package], list[Relationsh
         if runtime_pack not in packs:
             raise BuildRecordError(f"the build record lists no {runtime_pack}")
         add(runtime_pack, "DEPENDS_ON", "Runtime pack, embedded in the self-contained single-file exe.")
+    # Restore downloads the host pack only for a RID other than the build machine's: for its own (win-x64 on
+    # the x64 runner) the SDK carries it, and the .NET SDK package below stands for it.
     host = HOST_PACK.format(rid=rid)
-    if host not in packs:
-        raise BuildRecordError(f"the build record lists no {host}")
-    add(host, "DEPENDS_ON", "Host pack: the single-file host the exe is built on.")
+    if host in packs:
+        add(host, "DEPENDS_ON", "Host pack: the single-file host the exe is built on.")
     crossgen = [name for name in packs if CROSSGEN_PACK.fullmatch(name)]
     if len(crossgen) != 1:
         raise BuildRecordError(f"the build record lists {len(crossgen)} Crossgen2 packs, not one")
@@ -264,10 +265,13 @@ def pack_packages(build: dict[str, Any]) -> tuple[list[Package], list[Relationsh
 
 
 def wix_packages(project: Path, lock: Any) -> tuple[list[Package], list[Relationship]]:
+    # The Sdk attribute of the root <Project> element, read with a regular expression rather than an XML
+    # parser: nothing else in the file is needed, and the stdlib parser expands entities (Semgrep refuses it).
     try:
-        sdk = ET.parse(project).getroot().get("Sdk") or ""
-    except (OSError, ET.ParseError) as e:
+        root = PROJECT_SDK.search(project.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError) as e:
         raise BuildRecordError(f"{project}: {e}") from None
+    sdk = root["sdk"] if root else ""
     m = WIX_SDK.fullmatch(sdk)
     if not m:
         raise BuildRecordError(f"{project} does not name a WixToolset.Sdk version")

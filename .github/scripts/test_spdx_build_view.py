@@ -150,6 +150,16 @@ class DocumentTests(unittest.TestCase):
         # Downloaded by restore, referenced by nothing: left out.
         self.assertNotIn("Microsoft.AspNetCore.App.Runtime.win-x64", names)
 
+    def test_the_host_pack_the_sdk_carries_is_not_required(self):
+        # On the x64 runner restore downloads no apphost for win-x64: the SDK has it.
+        a = assets()
+        deps = a["project"]["frameworks"]["net10.0-windows7.0"]["downloadDependencies"]
+        deps[:] = [d for d in deps if not d["name"].startswith("Microsoft.NETCore.App.Host.")]
+        rec = bv.make_record("win-x64", "10.0.405", COMMIT, a)
+        names = {p["name"] for p in self.document(rec=rec)["packages"]}
+        self.assertNotIn("Microsoft.NETCore.App.Host.win-x64", names)
+        self.assertIn("Microsoft.NETCore.App.Runtime.win-x64", names)
+
     def test_the_build_only_package_is_a_build_tool(self):
         doc = self.document()
         ilink = next(p for p in doc["packages"] if p["name"] == "Microsoft.NET.ILLink.Tasks")
