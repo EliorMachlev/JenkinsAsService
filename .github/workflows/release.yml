@@ -235,6 +235,7 @@ jobs:
           version: ${{ steps.version.outputs.VERSION }}
           tag: ${{ steps.version.outputs.TAG }}
           architectures: ${{ env.ARCHITECTURES }}
+          cyclonedx: JenkinsAsService_${{ steps.version.outputs.VERSION }}_sbom.json
 
       # The release key files: the public key, its OpenSSH form for `git
       # verify-tag`, and its fingerprint (the SHA-256 of the DER key), written only once check_signing_key.py

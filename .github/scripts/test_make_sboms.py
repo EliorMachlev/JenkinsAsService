@@ -22,6 +22,7 @@ GOOD = {
     "SYFT_VERSION": "1.58.0", "SYFT_SHA256": "a" * 64,
     "SBOM_TOOL_VERSION": "4.1.5", "SBOM_TOOL_SHA256": "b" * 64,
     "SPDX_TOOLS_VERSION": "2.0.7", "SPDX_TOOLS_SHA256": "c" * 64,
+    "CYCLONEDX_CLI_VERSION": "0.33.1", "CYCLONEDX_CLI_SHA256": "d" * 64,
 }
 
 
@@ -57,7 +58,7 @@ class PinTests(unittest.TestCase):
 
     def test_the_action_pins_every_tool_the_script_reads(self):
         text = (ROOT / ".github/actions/sboms/action.yml").read_text(encoding="utf-8")
-        for pin in (ms.SYFT, ms.SBOM_TOOL, ms.SPDX_TOOLS):
+        for pin in (ms.SYFT, ms.SBOM_TOOL, ms.SPDX_TOOLS, ms.CYCLONEDX_CLI):
             for suffix in ("_VERSION", "_SHA256"):
                 self.assertEqual(text.count(f"{pin.env}{suffix}:"), 1, pin.env + suffix)
 
@@ -127,6 +128,26 @@ class ValidationTests(Temp):
                 ms.check_arguments(version, tag, archs)
 
 
+class CycloneDxTests(Temp):
+    def test_a_file_without_a_spec_version_is_refused_before_the_cli(self):
+        tools = ms.Tools(Path("s"), Path("m"), Path("j"), Path("cyclonedx.exe"))
+        for body in ("{", "[]", "{}", '{"specVersion": "2"}', '{"specVersion": 1.6}'):
+            path = self.dir / "b.json"
+            path.write_text(body, encoding="utf-8")
+            with self.subTest(body=body), mock.patch.object(ms, "run") as run, self.assertRaises(ms.SbomError):
+                ms.validate_cyclonedx(tools, path)
+            run.assert_not_called()
+
+    def test_the_declared_version_is_the_one_checked(self):
+        tools = ms.Tools(Path("s"), Path("m"), Path("j"), Path("cyclonedx.exe"))
+        path = self.dir / "b.json"
+        path.write_text('{"specVersion": "1.5"}', encoding="utf-8")
+        with mock.patch.object(ms, "run") as run:
+            ms.validate_cyclonedx(tools, path)
+        args = [str(a) for a in run.call_args.args[0]]
+        self.assertEqual(args[args.index("--input-version") + 1], "v1_5")
+
+
 class SbomsForTests(Temp):
     """The tool calls and the files they leave, with run() faked."""
 
@@ -139,7 +160,7 @@ class SbomsForTests(Temp):
         (self.dir / "build-records/win-x64.json").write_text("{}", encoding="utf-8")
         (self.dir / "JenkinsAsService_1.16_x64.msi").write_bytes(b"m")
         (self.dir / "JenkinsAsService_1.16_x64.7z").write_bytes(b"a")
-        self.tools = ms.Tools(Path("syft.exe"), Path("sbom-tool.exe"), Path("tools-java.jar"))
+        self.tools = ms.Tools(Path("syft.exe"), Path("sbom-tool.exe"), Path("tools-java.jar"), Path("cyclonedx.exe"))
         self.calls = []
 
     def fake_run(self, args, **kwargs):
@@ -147,7 +168,7 @@ class SbomsForTests(Temp):
         self.calls.append(args)
         out = ""
         if "-o" in args and args[0] == "syft.exe":
-            Path(args[args.index("-o") + 1].split("=", 1)[1]).write_text("{}", encoding="utf-8")
+            Path(args[args.index("-o") + 1].split("=", 1)[1]).write_text('{"specVersion": "1.6"}', encoding="utf-8")
         elif args[0] == ms.sys.executable:
             Path(args[-1]).write_text("{}", encoding="utf-8")
         elif args[:2] == ["sbom-tool.exe", "generate"]:
@@ -172,6 +193,11 @@ class SbomsForTests(Temp):
         self.assertTrue(syft[0][3].startswith("cyclonedx-json@1.6="))
         self.assertTrue(syft[1][3].startswith("spdx-json@3.0="))
         self.assertEqual(sum(c[0] == "java" for c in self.calls), 2)
+        cdx = [c for c in self.calls if c[0] == "cyclonedx.exe"]
+        self.assertEqual(len(cdx), 1)
+        self.assertEqual(cdx[0][cdx[0].index("--input-version") + 1], "v1_6")
+        self.assertTrue(cdx[0][cdx[0].index("--input-file") + 1].endswith("_x64.cdx.json"))
+        self.assertIn("--fail-on-errors", cdx[0])
 
     def test_a_missing_input_is_an_error_before_any_tool_runs(self):
         (self.dir / "build-records/win-x64.json").unlink()

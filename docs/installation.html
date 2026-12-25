@@ -799,6 +799,16 @@ sc.exe delete Jenkins</code></pre>
     --repo EliorMachlev/JenkinsAsService `
     --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code></pre>
     <p>It fails if the file was changed after the build, or was built anywhere other than this repository's release workflow. Releases published before attestations were added have none. The attestation also ships with the release as <code>JenkinsAsService_&lt;version&gt;.intoto.jsonl</code>; add <code>--bundle JenkinsAsService_1.0.4.intoto.jsonl</code> to check against that file instead of GitHub&rsquo;s attestation store.</p>
+    <p>On a machine with no network, the bundle is not enough: it holds the attestation but not the Sigstore trusted roots the check needs. Fetch those on a connected machine, copy the file over with the download and the bundle, and pass it:</p>
+    <pre data-lang="powershell"><code># connected machine
+gh attestation trusted-root &gt; trusted_root.jsonl
+
+# offline machine
+gh attestation verify JenkinsAsService_1.0.4.exe `
+    --repo EliorMachlev/JenkinsAsService `
+    --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml `
+    --bundle JenkinsAsService_1.0.4.intoto.jsonl `
+    --custom-trusted-root trusted_root.jsonl</code></pre>
     <p>Releases are also <strong>immutable</strong>: once published, a release's assets cannot be replaced or added to, its tag cannot be moved to another commit, and the tag name is never reused, even if the release is deleted. GitHub signs a release attestation binding the tag to its commit and to the SHA-256 of every asset, so these check that a tag still names the commit and the files it was published with:</p>
     <pre data-lang="powershell"><code>gh release verify v1.0.4 --repo EliorMachlev/JenkinsAsService
 gh release verify-asset v1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>

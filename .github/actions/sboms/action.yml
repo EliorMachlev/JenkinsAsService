@@ -14,6 +14,10 @@ inputs:
   architectures:
     description: Space-separated architectures (x64 x86 arm64).
     required: true
+  cyclonedx:
+    description: Space-separated CycloneDX files to validate as well (the release's project SBOM); may be empty.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -27,12 +31,15 @@ runs:
         SBOM_VERSION: ${{ inputs.version }}
         SBOM_TAG: ${{ inputs.tag }}
         SBOM_ARCHITECTURES: ${{ inputs.architectures }}
+        SBOM_EXTRA_CYCLONEDX: ${{ inputs.cyclonedx }}
         SYFT_VERSION: 1.58.0
         SYFT_SHA256: ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f
         SBOM_TOOL_VERSION: 4.1.5
         SBOM_TOOL_SHA256: 625767b371b7fdd58f40f618b8a86da0247a33c89e419039c86b4edba1dad4b5
         SPDX_TOOLS_VERSION: 2.0.7
         SPDX_TOOLS_SHA256: 2dc63c3399c5178058b1be8a3de6f13b9f24981cd86c4292ef98f4a7e90de36d
+        CYCLONEDX_CLI_VERSION: 0.33.1
+        CYCLONEDX_CLI_SHA256: 9b360974c41a5d612eb026fb5e3bb1fa28e08865f7a4f915665b8bc94bd3bc31
       run: |
         python -I .github/scripts/make_sboms.py $env:SBOM_VERSION $env:SBOM_TAG @($env:SBOM_ARCHITECTURES.Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -87,6 +87,14 @@ TOOLS = [
         sha_key="SPDX_TOOLS_SHA256",
         asset="tools-java-{v}.zip",
     ),
+    Tool(
+        "cyclonedx-cli",
+        ".github/actions/sboms/action.yml",
+        "CYCLONEDX_CLI_VERSION",
+        "CycloneDX/cyclonedx-cli",
+        sha_key="CYCLONEDX_CLI_SHA256",
+        asset="cyclonedx-win-x64.exe",
+    ),
 ]
 
 # ASCII digits (\d also matches other scripts' digits), and short enough for int() and for a sane version.

@@ -11,12 +11,14 @@ Usage (from the repository root, after the release files are built and renamed):
 
 Reads, per architecture, JenkinsAsService_<v>_<arch>.msi and .7z and build-records/win-<arch>.json (the
 publish action writes it), and writes the four files next to them. The archive is extracted and scanned,
-so the scanned files are the shipped ones. Each SPDX file is validated: the SPDX project's validator
-(tools-java, needs java) for the 2.3 and Syft files, the Microsoft tool's own for its file.
+so the scanned files are the shipped ones. Each file is validated: CycloneDX against its schema by the
+CycloneDX project's CLI, SPDX by the SPDX project's validator (tools-java, needs java) for the 2.3 and
+Syft files and by the Microsoft tool's own for its file. SBOM_EXTRA_CYCLONEDX (space-separated paths, may
+be empty) names more CycloneDX files to validate the same way: the release's project SBOM.
 
 The tools are downloaded for Windows x64, the release runner, each pinned to a version and the SHA-256 of
 its download (environment: SYFT_VERSION/_SHA256, SBOM_TOOL_VERSION/_SHA256, SPDX_TOOLS_VERSION/_SHA256,
-set in .github/actions/sboms/action.yml, where pinned_tools.py updates them), and refused before use if
+CYCLONEDX_CLI_VERSION/_SHA256, set in .github/actions/sboms/action.yml, where pinned_tools.py updates them), and refused before use if
 the digest differs. Standard library only. A failure is one ::error:: line and exit status 1.
 """
 
@@ -39,6 +41,7 @@ from pathlib import Path
 PROJECT = "JenkinsAsService"
 SPDX_NAMESPACE_BASE = "https://github.com/EliorMachlev/JenkinsAsService/spdx"
 SPDX_VALID_MESSAGE = "This SPDX Document is valid."
+CYCLONEDX_SPEC = re.compile(r"1\.[0-9]")
 BUILD_VIEW = Path(__file__).with_name("spdx_build_view.py")
 RECORDS = Path("build-records")
 ARCHITECTURES = ("x64", "x86", "arm64")
@@ -86,6 +89,7 @@ class Pin:
 SYFT = Pin("syft", "SYFT", "https://github.com/anchore/syft/releases/download/v{v}/syft_{v}_windows_amd64.zip")
 SBOM_TOOL = Pin("sbom-tool", "SBOM_TOOL", "https://github.com/microsoft/sbom-tool/releases/download/v{v}/sbom-tool-win-x64.exe")
 SPDX_TOOLS = Pin("tools-java", "SPDX_TOOLS", "https://github.com/spdx/tools-java/releases/download/v{v}/tools-java-{v}.zip")
+CYCLONEDX_CLI = Pin("cyclonedx-cli", "CYCLONEDX_CLI", "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v{v}/cyclonedx-win-x64.exe")
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,7 @@ class Tools:
     syft: Path
     sbom_tool: Path
     tools_java: Path
+    cyclonedx: Path
 
 
 def sha256_of(path: Path) -> str:
@@ -145,7 +150,9 @@ def install_tools(tools_dir: Path, environ: dict[str, str]) -> Tools:
     v, digest, url = SPDX_TOOLS.resolve(environ)
     tj_zip = fetch_verified(url, digest, tools_dir / "tools-java.zip")
     tools_java = extract_member(tj_zip, f"tools-java-{v}-jar-with-dependencies.jar", tools_dir / "tools-java.jar")
-    return Tools(syft, sbom_tool, tools_java)
+    v, digest, url = CYCLONEDX_CLI.resolve(environ)
+    cyclonedx = fetch_verified(url, digest, tools_dir / "cyclonedx.exe")
+    return Tools(syft, sbom_tool, tools_java, cyclonedx)
 
 
 def run(args: list[str | Path], **kwargs) -> subprocess.CompletedProcess[str]:
@@ -173,6 +180,18 @@ def validate_spdx(tools: Tools, path: Path) -> None:
     result = run(["java", *offline, "-jar", tools.tools_java, "Verify", path])
     if SPDX_VALID_MESSAGE not in result.stdout + result.stderr:
         raise SbomError(f"{path.name} did not validate")
+
+
+def validate_cyclonedx(tools: Tools, path: Path) -> None:
+    """Schema validation (offline: the CLI carries the schemas) at the version the file declares."""
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8-sig")).get("specVersion")
+    except (OSError, ValueError, AttributeError) as e:
+        raise SbomError(f"{path.name} is not a CycloneDX JSON document: {e}") from None
+    if not isinstance(spec, str) or not CYCLONEDX_SPEC.fullmatch(spec):
+        raise SbomError(f"{path.name} declares no CycloneDX specVersion")
+    run([tools.cyclonedx, "validate", "--input-file", path, "--input-format", "json",
+         "--input-version", "v" + spec.replace(".", "_"), "--fail-on-errors"])
 
 
 def check_msft_validation(report: Path) -> None:
@@ -218,6 +237,7 @@ def sboms_for(tools: Tools, version: str, tag: str, arch: str, work: Path, out: 
          "-m", drop, "-nsb", SPDX_NAMESPACE_BASE, "-mi", "SPDX:3.0", "-V", "Error"])
     shutil.copyfile(drop / "_manifest" / "spdx_3.0" / "manifest.spdx.json", targets[".msft.spdx3.json"])
 
+    validate_cyclonedx(tools, targets[".cdx.json"])
     for path in (targets[".build.spdx.json"], targets[".syft.spdx3.json"]):
         validate_spdx(tools, path)
     report = work / f"msft-validation-{arch}.json"
@@ -252,6 +272,8 @@ def main(argv: list[str], environ: dict[str, str] | None = None) -> int:
         tools = install_tools(work / "sbom-tools", environ)
         for arch in archs:
             sboms_for(tools, version, tag, arch, work, Path("."))
+        for extra in environ.get("SBOM_EXTRA_CYCLONEDX", "").split():
+            validate_cyclonedx(tools, Path(extra))
     except SbomError as e:
         print(f"::error::{e}", file=sys.stderr)
         return 1
