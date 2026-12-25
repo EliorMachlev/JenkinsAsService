@@ -51,7 +51,8 @@
     <h1>Configuration</h1>
 
     <h2 id="configuration-file">Configuration File</h2>
-    <p>The service reads its settings from <code>appsettings.json</code>, located in the same directory as the executable. The <code>Jenkins</code> section is grouped into topic sub-sections &mdash; <code>Connection</code>, <code>Secret</code>, <code>Agent</code>, <code>Hardening</code>, <code>Logging</code>, and <code>Recovery</code>. Settings below are written as <code>Section:Key</code>.</p>
+    <p>The service reads its settings from <code>appsettings.json</code>, located in the same directory as the executable. The file is <strong>sparse</strong> (format version 2): it holds only what you set, and every setting it leaves out, or sets to <code>null</code>, takes the release default in the table below, so a default changed by a later release reaches you without an edit. The common settings sit at the root (<code>Url</code>, <code>Secret</code>, <code>AgentName</code>, <code>Mode</code>); the rest are grouped by topic &mdash; <code>Proxy</code>, <code>Inbound</code>, <code>Jvm</code>, <code>TrustStore</code>, <code>Remoting</code>, <code>Folders</code>, <code>Limits</code>, <code>JarUpdate</code>, <code>Environment</code>, <code>Logging</code>, <code>Recovery</code>, <code>Service</code> and <code>Telemetry</code>. Settings below are written as <code>Group:Key</code>; an environment variable overrides one as <code>Jenkins__Group__Key</code> (for example <code>Jenkins__Proxy__Url</code>).</p>
+    <p>Value forms: a <strong>list</strong> is a JSON array (<code>["Tcpip", "Dnscache"]</code>), never a separated string; a <strong>duration</strong> is a whole number with its unit, <code>ms</code>, <code>s</code>, <code>m</code>, <code>h</code> or <code>d</code> (<code>"30s"</code>, <code>"15m"</code>), and a bare number other than <code>0</code> is refused; a feature that is on by default is turned off with <code>false</code>, <code>"Off"</code> or <code>"Enabled": false</code>, as the setting says. Keys are case-insensitive; a key no setting has, or one repeated in another case, fails the start by name. The file starts with <code>"$schema"</code> and <code>"Version": 2</code>; editors that read the schema (<a href="schema/v2.json"><code>schema/v2.json</code></a>) complete and check every key. A version 1 file (the <code>Jenkins</code> wrapper with <code>Connection</code>/<code>Secret</code>/<code>Agent</code>/<code>Hardening</code> sections) is still read, and rewritten as version 2 by the next MSI upgrade or <code>update-secret</code> write &mdash; see <a href="#config-migration-on-upgrade">Config migration on MSI upgrade</a>.</p>
     <p>The MSI wizard collects most of these across three pages &mdash; <code>JenkinsConfigDlg</code> (URL, secret, node name, Java), <code>SecurityOptionsDlg</code> (secret protection mode) and <strong>Advanced Options</strong> (<code>AdvancedOptionsDlg</code>: transport, certificate pin, <code>ViaFile</code>, environment sanitization, logging and recovery). Fields left untouched keep their defaults, and anything you edit by hand afterwards survives upgrades &mdash; see <a href="#config-migration-on-upgrade">Config migration on MSI upgrade</a>. Two more pages, <strong>Agent Network</strong> and <strong>Agent Folders &amp; Remoting</strong>, follow. All these pages are shown on a <strong>fresh install only</strong>; an upgrade skips them.</p>
 
     <h2 id="settings-reference">Settings Reference</h2>
@@ -67,322 +68,310 @@
         </thead>
         <tbody>
           <tr>
-            <td><code>Connection:Url</code></td>
+            <td><code>Url</code></td>
             <td><strong>Yes</strong></td>
             <td>&mdash;</td>
             <td>Full Jenkins URL including port. The port must be written explicitly &mdash; a URL with no port is rejected, but an explicitly-specified standard <code>:443</code> (e.g. a reverse-proxied controller) is accepted. Example: <code>https://jenkins.example.com:8443</code></td>
           </tr>
           <tr>
-            <td><code>Connection:Mode</code></td>
+            <td><code>Mode</code></td>
             <td>No</td>
             <td><code>Inbound</code></td>
-            <td>Who starts the agent: <code>Inbound</code> (this service runs <code>agent.jar</code>) or <code>Ssh</code> (the controller starts it over SSH; the service only monitors <code>sshd</code> and Java). In <code>Ssh</code> mode <code>Connection:Url</code> and <code>Secret:Value</code> are not required. See <a href="#connection-mode">Connection mode</a>.</td>
+            <td>Who starts the agent: <code>Inbound</code> (this service runs <code>agent.jar</code>) or <code>Ssh</code> (the controller starts it over SSH; the service only monitors <code>sshd</code> and Java). In <code>Ssh</code> mode <code>Url</code> and <code>Secret</code> are not required. See <a href="#connection-mode">Connection mode</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:Method</code></td>
+            <td><code>Inbound:Method</code></td>
             <td>No</td>
             <td><code>Auto</code></td>
             <td>Agent transport: <code>Auto</code>, <code>WebSocket</code>, or <code>Https</code> (direct TCP inbound). See <a href="#connection-method">Connection method</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:AgentName</code></td>
+            <td><code>AgentName</code></td>
             <td>No</td>
             <td>Machine hostname</td>
             <td>The agent/node name as configured in Jenkins. <strong>Case-sensitive.</strong></td>
           </tr>
           <tr>
-            <td><code>Connection:ControllerCertThumbprint</code></td>
+            <td><code>ControllerCertThumbprint</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>SHA-256 thumbprint to pin the controller's TLS certificate for the <code>agent.jar</code> download. See <a href="#cert-pinning">Certificate Pinning</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:Proxy</code></td>
+            <td><code>Proxy:Url</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Proxy for the <code>agent.jar</code> download and, with <code>Agent:UseConnectionProxy</code>, for the Java agent's own connection. Empty inherits the system/WinHTTP proxy; <code>direct</code> (or <code>none</code>) bypasses proxies entirely; anything else is an explicit address, which must not contain credentials. See <a href="#proxy">Proxy</a>.</td>
+            <td>Proxy for the <code>agent.jar</code> download and, with <code>Proxy:ForAgent</code>, for the Java agent's own connection. Empty inherits the system/WinHTTP proxy; <code>direct</code> (or <code>none</code>) bypasses proxies entirely; anything else is an explicit address, which must not contain credentials. See <a href="#proxy">Proxy</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:ProxyBypass</code></td>
+            <td><code>Proxy:Bypass</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Hosts that bypass an explicit <code>Connection:Proxy</code> &mdash; semicolon/comma-separated, <code>*</code> wildcards allowed. Ignored unless an explicit proxy is set.</td>
+            <td>Hosts that bypass an explicit <code>Proxy:Url</code>, a list; <code>*</code> wildcards allowed. Ignored unless an explicit proxy is set.</td>
           </tr>
           <tr>
-            <td><code>Connection:ProxyUsername</code></td>
+            <td><code>Proxy:Username</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>User name for an explicit proxy that requires HTTP Basic authentication. Printable ASCII, no <code>:</code>. Only valid together with <code>Connection:ProxyPassword</code> and an explicit <code>Connection:Proxy</code>. See <a href="#proxy-credentials">Proxy credentials</a>.</td>
+            <td>User name for an explicit proxy that requires HTTP Basic authentication. Printable ASCII, no <code>:</code>. Only valid together with <code>Proxy:Password</code> and an explicit <code>Proxy:Url</code>. See <a href="#proxy-credentials">Proxy credentials</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:ProxyPassword</code></td>
+            <td><code>Proxy:Password</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Proxy password, <strong>protected like the agent secret</strong>: stored with <code>Secret:Mode</code> / <code>Secret:DpapiScope</code> (ciphertext, or the name of the env var / Credential Manager entry holding it). Never logged. Write it with <code>update-secret --proxy-password-env</code>. See <a href="#proxy-credentials">Proxy credentials</a>.</td>
+            <td>Proxy password, <strong>protected like the agent secret</strong>: stored with the scheme <code>update-secret</code>&rsquo;s <code>--mode</code> / <code>--dpapi-scope</code> give it (ciphertext, or the name of the env var / Credential Manager entry holding it). Never logged. Write it with <code>update-secret --proxy-password-env</code>. See <a href="#proxy-credentials">Proxy credentials</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:Tunnel</code></td>
+            <td><code>Inbound:Tunnel</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Route the agent's direct-TCP connection through <code>HOST:PORT</code> (<code>-tunnel</code>); <code>HOST:</code> or <code>:PORT</code> replaces only that half of the address the controller advertises. Direct TCP only: refused with <code>Connection:Method</code> = <code>WebSocket</code>; with <code>Auto</code>, passed on the direct-TCP attempts only. See <a href="#agent-folders-remoting">Agent folders and remoting options</a>.</td>
+            <td>Route the agent's direct-TCP connection through <code>HOST:PORT</code> (<code>-tunnel</code>); <code>HOST:</code> or <code>:PORT</code> replaces only that half of the address the controller advertises. Direct TCP only: refused with <code>Inbound:Method</code> = <code>WebSocket</code>; with <code>Auto</code>, passed on the direct-TCP attempts only. See <a href="#agent-folders-remoting">Agent folders and remoting options</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:CaCertificate</code></td>
+            <td><code>CaCertificate</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>A PEM or DER X.509 certificate file (under 64&nbsp;KB) the agent trusts for the controller (<code>-cert</code>) <em>in addition to</em> the JVM trust store; the agent.jar download trusts it too (not when <code>Connection:ControllerCertThumbprint</code> pins the download). Relative = under the data directory. On Windows the file must be owned by SYSTEM, Administrators or the service account, or the start fails. Not with <code>Connection:JnlpUrl</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td>A PEM or DER X.509 certificate file (under 64&nbsp;KB) the agent trusts for the controller (<code>-cert</code>) <em>in addition to</em> the JVM trust store; the agent.jar download trusts it too (not when <code>ControllerCertThumbprint</code> pins the download). Relative = under the data directory. On Windows the file must be owned by SYSTEM, Administrators or the service account, or the start fails. Not with <code>Inbound:JnlpUrl</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:WebSocketHeaders</code></td>
+            <td><code>Inbound:WebSocketHeaders</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Extra headers on the WebSocket handshake (<code>-webSocketHeader</code>), one <code>NAME=VALUE</code> per line, <strong>protected like the agent secret</strong>. WebSocket only. Write it with <code>update-secret --websocket-headers-file</code> or <code>--websocket-headers-env</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:Direct</code></td>
+            <td><code>Inbound:Direct</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td><code>HOST:PORT</code> of the controller's TCP agent port (<code>-direct</code>); the agent connects there without asking <code>Connection:Url</code>, which then serves the agent.jar download only. Requires <code>Connection:InstanceIdentity</code>; direct TCP, so not with <code>Method</code> = <code>WebSocket</code> or a tunnel. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td><code>HOST:PORT</code> of the controller's TCP agent port (<code>-direct</code>); the agent connects there without asking <code>Url</code>, which then serves the agent.jar download only. Requires <code>Inbound:InstanceIdentity</code>; direct TCP, so not with <code>Method</code> = <code>WebSocket</code> or a tunnel. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:InstanceIdentity</code></td>
+            <td><code>Inbound:InstanceIdentity</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>The controller's RSA public key in base64, as its <code>X-Instance-Identity</code> response header shows it (<code>-instanceIdentity</code>). Required with, and only with, <code>Connection:Direct</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td>The controller's RSA public key in base64, as its <code>X-Instance-Identity</code> response header shows it (<code>-instanceIdentity</code>). Required with, and only with, <code>Inbound:Direct</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:JnlpUrl</code></td>
+            <td><code>Inbound:JnlpUrl</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td><strong>Legacy.</strong> The agent's <code>jenkins-agent.jnlp</code> URL (<code>-jnlpUrl</code>), deprecated by remoting; the service logs a warning (and another for an <code>http</code> URL, whose JNLP file travels unencrypted). Replaces <code>-url</code>/<code>-name</code>; not with <code>Connection:Direct</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td><strong>Legacy.</strong> The agent's <code>jenkins-agent.jnlp</code> URL (<code>-jnlpUrl</code>), deprecated by remoting; the service logs a warning (and another for an <code>http</code> URL, whose JNLP file travels unencrypted). Replaces <code>-url</code>/<code>-name</code>; not with <code>Inbound:Direct</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:HttpUsername</code></td>
+            <td><code>HttpAuth:Username</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>HTTP Basic user for the controller (<code>-credentials</code>, and the agent.jar download), for a controller behind an authenticating reverse proxy. No <code>:</code> or control characters. Direct TCP only: refused with <code>Method</code> = <code>WebSocket</code>; with <code>Auto</code>, passed on the direct-TCP attempts only. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Connection:HttpPassword</code></td>
+            <td><code>HttpAuth:Password</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Its password, <strong>protected like the agent secret</strong> and passed to the agent through an access-restricted argument file, never the command line. Write it with <code>update-secret --basic-auth-password-env</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Secret:Value</code></td>
+            <td><code>Secret</code></td>
             <td><strong>Yes</strong></td>
             <td>&mdash;</td>
-            <td>The JNLP secret (or, depending on <code>Secret:Mode</code>, the ciphertext / env-var name / credential target). <strong>Case-sensitive.</strong></td>
+            <td>The agent secret, written as <code>scheme:value</code> so the value says how it is stored: <code>dpapi:</code> (machine-scope DPAPI ciphertext), <code>dpapi-user:</code> (user-scope DPAPI), <code>tpm:</code> (TPM-sealed), <code>credman:</code> (a Credential Manager target), <code>env:</code> (a system environment variable name) or <code>plain:</code>; a value with no scheme is the secret itself, unprotected. Schemes are case-insensitive; the secret is <strong>case-sensitive</strong>. Inbound mode only. Write it with <code>update-secret</code>, which protects it. See <a href="#secret-protection-modes">Secret Protection Modes</a>.</td>
           </tr>
           <tr>
-            <td><code>Secret:Mode</code></td>
-            <td>No</td>
-            <td><code>Unprotected</code></td>
-            <td>How <code>Secret:Value</code> is stored/resolved. See <a href="#secret-protection-modes">Secret Protection Modes</a> below.</td>
-          </tr>
-          <tr>
-            <td><code>Secret:DpapiScope</code></td>
-            <td>No</td>
-            <td><code>Machine</code></td>
-            <td>DPAPI scope when <code>Secret:Mode</code> is <code>Dpapi</code>: <code>Machine</code> (any local process can decrypt) or <code>User</code> (only the encrypting identity). See <a href="#dpapi-scope">DPAPI Scope</a>.</td>
-          </tr>
-          <tr>
-            <td><code>Secret:ViaFile</code></td>
+            <td><code>Inbound:SecretViaFile</code></td>
             <td>No</td>
             <td><code>true</code></td>
             <td>Pass the resolved secret to the Java agent as <code>-secret @&lt;file&gt;</code> (an ACL-restricted file) instead of inline on the command line, keeping it out of the process table. See <a href="#secret-off-argv">Secret off the command line</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:JavaPath</code></td>
+            <td><code>Jvm:Path</code></td>
             <td>No</td>
             <td><code>JAVA_HOME</code> env var</td>
             <td>Full path to the JDK/OpenJDK <code>bin</code> folder. Example: <code>C:\Program Files\Java\jdk-21.0.2\bin</code></td>
           </tr>
           <tr>
-            <td><code>Agent:CustomArguments</code></td>
+            <td><code>Remoting:Arguments</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Additional arguments for the Jenkins remoting agent, placed <em>after</em> <code>-jar agent.jar</code>. Space-separated, supports quoted values and escaped quotes (<code>\"</code>), with the Windows rules for backslashes before a quote: a quoted value ending in a backslash needs it doubled (<code>"D:\build tmp\\"</code>). A quote left open fails the start. Example: <code>-noCertificateCheck</code>. Any remoting flag without a dedicated setting can go here (<code>-noKeepAlive</code>, <code>-cert &lt;PEM&gt;</code>, <code>-tunnel host:port</code>). <strong>JVM options (<code>-D…</code>, <code>-Xmx…</code>) do not work here</strong>: use <code>Agent:JvmArguments</code>.</td>
+            <td>Additional arguments for the Jenkins remoting agent, placed <em>after</em> <code>-jar agent.jar</code>. Space-separated, supports quoted values and escaped quotes (<code>\"</code>), with the Windows rules for backslashes before a quote: a quoted value ending in a backslash needs it doubled (<code>"D:\build tmp\\"</code>). A quote left open fails the start. Example: <code>-noCertificateCheck</code>. Any remoting flag without a dedicated setting can go here (<code>-noKeepAlive</code>, <code>-cert &lt;PEM&gt;</code>, <code>-tunnel host:port</code>). <strong>JVM options (<code>-D…</code>, <code>-Xmx…</code>) do not work here</strong>: use <code>Jvm:Arguments</code>.</td>
           </tr>
           <tr>
-            <td><code>Agent:JvmArguments</code></td>
+            <td><code>Jvm:Arguments</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Options for the JVM itself, placed <em>before</em> <code>-jar</code>. Same syntax as <code>Agent:CustomArguments</code>. Example: <code>-Xmx512m</code>. The escape hatch for anything without a dedicated setting, and it <strong>always wins</strong>: where it sets the same option as one of the settings below, the setting's own flag is dropped (a flag group derived from <code>Agent:UseWindowsTrustStore</code> or <code>Agent:UseConnectionProxy</code> is dropped, with a warning, if any of its properties is set here). See <a href="#agent-jvm">Agent JVM runtime</a>. Config-file only; no installer or <code>update-secret</code> option.</td>
+            <td>Options for the JVM itself, placed <em>before</em> <code>-jar</code>. Same syntax as <code>Remoting:Arguments</code>. Example: <code>-Xmx512m</code>. The escape hatch for anything without a dedicated setting, and it <strong>always wins</strong>: where it sets the same option as one of the settings below, the setting's own flag is dropped (a flag group derived from <code>TrustStore:Type</code> or <code>Proxy:ForAgent</code> is dropped, with a warning, if any of its properties is set here). See <a href="#agent-jvm">Agent JVM runtime</a>. Config-file only; no installer or <code>update-secret</code> option.</td>
           </tr>
           <tr>
-            <td><code>Agent:MaxHeap</code></td>
+            <td><code>Jvm:MaxHeap</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Maximum JVM heap, passed as <code>-Xmx</code>: a whole number followed by <code>k</code>, <code>m</code>, <code>g</code> or <code>t</code>, at least <code>2m</code> (e.g. <code>512m</code>, <code>1g</code>). Empty = the JVM's default (a quarter of physical memory). A malformed value stops the service at startup. See <a href="#agent-jvm">Agent JVM runtime</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:ExitOnOutOfMemory</code></td>
+            <td><code>Jvm:OnOutOfMemory</code></td>
             <td>No</td>
-            <td><code>false</code></td>
-            <td><code>true</code> adds <code>-XX:+ExitOnOutOfMemoryError</code>: an agent that runs out of memory exits instead of hanging half-alive, and the watchdog restarts it (the exit counts as a crash toward <code>Recovery:MaxRetries</code>).</td>
+            <td><code>Off</code></td>
+            <td>What the agent JVM does on an <code>OutOfMemoryError</code>: <code>Off</code> (the JVM default: it may live on, half working), <code>Exit</code> (<code>-XX:+ExitOnOutOfMemoryError</code>: it exits and the watchdog restarts it; the exit counts as a crash toward <code>Recovery:MaxRetries</code>), <code>HeapDump</code> (<code>-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=&lt;data dir&gt;\heapdumps</code>) or <code>Both</code> (a dump, then exit). The dump folder is ACL-restricted (a dump contains the agent secret) and pruned to the 2 newest dumps at every agent start; uninstall removes it. A folder that is a link or is not owned by SYSTEM, Administrators or the service account turns dumps off for that run, with a warning.</td>
           </tr>
           <tr>
-            <td><code>Agent:HeapDumpOnOutOfMemory</code></td>
+            <td><code>Jvm:Encoding</code></td>
             <td>No</td>
-            <td><code>false</code></td>
-            <td><code>true</code> adds <code>-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=&lt;data dir&gt;\heapdumps</code>. The folder is ACL-restricted (a dump contains the agent secret) and pruned to the 2 newest dumps at every agent start; uninstall removes it. A folder that is a link or is not owned by SYSTEM, Administrators or the service account turns dumps off for that run, with a warning.</td>
+            <td><code>UTF-8</code></td>
+            <td>Character encoding for the agent JVM: <code>-Dfile.encoding</code> plus the stream/file-name properties the detected JDK honours. <code>Off</code> = the JVM default (the Windows ANSI code page before JDK 18). A Java charset name; a malformed one stops the service at startup. See <a href="#agent-jvm">Agent JVM runtime</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:Encoding</code></td>
-            <td>No</td>
-            <td><code>UTF-8</code> for a new config; <em>(empty)</em> for one from before this setting</td>
-            <td>Character encoding for the agent JVM: <code>-Dfile.encoding</code> plus the stream/file-name properties the detected JDK honours. Empty = the JVM default (the Windows ANSI code page before JDK 18). A Java charset name; a malformed one stops the service at startup. See <a href="#agent-jvm">Agent JVM runtime</a>.</td>
-          </tr>
-          <tr>
-            <td><code>Agent:DataDirectory</code></td>
+            <td><code>Folders:Data</code></td>
             <td>No</td>
             <td><code>%ProgramData%\JenkinsAsService</code></td>
             <td>Writable directory root for runtime artifacts, kept separate from the read-only install folder. Holds logs + secret file at the root, the cached <code>agent.jar</code> under <code>agent\</code>, and the Jenkins <code>-workDir</code> under <code>work\</code>. Env vars are expanded. Must be a full path once they are (<code>D:\JenkinsData</code>, <code>%ProgramData%\Jenkins</code>): a relative one would resolve against the service's working folder, <code>C:\Windows\System32</code>, so the service refuses to start and <code>--set-data-dir</code> refuses to write it. The MSI sets this to the chosen <code>DATAFOLDER</code>. See <a href="#data-dir-split">Data directory split</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:UseWindowsTrustStore</code></td>
+            <td><code>TrustStore:Type</code></td>
             <td>No</td>
-            <td><code>false</code> (fresh install: <code>true</code>)</td>
-            <td>The agent JVM trusts the <strong>Windows certificate store</strong> instead of the JDK's <code>cacerts</code>: <code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code>. <code>Windows-ROOT</code> is the JDK's <em>current-user</em> Trusted Root store, read as the service identity (<code>NT SERVICE\Jenkins</code> by default), not the computer store. Check that the CA is visible there by running <code>keytool -list -storetype Windows-ROOT</code> as that identity; if it is not, import the CA into that identity's store, or add <code>-Djavax.net.ssl.trustStoreType=Windows-ROOT-LOCALMACHINE</code> to <code>Agent:JvmArguments</code> (JDK 19 or later), which replaces this setting's store type. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
+            <td><code>Windows-ROOT-Auto</code>; <code>Off</code> when <code>CaCertificate</code> is set</td>
+            <td>The KeyStore type the agent JVM trusts for TLS, passed as <code>-Djavax.net.ssl.trustStoreType</code>: a Windows store (<code>Windows-ROOT-Auto</code>, <code>Windows-ROOT</code>, <code>Windows-ROOT-CURRENTUSER</code>, <code>Windows-ROOT-LOCALMACHINE</code>, <code>Windows-MY</code>, <code>Windows-MY-CURRENTUSER</code>, <code>Windows-MY-LOCALMACHINE</code>), a file type read from <code>TrustStore:Path</code> (<code>PKCS12</code>, <code>JKS</code>, <code>CaseExactJKS</code>, <code>DKS</code>, <code>JCEKS</code>, <code>BCFKS</code>), <code>PKCS11</code> (a hardware token configured in the JVM), or <code>Off</code> for the JDK&rsquo;s own <code>cacerts</code>. The default, <code>Windows-ROOT-Auto</code>, is chosen at each start from the agent&rsquo;s Java: the <em>computer</em> Trusted Root store (<code>Windows-ROOT-LOCALMACHINE</code>) on Java 17.0.17, 21.0.9, 24 or later, which open it read-only from a service account that is not an administrator, and otherwise (or when the Java version cannot be detected) <code>Windows-ROOT</code>, the <em>current-user</em> store, read as the service identity (<code>NT SERVICE\Jenkins</code> by default). The service log names the store it chose. Set <code>Windows-ROOT-LOCALMACHINE</code> explicitly only with such a Java or an elevated service account: Java 17.0.5 to 17.0.16 and 21.0.0 to 21.0.8 know the type but cannot open the store without elevation, and the start logs a warning. A version 1 <code>UseWindowsTrustStore: true</code> becomes <code>Windows-ROOT</code> and <code>false</code> becomes <code>Off</code>, so an upgrade trusts what it trusted before. Not with <code>CaCertificate</code> and a Windows or <code>PKCS11</code> type; with <code>CaCertificate</code> and no type set, the trust store is off. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:UseConnectionProxy</code></td>
+            <td><code>TrustStore:Path</code></td>
             <td>No</td>
-            <td><code>false</code> (fresh install: <code>true</code>)</td>
-            <td>The agent JVM gets proxy flags derived from <code>Connection:Proxy</code> / <code>ProxyBypass</code>, so one setting drives the jar download and the agent's own connection. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
+            <td><em>(empty)</em></td>
+            <td>The trust-store file for a file type (<code>-Djavax.net.ssl.trustStore</code>), e.g. <code>ca\truststore.p12</code>; relative = under the data directory. Required with a file type and refused with any other.</td>
           </tr>
           <tr>
-            <td><code>Agent:PassProxyCredentials</code></td>
+            <td><code>Proxy:ForAgent</code></td>
+            <td>No</td>
+            <td><code>true</code></td>
+            <td>The agent JVM gets proxy flags derived from <code>Proxy:Url</code> / <code>Proxy:Bypass</code>, so one setting drives the jar download and the agent's own connection. See <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>.</td>
+          </tr>
+          <tr>
+            <td><code>Proxy:PassCredentials</code></td>
             <td>No</td>
             <td><code>false</code> (every install)</td>
             <td><strong>Opt-in.</strong> Also hand the proxy credentials to the agent JVM. They stay off the process table but become a JVM system property; read <a href="#proxy-credentials">Proxy credentials</a> before turning it on. Needs Java 9 or later (they go to the JVM in an argument file); with Java 8 the start fails naming this setting.</td>
           </tr>
           <tr>
-            <td><code>Agent:InternalDir</code></td>
+            <td><code>Folders:Internal</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Name of remoting's metadata folder inside the work directory (<code>-internalDir</code>): one name of letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, at most 64 characters. Empty = remoting's own <code>remoting</code>.</td>
           </tr>
           <tr>
-            <td><code>Agent:FailIfWorkDirIsMissing</code></td>
+            <td><code>Remoting:FailIfWorkDirIsMissing</code></td>
             <td>No</td>
             <td><code>false</code></td>
             <td><code>true</code> passes <code>-failIfWorkDirIsMissing</code>, and the service stops without starting the agent when <code>work\</code> or remoting's internal folder in it is missing (e.g. an unmounted volume) instead of starting it in a fresh, empty one.</td>
           </tr>
           <tr>
-            <td><code>Agent:NoReconnectAfter</code></td>
+            <td><code>Remoting:NoReconnectAfter</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Stop reconnecting after this long without a connection (<code>-noReconnectAfter</code>): a number with <code>ns</code>, <code>ms</code>, <code>s</code>, <code>m</code>, <code>h</code> or <code>d</code> (<code>30m</code>, <code>12h</code>), or ISO-8601 (<code>PT30M</code>), at least one minute. Empty = reconnect for ever. Fixed <code>Connection:Method</code> only; ignored with a warning in <code>Auto</code>.</td>
+            <td>Stop reconnecting after this long without a connection (<code>-noReconnectAfter</code>): a number with <code>ns</code>, <code>ms</code>, <code>s</code>, <code>m</code>, <code>h</code> or <code>d</code> (<code>30m</code>, <code>12h</code>), or ISO-8601 (<code>PT30M</code>), at least one minute. Empty = reconnect for ever. Fixed <code>Inbound:Method</code> only; ignored with a warning in <code>Auto</code>.</td>
           </tr>
           <tr>
-            <td><code>Agent:JarCacheDirectory</code></td>
+            <td><code>Folders:JarCache</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Folder for the jars the controller sends the agent (<code>-jar-cache</code>). Empty = remoting's default. Relative = under the data directory.</td>
           </tr>
           <tr>
-            <td><code>Agent:TempDirectory</code></td>
+            <td><code>Folders:Temp</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Temp folder for the agent JVM (<code>-Djava.io.tmpdir</code>) and its build steps (<code>TEMP</code>/<code>TMP</code>). Empty = the service account's. Relative = under the data directory; at each service start, when it is a folder of its own there, what an earlier run left in it is moved aside and deleted in the background once the agent is running, so the agent starts in an empty folder and the start does not wait for the delete.</td>
           </tr>
           <tr>
-            <td><code>Agent:HomeDirectory</code></td>
+            <td><code>Folders:Home</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
             <td>Home folder of the agent JVM (<code>-Duser.home</code>), where build tools keep <code>.m2</code>, <code>.gradle</code> and the like. Empty = the service account's profile. Relative = under the data directory.</td>
           </tr>
           <tr>
-            <td><code>Agent:RemotingLogFile</code></td>
+            <td><code>Remoting:LogFile</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Remoting's own log file (<code>-agentLog</code>), replacing its <code>work\remoting\logs</code>. Relative = under the data directory. The service keeps <code>Logging:RetainedLogs</code> earlier runs' files (<code>NAME.1.EXT</code>, &hellip;), since remoting truncates it at each start. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td>Remoting's own log file (<code>-agentLog</code>), replacing its <code>work\remoting\logs</code>. Relative = under the data directory. The service keeps <code>Logging:Retained</code> earlier runs' files (<code>NAME.1.EXT</code>, &hellip;), since remoting truncates it at each start. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:LoggingConfig</code></td>
+            <td><code>Remoting:LoggingConfig</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>A <code>java.util.logging</code> properties file for the agent (<code>-loggingConfig</code>); must exist and, on Windows, be owned by SYSTEM, Administrators or the service account. Without it, <code>Logging:DebugMode</code> = <code>true</code> makes remoting log at <code>FINE</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td>A <code>java.util.logging</code> properties file for the agent (<code>-loggingConfig</code>); must exist and, on Windows, be owned by SYSTEM, Administrators or the service account. Without it, <code>Logging:Level</code> = <code>Debug</code> makes remoting log at <code>FINE</code>. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:PriorityClass</code></td>
+            <td><code>Limits:Priority</code></td>
             <td>No</td>
             <td><code>Normal</code></td>
             <td><code>Normal</code>, <code>BelowNormal</code> or <code>Idle</code>: the CPU priority of the agent and every build process it starts. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:JobMemoryLimitMb</code></td>
+            <td><code>Limits:MemoryMb</code></td>
             <td>No</td>
             <td><code>0</code></td>
             <td>Memory cap, in MB, for the agent and all its build processes together (a Windows job object). <code>0</code> = none, else at least 64; the 32-bit (x86) package caps it at 4095, the most a 32-bit job object can hold. An allocation over it fails, which can end a build or the agent; the service logs when the cap was reached. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:CpuRatePercent</code></td>
+            <td><code>Limits:CpuPercent</code></td>
             <td>No</td>
             <td><code>0</code></td>
             <td>Hard CPU cap for the same process tree, 1&ndash;100 (percent of the whole machine), the agent itself included. <code>0</code> = none. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
-            <td><code>Agent:AutoUpdateJar</code></td>
+            <td><code>JarUpdate:Enabled</code></td>
             <td>No</td>
             <td><code>true</code></td>
-            <td>Picks up a new <code>agent.jar</code> (after a Jenkins upgrade) without a service restart. A running agent asks the controller every <code>Agent:JarCheckIntervalMinutes</code> whether its jar changed (headers only, nothing is downloaded). Once it has, and no build process has run under the agent for <code>Agent:JarUpdateIdleMinutes</code>, the agent is stopped as a service stop would stop it, the new jar is downloaded and the agent started again. Idleness is read from the agent&rsquo;s process tree: Jenkins keeps executor state on the controller, so a build step that runs entirely inside the agent&rsquo;s JVM (a JGit checkout, <code>writeFile</code>) is not seen. Without it the new jar is used at the next service start. Ignored, with a warning, when <code>Connection:Url</code> is plain <code>http</code>: like Jenkins&rsquo; own Windows services (JENKINS-39237), a running agent is only moved onto a new jar fetched over HTTPS.</td>
+            <td>Picks up a new <code>agent.jar</code> (after a Jenkins upgrade) without a service restart. A running agent asks the controller every <code>JarUpdate:CheckEvery</code> whether its jar changed (headers only, nothing is downloaded). Once it has, and no build process has run under the agent for <code>JarUpdate:IdleFor</code>, the agent is stopped as a service stop would stop it, the new jar is downloaded and the agent started again. Idleness is read from the agent&rsquo;s process tree: Jenkins keeps executor state on the controller, so a build step that runs entirely inside the agent&rsquo;s JVM (a JGit checkout, <code>writeFile</code>) is not seen. Without it the new jar is used at the next service start. Ignored, with a warning, when <code>Url</code> is plain <code>http</code>: like Jenkins&rsquo; own Windows services (JENKINS-39237), a running agent is only moved onto a new jar fetched over HTTPS.</td>
           </tr>
           <tr>
-            <td><code>Agent:JarCheckIntervalMinutes</code></td>
+            <td><code>JarUpdate:CheckEvery</code></td>
             <td>No</td>
-            <td><code>15</code></td>
-            <td>How often a running agent checks for a new <code>agent.jar</code>, 1&ndash;10080 minutes.</td>
+            <td><code>15m</code></td>
+            <td>How often a running agent checks for a new <code>agent.jar</code>, a duration from 1 minute to 7 days.</td>
           </tr>
           <tr>
-            <td><code>Agent:JarUpdateIdleMinutes</code></td>
+            <td><code>JarUpdate:IdleFor</code></td>
             <td>No</td>
-            <td><code>30</code></td>
-            <td>How long no build process may have run under the agent before it restarts onto a new <code>agent.jar</code>, 0&ndash;10080 minutes (<code>0</code> = as soon as none is running).</td>
+            <td><code>30m</code></td>
+            <td>How long no build process may have run under the agent before it restarts onto a new <code>agent.jar</code>, a duration up to 7 days (<code>0</code> = as soon as none is running).</td>
           </tr>
           <tr>
-            <td><code>Hardening:SanitizeEnvironment</code></td>
+            <td><code>Environment:Sanitize</code></td>
             <td>No</td>
             <td><code>true</code></td>
             <td>Launch the Java agent with a deny-by-default environment (curated allow-list only), preventing the service's environment block from leaking into pipeline scripts. See <a href="#env-sanitization">Environment sanitization</a>.</td>
           </tr>
           <tr>
-            <td><code>Hardening:AllowedEnvironmentVariables</code></td>
+            <td><code>Environment:Allowed</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Extra environment variable names (semicolon/comma-separated, case-insensitive) to pass through to the agent when <code>Hardening:SanitizeEnvironment</code> is on. Example: <code>GRADLE_USER_HOME;MAVEN_OPTS</code>.</td>
+            <td>Extra environment variable names (a list, case-insensitive) to pass through to the agent when <code>Environment:Sanitize</code> is on. Example: <code>["GRADLE_USER_HOME", "MAVEN_OPTS"]</code>.</td>
           </tr>
           <tr>
-            <td><code>Hardening:ExternalDllExeProtection</code></td>
+            <td><code>ExternalDllExeProtection</code></td>
             <td>No</td>
             <td><code>All</code></td>
             <td>Which image-load process mitigations the service applies to itself: <code>All</code> (default), <code>Off</code>, or a comma-separated list of <code>BlockRemoteDlls</code>, <code>BlockLowLabelDlls</code>, <code>PreferSystem32Dlls</code> (any order, any case). <code>BlockLowLabelDlls, PreferSystem32Dlls</code> drops only the network-DLL block. A value written by an earlier version (digits such as <code>111</code>/<code>011</code>, or <code>Full</code> / <code>AllowNetworkImages</code>) is read with a warning and rewritten on upgrade, and so is the setting's earlier name, <code>ProcessMitigations</code>; any other value fails the start. <strong>These policies are inherited by the build tree</strong> &mdash; see <a href="#process-mitigations">Process mitigations</a>.</td>
           </tr>
           <tr>
-            <td><code>Logging:DebugMode</code></td>
+            <td><code>Logging:Level</code></td>
             <td>No</td>
-            <td><code>false</code></td>
-            <td><code>true</code> to enable debug-level logging, <code>false</code> to disable. <strong>Applied live</strong> &mdash; editing this in <code>appsettings.json</code> takes effect within seconds, with no service restart. See <a href="#live-debug">Turning debug logging on without a restart</a>.</td>
+            <td><code>Information</code></td>
+            <td><code>Debug</code> for verbose service and agent output, <code>Information</code> for the normal level. <strong>Applied live</strong> &mdash; editing this in <code>appsettings.json</code> takes effect within seconds, with no service restart. See <a href="#live-debug">Turning debug logging on without a restart</a>.</td>
           </tr>
           <tr>
-            <td><code>Logging:CompactLog</code></td>
+            <td><code>Logging:Compact</code></td>
             <td>No</td>
             <td><code>false</code></td>
             <td><code>true</code> to write CLEF (Compact Log Event Format) JSON to <code>agent.clef</code> instead of human-readable <code>agent.log</code>.</td>
           </tr>
           <tr>
-            <td><code>Logging:RetainedLogs</code></td>
+            <td><code>Logging:Retained</code></td>
             <td>No</td>
             <td><code>3</code></td>
             <td>Number of rolled log files to keep, at least <code>1</code> (also the number of remoting log files kept). Oldest are permanently deleted (skips recycle bin).</td>
           </tr>
           <tr>
-            <td><code>Remoting:SocketTimeoutMs</code></td>
+            <td><code>Remoting:SocketTimeout</code></td>
             <td>No</td>
-            <td><code>1800000</code></td>
-            <td>The agent's socket read timeout in ms (<code>-Dhudson.remoting.Engine.socketTimeout</code>); passed only when changed. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
+            <td><code>30m</code></td>
+            <td>The agent's socket read timeout, a duration (<code>-Dhudson.remoting.Engine.socketTimeout</code>); passed only when changed. See <a href="#connection-options">Connection, logging and resource options</a>.</td>
           </tr>
           <tr>
             <td><code>Remoting:FailOnSocketTimeout</code></td>
@@ -403,10 +392,10 @@
             <td>Maximum consecutive agent <em>crashes</em> before the watchdog gives up and stops the service (so Windows Service Recovery / SCM can act, instead of leaving a dead agent behind a still-running service). A controller that is merely unreachable is retried indefinitely and does <strong>not</strong> count toward this limit. <code>0</code> = infinite (recommended). A negative value fails the start.</td>
           </tr>
           <tr>
-            <td><code>Service:StopTimeoutSeconds</code></td>
+            <td><code>Service:StopTimeout</code></td>
             <td>No</td>
-            <td><code>10</code></td>
-            <td>How long a stop waits, after sending the agent CTRL+C, for it and the build processes it started to exit before killing what is left; <code>0</code>&ndash;<code>600</code>, <code>0</code> = kill at once without a signal. Also sets the SCM pre-shutdown timeout (this value + 15&nbsp;s), so a reboot gets the same graceful stop. Out of range fails the start. See <a href="#graceful-stop">Graceful stop</a>.</td>
+            <td><code>10s</code></td>
+            <td>How long a stop waits, after sending the agent CTRL+C, for it and the build processes it started to exit before killing what is left; a duration of whole seconds up to <code>600s</code>, <code>0</code> = kill at once without a signal. Also sets the SCM pre-shutdown timeout (this value + 15&nbsp;s), so a reboot gets the same graceful stop. Out of range fails the start. See <a href="#graceful-stop">Graceful stop</a>.</td>
           </tr>
           <tr>
             <td><code>Service:DelayedAutoStart</code></td>
@@ -418,108 +407,67 @@
             <td><code>Service:Dependencies</code></td>
             <td>No</td>
             <td><em>(empty)</em></td>
-            <td>Services SCM must start before this one (e.g. a VPN client, or the service behind a mapped drive the builds use), separated by <code>;</code> or <code>,</code>. Each must exist, or <code>configure-recovery</code> (and so the install) fails naming it. Empty = none. Applied by <a href="#cli-configure-recovery"><code>configure-recovery</code></a>.</td>
+            <td>Services SCM must start before this one (e.g. a VPN client, or the service behind a mapped drive the builds use), a list of service names. Each must exist, or <code>configure-recovery</code> (and so the install) fails naming it. Empty = none. Applied by <a href="#cli-configure-recovery"><code>configure-recovery</code></a>.</td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <h2 id="json-format">JSON Format</h2>
+    <p>A fresh install writes only what the installer was given. Everything else reads as the release default, so a typical file is short:</p>
     <pre data-lang="json"><code>{
-  "Jenkins": {
-    "Connection": {
-      "Url": "https://jenkins.example.com:8443",
-      "Method": "Auto",
-      "AgentName": "",
-      "ControllerCertThumbprint": "",
-      "Proxy": "",
-      "ProxyBypass": "",
-      "ProxyUsername": "",
-      "ProxyPassword": "",
-      "Tunnel": "",
-      "CaCertificate": "",
-      "WebSocketHeaders": "",
-      "Direct": "",
-      "InstanceIdentity": "",
-      "JnlpUrl": "",
-      "HttpUsername": "",
-      "HttpPassword": ""
-    },
-    "Secret": {
-      "Value": "your-agent-secret-here",
-      "Mode": "Unprotected",
-      "DpapiScope": "Machine",
-      "ViaFile": true
-    },
-    "Agent": {
-      "JavaPath": "",
-      "CustomArguments": "",
-      "JvmArguments": "",
-      "DataDirectory": "",
-      "UseWindowsTrustStore": true,
-      "UseConnectionProxy": true,
-      "PassProxyCredentials": false,
-      "MaxHeap": "",
-      "ExitOnOutOfMemory": false,
-      "HeapDumpOnOutOfMemory": false,
-      "Encoding": "UTF-8",
-      "InternalDir": "",
-      "FailIfWorkDirIsMissing": false,
-      "NoReconnectAfter": "",
-      "JarCacheDirectory": "",
-      "TempDirectory": "",
-      "HomeDirectory": "",
-      "RemotingLogFile": "",
-      "LoggingConfig": "",
-      "PriorityClass": "Normal",
-      "JobMemoryLimitMb": 0,
-      "CpuRatePercent": 0,
-      "AutoUpdateJar": true,
-      "JarCheckIntervalMinutes": 15,
-      "JarUpdateIdleMinutes": 30
-    },
-    "Hardening": {
-      "SanitizeEnvironment": true,
-      "AllowedEnvironmentVariables": "",
-      "ExternalDllExeProtection": "All"
-    },
-    "Logging": {
-      "DebugMode": false,
-      "CompactLog": false,
-      "RetainedLogs": 3
-    },
-    "Remoting": {
-      "SocketTimeoutMs": 1800000,
-      "FailOnSocketTimeout": false,
-      "DisableNioChannelHub": false
-    },
-    "Recovery": {
-      "MaxRetries": 0
-    },
-    "Service": {
-      "StopTimeoutSeconds": 10,
-      "DelayedAutoStart": false,
-      "Dependencies": ""
-    }
+  "$schema": "https://jenkinsasservice.machlev.org/schema/v2.json",
+  "Version": 2,
+  "Url": "https://jenkins.example.com:8443",
+  "Secret": "dpapi:AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA...",
+  "Proxy": { "Url": "http://proxy.corp:3128", "Bypass": ["*.corp", "10.0.0.0/8"] },
+  "Jvm": { "MaxHeap": "1g", "OnOutOfMemory": "Exit" },
+  "Logging": { "Level": "Debug" }
+}</code></pre>
+    <p>Every group, with its keys at their defaults (<code>null</code> is the same as leaving a key out):</p>
+    <pre data-lang="json"><code>{
+  "$schema": "https://jenkinsasservice.machlev.org/schema/v2.json",
+  "Version": 2,
+  "Mode": "Inbound",
+  "Url": "https://jenkins.example.com:8443",
+  "AgentName": null,
+  "Secret": "your-agent-secret-here",
+  "ControllerCertThumbprint": null,
+  "CaCertificate": null,
+  "ExternalDllExeProtection": "All",
+  "Proxy": { "Url": null, "Bypass": [], "Username": null, "Password": null, "ForAgent": true, "PassCredentials": false },
+  "HttpAuth": { "Username": null, "Password": null },
+  "Inbound": {
+    "Method": "Auto", "Tunnel": null, "Direct": null, "InstanceIdentity": null,
+    "JnlpUrl": null, "WebSocketHeaders": null, "SecretViaFile": true
   },
-  "Telemetry": {
-    "Enabled": false,
-    "OtlpEndpoint": "http://localhost:4317",
-    "ServiceName": "JenkinsAsService"
-  }
+  "Jvm": { "Path": null, "Arguments": [], "MaxHeap": null, "OnOutOfMemory": "Off", "Encoding": "UTF-8" },
+  "TrustStore": { "Type": "Windows-ROOT-Auto", "Path": null },
+  "Remoting": {
+    "Arguments": [], "FailIfWorkDirIsMissing": false, "NoReconnectAfter": null, "LogFile": null,
+    "LoggingConfig": null, "SocketTimeout": "30m", "FailOnSocketTimeout": false, "DisableNioChannelHub": false
+  },
+  "Folders": { "Data": null, "JarCache": null, "Temp": null, "Home": null, "Internal": null },
+  "Limits": { "Priority": "Normal", "MemoryMb": 0, "CpuPercent": 0 },
+  "JarUpdate": { "Enabled": true, "CheckEvery": "15m", "IdleFor": "30m" },
+  "Environment": { "Sanitize": true, "Allowed": [] },
+  "Logging": { "Level": "Information", "Compact": false, "Retained": 3 },
+  "Recovery": { "MaxRetries": 0 },
+  "Service": { "StopTimeout": "10s", "DelayedAutoStart": false, "Dependencies": [] },
+  "Telemetry": { "Enabled": false, "OtlpEndpoint": null, "ServiceName": "JenkinsAsService" }
 }</code></pre>
 
     <div class="callout callout-tip">
       <div class="callout-title">Tip</div>
-      <p><code>Connection:AgentName</code> defaults to the machine hostname if left empty. This is usually the correct value unless the Jenkins node name differs from the hostname.</p>
+      <p><code>AgentName</code> defaults to the machine hostname if left empty. This is usually the correct value unless the Jenkins node name differs from the hostname.</p>
     </div>
 
     <h2 id="validation-flow">Validation Flow</h2>
     <pre class="mermaid">flowchart TD
     A["Read appsettings.json"] --> B["Bind to ServiceSettings via IOptions"]
-    B --> C{Connection:Url filled?}
+    B --> C{Url filled?}
     C -->|No| D[Log error &amp; stop]
-    C -->|Yes| E{Secret:Value filled?}
+    C -->|Yes| E{Secret filled?}
     E -->|No| D
     E -->|Yes| F["Parse URL via System.Uri"]
     F --> G{Port written explicitly?}
@@ -532,15 +480,15 @@
     <h2 id="java-path-resolution">Java Path Resolution</h2>
     <p>The service resolves the Java executable in this order:</p>
     <ol>
-      <li>Use <code>Agent:JavaPath</code> from config if set and <code>java.exe</code> exists at that path</li>
+      <li>Use <code>Jvm:Path</code> from config if set and <code>java.exe</code> exists at that path</li>
       <li>Fall back to <code>JAVA_HOME</code> environment variable root</li>
       <li>Fall back to <code>JAVA_HOME\bin</code></li>
       <li>If none work &rarr; log error and stop</li>
     </ol>
-    <p>When <code>Agent:JavaPath</code> is set but has no <code>java.exe</code> and <code>JAVA_HOME</code> supplies one, the service starts on that JDK and logs a warning naming the folder it used. Point <code>Agent:JavaPath</code> at the folder that contains <code>java.exe</code> to clear it.</p>
+    <p>When <code>Jvm:Path</code> is set but has no <code>java.exe</code> and <code>JAVA_HOME</code> supplies one, the service starts on that JDK and logs a warning naming the folder it used. Point <code>Jvm:Path</code> at the folder that contains <code>java.exe</code> to clear it.</p>
 
     <h2 id="url-validation">URL Validation</h2>
-    <p>The <code>Connection:Url</code> is parsed using <code>System.Uri</code>:</p>
+    <p>The <code>Url</code> is parsed using <code>System.Uri</code>:</p>
     <ul>
       <li>Must be a valid absolute URI (parse failure &rarr; a clear configuration error)</li>
       <li>The port must be written explicitly in the URL. A URL with no port is rejected; an explicitly-specified port is accepted even when it equals the scheme default (e.g. <code>:443</code>), so a reverse-proxied controller on the standard HTTPS port works. The check is scheme-agnostic &mdash; a non-HTTPS URL is not rejected here, only warned (see below).</li>
@@ -549,25 +497,25 @@
     <p>The same rule, stated once in code, is applied by <code>update-secret</code> <em>before</em> it writes a URL, together with a TCP reachability check &mdash; see <a href="#input-verification">Input verification</a>. A URL the service would refuse at startup can therefore no longer be installed.</p>
 
     <h2 id="connection-mode">Connection Mode (Inbound or SSH)</h2>
-    <p><code>Connection:Mode</code> decides who starts the agent. It is separate from <code>Connection:Method</code>, which only chooses the inbound transport.</p>
+    <p><code>Mode</code> decides who starts the agent. It is separate from <code>Inbound:Method</code>, which only chooses the inbound transport.</p>
     <ul>
       <li><strong><code>Inbound</code></strong> <em>(default)</em>: everything else on this page. The service downloads <code>agent.jar</code>, starts it, and supervises it.</li>
-      <li><strong><code>Ssh</code></strong>: the controller connects to OpenSSH Server on this machine (SSH Build Agents plugin) and starts <code>remoting.jar</code> in its own SSH session. The service does not download, launch or supervise anything. It checks every minute that the <code>sshd</code> service is installed and running and that <code>java.exe</code> is under <code>Agent:JavaPath</code> (if blank, under <code>JAVA_HOME</code>). Each problem is logged once, as a warning, to the service log and the Application event log. Its recovery is logged once to the service log only (the event log receives warnings and errors). Neither problem stops the service, because the controller retries the SSH launch itself. A configuration the validator refuses still stops the service with a failure exit code.</li>
+      <li><strong><code>Ssh</code></strong>: the controller connects to OpenSSH Server on this machine (SSH Build Agents plugin) and starts <code>remoting.jar</code> in its own SSH session. The service does not download, launch or supervise anything. It checks every minute that the <code>sshd</code> service is installed and running and that <code>java.exe</code> is under <code>Jvm:Path</code> (if blank, under <code>JAVA_HOME</code>). Each problem is logged once, as a warning, to the service log and the Application event log. Its recovery is logged once to the service log only (the event log receives warnings and errors). Neither problem stops the service, because the controller retries the SSH launch itself. A configuration the validator refuses still stops the service with a failure exit code.</li>
     </ul>
-    <p>In <code>Ssh</code> mode, the startup rules skip <code>Connection:Url</code>, <code>Secret:*</code> and the inbound-only settings. A value of the wrong type (for example an unknown <code>Secret:Mode</code>) is still refused in any setting, as in Inbound mode. Switching back with <code>--merge --connection-mode Inbound</code> first runs every startup check Inbound mode applies on the resulting settings, so a stored value Ssh mode never checked is refused before anything is written. It also needs a URL (stored or given with <code>--url</code>) and a stored secret. An upgrade keeps an <code>Ssh</code> config that has no secret. A fresh MSI install sets the mode with <code>JENKINS_CONNECTION_MODE</code> and configures OpenSSH Server itself; see <a href="installation.html#ssh-mode">SSH mode</a> in the installation guide. To switch an existing install, run <code>update-secret --silent --merge --connection-mode Ssh</code> (alias <code>--cm</code>), then <code>JenkinsAsService.exe setup-ssh --key "&lt;controller .pub line&gt;"</code> as an administrator (<code>--account</code>, <code>--shell</code>, <code>--firewall</code> as in the guide), then restart the service. <code>remove-ssh</code> undoes <code>setup-ssh</code>.</p>
+    <p>In <code>Ssh</code> mode, the startup rules skip <code>Url</code>, <code>Secret:*</code> and the inbound-only settings. A value of the wrong type (for example an unknown <code>Inbound:Method</code>) is still refused in any setting, as in Inbound mode. Switching back with <code>--merge --connection-mode Inbound</code> first runs every startup check Inbound mode applies on the resulting settings, so a stored value Ssh mode never checked is refused before anything is written. It also needs a URL (stored or given with <code>--url</code>) and a stored secret. An upgrade keeps an <code>Ssh</code> config that has no secret. A fresh MSI install sets the mode with <code>JENKINS_CONNECTION_MODE</code> and configures OpenSSH Server itself; see <a href="installation.html#ssh-mode">SSH mode</a> in the installation guide. To switch an existing install, run <code>update-secret --silent --merge --connection-mode Ssh</code> (alias <code>--cm</code>), then <code>JenkinsAsService.exe setup-ssh --key "&lt;controller .pub line&gt;"</code> as an administrator (<code>--account</code>, <code>--shell</code>, <code>--firewall</code> as in the guide), then restart the service. <code>remove-ssh</code> undoes <code>setup-ssh</code>.</p>
     <div class="callout callout-warning">
       <div class="callout-title">What SSH mode gives up</div>
       <p>The agent runs as the SSH login account, in that account's session, so none of the service's protections apply to it:</p>
       <ul>
         <li><strong>Virtual account:</strong> the agent runs as a real local or domain user with a password or key, not as <code>NT SERVICE\JenkinsAsService</code>.</li>
         <li><strong>Secret protection:</strong> no agent secret is used, so DPAPI, TPM, Credential Manager and secret-off-argv do not apply. Authentication is the controller's SSH key in <code>authorized_keys</code>.</li>
-        <li><strong>Process hardening:</strong> <code>Hardening:ExternalDllExeProtection</code> image-load mitigations and environment sanitization are not applied to the agent, because it is a child of <code>sshd</code>.</li>
+        <li><strong>Process hardening:</strong> <code>ExternalDllExeProtection</code> image-load mitigations and environment sanitization are not applied to the agent, because it is a child of <code>sshd</code>.</li>
         <li><strong>Auto-recovery:</strong> there is no watchdog, transport fallback, live <code>agent.jar</code> update, runaway-agent guard or graceful stop. Reconnecting is left to the controller's launcher retry settings.</li>
       </ul>
     </div>
 
     <h2 id="connection-method">Connection Method</h2>
-    <p><code>Connection:Method</code> selects the transport the inbound agent uses to reach the controller:</p>
+    <p><code>Inbound:Method</code> selects the transport the inbound agent uses to reach the controller:</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -595,39 +543,39 @@
     </div>
 
     <h2 id="secret-protection-modes">Secret Protection Modes</h2>
-    <p><code>Secret:Mode</code> controls how the <code>Secret:Value</code> is stored and resolved at runtime.</p>
+    <p>The scheme at the start of <code>Secret</code> says how it is stored and resolved at runtime; <code>Proxy:Password</code>, <code>HttpAuth:Password</code> and <code>Inbound:WebSocketHeaders</code> take the same schemes, each on its own. The scheme is case-insensitive. A version 1 file&rsquo;s <code>Secret:Mode</code> and <code>Secret:DpapiScope</code> become the scheme on upgrade.</p>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Mode</th>
-            <th><code>Secret:Value</code> field contains</th>
+            <th>Scheme (<code>--mode</code>)</th>
+            <th>Rest of the value</th>
             <th>How resolved</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><code>Unprotected</code></td>
-            <td>Plaintext secret</td>
+            <td>none or <code>plain:</code> (<code>Unprotected</code>)</td>
+            <td>Plaintext secret; <code>plain:</code> is needed only when the secret itself starts like a scheme</td>
             <td>Returned as-is</td>
           </tr>
           <tr>
-            <td><code>Dpapi</code></td>
+            <td><code>dpapi:</code> / <code>dpapi-user:</code> (<code>Dpapi</code>)</td>
             <td>Base64-encoded DPAPI ciphertext</td>
             <td><code>ProtectedData.Unprotect</code> (non-portable; <code>Machine</code> or <code>User</code> scope &mdash; see <a href="#dpapi-scope">below</a>)</td>
           </tr>
           <tr>
-            <td><code>Tpm</code></td>
+            <td><code>tpm:</code> (<code>Tpm</code>)</td>
             <td>Base64-encoded RSA ciphertext (TPM-resident key)</td>
             <td><code>RSACng</code> decrypt via the Platform Crypto Provider &mdash; see <a href="#tpm-mode">below</a></td>
           </tr>
           <tr>
-            <td><code>EnvironmentVariable</code></td>
+            <td><code>env:</code> (<code>EnvironmentVariable</code>)</td>
             <td>Name of a system env var (default: <code>JENKINS_SECRET</code>)</td>
             <td><code>Environment.GetEnvironmentVariable(..., Machine)</code> &mdash; machine environment variables are readable by every local user and process, so the service logs a warning at startup and <code>update-secret</code> prints one</td>
           </tr>
           <tr>
-            <td><code>CredentialManager</code></td>
+            <td><code>credman:</code> (<code>CredentialManager</code>)</td>
             <td>Windows Credential Manager target name</td>
             <td><code>CredentialManager.GetCredentials(targetName).Password</code></td>
           </tr>
@@ -641,7 +589,7 @@
     </div>
 
     <h3 id="dpapi-scope">DPAPI Scope (Machine vs. User)</h3>
-    <p>When <code>Secret:Mode</code> is <code>Dpapi</code>, <code>Secret:DpapiScope</code> chooses which key protects the secret:</p>
+    <p>DPAPI has two scopes: <code>dpapi:</code> is machine scope and <code>dpapi-user:</code> user scope (<code>update-secret --dpapi-scope</code>):</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -653,12 +601,12 @@
         </thead>
         <tbody>
           <tr>
-            <td><code>Machine</code> (default)</td>
+            <td><code>dpapi:</code> &mdash; <code>Machine</code> (default)</td>
             <td>Any process on the machine</td>
             <td>None &mdash; works regardless of which identity wrote the secret</td>
           </tr>
           <tr>
-            <td><code>User</code></td>
+            <td><code>dpapi-user:</code> &mdash; <code>User</code></td>
             <td>Only the identity that encrypted it</td>
             <td>The secret <strong>must be written by the service account</strong> (see below)</td>
           </tr>
@@ -675,9 +623,9 @@
     </div>
 
     <h3 id="tpm-mode">TPM 2.0 mode</h3>
-    <p><code>Secret:Mode: Tpm</code> encrypts the secret with a non-exportable RSA-2048 key held inside the machine's TPM, via the Microsoft <strong>Platform Crypto Provider</strong>. Unlike DPAPI machine-scope &mdash; whose key is software-derivable by any local admin/SYSTEM &mdash; the TPM private key never leaves the chip, so the ciphertext is bound to this physical machine and cannot be exfiltrated even by a full administrator.</p>
+    <p><code>tpm:</code> (<code>--mode Tpm</code>) encrypts the secret with a non-exportable RSA-2048 key held inside the machine's TPM, via the Microsoft <strong>Platform Crypto Provider</strong>. Unlike DPAPI machine-scope &mdash; whose key is software-derivable by any local admin/SYSTEM &mdash; the TPM private key never leaves the chip, so the ciphertext is bound to this physical machine and cannot be exfiltrated even by a full administrator.</p>
     <ul>
-      <li><strong>Protect:</strong> the elevated installer (or <code>update-secret</code>) creates a persistent machine-scoped key (<code>JenkinsAsService-AgentSecret</code>) and RSA-OAEP-SHA256 encrypts the secret into <code>Secret:Value</code>.</li>
+      <li><strong>Protect:</strong> the elevated installer (or <code>update-secret</code>) creates a persistent machine-scoped key (<code>JenkinsAsService-AgentSecret</code>) and RSA-OAEP-SHA256 encrypts the secret into <code>Secret</code>.</li>
       <li><strong>Resolve:</strong> the service opens the same TPM key and decrypts. Because the key is created by SYSTEM but used by the low-privilege service account, the installer grants that account <em>use</em>-rights on the key &mdash; pass <code>--service-account</code> to <code>update-secret</code> (the MSI does this automatically). An upgrade that changes the service account adds the new account to the key and keeps the previous one, so a rolled-back upgrade still decrypts; re-run <code>update-secret --mode Tpm --service-account</code> to drop the old grant.</li>
     </ul>
     <div class="callout callout-note">
@@ -699,14 +647,14 @@
     </div>
 
     <h3 id="cert-pinning">Certificate Pinning</h3>
-    <p>Set <code>Connection:ControllerCertThumbprint</code> to the SHA-256 thumbprint of the Jenkins controller's TLS certificate to defend against a MITM that presents a different but chain-trusted certificate (e.g. a rogue internal CA). When set, the <code>agent.jar</code> download accepts the connection <strong>only</strong> if the server certificate's thumbprint matches &mdash; the pin replaces chain trust. Separators (colons, spaces, dashes) and case are ignored. The value must be the <strong>SHA-256</strong> thumbprint, 64 hex digits: anything else (a SHA-1 thumbprint, which is what the Windows certificate dialog shows, or a typo) fails the service start and is refused by <code>update-secret --thumbprint</code>, naming the setting. It used to be accepted and then matched no certificate, so every download failed as if the controller were unreachable.</p>
+    <p>Set <code>ControllerCertThumbprint</code> to the SHA-256 thumbprint of the Jenkins controller's TLS certificate to defend against a MITM that presents a different but chain-trusted certificate (e.g. a rogue internal CA). When set, the <code>agent.jar</code> download accepts the connection <strong>only</strong> if the server certificate's thumbprint matches &mdash; the pin replaces chain trust. Separators (colons, spaces, dashes) and case are ignored. The value must be the <strong>SHA-256</strong> thumbprint, 64 hex digits: anything else (a SHA-1 thumbprint, which is what the Windows certificate dialog shows, or a typo) fails the service start and is refused by <code>update-secret --thumbprint</code>, naming the setting. It used to be accepted and then matched no certificate, so every download failed as if the controller were unreachable.</p>
     <div class="callout callout-note">
       <div class="callout-title">Scope of the pin</div>
-      <p>This pins the <strong>.NET <code>agent.jar</code> download only</strong>. The Java agent's own control-channel TLS is handled by the JVM, not .NET. To pin that connection as well, pass the controller certificate to the agent via <code>Agent:CustomArguments</code> (the Jenkins remoting agent accepts <code>-cert &lt;PEM&gt;</code>).</p>
+      <p>This pins the <strong>.NET <code>agent.jar</code> download only</strong>. The Java agent's own control-channel TLS is handled by the JVM, not .NET. To pin that connection as well, pass the controller certificate to the agent via <code>Remoting:Arguments</code> (the Jenkins remoting agent accepts <code>-cert &lt;PEM&gt;</code>).</p>
     </div>
 
     <h3 id="proxy">Proxy</h3>
-    <p><code>Connection:Proxy</code> controls how the service reaches the controller to fetch <code>agent.jar</code> and, with <code>Agent:UseConnectionProxy</code> on, how the Java agent itself does (see <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>):</p>
+    <p><code>Proxy:Url</code> controls how the service reaches the controller to fetch <code>agent.jar</code> and, with <code>Proxy:ForAgent</code> on, how the Java agent itself does (see <a href="#agent-tls-proxy">Agent TLS trust and proxy</a>):</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -723,19 +671,19 @@
           </tr>
           <tr>
             <td><code>proxy.example.com:8080</code><br><code>http://proxy.example.com:8080</code></td>
-            <td>Use this proxy. A bare <code>host:port</code> is accepted and assumed <code>http</code>. A malformed value fails at <strong>startup</strong> with a clear message rather than looking like an unreachable controller later. <strong>Credentials in the address are refused</strong> (<code>http://user:pass@proxy:8080</code> fails with "must not contain credentials"): they would sit in <code>appsettings.json</code> in clear text and end up in the agent's JVM flags. Use <code>Connection:ProxyUsername</code> / <code>ProxyPassword</code>, which are stored protected. This is a tightening: a config that carried them now fails at service start.</td>
+            <td>Use this proxy. A bare <code>host:port</code> is accepted and assumed <code>http</code>. A malformed value fails at <strong>startup</strong> with a clear message rather than looking like an unreachable controller later. <strong>Credentials in the address are refused</strong> (<code>http://user:pass@proxy:8080</code> fails with "must not contain credentials"): they would sit in <code>appsettings.json</code> in clear text and end up in the agent's JVM flags. Use <code>Proxy:Username</code> / <code>ProxyPassword</code>, which are stored protected. This is a tightening: a config that carried them now fails at service start.</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p><code>Connection:ProxyBypass</code> lists hosts that skip an explicit proxy &mdash; semicolon- or comma-separated, with <code>*</code> wildcards, e.g. <code>*.corp.local;jenkins.internal</code>. Loopback (<code>localhost</code>, <code>127.*</code>, <code>[::1]</code>) always bypasses, the same list the agent JVM keeps direct; a dotless or same-domain host does not unless listed. The chosen proxy is logged at startup, so a misrouted download is visible in the first few lines of <code>agent.log</code>.</p>
+    <p><code>Proxy:Bypass</code> lists hosts that skip an explicit proxy &mdash; semicolon- or comma-separated, with <code>*</code> wildcards, e.g. <code>*.corp.local;jenkins.internal</code>. Loopback (<code>localhost</code>, <code>127.*</code>, <code>[::1]</code>) always bypasses, the same list the agent JVM keeps direct; a dotless or same-domain host does not unless listed. The chosen proxy is logged at startup, so a misrouted download is visible in the first few lines of <code>agent.log</code>.</p>
     <div class="callout callout-warning">
-      <div class="callout-title">The agent's own connection needs <code>Agent:UseConnectionProxy</code></div>
-      <p>The Java agent's long-lived connection to the controller is the <strong>JVM's</strong>. With <code>Agent:UseConnectionProxy</code> on (the fresh-install default) the service derives the JVM's proxy flags from these same settings. With it off (an upgraded config keeps it off) the agent ignores them, and a node whose jar downloads succeed but which never comes online is the classic symptom.</p>
+      <div class="callout-title">The agent's own connection needs <code>Proxy:ForAgent</code></div>
+      <p>The Java agent's long-lived connection to the controller is the <strong>JVM's</strong>. With <code>Proxy:ForAgent</code> on (the fresh-install default) the service derives the JVM's proxy flags from these same settings. With it off (an upgraded config keeps it off) the agent ignores them, and a node whose jar downloads succeed but which never comes online is the classic symptom.</p>
     </div>
 
     <h3 id="agent-tls-proxy">Agent TLS trust and proxy</h3>
-    <p>Two native settings shape the Java agent's command line, so the common corporate setup (an internal CA, an outbound proxy) needs nothing in <code>Agent:JvmArguments</code>. Both default to <code>false</code> in the schema, which is what an MSI upgrade adds to an existing config, so an upgraded agent launches exactly as before; a fresh install writes <code>true</code> for both.</p>
+    <p>Two native settings shape the Java agent's command line, so the common corporate setup (an internal CA, an outbound proxy) needs nothing in <code>Jvm:Arguments</code>. Both default to <code>false</code> in the schema, which is what an MSI upgrade adds to an existing config, so an upgraded agent launches exactly as before; a fresh install writes <code>true</code> for both.</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -743,45 +691,45 @@
         </thead>
         <tbody>
           <tr>
-            <td><code>Agent:UseWindowsTrustStore</code></td>
-            <td><code>-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE</code> &mdash; the JVM trusts the service identity's current-user Windows Trusted Root store, not the computer store (<code>NONE</code> stops JSSE looking for a <code>cacerts</code> file to load as that store).</td>
+            <td><code>TrustStore:Type</code></td>
+            <td><code>-Djavax.net.ssl.trustStoreType=&lt;type&gt; -Djavax.net.ssl.trustStore=NONE</code> for a Windows store &mdash; <code>Windows-ROOT-Auto</code> (the default) is passed as <code>Windows-ROOT-LOCALMACHINE</code> on Java 17.0.17, 21.0.9, 24 or later and as <code>Windows-ROOT</code> (the service identity's current-user store) otherwise. When the agent reports a certificate-trust failure (<code>PKIX path building failed</code>) with the machine store before it stabilises, it is relaunched with <code>Windows-ROOT</code>, which it keeps until the service restarts (<code>NONE</code> stops JSSE looking for a <code>cacerts</code> file to load as that store). A file type passes its <code>TrustStore:Path</code> instead of <code>NONE</code>.</td>
           </tr>
           <tr>
-            <td><code>Agent:UseConnectionProxy</code>, proxy empty</td>
+            <td><code>Proxy:ForAgent</code>, proxy empty</td>
             <td><code>-Djava.net.useSystemProxies=true</code></td>
           </tr>
           <tr>
-            <td><code>Agent:UseConnectionProxy</code>, <code>direct</code></td>
+            <td><code>Proxy:ForAgent</code>, <code>direct</code></td>
             <td>none (the JVM default is a direct connection)</td>
           </tr>
           <tr>
-            <td><code>Agent:UseConnectionProxy</code>, <code>http://host:port</code></td>
-            <td><code>-Dhttp.proxyHost -Dhttp.proxyPort -Dhttps.proxyHost -Dhttps.proxyPort</code> (port 80 if none is written), plus <code>-Dhttp.nonProxyHosts</code> from <code>ProxyBypass</code> with <code>localhost|127.*|[::1]</code> appended</td>
+            <td><code>Proxy:ForAgent</code>, <code>http://host:port</code></td>
+            <td><code>-Dhttp.proxyHost -Dhttp.proxyPort -Dhttps.proxyHost -Dhttps.proxyPort</code> (port 80 if none is written), plus <code>-Dhttp.nonProxyHosts</code> from <code>Proxy:Bypass</code> with <code>localhost|127.*|[::1]</code> appended</td>
           </tr>
           <tr>
-            <td><code>Agent:UseConnectionProxy</code>, <code>socks5://host:port</code></td>
+            <td><code>Proxy:ForAgent</code>, <code>socks5://host:port</code></td>
             <td><code>-DsocksProxyHost -DsocksProxyPort</code> (1080 if none), <code>-DsocksProxyVersion</code> (<code>4</code> for <code>socks4://</code>/<code>socks4a://</code>, else <code>5</code>) and <code>-DsocksNonProxyHosts</code></td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p><strong><code>Agent:JvmArguments</code> always wins.</strong> If it sets any property a group owns (for example your own <code>-Djavax.net.ssl.trustStore=…</code>, or <code>-Dhttps.proxyHost=…</code>), that whole group is left out and a warning says so; mixing half of yours with half of ours would produce a combination neither side asked for. Other limits, each logged as a warning at startup: the JVM has no flag for an <code>https://</code> (TLS) proxy, so none is added; a <code>ProxyBypass</code> entry the JVM cannot express (a <code>*</code> in the middle, a bare <code>*</code>) is left out of <code>nonProxyHosts</code>, so the agent proxies that host while the jar download still bypasses it. The JVM matches <code>nonProxyHosts</code> against the host name only, so an entry written with a port (<code>jenkins.corp:8443</code>) reaches the agent as its host (<code>jenkins.corp</code>): the agent bypasses the proxy for that host on every port, while the jar download still matches the port. The derived flags and their warnings are logged once at startup.</p>
-    <p><strong><code>NO_PROXY</code> for the WebSocket transport (#119).</strong> Remoting's WebSocket connection to an <code>http://</code> controller takes its proxy from <code>http.proxyHost</code> and connects directly only when the <code>NO_PROXY</code> environment variable exempts the controller host as well as <code>http.nonProxyHosts</code>; <code>nonProxyHosts</code> alone still sends it through the proxy. <code>NO_PROXY</code> entries are matched case-sensitively. So when the http proxy flags above reach the agent and the controller host is loopback or matched by <code>ProxyBypass</code>, the service also adds that host, as written in <code>Connection:Url</code>, to the agent's <code>NO_PROXY</code>. It does this after <code>Hardening:SanitizeEnvironment</code>, so there is no need to allow the variable. With <code>Hardening:SanitizeEnvironment</code> on (the default), an inherited <code>NO_PROXY</code> is removed first, so the agent and its build steps see only the controller host; add <code>NO_PROXY</code> to <code>Hardening:AllowedEnvironmentVariables</code> to keep the inherited entries. When it is kept (allowed, or sanitization off), its entries stay and the controller host is appended with the separator that value already uses. Build steps the agent starts inherit the variable too. A startup log line says when this happens.</p>
+    <p><strong><code>Jvm:Arguments</code> always wins.</strong> If it sets any property a group owns (for example your own <code>-Djavax.net.ssl.trustStore=…</code>, or <code>-Dhttps.proxyHost=…</code>), that whole group is left out and a warning says so; mixing half of yours with half of ours would produce a combination neither side asked for. Other limits, each logged as a warning at startup: the JVM has no flag for an <code>https://</code> (TLS) proxy, so none is added; a <code>Proxy:Bypass</code> entry the JVM cannot express (a <code>*</code> in the middle, a bare <code>*</code>) is left out of <code>nonProxyHosts</code>, so the agent proxies that host while the jar download still bypasses it. The JVM matches <code>nonProxyHosts</code> against the host name only, so an entry written with a port (<code>jenkins.corp:8443</code>) reaches the agent as its host (<code>jenkins.corp</code>): the agent bypasses the proxy for that host on every port, while the jar download still matches the port. The derived flags and their warnings are logged once at startup.</p>
+    <p><strong><code>NO_PROXY</code> for the WebSocket transport (#119).</strong> Remoting's WebSocket connection to an <code>http://</code> controller takes its proxy from <code>http.proxyHost</code> and connects directly only when the <code>NO_PROXY</code> environment variable exempts the controller host as well as <code>http.nonProxyHosts</code>; <code>nonProxyHosts</code> alone still sends it through the proxy. <code>NO_PROXY</code> entries are matched case-sensitively. So when the http proxy flags above reach the agent and the controller host is loopback or matched by <code>Proxy:Bypass</code>, the service also adds that host, as written in <code>Url</code>, to the agent's <code>NO_PROXY</code>. It does this after <code>Environment:Sanitize</code>, so there is no need to allow the variable. With <code>Environment:Sanitize</code> on (the default), an inherited <code>NO_PROXY</code> is removed first, so the agent and its build steps see only the controller host; add <code>NO_PROXY</code> to <code>Environment:Allowed</code> to keep the inherited entries. When it is kept (allowed, or sanitization off), its entries stay and the controller host is appended with the separator that value already uses. Build steps the agent starts inherit the variable too. A startup log line says when this happens.</p>
 
     <h3 id="proxy-credentials">Proxy credentials</h3>
-    <p><code>Connection:ProxyUsername</code> / <code>Connection:ProxyPassword</code> authenticate to an explicit proxy with HTTP Basic. Both or neither, and only with an explicit <code>Connection:Proxy</code>: anything else fails at startup and in <code>update-secret</code>, and no message ever contains either value. The password is stored the way the agent secret is (same <code>Secret:Mode</code>; under Environment Variable and Credential Manager modes it has its own names, <code>JENKINS_PROXY_PASSWORD</code> and <code>JenkinsAsService/ProxyPassword</code>, which <code>purge</code> removes for the mode <em>currently</em> configured; a store left behind by an earlier mode, as after a move from Environment Variable to DPAPI, is not touched by either the move or <code>purge</code>, so delete it by hand: <code>[Environment]::SetEnvironmentVariable('JENKINS_PROXY_PASSWORD', $null, 'Machine')</code> or <code>cmdkey /delete:JenkinsAsService/ProxyPassword</code> as the identity that wrote it), is resolved at startup, and is redacted from every log line in its plain, URL-encoded, XML-escaped and Base64 forms, together with the Base64 <code>user:password</code> pair a <code>Proxy-Authorization</code> header carries.</p>
+    <p><code>Proxy:Username</code> / <code>Proxy:Password</code> authenticate to an explicit proxy with HTTP Basic. Both or neither, and only with an explicit <code>Proxy:Url</code>: anything else fails at startup and in <code>update-secret</code>, and no message ever contains either value. The password is stored the way the agent secret is (same <code>--mode</code>, as a scheme of its own; under Environment Variable and Credential Manager modes it has its own names, <code>JENKINS_PROXY_PASSWORD</code> and <code>JenkinsAsService/ProxyPassword</code>, which <code>purge</code> removes for the mode <em>currently</em> configured; a store left behind by an earlier mode, as after a move from Environment Variable to DPAPI, is not touched by either the move or <code>purge</code>, so delete it by hand: <code>[Environment]::SetEnvironmentVariable('JENKINS_PROXY_PASSWORD', $null, 'Machine')</code> or <code>cmdkey /delete:JenkinsAsService/ProxyPassword</code> as the identity that wrote it), is resolved at startup, and is redacted from every log line in its plain, URL-encoded, XML-escaped and Base64 forms, together with the Base64 <code>user:password</code> pair a <code>Proxy-Authorization</code> header carries.</p>
     <p><strong>The <code>agent.jar</code> download</strong> always uses them (<code>WebProxy.Credentials</code>).</p>
-    <p><strong>The Java agent</strong> gets them only when you opt in with <code>Agent:PassProxyCredentials</code> (default <code>false</code>, fresh installs included), because of how remoting accepts them:</p>
+    <p><strong>The Java agent</strong> gets them only when you opt in with <code>Proxy:PassCredentials</code> (default <code>false</code>, fresh installs included), because of how remoting accepts them:</p>
     <ul>
       <li>Remoting takes proxy credentials only as <code>-proxyCredentials user:password</code> or as the <code>proxyCredentials</code> system property. Neither has a file form (the <code>@file</code> form exists only for <code>-secret</code>).</li>
       <li>The service therefore writes <code>-DproxyCredentials=user:password</code> into a <strong>java argument file</strong> (<code>.agent-proxy.args</code> in the data folder, with the same ACL as the secret file, deleted on service stop) and passes <code>@&lt;file&gt;</code>. The JVM expands it internally, so the credentials are <strong>not on the process table</strong>.</li>
       <li>But they are then a <strong>system property of the agent JVM</strong>: readable by any code running in that JVM, and shown on the controller's <em>System Information</em> page for the node to anyone allowed to see it.</li>
       <li>Remoting installs a process-wide <code>java.net.Authenticator</code> that is <strong>not scoped to the proxy</strong>: it answers <em>every</em> HTTP authentication challenge the agent JVM receives with these credentials.</li>
     </ul>
-    <p>Even when opted in, they are withheld (with a warning) when the controller host is loopback or matched by a <code>ProxyBypass</code> entry the JVM honours, since the agent then talks to the controller directly and would offer them to it; for a SOCKS or <code>https://</code> proxy; when <code>Agent:JvmArguments</code> sets its own proxy flags; and when you already supply <code>-DproxyCredentials</code> or <code>-proxyCredentials</code> yourself. With the opt-in off, an authenticating proxy will refuse the agent's connection: the startup warning says so. Use a dedicated, low-privilege proxy account if you opt in.</p>
+    <p>Even when opted in, they are withheld (with a warning) when the controller host is loopback or matched by a <code>Proxy:Bypass</code> entry the JVM honours, since the agent then talks to the controller directly and would offer them to it; for a SOCKS or <code>https://</code> proxy; when <code>Jvm:Arguments</code> sets its own proxy flags; and when you already supply <code>-DproxyCredentials</code> or <code>-proxyCredentials</code> yourself. With the opt-in off, an authenticating proxy will refuse the agent's connection: the startup warning says so. Use a dedicated, low-privilege proxy account if you opt in.</p>
 
     <h3 id="live-debug">Turning debug logging on without a restart</h3>
-    <p><code>Logging:DebugMode</code> is re-read while the service runs. Edit <code>appsettings.json</code>, save, and within a second or two the log level changes &mdash; the service logs <em>"Logging:DebugMode changed to true &mdash; log level is now Debug. No restart required."</em> and starts emitting the verbose Java agent output.</p>
+    <p><code>Logging:Level</code> is re-read while the service runs. Edit <code>appsettings.json</code>, save, and within a second or two the log level changes &mdash; the service logs <em>"Logging:Level changed to true &mdash; log level is now Debug. No restart required."</em> and starts emitting the verbose Java agent output.</p>
     <p>This matters because the alternative is restarting the service to diagnose it, which kills the agent, drops the Jenkins node, and destroys the very state you were trying to observe. Turn it back off the same way when you are done &mdash; debug output is verbose and will roll your log files faster.</p>
     <div class="callout callout-note">
       <div class="callout-title">Only the log level is live</div>
@@ -789,16 +737,16 @@
     </div>
 
     <h3 id="secret-off-argv">Secret off the command line</h3>
-    <p>By default (<code>Secret:ViaFile: true</code>) the resolved JNLP secret is never placed on the Java agent's command line. It is written to an ACL-restricted file (inheritance broken; <code>SYSTEM</code>, <code>Administrators</code>, and the service account only) and handed to the agent as <code>-secret @&lt;file&gt;</code>. This keeps the secret out of the process table &mdash; otherwise any local administrator could read it for the agent's entire lifetime via <code>Get-Process</code> or WMI <code>Win32_Process.CommandLine</code>. The file is overwritten on each restart and deleted on service stop. Set <code>Secret:ViaFile: false</code> only if your Jenkins remoting version predates <code>@file</code> support.</p>
+    <p>By default (<code>Inbound:SecretViaFile: true</code>) the resolved JNLP secret is never placed on the Java agent's command line. It is written to an ACL-restricted file (inheritance broken; <code>SYSTEM</code>, <code>Administrators</code>, and the service account only) and handed to the agent as <code>-secret @&lt;file&gt;</code>. This keeps the secret out of the process table &mdash; otherwise any local administrator could read it for the agent's entire lifetime via <code>Get-Process</code> or WMI <code>Win32_Process.CommandLine</code>. The file is overwritten on each restart and deleted on service stop. Set <code>Inbound:SecretViaFile: false</code> only if your Jenkins remoting version predates <code>@file</code> support.</p>
 
     <h3 id="env-sanitization">Environment sanitization</h3>
-    <p>With <code>Hardening:SanitizeEnvironment: true</code> (default) the Java agent is launched with a <strong>deny-by-default</strong> environment: only a curated allow-list of variables the JVM and common Windows build tooling need (<code>SystemRoot</code>, <code>PATH</code>, <code>TEMP</code>, <code>JAVA_HOME</code>, <code>ProgramFiles</code>, &hellip;) is passed through. This stops the service's own environment block &mdash; which may carry host secrets or tokens &mdash; from being inherited by untrusted pipeline scripts that run inside the agent. If a build needs an extra host variable, add it to <code>Hardening:AllowedEnvironmentVariables</code> (semicolon/comma-separated, case-insensitive) rather than disabling the feature. With <code>Secret:Mode: EnvironmentVariable</code>, the variables that hold the agent secret and the protected connection settings (proxy password, HTTP password, WebSocket headers) are <strong>always</strong> removed from the agent's environment, whatever <code>SanitizeEnvironment</code> or the allow-list say: the service reads them itself, and passed on they would reach every build step.</p>
+    <p>With <code>Environment:Sanitize: true</code> (default) the Java agent is launched with a <strong>deny-by-default</strong> environment: only a curated allow-list of variables the JVM and common Windows build tooling need (<code>SystemRoot</code>, <code>PATH</code>, <code>TEMP</code>, <code>JAVA_HOME</code>, <code>ProgramFiles</code>, &hellip;) is passed through. This stops the service's own environment block &mdash; which may carry host secrets or tokens &mdash; from being inherited by untrusted pipeline scripts that run inside the agent. If a build needs an extra host variable, add it to <code>Environment:Allowed</code> (semicolon/comma-separated, case-insensitive) rather than disabling the feature. With <code>env:</code> secrets, the variables that hold the agent secret and the protected connection settings (proxy password, HTTP password, WebSocket headers) are <strong>always</strong> removed from the agent's environment, whatever <code>SanitizeEnvironment</code> or the allow-list say: the service reads them itself, and passed on they would reach every build step.</p>
 
     <h3 id="process-mitigations">External DLL/EXE protection (process mitigations)</h3>
     <p>At startup the service applies a narrow subset of Win32 process-mitigation policies to itself: block DLL loads from UNC/network paths, block DLLs written by low-integrity processes, prefer <code>%WinDir%\System32</code> for known system DLLs, and disable legacy extension-point injection.</p>
     <p><strong>Process mitigation policies are inherited by child processes.</strong> They therefore reach <code>java.exe</code> and every compiler, test runner and script the agent spawns beneath it &mdash; this is not confined to the service. Windows offers no way to undo the inheritance for a particular child: a child can be given <em>additional</em> mitigations at creation time through <code>PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY</code>, but its <code>ALWAYS_OFF</code> bits override only the system default, not a policy inherited from the parent (measured on Windows&nbsp;11&nbsp;26200: with the parent at <code>image-load&nbsp;=&nbsp;7</code>, a child created with every <code>ALWAYS_OFF</code> bit still reads back 7). Sparing the build tree a mitigation therefore means not applying it in the service either, which is why each mitigation is a decision about what the service takes, not a separate service and child setting.</p>
     <p>Of the mitigations applied, the network-image block is the one builds most often hit: a build step that runs tooling, or loads a native DLL, from a UNC path or a mapped drive fails under the service in a way it does not fail when run by hand, and the failure surfaces as a loader error inside the build that names nothing to do with this service. That is <code>BlockRemoteDlls</code>. The other two can break a build as well (see the table below), but far less often.</p>
-    <p><code>Hardening:ExternalDllExeProtection</code> (EDEP) lists the protections that are on, by name, comma-separated:</p>
+    <p><code>ExternalDllExeProtection</code> (EDEP) lists the protections that are on, by name, comma-separated:</p>
     <table>
       <thead>
         <tr><th>Name</th><th>Mitigation</th><th>Drop it when</th></tr>
@@ -810,19 +758,19 @@
       </tbody>
     </table>
     <p><code>All</code> (default) applies all three. <code>BlockLowLabelDlls, PreferSystem32Dlls</code> drops only the network-DLL block and keeps the other two &mdash; the usual build-relevant case, for a pipeline that loads tools or native DLLs from a share. <code>Off</code> applies none of the three. Names are case-insensitive and order-free; an unknown name or an empty entry fails the start. The service logs a warning at every start naming each mitigation that is off. Extension-point disable is applied unconditionally, even with <code>Off</code>.</p>
-    <p><strong>Upgrading from earlier versions.</strong> The setting used to be called <code>Hardening:ProcessMitigations</code>; the upgrade moves it to <code>Hardening:ExternalDllExeProtection</code> with its value, and the service still reads the old name (with a warning) if it is the only one present. A value in the three-digit form (<code>111</code>, <code>011</code>, &hellip;) or a level name (<code>Full</code>, <code>AllowNetworkImages</code>) keeps its meaning: the service reads it with a warning, and the upgrade (or the next <code>update-secret</code> full write) rewrites it as names &mdash; <code>111</code>&rarr;<code>All</code>, <code>011</code>&rarr;<code>BlockLowLabelDlls, PreferSystem32Dlls</code>, <code>000</code>&rarr;<code>Off</code>. The old level <code>Off</code> is still valid, but it also used to skip extension-point disable, which is now always applied. The old forms are <em>not</em> accepted as new input &mdash; <code>--external-dll-exe-protection 011</code> fails, and so does a silent install given <code>JENKINS_EDEP=Full</code>. The old <code>--mitigations</code> option and its <code>--m</code> alias are gone; <code>--m</code> is left unassigned so an old script fails instead of setting another option, and the MSI property <code>JENKINS_MITIGATIONS</code> is now <code>JENKINS_EDEP</code>.</p>
+    <p><strong>Upgrading from earlier versions.</strong> The setting used to be called <code>ExternalDllExeProtection</code>; the upgrade moves it to <code>ExternalDllExeProtection</code> with its value, and the service still reads the old name (with a warning) if it is the only one present. A value in the three-digit form (<code>111</code>, <code>011</code>, &hellip;) or a level name (<code>Full</code>, <code>AllowNetworkImages</code>) keeps its meaning: the service reads it with a warning, and the upgrade (or the next <code>update-secret</code> full write) rewrites it as names &mdash; <code>111</code>&rarr;<code>All</code>, <code>011</code>&rarr;<code>BlockLowLabelDlls, PreferSystem32Dlls</code>, <code>000</code>&rarr;<code>Off</code>. The old level <code>Off</code> is still valid, but it also used to skip extension-point disable, which is now always applied. The old forms are <em>not</em> accepted as new input &mdash; <code>--external-dll-exe-protection 011</code> fails, and so does a silent install given <code>JENKINS_EDEP=Full</code>. The old <code>--mitigations</code> option and its <code>--m</code> alias are gone; <code>--m</code> is left unassigned so an old script fails instead of setting another option, and the MSI property <code>JENKINS_MITIGATIONS</code> is now <code>JENKINS_EDEP</code>.</p>
     <p>The setting is also offered on the installer's <strong>Advanced Options</strong> page as <strong>Full</strong> (all three) or <strong>Custom</strong>, where three checkboxes &mdash; ticked to start with &mdash; select the names (none ticked writes <code>Off</code>). A <code>JENKINS_EDEP</code> value passed on the <code>msiexec</code> command line pre-selects Custom and the matching boxes, so the wizard keeps it unless you change it; silent installs pass it straight through.</p>
 
     <h3 id="agent-jvm">Agent JVM runtime (memory and encoding)</h3>
-    <p>Four settings produce JVM options without hand-writing them into <code>Agent:JvmArguments</code>. They are placed before <code>Agent:JvmArguments</code>, which is placed before <code>-jar</code>:</p>
+    <p>Four settings produce JVM options without hand-writing them into <code>Jvm:Arguments</code>. They are placed before <code>Jvm:Arguments</code>, which is placed before <code>-jar</code>:</p>
     <ul>
-      <li><code>Agent:MaxHeap</code> &rarr; <code>-Xmx&lt;value&gt;</code>.</li>
-      <li><code>Agent:ExitOnOutOfMemory</code> &rarr; <code>-XX:+ExitOnOutOfMemoryError</code>. A JVM that has hit <code>OutOfMemoryError</code> often keeps running with dead threads, so the node looks online and fails every build. Exiting lets the <a href="architecture.html">watchdog</a> restart it; the exit counts as a crash toward <code>Recovery:MaxRetries</code>.</li>
-      <li><code>Agent:HeapDumpOnOutOfMemory</code> &rarr; <code>-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=&lt;data dir&gt;\heapdumps</code>. The JVM writes one <code>java_pid&lt;pid&gt;.hprof</code>, as large as the heap, on the first OOM of each process. Before every agent start the service creates the folder, restricts it to SYSTEM, Administrators and the service account (inheritance off, like the secret file, because a dump contains the agent secret and any credentials the builds used), and deletes all but the <strong>2 newest</strong> dumps. Uninstall's purge removes it with the rest of the data folder. Copy a dump elsewhere before the next restarts if you need to keep it. An existing <code>heapdumps</code> folder that is a link (junction or symbolic link), or is owned by anyone other than SYSTEM, Administrators or the service account, is not used: that run starts without heap dumps and logs a warning; delete the folder and the service re-creates it.</li>
-      <li><code>Agent:Encoding</code> &rarr; the encoding properties below. When the service sets them, it also decodes the agent's output in that charset, so non-ASCII build output reaches the log intact.</li>
+      <li><code>Jvm:MaxHeap</code> &rarr; <code>-Xmx&lt;value&gt;</code>.</li>
+      <li><code>Jvm:OnOutOfMemory</code> &rarr; <code>-XX:+ExitOnOutOfMemoryError</code>. A JVM that has hit <code>OutOfMemoryError</code> often keeps running with dead threads, so the node looks online and fails every build. Exiting lets the <a href="architecture.html">watchdog</a> restart it; the exit counts as a crash toward <code>Recovery:MaxRetries</code>.</li>
+      <li><code>Jvm:OnOutOfMemory</code> &rarr; <code>-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=&lt;data dir&gt;\heapdumps</code>. The JVM writes one <code>java_pid&lt;pid&gt;.hprof</code>, as large as the heap, on the first OOM of each process. Before every agent start the service creates the folder, restricts it to SYSTEM, Administrators and the service account (inheritance off, like the secret file, because a dump contains the agent secret and any credentials the builds used), and deletes all but the <strong>2 newest</strong> dumps. Uninstall's purge removes it with the rest of the data folder. Copy a dump elsewhere before the next restarts if you need to keep it. An existing <code>heapdumps</code> folder that is a link (junction or symbolic link), or is owned by anyone other than SYSTEM, Administrators or the service account, is not used: that run starts without heap dumps and logs a warning; delete the folder and the service re-creates it.</li>
+      <li><code>Jvm:Encoding</code> &rarr; the encoding properties below. When the service sets them, it also decodes the agent's output in that charset, so non-ASCII build output reaches the log intact.</li>
     </ul>
     <p><strong>Defaults and upgrades.</strong> <code>MaxHeap</code> is empty and both OOM switches are off, everywhere: they change what the agent does under memory pressure, so they are opt-in. <code>Encoding</code> is <code>UTF-8</code> for a <em>new</em> configuration (the shipped <code>appsettings.json</code>, a fresh MSI install, a first <code>update-secret</code> write), and empty for a configuration from before this setting: an upgrade adds the key as empty and a later <code>update-secret</code> run keeps it, so an existing agent does not change encoding unless you set it.</p>
-    <p><strong>Encoding per JDK.</strong> The JDK version is read from the <code>release</code> file of the Java runtime that <code>Agent:JavaPath</code> / <code>JAVA_HOME</code> resolves to (no <code>java -version</code> run at startup). Only the properties that version honours are emitted:</p>
+    <p><strong>Encoding per JDK.</strong> The JDK version is read from the <code>release</code> file of the Java runtime that <code>Jvm:Path</code> / <code>JAVA_HOME</code> resolves to (no <code>java -version</code> run at startup). Only the properties that version honours are emitted:</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -838,44 +786,44 @@
       </table>
     </div>
     <p>From JDK 18, <code>file.encoding</code> values other than <code>UTF-8</code> and <code>COMPAT</code> are not supported by the JDK; the setting is still passed through.</p>
-    <p><strong>Conflicts with <code>Agent:JvmArguments</code>.</strong> If <code>Agent:JvmArguments</code> already sets the same option (<code>-Xmx</code> or <code>-XX:MaxHeapSize</code>, the same <code>-XX:</code> flag, or the same <code>-D</code> property), the setting's option is left out, the value from <code>Agent:JvmArguments</code> is used, and the service logs a warning naming both (never the value). When one of the encoding properties is overridden this way, the service no longer assumes it knows the output charset and decodes output as before.</p>
-    <p>On the command line: <code>update-secret --max-heap 1g --exit-on-oom true --heap-dump-on-oom true --encoding UTF-8</code> (with <code>--merge</code> to change only these). An empty value is &quot;unset&quot;, as for every option; <code>--max-heap default</code> / <code>--encoding default</code> write the empty (JVM default) value. The installer's Advanced Options page has <em>Max heap</em>, <em>Exit JVM on OOM</em> and <em>Heap dump on OOM</em> (<code>JENKINS_MAX_HEAP</code>, <code>JENKINS_EXIT_ON_OOM</code>, <code>JENKINS_HEAP_DUMP_ON_OOM</code>); <code>Agent:Encoding</code> has no installer field.</p>
+    <p><strong>Conflicts with <code>Jvm:Arguments</code>.</strong> If <code>Jvm:Arguments</code> already sets the same option (<code>-Xmx</code> or <code>-XX:MaxHeapSize</code>, the same <code>-XX:</code> flag, or the same <code>-D</code> property), the setting's option is left out, the value from <code>Jvm:Arguments</code> is used, and the service logs a warning naming both (never the value). When one of the encoding properties is overridden this way, the service no longer assumes it knows the output charset and decodes output as before.</p>
+    <p>On the command line: <code>update-secret --max-heap 1g --exit-on-oom true --heap-dump-on-oom true --encoding UTF-8</code> (with <code>--merge</code> to change only these). An empty value is &quot;unset&quot;, as for every option; <code>--max-heap default</code> / <code>--encoding default</code> write the empty (JVM default) value. The installer's Advanced Options page has <em>Max heap</em>, <em>Exit JVM on OOM</em> and <em>Heap dump on OOM</em> (<code>JENKINS_MAX_HEAP</code>, <code>JENKINS_EXIT_ON_OOM</code>, <code>JENKINS_HEAP_DUMP_ON_OOM</code>); <code>Jvm:Encoding</code> has no installer field.</p>
 
     <h3 id="agent-folders-remoting">Agent folders and remoting options</h3>
     <p>Seven optional settings map to <code>agent.jar</code> and JVM options. All are empty or off by default, which leaves remoting's and the JVM's own behaviour unchanged; an upgrade adds them empty.</p>
     <ul>
-      <li><code>Agent:InternalDir</code> &rarr; <code>-internalDir</code>; <code>Agent:FailIfWorkDirIsMissing</code> &rarr; <code>-failIfWorkDirIsMissing</code>. With the latter on, the service no longer creates <code>work\</code> and checks it before every agent start; when it is missing the service logs why and stops rather than retrying, since a retry cannot bring a volume back. Remoting also requires its internal folder (<code>work\remoting</code>, or <code>work\</code> + <code>Agent:InternalDir</code>) to exist, so the service checks that one too and names whichever is missing. The installer creates both with the data folder's permissions, so a fresh install starts normally; <code>JenkinsAsService grant-data-access</code> re-creates them.</li>
-      <li><code>Agent:NoReconnectAfter</code> &rarr; <code>-noReconnectAfter</code>. A bare number is refused, because remoting would read <code>30</code> as 30&nbsp;ms, and so is anything under one minute: the watchdog counts an agent exit within its 60-second stability window as a crash, so a shorter give-up during a controller restart would count toward <code>Recovery:MaxRetries</code>. It applies to a fixed <code>Connection:Method</code> only: in <code>Auto</code> the service passes <code>-noReconnect</code> and reconnects the agent itself (that is what lets it switch transport), remoting refuses the two together, and the setting is ignored with a startup warning.</li>
-      <li><code>Connection:Tunnel</code> &rarr; <code>-tunnel</code>, for a direct-TCP port reached through another host or port than the one the controller advertises. Remoting refuses it with <code>-webSocket</code>, so <code>WebSocket</code> plus a tunnel fails at startup and in <code>update-secret</code>; <code>Auto</code> passes it on its direct-TCP attempts only.</li>
-      <li><code>Agent:JarCacheDirectory</code> &rarr; <code>-jar-cache</code>; <code>Agent:TempDirectory</code> &rarr; <code>-Djava.io.tmpdir</code> plus <code>TEMP</code>/<code>TMP</code> for the agent and its build steps (set after environment sanitization); <code>Agent:HomeDirectory</code> &rarr; <code>-Duser.home</code>. Environment variables are expanded; a relative folder sits under the data directory and may not climb out of it; a drive-relative (<code>C:temp</code>) or root-relative (<code>\temp</code>) path is refused. The folders are created at service start and again before every agent start (a warning names the setting when that fails). The temp folder is cleared at each start only when it is a folder of its own inside the data directory holding none of the others and lying inside none of them but <code>work\</code> (so not under the remoting internal folder or the home folder, including a home set by <code>-Duser.home</code> in <code>Agent:JvmArguments</code>) and holding none of <code>Connection:CaCertificate</code>, <code>Agent:LoggingConfig</code> or <code>Agent:RemotingLogFile</code>, with no junction or symbolic link on the way to it. The other folders are compared by where they really are (links at any level resolved), so a link cannot hide one inside it; a link that cannot be resolved skips the cleanup. Links inside it are removed, never followed; read-only files are deleted too. The old tree is renamed to a sibling <code>temp.old-&lt;8 hex digits&gt;</code> (one rename) and an empty folder takes its place; the renamed tree is deleted in the background once the agent is running, together with any left by a run that stopped first, and a service stop cancels that delete (the rest goes at the next start). When the rename is refused (a build process still holds a file in it) the folder is emptied in place instead. A <code>-workDir</code>, <code>-internalDir</code>, <code>-jar-cache</code> or <code>-failIfWorkDirIsMissing</code> in <code>Agent:CustomArguments</code> goes last, so the agent uses it; the cleanup protects those folders and the missing-folder check follows them. The service resolves them itself, so one it cannot use fails the start naming <code>Agent:CustomArguments</code>: an <code>-internalDir</code> outside remoting&rsquo;s own rule (letters, digits and <code>. _ -</code>), or a <code>-workDir</code> or <code>-jar-cache</code> that is not a path (a control character in it, say). On Windows, before emptying it the service replaces the temp folder&rsquo;s access list with its own (inheritance off; SYSTEM and Administrators full control, the service account Modify, like the heap-dump folder), and it enters only folders owned by SYSTEM, Administrators or the service account: a temp folder owned by anyone else is left as it is, with a warning. Folders are also compared by file identity, which catches 8.3 short names, <code>\\?\</code> paths, admin shares and <code>SUBST</code> drives.</li>
+      <li><code>Folders:Internal</code> &rarr; <code>-internalDir</code>; <code>Remoting:FailIfWorkDirIsMissing</code> &rarr; <code>-failIfWorkDirIsMissing</code>. With the latter on, the service no longer creates <code>work\</code> and checks it before every agent start; when it is missing the service logs why and stops rather than retrying, since a retry cannot bring a volume back. Remoting also requires its internal folder (<code>work\remoting</code>, or <code>work\</code> + <code>Folders:Internal</code>) to exist, so the service checks that one too and names whichever is missing. The installer creates both with the data folder's permissions, so a fresh install starts normally; <code>JenkinsAsService grant-data-access</code> re-creates them.</li>
+      <li><code>Remoting:NoReconnectAfter</code> &rarr; <code>-noReconnectAfter</code>. A bare number is refused, because remoting would read <code>30</code> as 30&nbsp;ms, and so is anything under one minute: the watchdog counts an agent exit within its 60-second stability window as a crash, so a shorter give-up during a controller restart would count toward <code>Recovery:MaxRetries</code>. It applies to a fixed <code>Inbound:Method</code> only: in <code>Auto</code> the service passes <code>-noReconnect</code> and reconnects the agent itself (that is what lets it switch transport), remoting refuses the two together, and the setting is ignored with a startup warning.</li>
+      <li><code>Inbound:Tunnel</code> &rarr; <code>-tunnel</code>, for a direct-TCP port reached through another host or port than the one the controller advertises. Remoting refuses it with <code>-webSocket</code>, so <code>WebSocket</code> plus a tunnel fails at startup and in <code>update-secret</code>; <code>Auto</code> passes it on its direct-TCP attempts only.</li>
+      <li><code>Folders:JarCache</code> &rarr; <code>-jar-cache</code>; <code>Folders:Temp</code> &rarr; <code>-Djava.io.tmpdir</code> plus <code>TEMP</code>/<code>TMP</code> for the agent and its build steps (set after environment sanitization); <code>Folders:Home</code> &rarr; <code>-Duser.home</code>. Environment variables are expanded; a relative folder sits under the data directory and may not climb out of it; a drive-relative (<code>C:temp</code>) or root-relative (<code>\temp</code>) path is refused. The folders are created at service start and again before every agent start (a warning names the setting when that fails). The temp folder is cleared at each start only when it is a folder of its own inside the data directory holding none of the others and lying inside none of them but <code>work\</code> (so not under the remoting internal folder or the home folder, including a home set by <code>-Duser.home</code> in <code>Jvm:Arguments</code>) and holding none of <code>CaCertificate</code>, <code>Remoting:LoggingConfig</code> or <code>Remoting:LogFile</code>, with no junction or symbolic link on the way to it. The other folders are compared by where they really are (links at any level resolved), so a link cannot hide one inside it; a link that cannot be resolved skips the cleanup. Links inside it are removed, never followed; read-only files are deleted too. The old tree is renamed to a sibling <code>temp.old-&lt;8 hex digits&gt;</code> (one rename) and an empty folder takes its place; the renamed tree is deleted in the background once the agent is running, together with any left by a run that stopped first, and a service stop cancels that delete (the rest goes at the next start). When the rename is refused (a build process still holds a file in it) the folder is emptied in place instead. A <code>-workDir</code>, <code>-internalDir</code>, <code>-jar-cache</code> or <code>-failIfWorkDirIsMissing</code> in <code>Remoting:Arguments</code> goes last, so the agent uses it; the cleanup protects those folders and the missing-folder check follows them. The service resolves them itself, so one it cannot use fails the start naming <code>Remoting:Arguments</code>: an <code>-internalDir</code> outside remoting&rsquo;s own rule (letters, digits and <code>. _ -</code>), or a <code>-workDir</code> or <code>-jar-cache</code> that is not a path (a control character in it, say). On Windows, before emptying it the service replaces the temp folder&rsquo;s access list with its own (inheritance off; SYSTEM and Administrators full control, the service account Modify, like the heap-dump folder), and it enters only folders owned by SYSTEM, Administrators or the service account: a temp folder owned by anyone else is left as it is, with a warning. Folders are also compared by file identity, which catches 8.3 short names, <code>\\?\</code> paths, admin shares and <code>SUBST</code> drives.</li>
     </ul>
-    <p><code>Agent:JvmArguments</code> still wins: a <code>-Djava.io.tmpdir</code> or <code>-Duser.home</code> there replaces the setting's property, with a warning. On the command line: <code>update-secret --merge --internal-dir NAME --fail-if-workdir-missing true --no-reconnect-after 12h --tunnel HOST:PORT --jar-cache FOLDER --temp-dir FOLDER --home-dir FOLDER</code>; <code>default</code> clears a value. The installer's <strong>Agent Folders &amp; Remoting</strong> page collects all seven.</p>
+    <p><code>Jvm:Arguments</code> still wins: a <code>-Djava.io.tmpdir</code> or <code>-Duser.home</code> there replaces the setting's property, with a warning. On the command line: <code>update-secret --merge --internal-dir NAME --fail-if-workdir-missing true --no-reconnect-after 12h --tunnel HOST:PORT --jar-cache FOLDER --temp-dir FOLDER --home-dir FOLDER</code>; <code>default</code> clears a value. The installer's <strong>Agent Folders &amp; Remoting</strong> page collects all seven.</p>
 
     <h3 id="connection-options">Connection, logging and resource options</h3>
     <p>Optional settings for unusual networks, remoting's own logging, and limits on what the agent's builds may use. All are empty, <code>0</code>, <code>Normal</code> or off by default, which leaves remoting's and Windows' behaviour unchanged; an upgrade adds them that way.</p>
     <h4>Endpoint</h4>
     <ul>
-      <li><code>Connection:Direct</code> + <code>Connection:InstanceIdentity</code> &rarr; <code>-direct HOST:PORT -instanceIdentity KEY</code>: the agent connects to the controller's TCP agent port without first asking the controller where it is, e.g. when the HTTP endpoint is not reachable from the agent. Remoting requires both together, and the service refuses one without the other. <code>Connection:Url</code> is still required: the agent.jar is downloaded from it. The pre-flight reachability check probes <code>Connection:Url</code> (or the proxy it goes through) and then <code>Connection:Direct</code>; with <code>Agent:UseConnectionProxy</code> on, the agent reaches <code>Direct</code> through the proxy, which a plain TCP connect cannot test, so <code>Direct</code> is not probed and a passing check does not show it is reachable. Direct TCP: not with <code>Method</code> = <code>WebSocket</code>, nor with <code>Connection:Tunnel</code>; with <code>Auto</code> the service stays on direct TCP.</li>
-      <li><code>Connection:JnlpUrl</code> &rarr; <code>-jnlpUrl</code>, for setups that still hand out a <code>.jnlp</code> file. Remoting deprecates it and the service logs a warning at each start; <code>-url</code> and <code>-name</code> are then not passed, because remoting reads both from the file.</li>
+      <li><code>Inbound:Direct</code> + <code>Inbound:InstanceIdentity</code> &rarr; <code>-direct HOST:PORT -instanceIdentity KEY</code>: the agent connects to the controller's TCP agent port without first asking the controller where it is, e.g. when the HTTP endpoint is not reachable from the agent. Remoting requires both together, and the service refuses one without the other. <code>Url</code> is still required: the agent.jar is downloaded from it. The pre-flight reachability check probes <code>Url</code> (or the proxy it goes through) and then <code>Inbound:Direct</code>; with <code>Proxy:ForAgent</code> on, the agent reaches <code>Direct</code> through the proxy, which a plain TCP connect cannot test, so <code>Direct</code> is not probed and a passing check does not show it is reachable. Direct TCP: not with <code>Method</code> = <code>WebSocket</code>, nor with <code>Inbound:Tunnel</code>; with <code>Auto</code> the service stays on direct TCP.</li>
+      <li><code>Inbound:JnlpUrl</code> &rarr; <code>-jnlpUrl</code>, for setups that still hand out a <code>.jnlp</code> file. Remoting deprecates it and the service logs a warning at each start; <code>-url</code> and <code>-name</code> are then not passed, because remoting reads both from the file.</li>
     </ul>
     <h4>Trust and credentials</h4>
     <ul>
-      <li><code>Connection:CaCertificate</code> &rarr; <code>-cert @FILE</code>: the agent trusts this certificate (typically a private CA) <em>besides</em> the JVM trust store, and the agent.jar download trusts it too, unless <code>Connection:ControllerCertThumbprint</code> is set: the pin replaces chain trust for the download, so a new controller certificate needs a new pin even when this CA issued it. As with a Java trust store, the certificate need not be a root: an intermediate CA is trusted as an anchor for the download as it is by the agent, and certificates above it are not checked; the download never fetches missing issuers from the addresses a certificate names. Only the file's first certificate is used, as remoting reads only that one; the service warns when there are more. It is loaded at startup, so a missing or unreadable file, or one that is not a certificate, fails the start naming the setting, and the startup log names the certificate's subject and expiry.</li>
-      <li><code>Connection:HttpUsername</code> + <code>Connection:HttpPassword</code> &rarr; <code>-credentials</code>, through an access-restricted argument file the agent's parser expands (never the command line); the agent.jar download sends the same HTTP Basic credentials. Remoting refuses <code>-credentials</code> with <code>-webSocket</code>, so <code>WebSocket</code> plus credentials fails at startup and in <code>update-secret</code>; <code>Auto</code> passes them on its direct-TCP attempts only.</li>
-      <li><code>Connection:WebSocketHeaders</code> &rarr; one <code>-webSocketHeader NAME=VALUE</code> per line, through the same kind of argument file; header names must be HTTP tokens. Typical use: an access token a reverse proxy or zero-trust gateway requires. WebSocket only (<code>Auto</code> passes them on its WebSocket attempts).</li>
+      <li><code>CaCertificate</code> &rarr; <code>-cert @FILE</code>: the agent trusts this certificate (typically a private CA) <em>besides</em> the JVM trust store, and the agent.jar download trusts it too, unless <code>ControllerCertThumbprint</code> is set: the pin replaces chain trust for the download, so a new controller certificate needs a new pin even when this CA issued it. As with a Java trust store, the certificate need not be a root: an intermediate CA is trusted as an anchor for the download as it is by the agent, and certificates above it are not checked; the download never fetches missing issuers from the addresses a certificate names. Only the file's first certificate is used, as remoting reads only that one; the service warns when there are more. It is loaded at startup, so a missing or unreadable file, or one that is not a certificate, fails the start naming the setting, and the startup log names the certificate's subject and expiry.</li>
+      <li><code>HttpAuth:Username</code> + <code>HttpAuth:Password</code> &rarr; <code>-credentials</code>, through an access-restricted argument file the agent's parser expands (never the command line); the agent.jar download sends the same HTTP Basic credentials. Remoting refuses <code>-credentials</code> with <code>-webSocket</code>, so <code>WebSocket</code> plus credentials fails at startup and in <code>update-secret</code>; <code>Auto</code> passes them on its direct-TCP attempts only.</li>
+      <li><code>Inbound:WebSocketHeaders</code> &rarr; one <code>-webSocketHeader NAME=VALUE</code> per line, through the same kind of argument file; header names must be HTTP tokens. Typical use: an access token a reverse proxy or zero-trust gateway requires. WebSocket only (<code>Auto</code> passes them on its WebSocket attempts).</li>
     </ul>
-    <p>The password and the headers are protected with <code>Secret:Mode</code> exactly like the proxy password: ciphertext, or the name of an environment variable (<code>JENKINS_HTTP_PASSWORD</code>, <code>JENKINS_WEBSOCKET_HEADERS</code>) or Credential Manager entry (<code>JenkinsAsService/HttpPassword</code>, <code>JenkinsAsService/WebSocketHeaders</code>). They are redacted from the service log, and <code>purge</code> removes them with the agent secret. The argument files are deleted when the agent stops and at the next start. They are written in UTF-8 and remoting reads them in the JVM's default charset, so a non-ASCII password, user name, header or <code>Connection:CaCertificate</code> path fails the start unless that charset is UTF-8: Java 18 or later, or <code>Agent:Encoding</code> = <code>UTF-8</code>. A <code>-Dfile.encoding</code> in <code>Agent:JvmArguments</code> replaces both, so the check uses it. Under <code>Secret:Mode</code> = <code>Tpm</code>, a value longer than one TPM RSA block (190 bytes, e.g. headers carrying a token) is encrypted with a fresh AES-256-GCM key that the TPM key wraps. Shorter values keep the single-block format.</p>
+    <p>The password and the headers are protected exactly like the proxy password: ciphertext, or the name of an environment variable (<code>JENKINS_HTTP_PASSWORD</code>, <code>JENKINS_WEBSOCKET_HEADERS</code>) or Credential Manager entry (<code>JenkinsAsService/HttpPassword</code>, <code>JenkinsAsService/WebSocketHeaders</code>). They are redacted from the service log, and <code>purge</code> removes them with the agent secret. The argument files are deleted when the agent stops and at the next start. They are written in UTF-8 and remoting reads them in the JVM's default charset, so a non-ASCII password, user name, header or <code>CaCertificate</code> path fails the start unless that charset is UTF-8: Java 18 or later, or <code>Jvm:Encoding</code> = <code>UTF-8</code>. A <code>-Dfile.encoding</code> in <code>Jvm:Arguments</code> replaces both, so the check uses it. Under <code>tpm:</code>, a value longer than one TPM RSA block (190 bytes, e.g. headers carrying a token) is encrypted with a fresh AES-256-GCM key that the TPM key wraps. Shorter values keep the single-block format.</p>
     <h4>Remoting logging</h4>
     <ul>
-      <li><code>Agent:RemotingLogFile</code> &rarr; <code>-agentLog</code>. Remoting truncates the file at each start, so before each start the service renames the previous one to <code>NAME.1.EXT</code> (and so on), keeping <code>Logging:RetainedLogs</code> of them (backups beyond a lowered count are deleted). Neither the file nor any <code>NAME.n.EXT</code> beside it may be one of the agent's inputs (<code>Agent:LoggingConfig</code>, the CA certificate, the generated debug configuration, a launch file): the start fails instead of rotating it away. Nor may it be the service&rsquo;s own log (<code>agent.log</code>, <code>agent.clef</code> or a rolled <code>agent_NNN</code> copy in the data directory), or lie inside the <code>agent\</code> cache folder, the jar cache (<code>Agent:JarCacheDirectory</code>, a <code>-jar-cache</code> in <code>Agent:CustomArguments</code>, or remoting&rsquo;s default <code>work\remoting\jarCache</code>) or the <code>heapdumps</code> folder. The start also fails when the log's folder is a link (junction or symbolic link), or for a log inside the data directory any folder between them is, and on Windows when an existing log folder is not owned by SYSTEM, Administrators or the service account; a folder the service creates for the log is restricted to SYSTEM, Administrators and the service account. Within a run remoting appends to the file without any size limit (the service rotates it only between starts), and when the service starts with <code>Logging:DebugMode</code> on it receives remoting&rsquo;s <code>FINE</code> records too, unredacted. For a size-capped remoting log on a long-running agent, leave this empty and point <code>Agent:LoggingConfig</code> at a configuration with a <code>java.util.logging.FileHandler</code> and its <code>limit</code> (bytes per file) and <code>count</code> (files kept) set.</li>
-      <li><code>Agent:LoggingConfig</code> &rarr; <code>-loggingConfig</code>, a <code>java.util.logging</code> properties file. With <code>Logging:DebugMode</code> on and no such file, the service creates <code>remoting-debug-logging.properties</code> afresh in the data directory (remoting at <code>FINE</code>), restricted like the secret file, and passes that. A logging configuration decides which files the agent writes as the service account, so on Windows an <code>Agent:LoggingConfig</code> file owned by anyone other than SYSTEM, Administrators or the service account stops the start; keep it in a folder only administrators can write to. Neither <code>Agent:LoggingConfig</code> nor <code>Connection:CaCertificate</code> may name one of the launch files the service deletes around each start (<code>.agent-*.args</code>, the secret file), and with debug mode the certificate may not be <code>remoting-debug-logging.properties</code>, which would be overwritten: the start fails instead. The generated configuration writes no file of its own: it sends <code>FINE</code> to the agent&rsquo;s console, which the service logs at Debug in <code>agent.log</code>, so those records are redacted and capped by the log&rsquo;s rolling (10 MB per file, <code>Logging:RetainedLogs</code> files). This is deliberate: no <code>FileHandler</code> is generated, because a file written by the JVM never passes through the service&rsquo;s secret redaction and would need a protected location of its own. A <code>FileHandler</code> in your own <code>Agent:LoggingConfig</code> (with <code>limit</code> and <code>count</code> to cap it) is yours to protect; <code>Agent:RemotingLogFile</code> (<code>-agentLog</code>) has no size cap of its own, but it is replaced at every agent start and only <code>Logging:RetainedLogs</code> earlier files are kept. Debug mode is for troubleshooting: remoting at <code>FINE</code> is verbose and costs CPU while it is on.</li>
+      <li><code>Remoting:LogFile</code> &rarr; <code>-agentLog</code>. Remoting truncates the file at each start, so before each start the service renames the previous one to <code>NAME.1.EXT</code> (and so on), keeping <code>Logging:Retained</code> of them (backups beyond a lowered count are deleted). Neither the file nor any <code>NAME.n.EXT</code> beside it may be one of the agent's inputs (<code>Remoting:LoggingConfig</code>, the CA certificate, the generated debug configuration, a launch file): the start fails instead of rotating it away. Nor may it be the service&rsquo;s own log (<code>agent.log</code>, <code>agent.clef</code> or a rolled <code>agent_NNN</code> copy in the data directory), or lie inside the <code>agent\</code> cache folder, the jar cache (<code>Folders:JarCache</code>, a <code>-jar-cache</code> in <code>Remoting:Arguments</code>, or remoting&rsquo;s default <code>work\remoting\jarCache</code>) or the <code>heapdumps</code> folder. The start also fails when the log's folder is a link (junction or symbolic link), or for a log inside the data directory any folder between them is, and on Windows when an existing log folder is not owned by SYSTEM, Administrators or the service account; a folder the service creates for the log is restricted to SYSTEM, Administrators and the service account. Within a run remoting appends to the file without any size limit (the service rotates it only between starts), and when the service starts with <code>Logging:Level</code> on it receives remoting&rsquo;s <code>FINE</code> records too, unredacted. For a size-capped remoting log on a long-running agent, leave this empty and point <code>Remoting:LoggingConfig</code> at a configuration with a <code>java.util.logging.FileHandler</code> and its <code>limit</code> (bytes per file) and <code>count</code> (files kept) set.</li>
+      <li><code>Remoting:LoggingConfig</code> &rarr; <code>-loggingConfig</code>, a <code>java.util.logging</code> properties file. With <code>Logging:Level</code> on and no such file, the service creates <code>remoting-debug-logging.properties</code> afresh in the data directory (remoting at <code>FINE</code>), restricted like the secret file, and passes that. A logging configuration decides which files the agent writes as the service account, so on Windows an <code>Remoting:LoggingConfig</code> file owned by anyone other than SYSTEM, Administrators or the service account stops the start; keep it in a folder only administrators can write to. Neither <code>Remoting:LoggingConfig</code> nor <code>CaCertificate</code> may name one of the launch files the service deletes around each start (<code>.agent-*.args</code>, the secret file), and with debug mode the certificate may not be <code>remoting-debug-logging.properties</code>, which would be overwritten: the start fails instead. The generated configuration writes no file of its own: it sends <code>FINE</code> to the agent&rsquo;s console, which the service logs at Debug in <code>agent.log</code>, so those records are redacted and capped by the log&rsquo;s rolling (10 MB per file, <code>Logging:Retained</code> files). This is deliberate: no <code>FileHandler</code> is generated, because a file written by the JVM never passes through the service&rsquo;s secret redaction and would need a protected location of its own. A <code>FileHandler</code> in your own <code>Remoting:LoggingConfig</code> (with <code>limit</code> and <code>count</code> to cap it) is yours to protect; <code>Remoting:LogFile</code> (<code>-agentLog</code>) has no size cap of its own, but it is replaced at every agent start and only <code>Logging:Retained</code> earlier files are kept. Debug mode is for troubleshooting: remoting at <code>FINE</code> is verbose and costs CPU while it is on.</li>
     </ul>
     <h4>Resource limits</h4>
-    <p><code>Agent:PriorityClass</code>, <code>Agent:JobMemoryLimitMb</code> and <code>Agent:CpuRatePercent</code> are applied through the Windows job object the agent already runs in, so they cover every build process it starts. Build steps that break away from the job (allowed, so tools that need their own job still work) escape them. If Windows refuses a limit, the agent still starts and the service logs which limit was not applied.</p>
-    <p>The agent&rsquo;s own <code>java.exe</code> is in the job too, so the limits apply to it as much as to the builds. <code>Agent:CpuRatePercent</code> is a hard cap shared by the whole tree: busy build steps can use all of it and leave the agent waiting for CPU even on an idle machine. <code>Idle</code> priority lets any other work on the machine run first. Either can delay remoting&rsquo;s replies to the controller&rsquo;s pings long enough for the controller to drop the connection, which fails the builds running on it; the agent then reconnects. Leave the cap generous enough for the agent and its builds together, and prefer <code>BelowNormal</code> to <code>Idle</code> on a machine that is busy with other work.</p>
+    <p><code>Limits:Priority</code>, <code>Limits:MemoryMb</code> and <code>Limits:CpuPercent</code> are applied through the Windows job object the agent already runs in, so they cover every build process it starts. Build steps that break away from the job (allowed, so tools that need their own job still work) escape them. If Windows refuses a limit, the agent still starts and the service logs which limit was not applied.</p>
+    <p>The agent&rsquo;s own <code>java.exe</code> is in the job too, so the limits apply to it as much as to the builds. <code>Limits:CpuPercent</code> is a hard cap shared by the whole tree: busy build steps can use all of it and leave the agent waiting for CPU even on an idle machine. <code>Idle</code> priority lets any other work on the machine run first. Either can delay remoting&rsquo;s replies to the controller&rsquo;s pings long enough for the controller to drop the connection, which fails the builds running on it; the agent then reconnects. Leave the cap generous enough for the agent and its builds together, and prefer <code>BelowNormal</code> to <code>Idle</code> on a machine that is busy with other work.</p>
     <h4>Remoting properties</h4>
-    <p><code>Remoting:SocketTimeoutMs</code>, <code>Remoting:FailOnSocketTimeout</code> and <code>Remoting:DisableNioChannelHub</code> become JVM system properties, passed only when they differ from remoting's defaults; a property already in <code>Agent:JvmArguments</code> wins, with a warning.</p>
-    <p>On the command line, direct TCP and WebSocket being separate transports: <code>update-secret --merge --ca-certificate FILE --windows-trust-store false --direct HOST:PORT --instance-identity KEY --basic-auth-user NAME --basic-auth-password-env VAR</code> for direct TCP, or <code>update-secret --merge --method WebSocket --websocket-headers-file FILE</code> for WebSocket; and for either, <code>update-secret --merge --remoting-log FILE --logging-config FILE --priority-class BelowNormal --job-memory-limit-mb 8192 --cpu-rate-percent 50 --socket-timeout-ms 600000 --fail-on-socket-timeout true --disable-nio-hub true</code>. <code>update-secret</code> refuses a CA certificate while <code>Agent:UseWindowsTrustStore</code> is on (the default for a new install), hence <code>--windows-trust-store false</code>. <code>default</code> clears a value (<code>none</code> for the headers). The installer has no wizard page for them; set the properties listed under <a href="installation.html#connection-properties">Installation</a> on the <code>msiexec</code> or bundle command line.</p>
+    <p><code>Remoting:SocketTimeout</code>, <code>Remoting:FailOnSocketTimeout</code> and <code>Remoting:DisableNioChannelHub</code> become JVM system properties, passed only when they differ from remoting's defaults; a property already in <code>Jvm:Arguments</code> wins, with a warning.</p>
+    <p>On the command line, direct TCP and WebSocket being separate transports: <code>update-secret --merge --ca-certificate FILE --trust-store Off --direct HOST:PORT --instance-identity KEY --basic-auth-user NAME --basic-auth-password-env VAR</code> for direct TCP, or <code>update-secret --merge --method WebSocket --websocket-headers-file FILE</code> for WebSocket; and for either, <code>update-secret --merge --remoting-log FILE --logging-config FILE --priority-class BelowNormal --job-memory-limit-mb 8192 --cpu-rate-percent 50 --socket-timeout-ms 600000 --fail-on-socket-timeout true --disable-nio-hub true</code>. <code>update-secret</code> refuses a CA certificate while <code>TrustStore:Type</code> is set explicitly to a Windows store, so the example passes <code>--trust-store Off</code> to work on such a config too. <code>default</code> clears a value (<code>none</code> for the headers). The installer has no wizard page for them; set the properties listed under <a href="installation.html#connection-properties">Installation</a> on the <code>msiexec</code> or bundle command line.</p>
 
     <h3 id="data-dir-split">Data directory split (binaries vs. runtime data)</h3>
     <p>The service keeps its <strong>read-only binary</strong> and its <strong>writable runtime data</strong> in two separate locations:</p>
@@ -892,16 +840,16 @@
             <td>Read/Execute (default Program Files) &mdash; the agent account <strong>cannot write</strong></td>
           </tr>
           <tr>
-            <td>Data folder (<code>Agent:DataDirectory</code>)</td>
+            <td>Data folder (<code>Folders:Data</code>)</td>
             <td><code>C:\ProgramData\JenkinsAsService</code></td>
-            <td><code>agent.log</code>/<code>.clef</code> + <code>.agent-secret</code> at the root; cached <code>agent.jar</code> (+ <code>.etag</code> or <code>.modified</code>, and <code>.sha256</code>) under <code>agent\</code>; Jenkins <code>-workDir</code> under <code>work\</code>; heap dumps under <code>heapdumps\</code> when <a href="#agent-jvm"><code>Agent:HeapDumpOnOutOfMemory</code></a> is on (that folder alone is restricted to SYSTEM, Administrators and the service account)</td>
+            <td><code>agent.log</code>/<code>.clef</code> + <code>.agent-secret</code> at the root; cached <code>agent.jar</code> (+ <code>.etag</code> or <code>.modified</code>, and <code>.sha256</code>) under <code>agent\</code>; Jenkins <code>-workDir</code> under <code>work\</code>; heap dumps under <code>heapdumps\</code> when <a href="#agent-jvm"><code>Jvm:OnOutOfMemory</code></a> is on (that folder alone is restricted to SYSTEM, Administrators and the service account)</td>
             <td>Service account granted write (set by the MSI)</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p>Because the install folder is not writable by the agent identity, a malicious pipeline running inside the agent cannot overwrite the service binary and wait for a restart &mdash; a local privilege-escalation / persistence vector that a single shared folder can't close (the same identity needs write for data but must not have it for the binary). The MSI sets <code>Agent:DataDirectory</code> to the chosen <code>DATAFOLDER</code>; for portable/manual deployments the service defaults to <code>%ProgramData%\JenkinsAsService</code> and creates it on first run.</p>
-    <p>Inside the data folder the cached <code>agent.jar</code> and its integrity sidecars live in the <code>agent\</code> subfolder, kept out of the <code>work\</code> subfolder (the Jenkins <code>-workDir</code>) where builds churn &mdash; so a <code>git clean</code> or a workspace-path collision can't clobber the binary the watchdog launches. On download the jar's SHA-256 is recorded next to it; on every subsequent start, if the controller answers the ETag check with <code>304 Not Modified</code>, the cached jar is re-hashed and compared &mdash; any mismatch (tamper or corruption) forces an unconditional re-download rather than launching the altered jar. This is trust-on-first-use local-integrity checking; to also pin <em>who</em> the jar came from, set <a href="#cert-pinning"><code>Connection:ControllerCertThumbprint</code></a>.</p>
+    <p>Because the install folder is not writable by the agent identity, a malicious pipeline running inside the agent cannot overwrite the service binary and wait for a restart &mdash; a local privilege-escalation / persistence vector that a single shared folder can't close (the same identity needs write for data but must not have it for the binary). The MSI sets <code>Folders:Data</code> to the chosen <code>DATAFOLDER</code>; for portable/manual deployments the service defaults to <code>%ProgramData%\JenkinsAsService</code> and creates it on first run.</p>
+    <p>Inside the data folder the cached <code>agent.jar</code> and its integrity sidecars live in the <code>agent\</code> subfolder, kept out of the <code>work\</code> subfolder (the Jenkins <code>-workDir</code>) where builds churn &mdash; so a <code>git clean</code> or a workspace-path collision can't clobber the binary the watchdog launches. On download the jar's SHA-256 is recorded next to it; on every subsequent start, if the controller answers the ETag check with <code>304 Not Modified</code>, the cached jar is re-hashed and compared &mdash; any mismatch (tamper or corruption) forces an unconditional re-download rather than launching the altered jar. This is trust-on-first-use local-integrity checking; to also pin <em>who</em> the jar came from, set <a href="#cert-pinning"><code>ControllerCertThumbprint</code></a>.</p>
 
     <h3 id="cli-update-secret">CLI: update-secret</h3>
     <p>The <code>JenkinsAsService.exe update-secret</code> subcommand writes (or re-writes) <code>appsettings.json</code> with the secret processed for the chosen mode. Used by the MSI installer and manually.</p>
@@ -917,94 +865,97 @@
   --url &lt;value&gt;          Jenkins controller URL (explicit port required)
   --mode &lt;value&gt;         Dpapi | Tpm | EnvironmentVariable | CredentialManager | Unprotected
   --dpapi-scope &lt;value&gt;  Machine (default) | User  (User requires writing as the service account)
-  --connection-mode &lt;v&gt;  Connection:Mode — Inbound (default) | Ssh   (alias --cm)
-  --method &lt;value&gt;       Connection:Method — Auto | WebSocket | Https
+  --connection-mode &lt;v&gt;  Mode — Inbound (default) | Ssh   (alias --cm)
+  --method &lt;value&gt;       Inbound:Method — Auto | WebSocket | Https
   --thumbprint &lt;value&gt;   SHA-256 thumbprint of the controller cert to pin (agent.jar download)
   --agent-name &lt;value&gt;   Node name (default: hostname)
   --java-path &lt;value&gt;    Folder containing java.exe, i.e. a JDK bin folder (default: JAVA_HOME)
   --service-account &lt;a&gt;  Service account granted read on the config; hardens the appsettings.json ACL
 
   Optional settings (also collected by the installer's Advanced Options page;
-  applied by a full write as well as by --merge)
-  --via-file &lt;bool&gt;      Secret:ViaFile — pass the secret as -secret @&lt;file&gt; (default: true)
-  --custom-args &lt;value&gt;  Agent:CustomArguments
-  --sanitize-env &lt;bool&gt;  Hardening:SanitizeEnvironment (default: true)
-  --allowed-env &lt;names&gt;  Hardening:AllowedEnvironmentVariables (; or , separated)
-  --external-dll-exe-protection &lt;names&gt;  Hardening:ExternalDllExeProtection (All, Off, or e.g. "BlockLowLabelDlls, PreferSystem32Dlls")
-  --debug &lt;bool&gt;         Logging:DebugMode
-  --compact-log &lt;bool&gt;   Logging:CompactLog — CLEF JSON output
-  --retained-logs &lt;n&gt;    Logging:RetainedLogs (default: 3)
+  applied by a full write as well as by --merge). Every &lt;bool&gt; takes true, false
+  or "default", which clears the key so the release default applies.
+  --via-file &lt;bool&gt;      Inbound:SecretViaFile — pass the secret as -secret @&lt;file&gt; (default: true)
+  --custom-args &lt;value&gt;  Remoting:Arguments
+  --sanitize-env &lt;bool&gt;  Environment:Sanitize (default: true)
+  --allowed-env &lt;names&gt;  Environment:Allowed (; or , separated)
+  --external-dll-exe-protection &lt;names&gt;  ExternalDllExeProtection (All, Off, or e.g. "BlockLowLabelDlls, PreferSystem32Dlls")
+  --debug &lt;bool&gt;         Logging:Level (true = Debug, false = Information)
+  --compact-log &lt;bool&gt;   Logging:Compact — CLEF JSON output
+  --retained-logs &lt;n&gt;    Logging:Retained (default: 3)
   --max-retries &lt;n&gt;      Recovery:MaxRetries (0 = infinite)
-  --max-heap &lt;size&gt;      Agent:MaxHeap, e.g. 512m or 1g ("default" clears it)
-  --exit-on-oom &lt;bool&gt;   Agent:ExitOnOutOfMemory
+  --max-heap &lt;size&gt;      Jvm:MaxHeap, e.g. 512m or 1g ("default" clears it)
+  --exit-on-oom &lt;bool&gt;   Jvm:OnOutOfMemory
   --heap-dump-on-oom &lt;bool&gt;
-                         Agent:HeapDumpOnOutOfMemory
-  --encoding &lt;charset&gt;   Agent:Encoding, e.g. UTF-8 ("default" clears it; not on the installer pages)
-  --stop-timeout &lt;s&gt;     Service:StopTimeoutSeconds (0-600, default: 10)
+                         Jvm:OnOutOfMemory
+  --encoding &lt;charset&gt;   Jvm:Encoding, e.g. UTF-8 ("default" clears it; not on the installer pages)
+  --stop-timeout &lt;s&gt;     Service:StopTimeout in seconds (0-600, default: 10)
   --delayed-auto-start &lt;bool&gt;
                          Service:DelayedAutoStart
   --dependencies &lt;names&gt; Service:Dependencies (; or , separated; "none" clears the list)
                          These three take effect through configure-recovery
 
   Agent network (also collected by the installer's Agent Network page)
-  --proxy &lt;value&gt;        Connection:Proxy: host:port or a URL (no credentials in it),
+  --proxy &lt;value&gt;        Proxy:Url: host:port or a URL (no credentials in it),
                          'system' (writes empty: the system proxy) or 'direct'
-  --proxy-bypass &lt;hosts&gt; Connection:ProxyBypass ("none" empties it; empty = unchanged)
-  --proxy-username &lt;u&gt;   Connection:ProxyUsername (needs an explicit proxy and a password)
-  --proxy-password &lt;p&gt;   Connection:ProxyPassword, stored protected with the secret's mode
+  --proxy-bypass &lt;hosts&gt; Proxy:Bypass ("none" empties it; empty = unchanged)
+  --proxy-username &lt;u&gt;   Proxy:Username (needs an explicit proxy and a password)
+  --proxy-password &lt;p&gt;   Proxy:Password, stored protected with the --mode in force
   --proxy-password-env &lt;var&gt;
                          Read the proxy password from the named environment variable
-  --windows-trust-store &lt;bool&gt;     Agent:UseWindowsTrustStore (empty = unchanged)
-  --use-connection-proxy &lt;bool&gt;    Agent:UseConnectionProxy (empty = unchanged)
-  --pass-proxy-credentials &lt;bool&gt;  Agent:PassProxyCredentials (opt-in; see Proxy credentials)
+  --trust-store &lt;type&gt;  TrustStore:Type: a KeyStore type, or Off ("default" clears it)
+  --trust-store-path &lt;file&gt;
+                         TrustStore:Path (file-based types only)
+  --use-connection-proxy &lt;bool&gt;    Proxy:ForAgent (empty = unchanged)
+  --pass-proxy-credentials &lt;bool&gt;  Proxy:PassCredentials (opt-in; see Proxy credentials)
 
   Agent folders and remoting (also collected by the installer's Agent Folders &amp; Remoting page)
-  --internal-dir &lt;name&gt;  Agent:InternalDir (-internalDir; "default" = remoting)
+  --internal-dir &lt;name&gt;  Folders:Internal (-internalDir; "default" = remoting)
   --fail-if-workdir-missing &lt;bool&gt;
-                         Agent:FailIfWorkDirIsMissing
+                         Remoting:FailIfWorkDirIsMissing
   --no-reconnect-after &lt;duration&gt;
-                         Agent:NoReconnectAfter, e.g. 10m or PT10M (fixed --method only)
-  --tunnel &lt;host:port&gt;   Connection:Tunnel (also HOST: or :PORT; not with --method WebSocket)
-  --jar-cache &lt;folder&gt;   Agent:JarCacheDirectory
-  --temp-dir &lt;folder&gt;    Agent:TempDirectory (TEMP/TMP for the agent and its build steps)
-  --home-dir &lt;folder&gt;    Agent:HomeDirectory (user.home)
+                         Remoting:NoReconnectAfter, e.g. 10m or PT10M (fixed --method only)
+  --tunnel &lt;host:port&gt;   Inbound:Tunnel (also HOST: or :PORT; not with --method WebSocket)
+  --jar-cache &lt;folder&gt;   Folders:JarCache
+  --temp-dir &lt;folder&gt;    Folders:Temp (TEMP/TMP for the agent and its build steps)
+  --home-dir &lt;folder&gt;    Folders:Home (user.home)
                          Folders: relative = under the data directory; "default" clears any of these
 
   Connection, logging and resource options (msiexec / bundle properties; no wizard page)
   --ca-certificate &lt;file&gt;
-                         Connection:CaCertificate (-cert; trusted besides the JVM trust store)
-  --direct &lt;host:port&gt;   Connection:Direct (needs --instance-identity; not with WebSocket)
+                         CaCertificate (-cert; trusted besides the JVM trust store)
+  --direct &lt;host:port&gt;   Inbound:Direct (needs --instance-identity; not with WebSocket)
   --instance-identity &lt;base64&gt;
-                         Connection:InstanceIdentity (the controller's X-Instance-Identity)
-  --jnlp-url &lt;url&gt;       Connection:JnlpUrl (legacy -jnlpUrl)
+                         Inbound:InstanceIdentity (the controller's X-Instance-Identity)
+  --jnlp-url &lt;url&gt;       Inbound:JnlpUrl (legacy -jnlpUrl)
   --websocket-headers-file &lt;file&gt;
-                         Connection:WebSocketHeaders, one NAME=VALUE per line ("none" clears them)
+                         Inbound:WebSocketHeaders, one NAME=VALUE per line ("none" clears them)
   --websocket-headers-env &lt;var&gt;
                          The same, read from the named environment variable
   --basic-auth-user &lt;name&gt;
-                         Connection:HttpUsername (-credentials; not with --method WebSocket)
+                         HttpAuth:Username (-credentials; not with --method WebSocket)
   --basic-auth-password &lt;p&gt;
-                         Connection:HttpPassword, stored protected with the secret's mode
+                         HttpAuth:Password, stored protected with the secret's mode
   --basic-auth-password-env &lt;var&gt;
                          Read the HTTP password from the named environment variable
-  --remoting-log &lt;file&gt;  Agent:RemotingLogFile (-agentLog)
+  --remoting-log &lt;file&gt;  Remoting:LogFile (-agentLog)
   --logging-config &lt;file&gt;
-                         Agent:LoggingConfig (-loggingConfig)
-  --priority-class &lt;v&gt;   Agent:PriorityClass - Normal | BelowNormal | Idle
+                         Remoting:LoggingConfig (-loggingConfig)
+  --priority-class &lt;v&gt;   Limits:Priority - Normal | BelowNormal | Idle
   --job-memory-limit-mb &lt;n&gt;
-                         Agent:JobMemoryLimitMb (0 = none, else 64 or more)
-  --cpu-rate-percent &lt;n&gt; Agent:CpuRatePercent (0 = none, 1-100)
+                         Limits:MemoryMb (0 = none, else 64 or more)
+  --cpu-rate-percent &lt;n&gt; Limits:CpuPercent (0 = none, 1-100)
   --socket-timeout-ms &lt;n&gt;
-                         Remoting:SocketTimeoutMs (default 1800000)
+                         Remoting:SocketTimeout (default 1800000)
   --fail-on-socket-timeout &lt;bool&gt;
                          Remoting:FailOnSocketTimeout
   --disable-nio-hub &lt;bool&gt;
                          Remoting:DisableNioChannelHub
   --auto-update-jar &lt;bool&gt;
-                         Agent:AutoUpdateJar
+                         JarUpdate:Enabled
   --jar-check-interval &lt;n&gt;
-                         Agent:JarCheckIntervalMinutes (1-10080)
-  --jar-update-idle &lt;n&gt;  Agent:JarUpdateIdleMinutes (0-10080)
+                         JarUpdate:CheckEvery (1-10080)
+  --jar-update-idle &lt;n&gt;  JarUpdate:IdleFor (0-10080)
 
   Modes
   --silent               Non-interactive (all values from flags)
@@ -1012,14 +963,14 @@
   --username &lt;value&gt;     Username for impersonation (DOMAIN\user)
   --merge                Apply only the optional settings supplied (and --url, --agent-name,
                          --java-path when given), leaving everything else untouched
-  --set-data-dir &lt;path&gt;  Write only Agent:DataDirectory
+  --set-data-dir &lt;path&gt;  Write only Folders:Data
   --upgrade              Reconcile appsettings.json to the current schema; preserve the existing secret
   --skip-verification-steps, --svs
                          Skip the reachability and java.exe checks; the URL format is still enforced (see Input verification)
   --defer-reachability   Installer use: skip only the URL's TCP check; a later --merge writing --proxy checks it through the proxy
   --help                 Show usage</code></pre>
     <p><strong>Errors name, never echo.</strong> A rejected option is reported by its name and what it accepts (<code>--external-dll-exe-protection: unrecognised value. Valid: All, Off, or &hellip;</code>), and an unrecognised argument by its position. The offending value is never printed &mdash; it may be a secret, a secret-file path or the name of the variable holding one. <strong>One exemption:</strong> a failed <a href="#input-verification">verification</a> prints the URL or Java path it checked, because neither is a secret and the operator needs to see which value failed; the URL is shown <em>without</em> its userinfo (<code>https://user:pass@host:8443</code> is printed as <code>https://host:8443</code>), since credentials embedded in a URL are. A stray <code>@</code> outside a well-formed authority (<code>https://alice/pass@host:8443</code>) is treated the same way: everything up to it is hidden and shown as <code>***@</code>.</p>
-    <p><strong>Short forms.</strong> Every option except the three secret inputs (and the installer-only <code>--defer-reachability</code>) also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--u</code> is <code>--url</code>, <code>--mo</code> is <code>--mode</code>; <code>--external-dll-exe-protection</code> is the exception, with the chosen alias <code>--edep</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--edep</code>&nbsp;external-dll-exe-protection &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--cm</code>&nbsp;connection-mode &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--max</code>&nbsp;max-heap &middot; <code>--e</code>&nbsp;exit-on-oom &middot; <code>--en</code>&nbsp;encoding &middot; <code>--st</code>&nbsp;stop-timeout &middot; <code>--del</code>&nbsp;delayed-auto-start &middot; <code>--dep</code>&nbsp;dependencies &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help &middot; <code>--w</code>&nbsp;windows-trust-store. The proxy options have chosen aliases instead: <code>--px</code>&nbsp;proxy &middot; <code>--pb</code>&nbsp;proxy-bypass &middot; <code>--pu</code>&nbsp;proxy-username &middot; <code>--ppc</code>&nbsp;pass-proxy-credentials &middot; <code>--ucp</code>&nbsp;use-connection-proxy. <code>--proxy-password</code> and <code>--proxy-password-env</code> are secret inputs like the <code>--secret*</code> family: full names only, with <code>--p</code>/<code>--pr</code>/<code>--pro</code> reserved. Two more options are exceptions to the prefix rule, with aliases chosen rather than allocated: <code>--skip-verification-steps</code> is <code>--svs</code>, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code>; <code>--heap-dump-on-oom</code> is <code>--hd</code>, because the allocated <code>--h</code> would have taken help's alias (neither moved any other alias). The folder and remoting options are allocated too: <code>--f</code>&nbsp;fail-if-workdir-missing &middot; <code>--n</code>&nbsp;no-reconnect-after &middot; <code>--ja</code>&nbsp;jar-cache &middot; <code>--te</code>&nbsp;temp-dir &middot; <code>--tu</code>&nbsp;tunnel; with <code>--in</code>&nbsp;internal-dir and <code>--hom</code>&nbsp;home-dir chosen. So are the connection, logging and resource options: <code>--ca</code>&nbsp;ca-certificate &middot; <code>--di</code>&nbsp;direct &middot; <code>--jn</code>&nbsp;jnlp-url &middot; <code>--re</code>&nbsp;remoting-log &middot; <code>--l</code>&nbsp;logging-config &middot; <code>--jo</code>&nbsp;job-memory-limit-mb &middot; <code>--cp</code>&nbsp;cpu-rate-percent &middot; <code>--so</code>&nbsp;socket-timeout-ms &middot; <code>--fa</code>&nbsp;fail-on-socket-timeout &middot; <code>--dis</code>&nbsp;disable-nio-hub; chosen: <code>--ii</code>&nbsp;instance-identity and <code>--pc</code>&nbsp;priority-class (allocated, they would take <code>--i</code> from impersonate and fall in the reserved <code>--p*</code>), <code>--whf</code>/<code>--whe</code> for the two websocket-headers options, and <code>--bau</code>&nbsp;basic-auth-user. <code>--basic-auth-password</code> and <code>--basic-auth-password-env</code> are secret inputs: full names only, with <code>--b</code>/<code>--ba</code>/<code>--bas</code> reserved. <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
+    <p><strong>Short forms.</strong> Every option except the three secret inputs (and the installer-only <code>--defer-reachability</code>) also accepts a short alias, the shortest unused prefix of its name: the first letter, else the first two, else the first three (<code>--u</code> is <code>--url</code>, <code>--mo</code> is <code>--mode</code>; <code>--external-dll-exe-protection</code> is the exception, with the chosen alias <code>--edep</code>). <code>--secret</code>, <code>--secret-file</code> and <code>--secret-env</code> keep their full names only, and <code>--s</code>/<code>--se</code>/<code>--sec</code> are reserved and rejected, so a mistyped secret option fails instead of feeding the secret to another option. The long form is unchanged and is what the installer uses. Aliases are assigned in a fixed order, so they are stable: <code>--edep</code>&nbsp;external-dll-exe-protection &middot; <code>--u</code>&nbsp;url &middot; <code>--mo</code>&nbsp;mode &middot; <code>--d</code>&nbsp;dpapi-scope &middot; <code>--t</code>&nbsp;thumbprint &middot; <code>--ser</code>&nbsp;service-account &middot; <code>--set</code>&nbsp;set-data-dir &middot; <code>--a</code>&nbsp;agent-name &middot; <code>--cm</code>&nbsp;connection-mode &middot; <code>--j</code>&nbsp;java-path &middot; <code>--us</code>&nbsp;username &middot; <code>--me</code>&nbsp;method &middot; <code>--v</code>&nbsp;via-file &middot; <code>--c</code>&nbsp;custom-args &middot; <code>--sa</code>&nbsp;sanitize-env &middot; <code>--al</code>&nbsp;allowed-env &middot; <code>--de</code>&nbsp;debug &middot; <code>--co</code>&nbsp;compact-log &middot; <code>--r</code>&nbsp;retained-logs &middot; <code>--ma</code>&nbsp;max-retries &middot; <code>--max</code>&nbsp;max-heap &middot; <code>--e</code>&nbsp;exit-on-oom &middot; <code>--en</code>&nbsp;encoding &middot; <code>--st</code>&nbsp;stop-timeout &middot; <code>--del</code>&nbsp;delayed-auto-start &middot; <code>--dep</code>&nbsp;dependencies &middot; <code>--si</code>&nbsp;silent &middot; <code>--i</code>&nbsp;impersonate &middot; <code>--mer</code>&nbsp;merge &middot; <code>--up</code>&nbsp;upgrade &middot; <code>--h</code>&nbsp;help. The proxy options have chosen aliases instead: <code>--px</code>&nbsp;proxy &middot; <code>--pb</code>&nbsp;proxy-bypass &middot; <code>--pu</code>&nbsp;proxy-username &middot; <code>--ppc</code>&nbsp;pass-proxy-credentials &middot; <code>--ucp</code>&nbsp;use-connection-proxy. <code>--proxy-password</code> and <code>--proxy-password-env</code> are secret inputs like the <code>--secret*</code> family: full names only, with <code>--p</code>/<code>--pr</code>/<code>--pro</code> reserved. Four more options are exceptions to the prefix rule, with aliases chosen rather than allocated: <code>--skip-verification-steps</code> is <code>--svs</code>, because the allocated <code>--sk</code> would sit one keystroke from the reserved <code>--s</code>; <code>--heap-dump-on-oom</code> is <code>--hd</code>, because the allocated <code>--h</code> would have taken help's alias; <code>--trust-store</code> / <code>--trust-store-path</code> are <code>--ts</code> / <code>--tsp</code>, by their initials (none moved any other alias). The folder and remoting options are allocated too: <code>--f</code>&nbsp;fail-if-workdir-missing &middot; <code>--n</code>&nbsp;no-reconnect-after &middot; <code>--ja</code>&nbsp;jar-cache &middot; <code>--te</code>&nbsp;temp-dir &middot; <code>--tu</code>&nbsp;tunnel; with <code>--in</code>&nbsp;internal-dir and <code>--hom</code>&nbsp;home-dir chosen. So are the connection, logging and resource options: <code>--ca</code>&nbsp;ca-certificate &middot; <code>--di</code>&nbsp;direct &middot; <code>--jn</code>&nbsp;jnlp-url &middot; <code>--re</code>&nbsp;remoting-log &middot; <code>--l</code>&nbsp;logging-config &middot; <code>--jo</code>&nbsp;job-memory-limit-mb &middot; <code>--cp</code>&nbsp;cpu-rate-percent &middot; <code>--so</code>&nbsp;socket-timeout-ms &middot; <code>--fa</code>&nbsp;fail-on-socket-timeout &middot; <code>--dis</code>&nbsp;disable-nio-hub; chosen: <code>--ii</code>&nbsp;instance-identity and <code>--pc</code>&nbsp;priority-class (allocated, they would take <code>--i</code> from impersonate and fall in the reserved <code>--p*</code>), <code>--whf</code>/<code>--whe</code> for the two websocket-headers options, and <code>--bau</code>&nbsp;basic-auth-user. <code>--basic-auth-password</code> and <code>--basic-auth-password-env</code> are secret inputs: full names only, with <code>--b</code>/<code>--ba</code>/<code>--bas</code> reserved. <code>configure-recovery</code> accepts <code>--s</code> (service); <code>grant-data-access</code> accepts <code>--p</code> (path) and <code>--a</code> (account).</p>
     <p><code>--merge</code>, <code>--set-data-dir</code> and <code>--upgrade</code> exist because an MSI custom-action command line is capped at 255 characters &mdash; the installer splits the work across several calls. They are equally usable in a hand-rolled deployment script.</p>
     <p><strong>An existing file that cannot be read is refused, never replaced.</strong> Every write starts from the <code>appsettings.json</code> already there and keeps what it does not change. It reads that file as the service does (comments and trailing commas allowed), and a file that still does not parse (a key repeated included), is not a JSON object, or whose <code>Jenkins</code> section is not one, fails the command with exit 1 and writes nothing: the message names the file and, for a syntax error, the line, never its content. A full write, <code>--merge</code> and <code>--set-data-dir</code> used to replace such a file, which discarded the stored secret and every setting over a stray comma. Fix or delete the file, then run again; <code>--upgrade</code> still leaves it as it is and exits 0, so an upgrade is never rolled back over it. An empty file counts as no config.</p>
 
@@ -1039,17 +990,17 @@
     </div>
     <p><strong>What is verified is only what is written:</strong> the URL and Java path of a full write (silent or interactive); a <code>--url</code> or <code>--java-path</code> given to <code>--merge</code>; the repair-write of <code>--upgrade</code> when no secret is present. Nothing is verified by <code>--upgrade</code> when it keeps the existing config, nor by <code>--set-data-dir</code>.</p>
     <p><strong>A failure exits 1 and writes nothing</strong>, in silent runs too. The message names the option, the reason and the value (the URL without its userinfo); in a silent run the same message also goes to the Application event log, source <code>JenkinsAsService</code>, because the installer runs <code>update-secret</code> as an EXE custom action whose console output never reaches the MSI log &mdash; that only records that <code>WriteConfig</code> returned 1. A <code>--secret-file</code> is not consumed by a run that fails verification.</p>
-    <p><strong>Reachability is a check from <em>here</em>, now, as whoever runs it.</strong> At install time that is SYSTEM. The TCP connect goes where the service's own pre-flight goes: to the proxy that <code>Connection:Proxy</code> (and <code>ProxyBypass</code>) route the controller through, being written or already stored, else directly to the controller. On a <em>fresh</em> install the proxy typed into the installer (<code>JENKINS_PROXY</code>) is written by a later custom action, so the URL's TCP check moves there (<code>WriteConfig</code> passes <code>--defer-reachability</code>, which skips that check only) and runs through the proxy once it is written. Any <code>update-secret --merge</code> that writes <code>--proxy</code> or <code>--proxy-bypass</code> likewise checks the stored <code>Connection:Url</code> through the new route, and writes nothing if it does not answer. And the controller may simply be down for maintenance. If the URL is right but not reachable at this moment, skip the checks:</p>
+    <p><strong>Reachability is a check from <em>here</em>, now, as whoever runs it.</strong> At install time that is SYSTEM. The TCP connect goes where the service's own pre-flight goes: to the proxy that <code>Proxy:Url</code> (and <code>Proxy:Bypass</code>) route the controller through, being written or already stored, else directly to the controller. On a <em>fresh</em> install the proxy typed into the installer (<code>JENKINS_PROXY</code>) is written by a later custom action, so the URL's TCP check moves there (<code>WriteConfig</code> passes <code>--defer-reachability</code>, which skips that check only) and runs through the proxy once it is written. Any <code>update-secret --merge</code> that writes <code>--proxy</code> or <code>--proxy-bypass</code> likewise checks the stored <code>Url</code> through the new route, and writes nothing if it does not answer. And the controller may simply be down for maintenance. If the URL is right but not reachable at this moment, skip the checks:</p>
     <ul>
       <li><code>update-secret ... --skip-verification-steps</code> (alias <code>--svs</code>): skips the reachability and <code>java.exe</code> checks and prints <code>Verification skipped (--skip-verification-steps): the reachability and java.exe checks were not run for --url and --java-path; the URL's format is still enforced.</code> A URL the service would refuse at start (not absolute, no explicit port, credentials in it, no host) still fails, because it needs no network and skipping it would only move the failure to the service start.</li>
-      <li>MSI: <code>JENKINS_SKIP_VERIFICATION=1</code> on <code>msiexec</code> or the bundle, or the <em>Skip verifying the URL and Java path</em> checkbox on the wizard's Advanced Options page (unticked by default). Only the exact value <code>1</code> skips.</li>
+      <li>MSI: <code>JENKINS_SKIP_VERIFICATION=true</code> on <code>msiexec</code> or the bundle, or the <em>Skip verifying the URL and Java path</em> checkbox on the wizard's Advanced Options page (unticked by default). Only the exact value <code>1</code> skips.</li>
       <li>Interactive <code>update-secret</code>: a failed check shows the reason and asks <em>[R]etry, [S]kip this check, or [C]ancel without writing</em>. Retry re-asks the failing value (Enter keeps it and re-runs the check; for the Java path, <code>-</code> clears it to use <code>JAVA_HOME</code>); Skip writes that value without the reachability / <code>java.exe</code> check and still runs the other check (a URL format failure offers Retry and Cancel only, no Skip); Cancel exits 1 without writing. The secret is asked for after verification, so a cancelled run never asks for it.</li>
     </ul>
-    <p><strong>Existing installs with a JDK-root Java path.</strong> The wizard used to pre-fill <code>JAVA_HOME</code> itself (the JDK root), which only ever worked through the service's runtime <code>JAVA_HOME</code> fallback. Re-running interactive <code>update-secret</code> on such an install and pressing Enter to keep that path now fails the <code>java.exe</code> check; the message says which <code>bin</code> folder holds it. Give that folder (<code>Agent:JavaPath</code> is the folder that <em>contains</em> <code>java.exe</code>), choose Skip, or clear the value with <code>-</code> to use <code>JAVA_HOME</code>. Until then, each service start logs a warning that <code>Agent:JavaPath</code> was passed over for <code>JAVA_HOME</code>.</p>
+    <p><strong>Existing installs with a JDK-root Java path.</strong> The wizard used to pre-fill <code>JAVA_HOME</code> itself (the JDK root), which only ever worked through the service's runtime <code>JAVA_HOME</code> fallback. Re-running interactive <code>update-secret</code> on such an install and pressing Enter to keep that path now fails the <code>java.exe</code> check; the message says which <code>bin</code> folder holds it. Give that folder (<code>Jvm:Path</code> is the folder that <em>contains</em> <code>java.exe</code>), choose Skip, or clear the value with <code>-</code> to use <code>JAVA_HOME</code>. Until then, each service start logs a warning that <code>Jvm:Path</code> was passed over for <code>JAVA_HOME</code>.</p>
 
     <div class="callout callout-warning">
       <div class="callout-title">Breaking change: an unreachable controller fails the command and the install</div>
-      <p>Before this, only an empty <code>--url</code> was rejected; a malformed or unreachable URL, or a wrong Java path, was written and the service failed at startup instead. Scripted installs or provisioning that run while the controller is offline, or that can only reach it through a proxy, now fail. <strong>To keep the old behaviour</strong>, add <code>--svs</code> to <code>update-secret</code> calls and <code>JENKINS_SKIP_VERIFICATION=1</code> to <code>msiexec</code>/bundle command lines. Upgrades of an existing install are not affected: they keep the existing config and verify nothing.</p>
+      <p>Before this, only an empty <code>--url</code> was rejected; a malformed or unreachable URL, or a wrong Java path, was written and the service failed at startup instead. Scripted installs or provisioning that run while the controller is offline, or that can only reach it through a proxy, now fail. <strong>To keep the old behaviour</strong>, add <code>--svs</code> to <code>update-secret</code> calls and <code>JENKINS_SKIP_VERIFICATION=true</code> to <code>msiexec</code>/bundle command lines. Upgrades of an existing install are not affected: they keep the existing config and verify nothing.</p>
     </div>
     <p><strong>The wizard checks before it moves on.</strong> Next on the Jenkins Configuration page runs the same two checks the install makes: a TCP connect to the URL's host and port (5&nbsp;s for the name lookup, 5&nbsp;s per address), and <code>java.exe</code> in the Java path when one is given. A failure opens a <em>Check Failed</em> page with the reason and two choices: <em>Back</em> to correct the values, or <em>Skip</em>, which ticks <em>Skip verifying the URL and Java path</em> on Advanced Options so the install does not fail on the same finding. The check is skipped when that box is already ticked, and the reachability half when a proxy may carry the controller connection: <code>JENKINS_PROXY</code> is set, or it is empty and a system proxy applies (<code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code> or <code>ALL_PROXY</code>, a Windows proxy server or setup script, a proxy that automatic detection finds, or a WinHTTP proxy). The install then checks the route through the proxy. It runs as the user running the wizard, not as SYSTEM, so a controller that only SYSTEM can reach (or that only the user can reach) gives a different answer here than at install time; the install-time check stays the authority. It is a small native custom action, one per package architecture, run only from the Next button and never during the install itself, so it cannot affect an upgrade or the x64&nbsp;&rarr;&nbsp;ARM64 migration that ruled out the WiX Util extension; if it cannot run at all, the wizard simply goes on as before (issue #141).</p>
     <p><strong>What the wizard does check on its first page.</strong> Next on the Jenkins Configuration page stops the two commonest URL mistakes and shows the reason: a URL with no port (<code>https://jenkins.example.com</code>) and a URL with no scheme (<code>jenkins.example.com:8080</code>). There is only <em>OK</em>, never <em>Skip</em>, because the URL's format is never skippable. This is a pre-check, not the rule: it rejects only URLs the install would reject too, and the full format check (credentials in the URL, for example), the reachability check and the <code>java.exe</code> check still run when the install writes the configuration.</p>
@@ -1063,7 +1014,7 @@
     <p>Windows Installer removes only files it installed. <code>appsettings.json</code> is written by a custom action and the data directory is created at runtime, so neither is a tracked MSI file and an uninstall cannot remove them on its own. The MSI runs this command for you; run it by hand after a manual (non-MSI) removal.</p>
     <div class="callout callout-warning">
       <div class="callout-title">Destructive and unprompted</div>
-      <p>It deletes the logs, the cached <code>agent.jar</code>, the <code>work\</code> tree (build workspaces and remoting state), <code>appsettings.json</code>, and <strong>the secret from its store</strong> &mdash; the TPM key, Credential Manager entry or machine environment variable named by <code>Secret:Mode</code>/<code>Secret:Value</code>. Copy out anything you need first. The data directory is read from the config, so a relocated <code>Agent:DataDirectory</code> is honoured; paths that are not fully qualified, drive roots and well-known system directories are refused. See <a href="installation.html#uninstall">Installation &rarr; What uninstall removes</a>.</p>
+      <p>It deletes the logs, the cached <code>agent.jar</code>, the <code>work\</code> tree (build workspaces and remoting state), <code>appsettings.json</code>, and <strong>the secret from its store</strong> &mdash; the TPM key, Credential Manager entry or machine environment variable named by <code>Secret</code>&rsquo;s scheme. Copy out anything you need first. The data directory is read from the config, so a relocated <code>Folders:Data</code> is honoured; paths that are not fully qualified, drive roots and well-known system directories are refused. See <a href="installation.html#uninstall">Installation &rarr; What uninstall removes</a>.</p>
     </div>
 
     <div class="callout callout-tip">
@@ -1087,12 +1038,12 @@
   --service &lt;name&gt;       Service to configure (default: Jenkins)
   --help                 Show usage</code></pre>
     <p>Tells the Windows Service Control Manager to restart the service on each of its first three consecutive failures, 10&nbsp;seconds apart, resetting the failure count after a day without one. This is the <em>outer</em> half of the recovery story: the built-in watchdog restarts a crashed Jenkins agent, while these actions cover the service process itself dying &mdash; including the case where the watchdog gives up after <code>Recovery:MaxRetries</code> and stops the service deliberately so SCM can take over. That deliberate stop is clean, so SCM would not count it as a failure on its own: the command also enables the actions for <em>non-crash failures</em> (<code>sc.exe qfailureflag</code> reads <code>TRUE</code>), and every stop the service makes because it failed &mdash; a give-up, an invalid configuration, a missing work folder &mdash; reports exit code&nbsp;1. A stop you request (<code>sc stop</code>, a reboot) reports 0 and is never restarted.</p>
-    <p>It also applies the <code>Jenkins:Service</code> settings that live in the SCM rather than in the service, read from <code>appsettings.json</code> beside the exe: the <strong>pre-shutdown timeout</strong> (<code>Service:StopTimeoutSeconds</code> + 15&nbsp;s), <strong>delayed automatic start</strong> (<code>Service:DelayedAutoStart</code>) and the <strong>dependencies</strong> (<code>Service:Dependencies</code>). Every named dependency is checked to exist first; a missing one changes nothing, exits 1 and names the service (on stderr and in the Application event log). If the config cannot be read, only the failure actions are applied, with a warning, so a half-written file cannot clear dependencies an operator set.</p>
+    <p>It also applies the <code>Jenkins:Service</code> settings that live in the SCM rather than in the service, read from <code>appsettings.json</code> beside the exe: the <strong>pre-shutdown timeout</strong> (<code>Service:StopTimeout</code> + 15&nbsp;s), <strong>delayed automatic start</strong> (<code>Service:DelayedAutoStart</code>) and the <strong>dependencies</strong> (<code>Service:Dependencies</code>). Every named dependency is checked to exist first; a missing one changes nothing, exits 1 and names the service (on stderr and in the Application event log). If the config cannot be read, only the failure actions are applied, with a warning, so a half-written file cannot clear dependencies an operator set.</p>
     <p><strong>The config file is the source of truth.</strong> The MSI runs this command on install, upgrade and repair, so an upgrade re-applies what the config holds (a major upgrade deletes and re-creates the service, which would otherwise reset all three). After editing <code>Jenkins:Service</code> by hand, or with <code>update-secret --stop-timeout/--delayed-auto-start/--dependencies</code>, run <code>JenkinsAsService.exe configure-recovery</code> as an administrator for it to take effect: the service runs as a low-privilege account and cannot change its own SCM configuration. A change made with <code>sc.exe config</code> alone is overwritten by the next upgrade or repair.</p>
     <p>The MSI applies it on install, upgrade and repair. Run it by hand after a manual install, or to restore the actions if they have been cleared. See <a href="troubleshooting.html#service-recovery-windows-level">Troubleshooting &rarr; Service Recovery</a>.</p>
 
     <h3 id="graceful-stop">Graceful stop and system shutdown</h3>
-    <p>When the service is stopped (<code>sc stop</code>, the Services console, an upgrade, or a reboot) it does not kill the agent outright. It sends <code>java.exe</code> <strong>CTRL+C</strong>, which the JVM treats as SIGINT: shutdown hooks run and the agent disconnects from the controller. It then waits up to <code>Service:StopTimeoutSeconds</code> (default 10) for the agent <em>and every process it started</em> to exit, and kills whatever is still running when the time is up. The log says which: either that everything exited in time, or <em>Stop timeout (10s) reached; killing 2 process(es) still running: msbuild (4120), cmd (3388)</em>. <code>0</code> skips the signal and kills at once (the behaviour before this setting existed).</p>
+    <p>When the service is stopped (<code>sc stop</code>, the Services console, an upgrade, or a reboot) it does not kill the agent outright. It sends <code>java.exe</code> <strong>CTRL+C</strong>, which the JVM treats as SIGINT: shutdown hooks run and the agent disconnects from the controller. It then waits up to <code>Service:StopTimeout</code> (default 10) for the agent <em>and every process it started</em> to exit, and kills whatever is still running when the time is up. The log says which: either that everything exited in time, or <em>Stop timeout (10s) reached; killing 2 process(es) still running: msbuild (4120), cmd (3388)</em>. <code>0</code> skips the signal and kills at once (the behaviour before this setting existed).</p>
     <p><strong>System shutdown.</strong> Windows gives services only a few seconds in total at shutdown. The service therefore also accepts <code>SERVICE_CONTROL_PRESHUTDOWN</code>, which is sent earlier and waited for up to the service's pre-shutdown timeout; <code>configure-recovery</code> sets that to the stop timeout plus 15&nbsp;s (time to kill what is left and flush the log). The pre-shutdown is handled as an ordinary stop, so a reboot gets exactly the graceful stop described above.</p>
     <div class="callout callout-warning">
       <div class="callout-title">What the timeout can and cannot do</div>
@@ -1112,10 +1063,10 @@
     <h3 id="config-migration-on-upgrade">Config migration on MSI upgrade</h3>
     <p>On an in-place MSI upgrade the wizard shows <em>no</em> configuration pages &mdash; it goes from the install-folder page straight to the confirm screen. Nothing those pages collect is used on an upgrade, so being asked for the controller URL and the agent secret again (and being blocked until both were filled in) only wasted the operator's time and put a credential on a command line that would never read it. A scripted upgrade likewise needs no properties at all: <code>msiexec /i JenkinsAsService.msi /quiet</code> is the whole command.</p>
     <p>On an in-place MSI upgrade, the installer runs <code>update-secret --upgrade</code> as SYSTEM. It first reconciles <code>appsettings.json</code> to the current schema: settings the new version adds are written at their POCO defaults, settings the schema no longer defines are removed, and every value still in the schema &mdash; including the secret &mdash; is preserved as-is.</p>
-    <p>The check for an existing secret is a raw-string presence check on <code>Jenkins:Secret:Value</code>, not a decryption attempt &mdash; so it works as SYSTEM regardless of which identity the secret is bound to. A secret protected with User-scope DPAPI, TPM, or Credential Manager under the service account is preserved untouched rather than re-written. If no secret is present after reconciliation, the upgrade performs a full write from the <code>--secret</code>/<code>--url</code>/<code>--mode</code> values supplied to the CA; with none supplied, it fails the same way a fresh silent install with no secret does.</p>
+    <p>The check for an existing secret is a raw-string presence check on <code>Jenkins:Secret</code>, not a decryption attempt &mdash; so it works as SYSTEM regardless of which identity the secret is bound to. A secret protected with User-scope DPAPI, TPM, or Credential Manager under the service account is preserved untouched rather than re-written. If no secret is present after reconciliation, the upgrade performs a full write from the <code>--secret</code>/<code>--url</code>/<code>--mode</code> values supplied to the CA; with none supplied, it fails the same way a fresh silent install with no secret does.</p>
     <div class="callout callout-warning">
       <div class="callout-title">Warning</div>
-      <p>Reconciliation prunes unrecognized keys. Hand-added settings under <code>Jenkins</code> or <code>Telemetry</code>, and any other top-level section, are removed on the next upgrade &mdash; configure only documented settings. Key names are matched case-insensitively, as the service itself reads them: a hand-typed <code>"jenkins"</code> or <code>"URL"</code> keeps its value and is rewritten in the documented spelling.</p>
+      <p>A key that names no setting (a misspelt <code>Proxy:Ur1</code>, in the file or a <code>Jenkins__</code> environment variable) fails the start, and the log names it. Reconciliation prunes such keys: anything not documented here, including any other top-level section, is removed on the next upgrade or full write, so a key a later release drops does not stop the service &mdash; configure only documented settings. Key names are matched case-insensitively, as the service itself reads them: a hand-typed <code>"jenkins"</code> or <code>"URL"</code> keeps its value and is rewritten in the documented spelling.</p>
     </div>
 
     <h2 id="telemetry-opentelemetry">Telemetry (OpenTelemetry)</h2>

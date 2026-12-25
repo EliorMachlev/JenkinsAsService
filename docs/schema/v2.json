@@ -1,0 +1,948 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jenkinsasservice.machlev.org/schema/v2.json",
+  "title": "JenkinsAsService appsettings.json, format version 2",
+  "description": "A missing or null key is the release default. Reference: https://jenkinsasservice.machlev.org/configuration.html",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "Version": {
+      "description": "Config format version.",
+      "const": 2
+    },
+    "Mode": {
+      "description": "Inbound: the service runs the agent. Ssh: the controller starts it over OpenSSH.",
+      "anyOf": [
+        {
+          "enum": [
+            "Inbound",
+            "Ssh"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": "Inbound"
+    },
+    "Url": {
+      "description": "Controller URL with an explicit port, no credentials.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "AgentName": {
+      "description": "Node name in Jenkins; empty is the host name.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Secret": {
+      "description": "The agent secret. A secret as scheme:value: dpapi:, dpapi-user:, tpm:, credman:, env:, or plaintext (plain: or no scheme).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ControllerCertThumbprint": {
+      "description": "SHA-256 thumbprint pinning the controller's TLS certificate for the agent.jar download.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "CaCertificate": {
+      "description": "CA certificate file the agent trusts (-cert @file).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ExternalDllExeProtection": {
+      "description": "All, Off, or a comma-separated list of BlockRemoteDlls, BlockLowLabelDlls, PreferSystem32Dlls.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": "All"
+    },
+    "Proxy": {
+      "description": "Proxy for the agent.jar download and, with ForAgent, the agent JVM.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Url": {
+              "description": "Empty: the system proxy. direct or none: no proxy. Else host:port or a URL without credentials.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Bypass": {
+              "description": "Hosts that skip an explicit proxy; * wildcards.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": []
+            },
+            "Username": {
+              "description": "User name for an authenticating explicit proxy.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Password": {
+              "description": "Proxy password. A secret as scheme:value: dpapi:, dpapi-user:, tpm:, credman:, env:, or plaintext (plain: or no scheme).",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ForAgent": {
+              "description": "Give the agent JVM the proxy.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true
+            },
+            "PassCredentials": {
+              "description": "Pass the proxy credentials to the agent JVM.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "HttpAuth": {
+      "description": "HTTP Basic credentials for the controller.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Username": {
+              "description": "User name.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Password": {
+              "description": "Password. A secret as scheme:value: dpapi:, dpapi-user:, tpm:, credman:, env:, or plaintext (plain: or no scheme).",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Inbound": {
+      "description": "Inbound (JNLP) connection.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Method": {
+              "description": "Transport: Auto (WebSocket, falling back to direct TCP), WebSocket, or Https (direct TCP).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "Auto",
+                    "WebSocket",
+                    "Https"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "Auto"
+            },
+            "Tunnel": {
+              "description": "-tunnel HOST:PORT.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Direct": {
+              "description": "-direct HOST:PORT (needs InstanceIdentity).",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "InstanceIdentity": {
+              "description": "The controller's instance identity (base64 RSA public key).",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "JnlpUrl": {
+              "description": "A JNLP file URL to read the endpoint from.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "WebSocketHeaders": {
+              "description": "Extra WebSocket headers, one Name=Value per line. A secret as scheme:value: dpapi:, dpapi-user:, tpm:, credman:, env:, or plaintext (plain: or no scheme).",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "SecretViaFile": {
+              "description": "Pass the secret as -secret @file instead of on the command line.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Jvm": {
+      "description": "The agent JVM.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Path": {
+              "description": "Folder containing java.exe (a JDK's bin); empty uses JAVA_HOME.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Arguments": {
+              "description": "JVM options, one per element; they win over derived options.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": []
+            },
+            "MaxHeap": {
+              "description": "-Xmx value, e.g. 512m or 1g.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "OnOutOfMemory": {
+              "description": "What the JVM does on OutOfMemoryError.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "Off",
+                    "Exit",
+                    "HeapDump",
+                    "Both"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "Off"
+            },
+            "Encoding": {
+              "description": "JVM character encoding, or Off for the JVM's own default.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "UTF-8"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "TrustStore": {
+      "description": "The agent JVM's trust store.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Type": {
+              "description": "A KeyStore type (Windows-ROOT-Auto, Windows-ROOT-LOCALMACHINE, Windows-ROOT, Windows-MY, PKCS12, JKS, ...) or Off. Unset: Windows-ROOT-Auto (the machine store when the agent's Java reads it, falling back to the service account's when that store does not trust the controller; else the service account's), or Off when CaCertificate is set.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Path": {
+              "description": "The KeyStore file, for a file-based type.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Remoting": {
+      "description": "Remoting (agent.jar) options.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Arguments": {
+              "description": "Extra agent.jar arguments, one per element.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": []
+            },
+            "FailIfWorkDirIsMissing": {
+              "description": "-failIfWorkDirIsMissing.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false
+            },
+            "NoReconnectAfter": {
+              "description": "-noReconnectAfter duration (remoting's own format).",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "LogFile": {
+              "description": "-agentLog file.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "LoggingConfig": {
+              "description": "-loggingConfig file.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "SocketTimeout": {
+              "description": "The agent's socket read timeout. A number with a unit: ms, s, m, h or d (0 needs none).",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|\\d{1,12}(ms|s|m|h|d))$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "30m"
+            },
+            "FailOnSocketTimeout": {
+              "description": "End the connection on that timeout.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false
+            },
+            "DisableNioChannelHub": {
+              "description": "One thread per channel instead of NIO.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Folders": {
+      "description": "Folders.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Data": {
+              "description": "Data folder (full path); empty is %ProgramData%\\JenkinsAsService.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "JarCache": {
+              "description": "-jarCache folder.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Temp": {
+              "description": "java.io.tmpdir for the agent.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Home": {
+              "description": "user.home for the agent.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "Internal": {
+              "description": "-internalDir name.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Limits": {
+      "description": "Resource limits for the agent and its builds.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Priority": {
+              "description": "Process priority class.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "Normal",
+                    "BelowNormal",
+                    "Idle"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "Normal"
+            },
+            "MemoryMb": {
+              "description": "Job memory cap in MB; 0 = none, else 64 or more.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": 0
+            },
+            "CpuPercent": {
+              "description": "Hard CPU cap; 0 = none.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": 0
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "JarUpdate": {
+      "description": "Restarting a running agent onto a new agent.jar.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Enabled": {
+              "description": "Check for and move to a new agent.jar while running.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true
+            },
+            "CheckEvery": {
+              "description": "How often to check. A number with a unit: ms, s, m, h or d (0 needs none).",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|\\d{1,12}(ms|s|m|h|d))$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "15m"
+            },
+            "IdleFor": {
+              "description": "How long the agent must be idle first. A number with a unit: ms, s, m, h or d (0 needs none).",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|\\d{1,12}(ms|s|m|h|d))$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "30m"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Environment": {
+      "description": "The agent's environment.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Sanitize": {
+              "description": "Deny-by-default environment for the agent.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true
+            },
+            "Allowed": {
+              "description": "Extra variable names to keep, case-insensitive.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": []
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Logging": {
+      "description": "The service's own log.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Level": {
+              "description": "Minimum level; applied while running.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "Information",
+                    "Debug"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "Information"
+            },
+            "Compact": {
+              "description": "CLEF JSON instead of text.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false
+            },
+            "Retained": {
+              "description": "Rolled log files kept (at least 1).",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": 3
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Recovery": {
+      "description": "Crash recovery.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "MaxRetries": {
+              "description": "Consecutive crashes before the service stops; 0 = infinite.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": 0
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Service": {
+      "description": "Windows service options, applied by configure-recovery.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "StopTimeout": {
+              "description": "How long a stop waits before killing the agent (0 to 600 seconds). A number with a unit: ms, s, m, h or d (0 needs none).",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|\\d{1,12}(ms|s|m|h|d))$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "10s"
+            },
+            "DelayedAutoStart": {
+              "description": "Delayed automatic start.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false
+            },
+            "Dependencies": {
+              "description": "Services that must start first.",
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": []
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Telemetry": {
+      "description": "OpenTelemetry metrics export.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Enabled": {
+              "description": "Export metrics.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": false
+            },
+            "OtlpEndpoint": {
+              "description": "OTLP endpoint URL.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ServiceName": {
+              "description": "service.name resource attribute.",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "JenkinsAsService"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

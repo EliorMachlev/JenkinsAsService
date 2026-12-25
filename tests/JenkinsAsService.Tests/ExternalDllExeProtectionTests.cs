@@ -124,7 +124,7 @@ public class ExternalDllExeProtectionTests
 
         // The problem names the setting and the valid forms, never the value it rejected.
         ExternalDllExeProtection.Problem(configured).Should()
-            .Contain(ConfigKeys.Hardening.ExternalDllExeProtectionPath).And.Contain("BlockRemoteDlls")
+            .Contain(ConfigKeys.ExternalDllExeProtection).And.Contain("BlockRemoteDlls")
             .And.NotContain(configured);
     }
 

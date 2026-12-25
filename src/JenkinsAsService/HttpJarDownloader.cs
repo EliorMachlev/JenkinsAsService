@@ -385,7 +385,7 @@ public sealed class HttpJarDownloader : IJarDownloader
 
     // Records the SHA-256 (uppercase hex) of the freshly written jar next to it, so a later run can detect
     // any change to the cached file. Trust-on-first-use: this attests the bytes we downloaded, not upstream
-    // authenticity — pair with Connection:ControllerCertThumbprint to also pin who we downloaded from.
+    // authenticity — pair with ControllerCertThumbprint to also pin who we downloaded from.
     private async Task<string> SaveHash(JarCachePaths paths, CancellationToken ct)
     {
         var hash = await ComputeSha256(paths.Jar, ct);

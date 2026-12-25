@@ -7,7 +7,7 @@ using Serilog.Events;
 namespace JenkinsAsService;
 
 /// <summary>
-/// Keeps Serilog's minimum level in step with <c>Logging:DebugMode</c> while the service is running.
+/// Keeps Serilog's minimum level in step with <c>Logging:Level</c> while the service is running.
 /// <para>
 /// Diagnosing a crash-loop used to require editing the config and <em>restarting the service</em> — which
 /// destroys the very state you were trying to observe, and on a build node means dropping the agent. The
@@ -30,7 +30,7 @@ internal sealed class LogLevelController : IHostedService, IDisposable
     private string? _reportedProblems;
 
     // The configuration, not IOptionsMonitor: on a reload with a mistyped value anywhere in the file the monitor's
-    // binder throws inside the file watcher's callback, where nobody sees it, and the DebugMode change is dropped.
+    // binder throws inside the file watcher's callback, where nobody sees it, and the level change is dropped.
     public LogLevelController(IConfiguration configuration, ILogger<LogLevelController> logger)
     {
         _configuration = configuration;
@@ -56,8 +56,8 @@ internal sealed class LogLevelController : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// Applies <c>Logging:DebugMode</c> as the file now has it. A value the binder would refuse is reported (once per
-    /// change), and a refused DebugMode leaves the level as it is; the next start fails on it, as at any start.
+    /// Applies <c>Logging:Level</c> as the file now has it. A value the binder would refuse is reported (once per
+    /// change), and a refused value leaves the level as it is; the next start fails on it, as at any start.
     /// </summary>
     private void Reload(bool initial)
     {
@@ -70,13 +70,13 @@ internal sealed class LogLevelController : IHostedService, IDisposable
         }
 
         _reportedProblems = reported;
-        var debugModeKey = $"{ConfigKeys.Section}:{ConfigKeys.Logging.DebugModePath}";
-        if (problems.Any(p => string.Equals(p.Key, debugModeKey, StringComparison.OrdinalIgnoreCase)))
+        var levelKey = $"{ConfigKeys.Section}:{ConfigKeys.Logging.LevelPath}";
+        if (problems.Any(p => string.Equals(p.Key, levelKey, StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }
 
-        Apply(_configuration.GetValue<bool>(debugModeKey), initial);
+        Apply(_configuration.GetValue<ServiceLogLevel>(levelKey) == ServiceLogLevel.Debug, initial);
     }
 
     private void Apply(bool debugMode, bool initial)
@@ -93,8 +93,8 @@ internal sealed class LogLevelController : IHostedService, IDisposable
             // Logged at Warning so it is visible in the Event Log too: a level change explains a sudden
             // change in log volume, and an operator reading the file later needs to know when it happened.
             _logger.LogWarning(
-                $"{ConfigKeys.Logging.DebugModePath} changed to {{DebugMode}} — log level is now {{Level}}. No restart required.",
-                debugMode, level);
+                $"{ConfigKeys.Logging.LevelPath} changed — log level is now {{Level}}. No restart required.",
+                level);
         }
     }
 

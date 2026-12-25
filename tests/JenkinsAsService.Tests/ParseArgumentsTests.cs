@@ -29,7 +29,7 @@ public class ParseArgumentsTests
     [Fact]
     public void Returns_empty_for_null()
     {
-        AgentArgumentParser.Parse(null).Should().BeEmpty();
+        AgentArgumentParser.Parse((string?)null).Should().BeEmpty();
     }
 
     [Fact]

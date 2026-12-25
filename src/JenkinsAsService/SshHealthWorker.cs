@@ -7,11 +7,11 @@ using Microsoft.Extensions.Options;
 namespace JenkinsAsService;
 
 /// <summary>
-/// The service in <c>Connection:Mode = Ssh</c> (issue #113), in place of <see cref="JenkinsAgentWorker"/>. The
+/// The service in <c>Mode = Ssh</c> (issue #113), in place of <see cref="JenkinsAgentWorker"/>. The
 /// controller connects to OpenSSH Server and starts the agent in its own SSH session, so there is no
 /// <c>agent.jar</c> to download, launch or supervise. What is left is to say, in the service log and the Application
 /// event log, when this machine cannot be used as an SSH agent: <c>sshd</c> not installed or not running, or no
-/// <c>java.exe</c> under <c>Agent:JavaPath</c> (else <c>JAVA_HOME</c>). Each is checked at start and every
+/// <c>java.exe</c> under <c>Jvm:Path</c> (else <c>JAVA_HOME</c>). Each is checked at start and every
 /// <see cref="CheckInterval"/>, and logged when it changes, never once per pass.
 /// <para>
 /// Neither problem stops the service. A failed stop would only have SCM restart it into the same answer, and the
@@ -78,7 +78,7 @@ internal sealed class SshHealthWorker : BackgroundService
         _logger.LogInformation(
             "{Key} = Ssh: the controller starts the agent over SSH. This service starts no agent; it checks the " +
             "OpenSSH Server service ({Service}) and Java every {Seconds} s and logs when either changes.",
-            ConfigKeys.Connection.ModePath, WindowsSshServerProbe.ServiceName, (int)CheckInterval.TotalSeconds);
+            ConfigKeys.Mode, WindowsSshServerProbe.ServiceName, (int)CheckInterval.TotalSeconds);
 
         try
         {
@@ -131,10 +131,10 @@ internal sealed class SshHealthWorker : BackgroundService
         try
         {
             var javaHome = _javaHome();
-            var exe = JavaPathResolver.Resolve(_settings.Agent.JavaPath, javaHome);
-            var info = JavaRuntimeInfo.Read(exe, JavaPathResolver.SourceOf(_settings.Agent.JavaPath, javaHome, exe));
-            return JavaPathResolver.FellBackFrom(_settings.Agent.JavaPath, exe)
-                ? ($"{ConfigKeys.Agent.JavaPathPath} has no java.exe (found {info.Describe()}).", info)
+            var exe = JavaPathResolver.Resolve(_settings.Jvm.Path, javaHome);
+            var info = JavaRuntimeInfo.Read(exe, JavaPathResolver.SourceOf(_settings.Jvm.Path, javaHome, exe));
+            return JavaPathResolver.FellBackFrom(_settings.Jvm.Path, exe)
+                ? ($"{ConfigKeys.Jvm.PathPath} has no java.exe (found {info.Describe()}).", info)
                 : (null, info);
         }
         catch (InvalidOperationException ex)

@@ -20,7 +20,7 @@ public class ValidateSettingsTests
     {
         var warning = ServiceSettingsValidator.SecretModeWarning(SecretMode.EnvironmentVariable);
 
-        warning.Should().Contain(ConfigKeys.Secret.ModePath).And.Contain("every local user");
+        warning.Should().Contain("env:").And.Contain("every local user");
     }
 
     [Fact]
@@ -29,8 +29,8 @@ public class ValidateSettingsTests
         // A warning, not a refusal: existing installs rely on the mode.
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins:8443" },
-            Secret = new() { Value = "JENKINS_AGENT_SECRET", Mode = SecretMode.EnvironmentVariable },
+            Url = "https://jenkins:8443",
+            Secret = SecretReference.Format(SecretMode.EnvironmentVariable, DpapiScope.Machine, "JENKINS_AGENT_SECRET"),
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -45,11 +45,11 @@ public class ValidateSettingsTests
     [InlineData("", false)]
     public void Only_a_plain_http_jnlp_url_is_warned_about(string jnlpUrl, bool warned)
     {
-        var warning = ServiceSettingsValidator.JnlpUrlWarning(new ConnectionSettings { JnlpUrl = jnlpUrl });
+        var warning = ServiceSettingsValidator.JnlpUrlWarning(new ServiceSettings { Inbound = { JnlpUrl = jnlpUrl } });
 
         if (warned)
         {
-            warning.Should().Contain(ConfigKeys.Connection.JnlpUrlPath).And.Contain("unencrypted");
+            warning.Should().Contain(ConfigKeys.Inbound.JnlpUrlPath).And.Contain("unencrypted");
         }
         else
         {
@@ -62,38 +62,38 @@ public class ValidateSettingsTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins:8443" },
-            Secret = new() { Value = "secret" },
-            Agent = new() { DataDirectory = "jenkins-data" },
+            Url = "https://jenkins:8443",
+            Secret = "secret",
+            Folders = { Data = "jenkins-data" },
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage($"*{ConfigKeys.Agent.DataDirectoryPath}*full path*")
+            .WithMessage($"*{ConfigKeys.Folders.DataPath}*full path*")
             .Which.Message.Should().NotContain("jenkins-data");
     }
 
     [Fact]
     public void Throws_when_url_is_empty()
     {
-        var settings = new ServiceSettings { Secret = new() { Value = "secret" } };
+        var settings = new ServiceSettings { Secret = "secret" };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*Connection:Url*");
+            .WithMessage("*'Url'*");
     }
 
     [Fact]
     public void Throws_when_secret_is_empty()
     {
-        var settings = new ServiceSettings { Connection = new() { Url = "https://jenkins:8443" } };
+        var settings = new ServiceSettings { Url = "https://jenkins:8443" };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*Secret:Value*");
+            .WithMessage("*'Secret'*");
     }
 
     [Fact]
@@ -101,8 +101,8 @@ public class ValidateSettingsTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins.example.com" },
-            Secret = new() { Value = "secret" }
+            Url = "https://jenkins.example.com",
+            Secret = "secret"
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -119,8 +119,8 @@ public class ValidateSettingsTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = url },
-            Secret = new() { Value = "secret" }
+            Url = url,
+            Secret = "secret"
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -133,8 +133,8 @@ public class ValidateSettingsTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "not-a-url" },
-            Secret = new() { Value = "secret" }
+            Url = "not-a-url",
+            Secret = "secret"
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -151,8 +151,8 @@ public class ValidateSettingsTests
         const string sentinel = "https://SENTINEL-c4f1e2@jenkins.example.com";
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = sentinel },
-            Secret = new() { Value = "secret" }
+            Url = sentinel,
+            Secret = "secret"
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -167,8 +167,8 @@ public class ValidateSettingsTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins.example.com:8443" },
-            Secret = new() { Value = "secret123" }
+            Url = "https://jenkins.example.com:8443",
+            Secret = "secret123"
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -179,15 +179,15 @@ public class ValidateSettingsTests
     [Fact]
     public void SecretMode_defaults_to_Unprotected_when_not_in_config()
     {
-        // A config with no Secret:Mode should fall back to the enum default.
+        // A Secret with no scheme prefix falls back to the plain (unprotected) default.
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins.example.com:8443" },
-            Secret = new() { Value = "plaintext-secret" }
+            Url = "https://jenkins.example.com:8443",
+            Secret = "plaintext-secret"
             // Mode intentionally not set
         };
 
-        settings.Secret.Mode.Should().Be(SecretMode.Unprotected);
+        SecretReference.Parse(settings.Secret).Mode.Should().Be(SecretMode.Unprotected);
         var act = () => ServiceSettingsValidator.Validate(settings);
         act.Should().NotThrow();
     }
@@ -200,14 +200,14 @@ public class ValidateSettingsTests
         // Serilog's file sink throws for these while the logger is built, so they must never reach it.
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins:8443" },
-            Secret = new() { Value = "secret" },
-            Logging = new() { RetainedLogs = retained },
+            Url = "https://jenkins:8443",
+            Secret = "secret",
+            Logging = new() { Retained = retained },
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
-        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Logging.RetainedLogsPath}*at least 1*");
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Logging.RetainedPath}*at least 1*");
     }
 
     [Fact]
@@ -216,8 +216,8 @@ public class ValidateSettingsTests
         // HasExceededMaxRetries treats anything below 1 as "retry forever", so -1 used to pass as infinite.
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins:8443" },
-            Secret = new() { Value = "secret" },
+            Url = "https://jenkins:8443",
+            Secret = "secret",
             Recovery = new() { MaxRetries = -1 },
         };
 
@@ -231,9 +231,9 @@ public class ValidateSettingsTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins:8443" },
-            Secret = new() { Value = "secret" },
-            Logging = new() { RetainedLogs = 1 },
+            Url = "https://jenkins:8443",
+            Secret = "secret",
+            Logging = new() { Retained = 1 },
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -250,9 +250,9 @@ public class ValidateSettingsTests
     {
         var settings = new ServiceSettings
         {
-            Connection = new() { Url = "https://jenkins:8443" },
-            Secret = new() { Value = "secret" },
-            Service = new() { StopTimeoutSeconds = seconds },
+            Url = "https://jenkins:8443",
+            Secret = "secret",
+            Service = new() { StopTimeout = Duration.FromSeconds(seconds) },
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -264,7 +264,7 @@ public class ValidateSettingsTests
         else
         {
             act.Should().Throw<InvalidOperationException>()
-                .WithMessage($"*{ConfigKeys.Service.StopTimeoutSecondsPath}*0 to 600*");
+                .WithMessage($"*{ConfigKeys.Service.StopTimeoutPath}*0 to 10m*");
         }
     }
 

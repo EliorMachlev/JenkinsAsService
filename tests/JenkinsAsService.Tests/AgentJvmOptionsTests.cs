@@ -7,24 +7,33 @@ public class AgentJvmOptionsTests
 {
     private const string DumpDir = @"C:\ProgramData\JenkinsAsService\heapdumps";
 
-    private static JvmOptions Build(AgentSettings agent, int? major = 21, string? heapDumpDir = DumpDir, params string[] user) =>
-        AgentJvmOptions.Build(agent, major, heapDumpDir, user);
+    private static JvmOptions Build(JvmSettings jvm, int? major = 21, string? heapDumpDir = DumpDir, params string[] user) =>
+        AgentJvmOptions.Build(jvm, major, heapDumpDir, user);
 
     [Fact]
-    public void Default_settings_emit_nothing()
+    public void Default_settings_emit_only_the_encoding()
     {
-        // The POCO defaults are what an upgraded config carries: no option may appear that was not there before.
-        var jvm = Build(new AgentSettings());
+        // The release defaults (#190): UTF-8 output, nothing else.
+        var jvm = Build(new JvmSettings());
+
+        jvm.Arguments.Should().Equal("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8");
+        jvm.Conflicts.Should().BeEmpty();
+        jvm.OutputEncoding.Should().Be("UTF-8");
+    }
+
+    [Fact]
+    public void Encoding_off_emits_nothing()
+    {
+        var jvm = Build(new JvmSettings { Encoding = "Off" });
 
         jvm.Arguments.Should().BeEmpty();
-        jvm.Conflicts.Should().BeEmpty();
         jvm.OutputEncoding.Should().BeNull();
     }
 
     [Fact]
     public void Memory_settings_emit_their_options_in_a_fixed_order()
     {
-        var jvm = Build(new AgentSettings { MaxHeap = " 1g ", ExitOnOutOfMemory = true, HeapDumpOnOutOfMemory = true });
+        var jvm = Build(new JvmSettings { MaxHeap = " 1g ", OnOutOfMemory = OutOfMemoryAction.Both, Encoding = "Off" });
 
         jvm.Arguments.Should().Equal(
             "-Xmx1g",
@@ -38,7 +47,7 @@ public class AgentJvmOptionsTests
     {
         // HeapDumpDirectory.Prepare returns null for a folder it cannot trust; the JVM's fallback would be its
         // working directory, which builds can read, and a dump holds the agent secret.
-        Build(new AgentSettings { HeapDumpOnOutOfMemory = true }, heapDumpDir: null)
+        Build(new JvmSettings { OnOutOfMemory = OutOfMemoryAction.HeapDump, Encoding = "Off" }, heapDumpDir: null)
             .Arguments.Should().BeEmpty();
     }
 
@@ -53,7 +62,7 @@ public class AgentJvmOptionsTests
     [InlineData(25, new[] { "file.encoding", "stdout.encoding", "stderr.encoding" })]
     public void Encoding_emits_only_the_properties_the_detected_jdk_honours(int major, string[] properties)
     {
-        var jvm = Build(new AgentSettings { Encoding = "UTF-8" }, major);
+        var jvm = Build(new JvmSettings { Encoding = "UTF-8" }, major);
 
         jvm.Arguments.Should().Equal(properties.Select(p => $"-D{p}=UTF-8"));
         jvm.OutputEncoding.Should().Be("UTF-8");
@@ -63,29 +72,29 @@ public class AgentJvmOptionsTests
     public void An_undetected_jdk_gets_every_encoding_property()
     {
         // An unknown -D is ignored by every JVM, so over-emitting is harmless; under-emitting garbles output.
-        Build(new AgentSettings { Encoding = "UTF-8" }, major: null).Arguments.Should().Equal(
+        Build(new JvmSettings { Encoding = "UTF-8" }, major: null).Arguments.Should().Equal(
             "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8");
     }
 
     [Fact]
     public void A_key_already_in_JvmArguments_wins_and_is_reported_without_its_value()
     {
-        var agent = new AgentSettings { MaxHeap = "1g", ExitOnOutOfMemory = true, Encoding = "UTF-8" };
+        var agent = new JvmSettings { MaxHeap = "1g", OnOutOfMemory = OutOfMemoryAction.Exit, Encoding = "UTF-8" };
 
         var jvm = Build(agent, 21, DumpDir, "-Xmx4g", "-XX:-ExitOnOutOfMemoryError", "-Dstdout.encoding=Cp1252");
 
         jvm.Arguments.Should().Equal("-Dfile.encoding=UTF-8", "-Dstderr.encoding=UTF-8");
         jvm.Conflicts.Should().Equal(
-            new JvmOptionConflict(ConfigKeys.Agent.MaxHeapPath, "-Xmx"),
-            new JvmOptionConflict(ConfigKeys.Agent.ExitOnOutOfMemoryPath, "-XX:ExitOnOutOfMemoryError"),
-            new JvmOptionConflict(ConfigKeys.Agent.EncodingPath, "-Dstdout.encoding"));
+            new JvmOptionConflict(ConfigKeys.Jvm.MaxHeapPath, "-Xmx"),
+            new JvmOptionConflict(ConfigKeys.Jvm.OnOutOfMemoryPath, "-XX:ExitOnOutOfMemoryError"),
+            new JvmOptionConflict(ConfigKeys.Jvm.EncodingPath, "-Dstdout.encoding"));
         jvm.OutputEncoding.Should().BeNull("which charset the output uses now depends on the operator's option");
     }
 
     [Fact]
     public void MaxHeapSize_is_recognised_as_the_long_form_of_Xmx()
     {
-        var jvm = Build(new AgentSettings { MaxHeap = "1g" }, 21, DumpDir, "-XX:MaxHeapSize=2g");
+        var jvm = Build(new JvmSettings { MaxHeap = "1g", Encoding = "Off" }, 21, DumpDir, "-XX:MaxHeapSize=2g");
 
         jvm.Arguments.Should().BeEmpty();
         jvm.Conflicts.Should().ContainSingle().Which.Flag.Should().Be("-Xmx");
@@ -94,7 +103,7 @@ public class AgentJvmOptionsTests
     [Fact]
     public void A_user_heap_dump_path_overrides_only_the_path()
     {
-        var jvm = Build(new AgentSettings { HeapDumpOnOutOfMemory = true }, 21, DumpDir, @"-XX:HeapDumpPath=D:\dumps");
+        var jvm = Build(new JvmSettings { OnOutOfMemory = OutOfMemoryAction.HeapDump, Encoding = "Off" }, 21, DumpDir, @"-XX:HeapDumpPath=D:\dumps");
 
         jvm.Arguments.Should().Equal("-XX:+HeapDumpOnOutOfMemoryError");
         jvm.Conflicts.Should().ContainSingle().Which.Flag.Should().Be("-XX:HeapDumpPath");
@@ -103,7 +112,7 @@ public class AgentJvmOptionsTests
     [Fact]
     public void Unrelated_user_options_do_not_conflict()
     {
-        var jvm = Build(new AgentSettings { MaxHeap = "1g", Encoding = "UTF-8" }, 21, DumpDir,
+        var jvm = Build(new JvmSettings { MaxHeap = "1g", Encoding = "UTF-8" }, 21, DumpDir,
             "-Xms512m", "-Dhttps.proxyHost=proxy", "-XX:+UseG1GC", "-verbose:gc");
 
         jvm.Conflicts.Should().BeEmpty();

@@ -5,7 +5,7 @@ using System.Runtime.Versioning;
 namespace JenkinsAsService;
 
 /// <summary>
-/// The folder the agent JVM writes heap dumps into when <c>Agent:HeapDumpOnOutOfMemory</c> is on:
+/// The folder the agent JVM writes heap dumps into when <c>Jvm:OnOutOfMemory</c> is HeapDump or Both:
 /// <c>&lt;data dir&gt;\heapdumps</c> (<see cref="DataPaths.ResolveHeapDumpDirectory"/>).
 /// <para>
 /// <b>Access.</b> A heap dump is a copy of the agent's memory, so it holds the agent secret and whatever

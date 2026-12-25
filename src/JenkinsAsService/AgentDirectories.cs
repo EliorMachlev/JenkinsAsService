@@ -5,8 +5,8 @@ using System.Security.Principal;
 namespace JenkinsAsService;
 
 /// <summary>
-/// The optional agent folders - <c>Agent:JarCacheDirectory</c> (<c>-jar-cache</c>), <c>Agent:TempDirectory</c>
-/// (<c>-Djava.io.tmpdir</c>, and <c>TEMP</c>/<c>TMP</c> for build steps) and <c>Agent:HomeDirectory</c>
+/// The optional agent folders - <c>Folders:JarCache</c> (<c>-jar-cache</c>), <c>Folders:Temp</c>
+/// (<c>-Djava.io.tmpdir</c>, and <c>TEMP</c>/<c>TMP</c> for build steps) and <c>Folders:Home</c>
 /// (<c>-Duser.home</c>) - and the rule all three share. Empty leaves the agent's own default. A relative value
 /// is a folder under the data directory (environment variables expanded first), which is where it is meant to
 /// go: it inherits the data folder's ACL and uninstall's purge removes it with the tree. A fully qualified
@@ -122,7 +122,7 @@ internal static class AgentDirectories
         }
 
         // Compared by where each folder really is, so a junction cannot hide an in-use folder inside the temp folder
-        // (Agent:HomeDirectory = home, with data\home a junction to data\temp). An unresolvable link: skip cleanup.
+        // (Folders:Home = home, with data\home a junction to data\temp). An unresolvable link: skip cleanup.
         // On Windows also by file identity, which catches the aliases with no link on them (FileIdentity).
         var realTemp = FinalPath(tempDirectory);
         if (realTemp is null)
@@ -290,14 +290,14 @@ internal static class AgentDirectories
             serviceIdentity = ServiceFolderAcl.CurrentUser();
             if (!ServiceFolderAcl.IsOwnedByService(info, serviceIdentity))
             {
-                warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder is not owned by SYSTEM, Administrators or " +
+                warn?.Invoke($"{ConfigKeys.Folders.TempPath}: the folder is not owned by SYSTEM, Administrators or " +
                     "the service account, so it is not emptied. Delete it and let the service re-create it.");
                 return 1;
             }
 
             if (ServiceFolderAcl.Restrict(tempDirectory) is { } aclError)
             {
-                warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder's access could not be restricted to the " +
+                warn?.Invoke($"{ConfigKeys.Folders.TempPath}: the folder's access could not be restricted to the " +
                     $"service ({aclError}), so it is not emptied.");
                 return 1;
             }
@@ -317,12 +317,12 @@ internal static class AgentDirectories
 
         if (listingError is not null)
         {
-            warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: the folder could not be listed ({listingError}), " +
+            warn?.Invoke($"{ConfigKeys.Folders.TempPath}: the folder could not be listed ({listingError}), " +
                 "so what an earlier run left in it stays in place.");
         }
         else if (skipped > 0)
         {
-            warn?.Invoke($"{ConfigKeys.Agent.TempDirectoryPath}: {skipped} item(s) from an earlier run could not be " +
+            warn?.Invoke($"{ConfigKeys.Folders.TempPath}: {skipped} item(s) from an earlier run could not be " +
                 "deleted (in use, or not owned by the service) and were left in place.");
         }
 

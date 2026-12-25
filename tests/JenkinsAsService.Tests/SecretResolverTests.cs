@@ -16,7 +16,7 @@ public class SecretResolverTests
     {
         var settings = new ServiceSettings
         {
-            Secret = new() { Value = "my-plain-secret", Mode = SecretMode.Unprotected }
+            Secret = "my-plain-secret"
         };
 
         _sut.Resolve(settings).Should().Be("my-plain-secret");
@@ -34,7 +34,7 @@ public class SecretResolverTests
 
         var settings = new ServiceSettings
         {
-            Secret = new() { Value = base64, Mode = SecretMode.Dpapi }
+            Secret = SecretReference.Format(SecretMode.Dpapi, DpapiScope.Machine, base64)
         };
 
         _sut.Resolve(settings).Should().Be(plaintext);
@@ -49,12 +49,7 @@ public class SecretResolverTests
 
         var settings = new ServiceSettings
         {
-            Secret = new()
-            {
-                Value = Convert.ToBase64String(encrypted),
-                Mode = SecretMode.Dpapi,
-                DpapiScope = DpapiScope.User
-            }
+            Secret = SecretReference.Format(SecretMode.Dpapi, DpapiScope.User, Convert.ToBase64String(encrypted))
         };
 
         _sut.Resolve(settings).Should().Be(plaintext);
@@ -65,7 +60,7 @@ public class SecretResolverTests
     {
         var settings = new ServiceSettings
         {
-            Secret = new() { Value = "not-valid-base64!!!", Mode = SecretMode.Dpapi }
+            Secret = SecretReference.Format(SecretMode.Dpapi, DpapiScope.Machine, "not-valid-base64!!!")
         };
 
         var act = () => _sut.Resolve(settings);
@@ -81,15 +76,15 @@ public class SecretResolverTests
     {
         var settings = new ServiceSettings
         {
-            Secret = new() { Value = "NONEXISTENT_VAR_12345", Mode = SecretMode.EnvironmentVariable }
+            Secret = SecretReference.Format(SecretMode.EnvironmentVariable, DpapiScope.Machine, "JAS_TEST_UNSET_VARIABLE")
         };
 
         var act = () => _sut.Resolve(settings);
 
-        // Names the setting, never its value: Secret:Value may hold the secret itself by mistake.
+        // Names the setting, never its value: Secret may hold the secret itself by mistake.
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*Secret:Value*not found*")
-            .Which.Message.Should().NotContain("NONEXISTENT_VAR_12345");
+            .WithMessage("*named by Secret*not found*")
+            .Which.Message.Should().NotContain("JAS_TEST_UNSET_VARIABLE");
     }
 
     // ─── Credential Manager ─────────────────────────────────────────────
@@ -99,11 +94,7 @@ public class SecretResolverTests
     {
         var settings = new ServiceSettings
         {
-            Secret = new()
-            {
-                Value = "JenkinsAsService/NonExistent_" + Guid.NewGuid().ToString("N")[..8],
-                Mode = SecretMode.CredentialManager
-            }
+            Secret = SecretReference.Format(SecretMode.CredentialManager, DpapiScope.Machine, "JenkinsAsService/NonExistent_" + Guid.NewGuid().ToString("N")[..8])
         };
 
         var act = () => _sut.Resolve(settings);
@@ -119,7 +110,7 @@ public class SecretResolverTests
     {
         var settings = new ServiceSettings
         {
-            Secret = new() { Value = "", Mode = SecretMode.Dpapi }
+            Secret = SecretReference.Format(SecretMode.Dpapi, DpapiScope.Machine, "")
         };
 
         var act = () => _sut.Resolve(settings);

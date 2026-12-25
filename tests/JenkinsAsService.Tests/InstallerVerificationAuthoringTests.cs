@@ -33,13 +33,13 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
-    public void The_derived_argument_is_the_flag_only_for_exactly_1_and_is_computed_in_the_execute_sequence()
+    public void The_derived_argument_is_the_flag_only_for_exactly_true_and_is_computed_in_the_execute_sequence()
     {
         var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
             .Single(s => Id(s) == SkipArg && s.Attribute("Action") is null);
 
         ((string?)row.Attribute("Value")).Should().Be("--svs");
-        ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} = \"1\"");
+        ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} ~= \"true\"");
         ((string?)row.Attribute("Sequence")).Should().Be("execute", "that is where deferred command lines are formatted");
         ((string?)row.Attribute("Before")).Should().Be("CostFinalize");
         UpdateSecretOptions.Aliases.Resolve("--svs").Should().Be("--skip-verification-steps");
@@ -74,7 +74,7 @@ public class InstallerVerificationAuthoringTests
         ((string?)row.Attribute("Sequence")).Should().Be("execute");
         ((string?)row.Attribute("Before")).Should().Be("CostFinalize");
         var condition = (string?)row.Attribute("Condition");
-        condition.Should().Contain("JENKINS_PROXY").And.Contain($"NOT ({SkipProperty} = \"1\")",
+        condition.Should().Contain("JENKINS_PROXY").And.Contain($"NOT ({SkipProperty} ~= \"true\")",
             "skipping wins: the two rows must never both apply")
             .And.Contain("NOT Installed").And.Contain("NOT WIX_UPGRADE_DETECTED");
 
@@ -99,7 +99,7 @@ public class InstallerVerificationAuthoringTests
             .And.NotContain($"[{SkipArg}]", "that slot may hold the deferral, which would skip the deferred check");
         var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == networkSkipArg);
         ((string?)row.Attribute("Value")).Should().Be("--svs");
-        ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} = \"1\"");
+        ((string?)row.Attribute("Condition")).Should().Be($"{SkipProperty} ~= \"true\"");
 
         var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command("WriteNetwork1"),
             p => p == networkSkipArg ? skipArg : p == "JENKINS_PROXY" ? "proxy.example.com:3128" : "")));
@@ -131,7 +131,7 @@ public class InstallerVerificationAuthoringTests
         args[0].Should().Be(UpdateSecretCommand.Name);
         var parsed = UpdateSecretOptions.ParseArgs(args);
         parsed.Should().NotBeNull($"{action} must parse when every property is unset");
-        parsed!.SkipVerification.Should().BeFalse("verification is on unless JENKINS_SKIP_VERIFICATION=1");
+        parsed!.SkipVerification.Should().BeFalse("verification is on unless JENKINS_SKIP_VERIFICATION=true");
     }
 
     [Theory]
@@ -201,7 +201,7 @@ public class InstallerVerificationAuthoringTests
             .Elements(Wix + "Control").Single(c => (string?)c.Attribute("Property") == SkipProperty);
 
         ((string?)box.Attribute("Type")).Should().Be("CheckBox");
-        ((string?)box.Attribute("CheckBoxValue")).Should().Be("1", "the value the derived argument tests for");
+        ((string?)box.Attribute("CheckBoxValue")).Should().Be("true", "the value the derived argument tests for");
     }
 
     [Fact]

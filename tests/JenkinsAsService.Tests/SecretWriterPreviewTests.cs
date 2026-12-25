@@ -20,17 +20,9 @@ public class SecretWriterPreviewTests : IDisposable
 
     private const string ExistingConfig = """
         {
-          "Jenkins": {
-            "Connection": {
-              "Method": "Auto",
-              "Tunnel": "tunnel.example:50000",
-              "Proxy": "proxy.example:8080",
-              "ProxyUsername": "agent",
-              "ProxyPassword": "stored-form",
-              "WebSocketHeaders": "stored-headers"
-            },
-            "Agent": { "PassProxyCredentials": true }
-          }
+          "Version": 2,
+          "Inbound": { "Method": "Auto", "Tunnel": "tunnel.example:50000", "WebSocketHeaders": "plain:stored-headers" },
+          "Proxy": { "Url": "proxy.example:8080", "Username": "agent", "Password": "plain:stored-form", "PassCredentials": true }
         }
         """;
 
@@ -43,10 +35,10 @@ public class SecretWriterPreviewTests : IDisposable
         var settings = SecretWriter.PreviewSettings(_tempDir,
             new ConfigMergeFields { Method = ConnectionMethod.WebSocket, ProxyPassword = Sentinel }, fullWrite: false);
 
-        settings.Connection.Method.Should().Be(ConnectionMethod.WebSocket);
-        settings.Connection.Tunnel.Should().Be("tunnel.example:50000");
-        settings.Connection.ProxyUsername.Should().Be("agent");
-        settings.Connection.ProxyPassword.Should().NotBeNullOrWhiteSpace().And.NotContain(Sentinel);
+        settings.Inbound.Method.Should().Be(ConnectionMethod.WebSocket);
+        settings.Inbound.Tunnel.Should().Be("tunnel.example:50000");
+        settings.Proxy.Username.Should().Be("agent");
+        settings.Proxy.Password.Should().NotBeNullOrWhiteSpace().And.NotContain(Sentinel);
         File.ReadAllText(ConfigPath).Should().Be(before);
     }
 
@@ -57,9 +49,9 @@ public class SecretWriterPreviewTests : IDisposable
 
         var settings = SecretWriter.PreviewSettings(_tempDir, new ConfigMergeFields { Proxy = "direct" }, fullWrite: false);
 
-        settings.Connection.ProxyUsername.Should().BeEmpty();
-        settings.Connection.ProxyPassword.Should().BeEmpty();
-        settings.Agent.PassProxyCredentials.Should().BeFalse();
+        settings.Proxy.Username.Should().BeEmpty();
+        settings.Proxy.Password.Should().BeEmpty();
+        settings.Proxy.PassCredentials.Should().BeFalse();
     }
 
     [Fact]
@@ -69,30 +61,34 @@ public class SecretWriterPreviewTests : IDisposable
 
         var settings = SecretWriter.PreviewSettings(_tempDir, new ConfigMergeFields { WebSocketHeaders = "" }, fullWrite: true);
 
-        settings.Connection.WebSocketHeaders.Should().BeEmpty();
+        settings.Inbound.WebSocketHeaders.Should().BeEmpty();
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void Only_a_full_write_gives_a_missing_config_the_fresh_install_defaults(bool fullWrite, bool freshDefaults)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_missing_config_previews_as_the_release_defaults(bool fullWrite)
     {
+        // A fresh install writes no default (#190), so a full write and a merge preview the same settings.
         var settings = SecretWriter.PreviewSettings(_tempDir, new ConfigMergeFields(), fullWrite);
 
-        settings.Agent.UseWindowsTrustStore.Should().Be(freshDefaults && SecretWriter.FreshInstallUseWindowsTrustStore);
-        settings.Agent.UseConnectionProxy.Should().Be(freshDefaults && SecretWriter.FreshInstallUseConnectionProxy);
-        settings.Agent.Encoding.Should().Be(freshDefaults ? SecretWriter.NewConfigEncoding : "");
+        settings.Should().BeEquivalentTo(new ServiceSettings());
+        settings.TrustStore.EffectiveType.Should().Be(TrustStoreSettings.DefaultType);
+        settings.Proxy.ForAgent.Should().BeTrue();
+        settings.Jvm.EffectiveEncoding.Should().Be(JvmSettings.DefaultEncoding);
         File.Exists(ConfigPath).Should().BeFalse();
     }
 
-    [Fact]
-    public void A_full_write_over_an_existing_config_keeps_the_defaults_it_was_written_with()
+    [Theory]
+    [InlineData("""{ "Version": 2, "Url": "https://jenkins.example", "TrustStore": { "Type": "Off" } }""")]
+    [InlineData("""{ "Jenkins": { "Connection": { "Url": "https://jenkins.example" }, "Agent": { "UseWindowsTrustStore": false } } }""")]
+    public void A_full_write_over_an_existing_config_keeps_the_trust_store_it_was_written_with(string existing)
     {
-        WriteFile("""{ "Jenkins": { "Connection": { "Url": "https://jenkins.example" } } }""");
+        WriteFile(existing);
 
         var settings = SecretWriter.PreviewSettings(_tempDir, new ConfigMergeFields(), fullWrite: true);
 
-        settings.Agent.UseWindowsTrustStore.Should().Be(new AgentSettings().UseWindowsTrustStore);
+        settings.TrustStore.Type.Should().Be(SettingValues.Off);
     }
 
     [Fact]
@@ -102,7 +98,7 @@ public class SecretWriterPreviewTests : IDisposable
 
         var settings = SecretWriter.PreviewSettings(_tempDir, new ConfigMergeFields(), fullWrite: true);
 
-        settings.Agent.UseWindowsTrustStore.Should().Be(SecretWriter.FreshInstallUseWindowsTrustStore);
+        settings.Should().BeEquivalentTo(new ServiceSettings());
         // The preview never throws, but the write is refused on the file first (CheckTypesBeforeWrite).
         SecretWriter.ConfigReadProblem(_tempDir).Should().Contain(ConfigPath).And.Contain("could not be parsed");
     }
@@ -121,8 +117,11 @@ public class SecretWriterPreviewTests : IDisposable
     [Theory]
     [InlineData("{ \"Jenkins\": { \"Secret\": { \"Value\": \"s3cr3t-value\" ", "could not be parsed")]
     [InlineData("[ \"s3cr3t-value\" ]", "does not hold a JSON object")]
-    [InlineData("{ \"Jenkins\": \"s3cr3t-value\" }", "section of the config file")]
+    [InlineData("{ \"Version\": 2, \"Proxy\": \"s3cr3t-value\" }", "group of the config file")]
     [InlineData("{ \"Jenkins\": {}, \"Jenkins\": { \"Secret\": { \"Value\": \"s3cr3t-value\" } } }", "could not be parsed")]
+    [InlineData("{ \"Version\": 3, \"Url\": \"s3cr3t-value\" }", "declares format version 3")]
+    [InlineData("{ \"Version\": 1, \"Jenkins\": { \"Secret\": { \"Value\": \"s3cr3t-value\" } } }", "declares format version 1")]
+    [InlineData("{ \"Version\": \"s3cr3t-value\" }", "Version that is not a number")]
     public void A_file_no_write_can_start_from_is_named_but_its_content_never_echoed(string content, string reason)
     {
         WriteFile(content);
@@ -137,19 +136,18 @@ public class SecretWriterPreviewTests : IDisposable
     {
         WriteFile("""
             {
-              "Jenkins": {
-                "Connection": { "Tunnel": "tunnel.example:50000" },
-                "Logging": { "RetainedLogs": "many" }
-              }
+              "Version": 2,
+              "Inbound": { "Tunnel": "tunnel.example:50000" },
+              "Logging": { "Retained": "many" }
             }
             """);
 
         var settings = SecretWriter.PreviewSettings(_tempDir, new ConfigMergeFields(), fullWrite: false);
 
-        settings.Connection.Tunnel.Should().Be("tunnel.example:50000");
-        settings.Logging.RetainedLogs.Should().Be(LoggingSettings.DefaultRetainedLogs);
+        settings.Inbound.Tunnel.Should().Be("tunnel.example:50000");
+        settings.Logging.Retained.Should().Be(LoggingSettings.DefaultRetained);
         // Previewed at its default only so the other rules can be judged: the write is refused on it first.
         SecretWriter.PreviewTypeProblems(_tempDir, new ConfigMergeFields(), fullWrite: false)
-            .Should().ContainSingle(p => p.Key == ConfigKeys.Section + ":" + ConfigKeys.Logging.RetainedLogsPath);
+            .Should().ContainSingle(p => p.Key == ConfigKeys.Section + ":" + ConfigKeys.Logging.RetainedPath);
     }
 }

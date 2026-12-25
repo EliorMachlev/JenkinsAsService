@@ -6,7 +6,7 @@
        Remembering WHERE the previous version was installed.
 
        The service itself never needs this: at runtime the install folder is AppContext.BaseDirectory (the
-       exe's own folder) and the data folder is Jenkins:Agent:DataDirectory read from the appsettings.json
+       exe's own folder) and the data folder is Jenkins:Folders:Data read from the appsettings.json
        sitting beside it. That chain only works once you already hold the exe.
 
        An upgrade is upstream of it. Windows Installer has to decide where to PUT the exe before anything can
@@ -241,7 +241,7 @@
          given a different one (first match wins, as above). Compared after CostFinalize, when DATAFOLDER is resolved
          and ends in a backslash like the recorded value: a different folder sets JasDataFolderChanged, and MoveDataDir
          (Package.wxs) then writes it to the config too. Without that the registry and grant-data-access moved to the
-         new folder while Agent:DataDirectory, which the service and purge read, stayed on the old one. -->
+         new folder while Folders:Data, which the service and purge read, stayed on the old one. -->
     <SetProperty Id="JasRecordedDataDir" Action="RecordedDataDirFromX64" Value="[JAS_DATADIR_X64]"
                  After="RecoverDataDirFromComponent" Sequence="execute"
                  Condition="JAS_DATADIR_X64 AND NOT JasRecordedDataDir" />
@@ -327,8 +327,8 @@
              The rule is 64-bit vs 32-bit, not a table of six directed pairs:
 
                * INTO a 64-bit package (x64 or arm64), from any other architecture: SUPPORTED, opt-in via
-                 FORCE_UPGRADE=1. Windows Installer takes PROPERTIES rather than command-line switches, so the
-                 opt-in is spelled FORCE_UPGRADE=1 rather than as a dashed flag, and the requirement is
+                 FORCE_UPGRADE=true. Windows Installer takes PROPERTIES rather than command-line switches, so the
+                 opt-in is spelled FORCE_UPGRADE=true rather than as a dashed flag, and the requirement is
                  identical in the wizard and in a silent install: a silent run has nobody to prompt, and a run
                  that would prompt has no business being easier to get wrong. When it is forced, the recovery
                  above has already pointed INSTALLFOLDER and DATAFOLDER at the existing locations, so the
@@ -379,7 +379,7 @@
       <?define ArchGateCondition = "(JAS_INSTALLDIR_X64 OR JAS_INSTALLDIR_ARM64) AND NOT Installed" ?>
     <?else?>
       <CustomAction Id="BlockArchMigration"
-                    Error="[ProductName] is installed for another architecture; this is the $(var.InstallerPlatform) package. Switching is not reversible. Re-run with FORCE_UPGRADE=1 to migrate (config, secret and data are kept), or use the matching package." />
+                    Error="[ProductName] is installed for another architecture; this is the $(var.InstallerPlatform) package. Switching is not reversible. Re-run with FORCE_UPGRADE=true to migrate (config, secret and data are kept), or use the matching package." />
       <!-- The whole precondition in one condition, rather than a separate action setting a JAS_ARCH_MISMATCH
            flag for this one consumer to read: some other architecture is recorded, this one is not, and the
            migration was not asked for.

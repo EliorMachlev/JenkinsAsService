@@ -5,7 +5,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// How <c>configure-recovery</c> reads <c>Jenkins:Service</c> from the installed config: the source of truth for
+/// How <c>configure-recovery</c> reads <c>Service</c> from the installed config: the source of truth for
 /// the SCM settings it applies on install, upgrade, repair and after an operator edits the file.
 /// </summary>
 public sealed class ConfigureRecoveryCommandTests : IDisposable
@@ -29,7 +29,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     [Fact]
     public void Reads_the_service_section()
     {
-        WriteConfig("""{ "StopTimeoutSeconds": 45, "DelayedAutoStart": true, "Dependencies": "Tcpip; Dnscache" }""");
+        WriteConfig("""{ "StopTimeout": "45s", "DelayedAutoStart": true, "Dependencies": ["Tcpip", "Dnscache"] }""");
 
         var lifecycle = ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error);
 
@@ -42,9 +42,8 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     [Fact]
     public void A_config_without_the_section_applies_the_defaults()
     {
-        // An upgrade from a build that predates Jenkins:Service: the normalizer adds the section, but a manual
-        // run against an old file must still mean "defaults", including clearing dependencies.
-        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Recovery": { "MaxRetries": 3 } } }""");
+        // A sparse file leaves Service out: a manual run must still mean "defaults", including clearing dependencies.
+        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Version": 2, "Recovery": { "MaxRetries": 3 } }""");
 
         var lifecycle = ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error);
 
@@ -54,32 +53,36 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
         lifecycle.Dependencies.Should().BeEmpty();
     }
 
-    [Fact]
-    public void A_list_valued_Dependencies_is_an_error_not_a_silent_clear()
+    [Theory]
+    [InlineData("\"Tcpip\"")]
+    [InlineData("""{ "first": "Tcpip" }""")]
+    public void A_Dependencies_that_is_not_a_list_is_an_error_not_a_silent_clear(string json)
     {
-        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Service": { "Dependencies": ["Tcpip"] } } }""");
+        WriteConfig($$"""{ "Dependencies": {{json}} }""");
 
         ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
 
-        error.Should().Contain("Service:Dependencies").And.Contain("string");
+        error.Should().Contain(ConfigKeys.Service.DependenciesPath).And.Contain("list");
     }
 
     [Fact]
-    public void A_string_Dependencies_is_still_accepted()
+    public void A_version_1_service_section_is_upgraded_on_read()
     {
-        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Service": { "Dependencies": "Tcpip" } } }""");
+        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName),
+            """{ "Jenkins": { "Service": { "StopTimeoutSeconds": 45, "Dependencies": "Tcpip; Dnscache" } } }""");
 
         var lifecycle = ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error);
 
         error.Should().BeNull();
-        lifecycle!.Dependencies.Should().Equal("Tcpip");
+        lifecycle!.StopTimeoutSeconds.Should().Be(45);
+        lifecycle.Dependencies.Should().Equal("Tcpip", "Dnscache");
     }
 
     [Fact]
     public void An_unreadable_config_applies_only_the_failure_actions_with_a_warning()
     {
         // Half-written: must not clear dependencies an operator set, so no lifecycle at all.
-        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Service": """);
+        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Version": 2, "Service": """);
         var log = new List<string>();
 
         ConfigureRecoveryCommand.ReadLifecycle(_dir, log.Add, out var error).Should().BeNull();
@@ -91,17 +94,17 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     [Fact]
     public void A_non_numeric_timeout_is_an_error_that_does_not_echo_the_value()
     {
-        WriteConfig("""{ "StopTimeoutSeconds": "ten-ish" }""");
+        WriteConfig("""{ "StopTimeout": "ten-ish" }""");
 
         ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
 
-        error.Should().StartWith("Error:").And.Contain("Jenkins:Service").And.NotContain("ten-ish");
+        error.Should().StartWith("Error:").And.Contain(ConfigKeys.Service.Name).And.NotContain("ten-ish");
     }
 
     [Fact]
     public void A_malformed_dependency_list_is_an_error()
     {
-        WriteConfig("""{ "Dependencies": "Tcpip;not/a/service" }""");
+        WriteConfig("""{ "Dependencies": ["Tcpip", "not/a/service"] }""");
 
         ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
 
@@ -109,31 +112,31 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("StopTimeoutSeconds", """{ "value": 60 }""")]
-    [InlineData("StopTimeoutSeconds", "[60]")]
+    [InlineData("StopTimeout", """{ "value": "60s" }""")]
+    [InlineData("StopTimeout", """["60s"]""")]
     [InlineData("DelayedAutoStart", """{ "value": true }""")]
     [InlineData("DelayedAutoStart", "[true]")]
-    [InlineData("Dependencies", """["Tcpip"]""")]
     public void A_structured_value_is_an_error_naming_the_key_rather_than_being_ignored(string key, string json)
     {
         WriteConfig($$"""{ "{{key}}": {{json}} }""");
 
         ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
 
-        error.Should().StartWith("Error:").And.Contain($"Jenkins:Service:{key}")
+        error.Should().StartWith("Error:").And.Contain($"{ConfigKeys.Service.Name}:{key}")
             .And.Contain("not a list or object").And.EndWith("Nothing was changed.");
     }
 
     [Theory]
-    [InlineData("-5")]
-    [InlineData("100000")]
+    [InlineData("11m")]
+    [InlineData("100000s")]
+    [InlineData("1500ms")]
     public void An_out_of_range_timeout_is_an_error_that_does_not_echo_the_value(string value)
     {
-        WriteConfig($$"""{ "StopTimeoutSeconds": {{value}} }""");
+        WriteConfig($$"""{ "StopTimeout": "{{value}}" }""");
 
         ConfigureRecoveryCommand.ReadLifecycle(_dir, _ => { }, out var error).Should().BeNull();
 
-        error.Should().StartWith("Error:").And.Contain(ConfigKeys.Service.StopTimeoutSecondsPath)
+        error.Should().StartWith("Error:").And.Contain(ConfigKeys.Service.StopTimeoutPath)
             .And.NotContain(value).And.EndWith("Nothing was changed.");
     }
 
@@ -146,7 +149,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
         }
 
         var missing = "JAS_NoSuchDependency_" + Guid.NewGuid().ToString("N");
-        WriteConfig($$"""{ "Dependencies": "{{missing}}" }""");
+        WriteConfig($$"""{ "Dependencies": ["{{missing}}"] }""");
         var recorded = new List<string>();
 
         ConfigureRecoveryCommand.Run([ConfigureRecoveryCommand.Name], _dir, recorded.Add).Should().Be(1);
@@ -155,5 +158,5 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     private void WriteConfig(string serviceSection) =>
-        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), $$"""{ "Jenkins": { "Service": {{serviceSection}} } }""");
+        File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), $$"""{ "Version": 2, "Service": {{serviceSection}} }""");
 }

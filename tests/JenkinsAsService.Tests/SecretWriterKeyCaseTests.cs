@@ -7,7 +7,7 @@ using Microsoft.Extensions.Configuration;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// The service's JSON provider matches keys whatever their case, so a hand-written "jenkins" or "agent" is the section
+/// The service's JSON provider matches keys whatever their case, so a hand-written "logging" or "jvm" is the group
 /// to the service. A write that looked it up case-sensitively added a second, canonically spelt one beside it, which the
 /// provider then refused as a repeated key, so the service did not start.
 /// </summary>
@@ -21,68 +21,68 @@ public sealed class SecretWriterKeyCaseTests : IDisposable
 
     // What the service binds, through its own provider: throws on a key repeated in another case.
     private IConfigurationSection ServiceView() =>
-        new ConfigurationBuilder().AddJsonFile(ConfigPath).Build().GetSection(ConfigKeys.Section);
+        new ConfigurationBuilder().AddJenkinsConfigFile(ConfigPath, optional: false).Build().GetSection(ConfigKeys.Section);
 
     private string[] TopLevelKeys() =>
         JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject().Select(p => p.Key).ToArray();
 
     [Fact]
-    public void Set_data_directory_updates_a_lowercase_section_in_place()
+    public void Set_data_directory_updates_a_lowercase_group_in_place()
     {
         File.WriteAllText(ConfigPath, """
-            { "jenkins": { "agent": { "dataDirectory": "C:\\Old", "JavaPath": "C:\\jdk\\bin" } }, "Telemetry": { "Enabled": false } }
+            { "Version": 2, "folders": { "data": "C:\\Old" }, "jvm": { "Path": "C:\\jdk\\bin" }, "Telemetry": { "Enabled": false } }
             """);
 
         SecretWriter.SetDataDirectory(_tempDir, @"C:\New");
 
         var service = ServiceView();
-        service[ConfigKeys.Agent.DataDirectoryPath].Should().Be(@"C:\New");
-        service[ConfigKeys.Agent.JavaPathPath].Should().Be(@"C:\jdk\bin");
-        TopLevelKeys().Should().BeEquivalentTo([ConfigKeys.Section, "Telemetry"]);
+        service[ConfigKeys.Folders.DataPath].Should().Be(@"C:\New");
+        service[ConfigKeys.Jvm.PathPath].Should().Be(@"C:\jdk\bin");
+        TopLevelKeys().Should().ContainSingle(k => string.Equals(k, ConfigKeys.Folders.Name, StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
     public void A_merge_sets_a_value_whose_key_is_spelt_in_another_case()
     {
         File.WriteAllText(ConfigPath, """
-            { "JENKINS": { "LOGGING": { "debugmode": false, "CompactLog": true } } }
+            { "Version": 2, "LOGGING": { "level": "Information", "COMPACT": true } }
             """);
 
         SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { DebugMode = true });
 
         var service = ServiceView();
-        service[ConfigKeys.Logging.DebugModePath].Should().Be("True");
-        service[ConfigKeys.Logging.CompactLogPath].Should().Be("True");
+        service[ConfigKeys.Logging.LevelPath].Should().BeEquivalentTo(nameof(ServiceLogLevel.Debug));
+        service[ConfigKeys.Logging.CompactPath].Should().BeEquivalentTo("true");
+        TopLevelKeys().Should().ContainSingle(k => string.Equals(k, ConfigKeys.Logging.Name, StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public void A_full_write_keeps_the_settings_of_a_lowercase_section()
+    public void A_full_write_keeps_the_settings_of_a_lowercase_group()
     {
         File.WriteAllText(ConfigPath, """
-            { "jenkins": { "logging": { "DebugMode": true }, "agent": { "javaPath": "C:\\jdk\\bin" } } }
+            { "Version": 2, "logging": { "level": "Debug" }, "jvm": { "path": "C:\\jdk\\bin" } }
             """);
 
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", agentName: null, javaPath: null);
 
         var service = ServiceView();
-        service[ConfigKeys.Logging.DebugModePath].Should().Be("True", "the full write must not rebuild the section from defaults");
-        service[ConfigKeys.Agent.JavaPathPath].Should().Be(@"C:\jdk\bin");
-        service[ConfigKeys.Secret.ValuePath].Should().Be("s");
-        TopLevelKeys().Should().ContainSingle(k => string.Equals(k, ConfigKeys.Section, StringComparison.OrdinalIgnoreCase));
+        service[ConfigKeys.Logging.LevelPath].Should().BeEquivalentTo("Debug", "the full write must not rebuild the file from defaults");
+        service[ConfigKeys.Jvm.PathPath].Should().Be(@"C:\jdk\bin");
+        SecretReference.Parse(service[ConfigKeys.Secret]).Payload.Should().Be("s");
+        TopLevelKeys().Should().ContainSingle(k => string.Equals(k, ConfigKeys.Jvm.Name, StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact]
-    public void A_key_repeated_in_another_case_is_refused_by_path_and_the_file_left_alone()
+    [Theory]
+    [InlineData("""{ "Version": 2, "Jvm": { "Path": "SENTINEL_ONE", "path": "SENTINEL_TWO" } }""", "Jvm:path")]
+    [InlineData("""{ "Jenkins": { "Agent": { "JavaPath": "SENTINEL_ONE", "javaPath": "SENTINEL_TWO" } } }""", "Jenkins:Agent:javaPath")]
+    public void A_key_repeated_in_another_case_is_refused_by_path_and_the_file_left_alone(string original, string path)
     {
-        const string original = """
-            { "Jenkins": { "Agent": { "JavaPath": "SENTINEL_ONE", "javaPath": "SENTINEL_TWO" } } }
-            """;
         File.WriteAllText(ConfigPath, original);
 
         var act = () => SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { DebugMode = true });
 
         var message = act.Should().Throw<InvalidOperationException>().Which.Message;
-        message.Should().Contain("Jenkins:Agent:javaPath").And.Contain("different case");
+        message.Should().Contain(path).And.Contain("different case");
         message.Should().NotContain("SENTINEL");
         File.ReadAllText(ConfigPath).Should().Be(original);
     }

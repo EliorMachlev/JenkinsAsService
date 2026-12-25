@@ -28,9 +28,9 @@ public class AgentConnectionSecretsTests
     public void Every_secret_and_each_credential_pair_is_redacted()
     {
         var settings = new ServiceSettings();
-        settings.Connection.ProxyUsername = "pxuser";
-        settings.Connection.HttpUsername = "bauser";
-        settings.Connection.WebSocketHeaders = "protected";
+        settings.Proxy.Username = "pxuser";
+        settings.HttpAuth.Username = "bauser";
+        settings.Inbound.WebSocketHeaders = "protected";
         _resolver.ResolveProtected(settings, ProtectedSetting.ProxyPassword).Returns("proxy-pass");
         _resolver.ResolveProtected(settings, ProtectedSetting.HttpPassword).Returns("http-pass");
         _resolver.ResolveProtected(settings, ProtectedSetting.WebSocketHeaders).Returns("X-Token=header-secret");
@@ -57,9 +57,9 @@ public class AgentConnectionSecretsTests
     {
         var setting = (ProtectedSetting)typeof(ProtectedSetting).GetProperty(settingName)!.GetValue(null)!;
         var settings = new ServiceSettings();
-        settings.Connection.ProxyUsername = "pxuser";
-        settings.Connection.HttpUsername = "bauser";
-        settings.Connection.WebSocketHeaders = "protected";
+        settings.Proxy.Username = "pxuser";
+        settings.HttpAuth.Username = "bauser";
+        settings.Inbound.WebSocketHeaders = "protected";
         _resolver.ResolveProtected(settings, Arg.Any<ProtectedSetting>()).Returns(
             ci => ci.ArgAt<ProtectedSetting>(1) == setting ? value
                 : ci.ArgAt<ProtectedSetting>(1) == ProtectedSetting.WebSocketHeaders ? "X-Ok=fine" : "fine");

@@ -52,20 +52,20 @@ public class CertificateThumbprintValidatorTests
     public void A_malformed_thumbprint_fails_startup_naming_the_setting_not_the_value()
     {
         var settings = TestSettings.Valid();
-        settings.Connection.ControllerCertThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
+        settings.ControllerCertThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
         act.Should().Throw<InvalidOperationException>().Which.Message
-            .Should().Contain(ConfigKeys.Connection.ControllerCertThumbprintPath)
-            .And.NotContain(settings.Connection.ControllerCertThumbprint);
+            .Should().Contain(ConfigKeys.ControllerCertThumbprint)
+            .And.NotContain(settings.ControllerCertThumbprint);
     }
 
     [Fact]
     public void A_sha256_thumbprint_passes_startup_validation()
     {
         var settings = TestSettings.Valid();
-        settings.Connection.ControllerCertThumbprint = Sha256.ToLowerInvariant();
+        settings.ControllerCertThumbprint = Sha256.ToLowerInvariant();
 
         ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
     }

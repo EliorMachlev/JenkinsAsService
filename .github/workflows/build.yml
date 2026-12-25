@@ -284,7 +284,7 @@ jobs:
       # Both halves of the asymmetric policy, so it needs three packages in a strict version ladder: the x64
       # baseline that the x86 package must be REFUSED over (even with FORCE_UPGRADE, since a 32-bit package
       # cannot recover a 64-bit install folder), then the x86 install that the higher x64 package migrates on
-      # FORCE_UPGRADE=1. The x64 target is the bundle's package, reused rather than built again.
+      # FORCE_UPGRADE=true. The x64 target is the bundle's package, reused rather than built again.
       - name: Cross-architecture migration policy
         shell: pwsh
         # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.

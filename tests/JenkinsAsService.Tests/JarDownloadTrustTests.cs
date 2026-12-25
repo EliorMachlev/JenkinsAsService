@@ -161,11 +161,11 @@ public class JarDownloadTrustTests
         var warnings = new List<string>();
 
         var result = JarDownloadTrust.Optional<X509Certificate2>(
-            () => throw new InvalidOperationException("'Connection:CaCertificate': D:\\ca.pem cannot be read."), warnings.Add);
+            () => throw new InvalidOperationException("'CaCertificate': D:\\ca.pem cannot be read."), warnings.Add);
 
         result.Should().BeNull();
         warnings.Should().ContainSingle().Which.Should()
-            .StartWith("'Connection:CaCertificate'").And.Contain("agent is not started");
+            .StartWith("'CaCertificate'").And.Contain("agent is not started");
     }
 
     [Fact]

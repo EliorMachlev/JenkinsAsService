@@ -5,7 +5,7 @@ namespace JenkinsAsService.Tests;
 
 /// <summary>
 /// Reading an installed appsettings.json for the CLI verbs: one exception filter for a file that cannot be read,
-/// and one Secret:Mode parse, case-insensitive as the service binds it.
+/// and the secret's protection read from its scheme.
 /// </summary>
 public sealed class InstalledConfigTests : IDisposable
 {
@@ -15,26 +15,35 @@ public sealed class InstalledConfigTests : IDisposable
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     [Theory]
-    [InlineData("Tpm", SecretMode.Tpm)]
-    [InlineData("tpm", SecretMode.Tpm)]
-    [InlineData("CREDENTIALMANAGER", SecretMode.CredentialManager)]
-    [InlineData(" Dpapi ", SecretMode.Dpapi)]
-    public void A_stored_mode_is_matched_case_insensitively(string value, SecretMode expected) =>
-        InstalledConfig.ParseSecretMode(value).Should().Be(expected);
+    [InlineData("tpm:JenkinsAsService", SecretMode.Tpm)]
+    [InlineData("TPM:JenkinsAsService", SecretMode.Tpm)]
+    [InlineData("credman:JenkinsAsService/Secret", SecretMode.CredentialManager)]
+    [InlineData("dpapi-user:AQAA", SecretMode.Dpapi)]
+    [InlineData("env:JENKINS_SECRET", SecretMode.EnvironmentVariable)]
+    [InlineData("abc123", SecretMode.Unprotected)]
+    public void The_stored_mode_is_the_secrets_scheme_matched_case_insensitively(string secret, SecretMode expected)
+    {
+        File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), $$"""{ "Version": 2, "Secret": "{{secret}}" }""");
+
+        InstalledConfig.StoredSecretMode(InstalledConfig.TryReadJenkinsSection(_dir)).Should().Be(expected);
+    }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("Plaintext")]
-    [InlineData("42")]
-    public void A_stored_mode_that_names_no_mode_is_null(string? value) =>
-        InstalledConfig.ParseSecretMode(value).Should().BeNull();
+    [InlineData("""{ "Version": 2 }""")]
+    [InlineData("""{ "Version": 2, "Secret": null }""")]
+    [InlineData("""{ "Version": 2, "Secret": "" }""")]
+    public void A_config_without_a_secret_has_no_stored_mode(string json)
+    {
+        File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), json);
+
+        InstalledConfig.StoredSecretMode(InstalledConfig.TryReadJenkinsSection(_dir)).Should().BeNull();
+    }
 
     [Fact]
     public void Interactive_defaults_read_a_lower_case_mode()
     {
         File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName),
-            """{ "Jenkins": { "Connection": { "Url": "https://jenkins:8443" }, "Secret": { "Mode": "tpm" } } }""");
+            """{ "Version": 2, "Url": "https://jenkins:8443", "Secret": "tpm:JenkinsAsService" }""");
 
         UpdateSecretCommand.TryReadExistingConfig(_dir, out var server, out _, out _, out var mode);
 
@@ -46,7 +55,7 @@ public sealed class InstalledConfigTests : IDisposable
     public void Interactive_defaults_fall_back_on_a_malformed_config_instead_of_throwing()
     {
         // ConfigurationBuilder reports a malformed file as InvalidDataException, which the old read let through.
-        File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Connection": """);
+        File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), """{ "Url": """);
 
         UpdateSecretCommand.TryReadExistingConfig(_dir, out var server, out var agentName, out var javaPath, out var mode);
 
@@ -72,7 +81,7 @@ public sealed class InstalledConfigTests : IDisposable
         var section = InstalledConfig.TryReadJenkinsSection(_dir, _ => throw new InvalidOperationException("no error expected"));
 
         section.Should().NotBeNull();
-        section![ConfigKeys.Secret.ValuePath].Should().BeNull();
+        section![ConfigKeys.Secret].Should().BeNull();
     }
 
     [Fact]

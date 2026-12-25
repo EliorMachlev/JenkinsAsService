@@ -16,7 +16,7 @@
 
   <!-- The architecture policy, in one line: whichever package matches the machine may replace an installed
        product of another architecture. The MSI's own gate stays strict for a bare .msi run by hand. -->
-  <MsiProperty Name="FORCE_UPGRADE" Value="1" />
+  <MsiProperty Name="FORCE_UPGRADE" Value="true" />
 
   <!-- Each setting is forwarded verbatim from the like-named bundle variable. An unset one therefore
        reaches the MSI as an EMPTY property, and an empty public property does not mean "unset" to Windows

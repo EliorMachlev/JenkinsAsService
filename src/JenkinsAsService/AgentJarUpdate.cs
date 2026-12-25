@@ -11,9 +11,9 @@ namespace JenkinsAsService;
 public readonly record struct AgentTreeActivity(int ProcessesStarted, int BuildProcessesRunning);
 
 /// <summary>
-/// The schedule of <c>Agent:AutoUpdateJar</c>: when a running agent checks the controller for a new
+/// The schedule of <c>JarUpdate</c>: when a running agent checks the controller for a new
 /// <c>agent.jar</c>, and when one that was found may be applied. It is applied once no build process has run under
-/// the agent for <c>Agent:JarUpdateIdleMinutes</c>; idleness is tracked from the agent's start, so an agent idle for
+/// the agent for <c>JarUpdate:IdleFor</c>; idleness is tracked from the agent's start, so an agent idle for
 /// longer than that restarts as soon as the new jar is seen.
 /// <para>
 /// Known blind spot: a build step that runs inside the agent's JVM (a JGit checkout, <c>writeFile</c>, archiving) or
@@ -22,18 +22,19 @@ public readonly record struct AgentTreeActivity(int ProcessesStarted, int BuildP
 /// </summary>
 internal sealed class AgentJarUpdate
 {
-    internal const int DefaultCheckIntervalMinutes = 15;
-    internal const int DefaultIdleMinutes = 30;
+    internal static readonly Duration DefaultCheckInterval = Duration.FromMinutes(15);
+    internal static readonly Duration DefaultIdle = Duration.FromMinutes(30);
 
-    // A week: anything longer is "never", which AutoUpdateJar=false says more plainly.
-    internal const int MaxMinutes = 7 * 24 * 60;
+    // A week: anything longer is "never", which JarUpdate:Enabled=false says more plainly.
+    internal static readonly Duration Max = Duration.FromMinutes(7 * 24 * 60);
 
-    internal static readonly string CheckIntervalFormat = $"1-{MaxMinutes} (minutes)";
-    internal static readonly string IdleFormat = $"0-{MaxMinutes} (minutes)";
+    internal static readonly string CheckIntervalFormat = $"from 1m to {Max}";
+    internal static readonly string IdleFormat = $"from 0 to {Max}";
 
-    internal static bool IsValidCheckInterval(int minutes) => minutes is >= 1 and <= MaxMinutes;
+    internal static bool IsValidCheckInterval(Duration interval) =>
+        interval >= Duration.FromMinutes(1) && interval <= Max;
 
-    internal static bool IsValidIdle(int minutes) => minutes is >= 0 and <= MaxMinutes;
+    internal static bool IsValidIdle(Duration idle) => idle >= default(Duration) && idle <= Max;
 
     private readonly TimeSpan _checkInterval;
     private DateTimeOffset _nextCheck;
