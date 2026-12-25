@@ -89,12 +89,14 @@ jobs:
         with:
           runtime: win-x64
           output: publish/x64/
+          build-record: build-records/win-x64.json
 
       - name: Publish x86
         uses: $/.github/actions/publish
         with:
           runtime: win-x86
           output: publish/x86/
+          build-record: build-records/win-x86.json
 
       # Cross-compiled from the x64 runner, ReadyToRun included - crossgen2 targets win-arm64 from an x64
       # host, so no ARM64 runner is needed to BUILD the native package. Running it is another matter; see the
@@ -104,6 +106,7 @@ jobs:
         with:
           runtime: win-arm64
           output: publish/arm64/
+          build-record: build-records/win-arm64.json
 
       - name: Build MSI x64
         uses: $/.github/actions/build-msi
@@ -145,6 +148,41 @@ jobs:
         run: >-
           .github/scripts/Test-WizardCheck.ps1
           -Msi (Get-Item msi/x64/*.msi).FullName, (Get-Item msi/x86/*.msi).FullName
+
+      - name: Test the SBOM scripts
+        run: |
+          foreach ($pattern in 'test_make_sboms.py', 'test_spdx_build_view.py') {
+            python -I -m unittest discover -s .github/scripts -p $pattern
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      # The release's SBOM set, written and validated the same way (the sboms action), so a pull request that
+      # breaks it fails here and not on release day. The files under their release names, as the release
+      # renames them; the 7z holds what the release's does.
+      - name: Stage the files the SBOMs describe
+        run: |
+          foreach ($arch in 'x64', 'x86', 'arm64') {
+            Copy-Item msi/$arch/JenkinsAsService.Installer.msi "JenkinsAsService_0.0.0_${arch}.msi"
+            7z a -t7z -mx=1 "JenkinsAsService_0.0.0_${arch}.7z" ./publish/$arch/JenkinsAsService.exe ./publish/$arch/appsettings.json
+            if ($LASTEXITCODE -ne 0) { throw "7z failed for $arch" }
+          }
+
+      - name: Write the SBOMs
+        uses: $/.github/actions/sboms
+        with:
+          version: 0.0.0
+          tag: 0.0.0
+          architectures: x64 x86 arm64
+
+      - name: Upload the SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sboms
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            JenkinsAsService_0.0.0_*.json
+            build-records/*.json
 
   # Installs the MSI for real. The reconcile logic is unit-tested, but custom-action SEQUENCING under
   # WIX_UPGRADE_DETECTED only happens during an actual in-place upgrade — previously a manual-verify step,

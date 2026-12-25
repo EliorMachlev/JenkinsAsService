@@ -228,9 +228,9 @@
         "keywords": ["security", "scanning", "semgrep", "gitleaks", "betterleaks", "trufflehog", "trivy", "codeql", "psscriptanalyzer", "sast", "secrets", "vulnerabilities", "dependency review"]
       },
       {
-        "title": "SBOM (CycloneDX) & signing",
+        "title": "SBOM (CycloneDX, SPDX) & signing",
         "url": "ci-cd.html#sbom",
-        "keywords": ["sbom", "cyclonedx", "software bill of materials", "supply chain", "code signing", "authenticode", "signpath", "azure trusted signing"]
+        "keywords": ["sbom", "cyclonedx", "spdx", "syft", "sbom-tool", "build view", "software bill of materials", "supply chain", "code signing", "authenticode", "signpath", "azure trusted signing"]
       },
       {
         "title": "Workflow hardening",
@@ -240,7 +240,7 @@
       {
         "title": "Release provenance (attestations)",
         "url": "ci-cd.html#release",
-        "keywords": ["provenance", "attestation", "slsa", "sigstore", "gh attestation verify", "release environment", "immutable release", "gh release verify", "verify-asset", "signed tag"]
+        "keywords": ["provenance", "attestation", "slsa", "sigstore", "gh attestation verify", "release environment", "immutable release", "gh release verify", "verify-asset", "signed tag", "intoto", "sha256sums", "fingerprint"]
       },
       {
         "title": "Dependabot",

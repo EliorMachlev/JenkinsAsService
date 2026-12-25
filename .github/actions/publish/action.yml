@@ -16,6 +16,13 @@ inputs:
     description: InformationalVersion stamped into the assembly. Defaults to the project value.
     required: false
     default: ''
+  build-record:
+    description: >-
+      Where to write the build record make_sboms.py's SPDX build view is made from (SDK, commit, and the packs
+      this publish's restore downloaded). Written right after the publish, because the next publish rewrites
+      obj/project.assets.json. Empty = none.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -55,3 +62,15 @@ runs:
         }
         $arguments += '/v:q', '/clp:ErrorsOnly'
         dotnet @arguments
+
+    - name: Build record ${{ inputs.runtime }}
+      if: inputs.build-record != ''
+      shell: pwsh
+      env:
+        PUBLISH_RUNTIME: ${{ inputs.runtime }}
+        BUILD_RECORD: ${{ inputs.build-record }}
+      run: |
+        $sdk = dotnet --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python -I .github/scripts/spdx_build_view.py record $env:PUBLISH_RUNTIME $sdk $env:GITHUB_SHA $env:BUILD_RECORD
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

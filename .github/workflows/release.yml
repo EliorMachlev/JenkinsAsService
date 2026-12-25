@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.version.outputs.TAG }}
+      version: ${{ steps.version.outputs.VERSION }}
     # The architectures a release ships, in one place. The publish and build-msi steps below are still
     # written out per architecture - a `uses:` step cannot be looped - but everything that only manipulates
     # the RESULTING FILES is driven from this list, so an architecture cannot ship with no 7z archive or go
@@ -117,6 +118,7 @@ jobs:
           runtime: win-x64
           output: publish/x64/
           version: ${{ steps.version.outputs.VERSION }}
+          build-record: build-records/win-x64.json
 
       - name: Publish x86
         uses: $/.github/actions/publish
@@ -124,6 +126,7 @@ jobs:
           runtime: win-x86
           output: publish/x86/
           version: ${{ steps.version.outputs.VERSION }}
+          build-record: build-records/win-x86.json
 
       # Cross-compiled from the x64 runner - crossgen2 targets win-arm64 from an x64 host, so the native
       # ARM64 build needs no ARM64 runner.
@@ -133,6 +136,7 @@ jobs:
           runtime: win-arm64
           output: publish/arm64/
           version: ${{ steps.version.outputs.VERSION }}
+          build-record: build-records/win-arm64.json
 
       - name: Build MSI x64
         uses: $/.github/actions/build-msi
@@ -220,6 +224,28 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "7z failed for $arch" }
           }
 
+      # Per architecture, four SBOMs: CycloneDX 1.6 and SPDX 3.0.1 from Syft and SPDX 3.0 from Microsoft's SBOM
+      # tool, all three over the 7z archive's files, and the SPDX 2.3 build view from the publish action's build
+      # record (lock files, packs, SDK, WiX, commit), each validated.
+      # The bundle has none of its own: it carries the three MSIs, whose SBOMs these are. The CycloneDX file
+      # above stays, as the dependency view dotnet-CycloneDX takes from the project.
+      - name: Write the SBOMs
+        uses: $/.github/actions/sboms
+        with:
+          version: ${{ steps.version.outputs.VERSION }}
+          tag: ${{ steps.version.outputs.TAG }}
+          architectures: ${{ env.ARCHITECTURES }}
+          cyclonedx: JenkinsAsService_${{ steps.version.outputs.VERSION }}_sbom.json
+
+      # The release key files: the public key, its OpenSSH form for `git
+      # verify-tag`, and its fingerprint (the SHA-256 of the DER key), written only once check_signing_key.py
+      # has found the key, release.yml's pin, Security.md and docs/installation.html in agreement.
+      - name: Release key files
+        run: |
+          python -I .github/scripts/check_signing_key.py --write-fingerprint FINGERPRINT.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item docs/release-signing-key.pem, docs/release-allowed-signers.txt .
+
       # Generated from the artifact itself, so the SHA256 in the manifest cannot disagree with the file that
       # ships. Attached to the release rather than submitted: opening the winget-pkgs PR stays a deliberate act.
       - name: Generate winget manifests
@@ -233,24 +259,30 @@ jobs:
           .github/scripts/New-WingetManifest.ps1 -Version $v -BundlePath "JenkinsAsService_${v}.exe" -InstallerUrl $url -OutputDirectory winget/
           Compress-Archive -Path winget/* -DestinationPath "JenkinsAsService_${v}_winget-manifests.zip"
 
+      # Two checksum files. SHA256SUMS: every downloadable asset in
+      # `sha256sum --check` form, for a folder of downloads. The JSON file: the same assets, SHA256SUMS itself
+      # and the loose payload; the publish job signs it, so that one signature covers everything.
       - name: Generate checksums
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           $v = $env:VERSION
-          # Published name -> path on disk, covering EVERY release asset. The per-architecture rows are
-          # GENERATED from the architecture list rather than written out: at three architectures the literal
-          # table was fourteen rows of which twelve differed only in an arch token, and the failure mode of
-          # missing one is a release whose checksum file quietly does not cover an artifact that shipped.
-          $files = [ordered]@{}
-          foreach ($name in "JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json", "JenkinsAsService_${v}_winget-manifests.zip") {
-            $files[$name] = $name          # released from the repo root; name and path are the same
-          }
+          # Every release asset, in one list. The per-architecture names are GENERATED from the architecture
+          # list rather than written out: the failure mode of missing one is a release whose checksum files
+          # quietly do not cover an artifact that shipped. Released from the repo root: name = path.
+          $assets = @("JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json", "JenkinsAsService_${v}_winget-manifests.zip")
           foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
-            foreach ($ext in 'msi', '7z') {
-              $name = "JenkinsAsService_${v}_${arch}.${ext}"
-              $files[$name] = $name
+            foreach ($ext in 'msi', '7z', 'cdx.json', 'build.spdx.json', 'syft.spdx3.json', 'msft.spdx3.json') {
+              $assets += "JenkinsAsService_${v}_${arch}.${ext}"
             }
+          }
+          $assets += 'FINGERPRINT.txt', 'release-signing-key.pem', 'release-allowed-signers.txt'
+          $sums = foreach ($name in $assets) { "$((Get-FileHash -Algorithm SHA256 -LiteralPath $name).Hash.ToLower())  $name" }
+          [IO.File]::WriteAllText("$PWD/SHA256SUMS", (($sums -join "`n") + "`n"))
+
+          $files = [ordered]@{}
+          foreach ($name in $assets + 'SHA256SUMS') { $files[$name] = $name }
+          foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
             # The loose published payload, named by architecture so the entries stay unambiguous.
             foreach ($payload in 'JenkinsAsService.exe', 'appsettings.json') {
               $files["$arch/$payload"] = "publish/$arch/$payload"
@@ -258,7 +290,7 @@ jobs:
           }
           $checksums = [ordered]@{ version = $v; algorithm = "SHA256"; files = [ordered]@{} }
           foreach ($entry in $files.GetEnumerator()) {
-            $hash = (Get-FileHash -Algorithm SHA256 $entry.Value).Hash.ToLower()
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.Value).Hash.ToLower()
             $checksums.files[$entry.Key] = $hash
           }
           $checksums | ConvertTo-Json -Depth 3 | Set-Content "JenkinsAsService_${v}_checksums.json" -Encoding utf8
@@ -270,9 +302,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           $v = $env:VERSION
-          $names = @("JenkinsAsService_$v.exe", "JenkinsAsService_${v}_winget-manifests.zip") +
-            @('x64', 'x86', 'arm64' | ForEach-Object { "JenkinsAsService_${v}_$_.msi", "JenkinsAsService_${v}_$_.7z" }) +
-            @("JenkinsAsService_${v}_sbom.json", "JenkinsAsService_${v}_checksums.json")
+          # Every name the checksum file lists (SBOMs and key files included), plus the checksum file.
+          $listed = (Get-Content -Raw "JenkinsAsService_${v}_checksums.json" | ConvertFrom-Json).files.PSObject.Properties.Name
+          $names = @($listed | Where-Object { $_ -notmatch '/' }) + "JenkinsAsService_${v}_checksums.json"
+          if ($names.Count -ne 3 + 6 * $env:ARCHITECTURES.Split(' ').Count + 3 + 2) {
+            throw "The checksum file lists $($names.Count - 1) assets; expected one per release file"
+          }
           $missing = @($names | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
           if ($missing) { throw "Missing release assets: $($missing -join ', ')" }
 
@@ -285,15 +320,11 @@ jobs:
           retention-days: 7
           path: |
             JenkinsAsService_${{ steps.version.outputs.VERSION }}.exe
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_winget-manifests.zip
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_x64.msi
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_x86.msi
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_arm64.msi
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_x64.7z
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_x86.7z
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_arm64.7z
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_sbom.json
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_checksums.json
+            JenkinsAsService_${{ steps.version.outputs.VERSION }}_*
+            SHA256SUMS
+            FINGERPRINT.txt
+            release-signing-key.pem
+            release-allowed-signers.txt
             release-notes.md
 
   # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
@@ -347,13 +378,38 @@ jobs:
           if [ "$actual" != "$SIGNER_FINGERPRINT" ]; then
             echo "::error::RELEASE_SIGNING_KEY does not match the pinned public key ($actual)"; exit 1
           fi
+          # The key files the release ships must be this key: the PEM and FINGERPRINT.txt.
+          shipped=$(openssl pkey -pubin -in assets/release-signing-key.pem -outform DER | sha256sum | cut -d' ' -f1)
+          if [ "$shipped" != "$SIGNER_FINGERPRINT" ] || [ "$(< assets/FINGERPRINT.txt)" != "$SIGNER_FINGERPRINT" ]; then
+            echo "::error::the release key files are not the pinned key"; exit 1
+          fi
+          # SHA256SUMS must hold for the downloaded assets before the file that covers it is signed.
+          (cd assets && sha256sum --check --strict SHA256SUMS)
           openssl dgst -sha256 -sign <(printf '%s\n' "$SIGNING_KEY") -out "${sums[0]}.sig" "${sums[0]}"
           openssl dgst -sha256 -verify "$pub" -signature "${sums[0]}.sig" "${sums[0]}"
 
       - name: Attest build provenance
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: assets/JenkinsAsService_*
+          subject-path: |
+            assets/JenkinsAsService_*
+            assets/SHA256SUMS
+            assets/FINGERPRINT.txt
+            assets/release-signing-key.pem
+            assets/release-allowed-signers.txt
+
+      # The attestation also ships as a release asset (Sigstore bundle, in-toto statement), so a download can
+      # be checked offline: gh attestation verify <file> --bundle <this file> --repo EliorMachlev/JenkinsAsService.
+      # Named after the release, so the glob below publishes it.
+      - name: Provenance file
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          if [ ! -s "$BUNDLE" ]; then echo "::error::the attestation bundle is missing"; exit 1; fi
+          cp -- "$BUNDLE" "assets/JenkinsAsService_${VERSION}.intoto.jsonl"
 
       # Signed release tags. A manual run creates an annotated tag on the commit it built (not on whatever
       # main points at by now), signed (SSH signature format) with the same release key as the checksums,
@@ -412,7 +468,8 @@ jobs:
 
       # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists
       # by now (step above), so the release cannot create an unsigned one. Every asset the build job
-      # uploaded is published, nothing else; release-notes.md (not an asset) goes above the generated notes.
+      # uploaded is published, with the signature and the provenance file, nothing else; release-notes.md
+      # (not an asset) goes above the generated notes.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -421,4 +478,5 @@ jobs:
         run: |
           shopt -s failglob
           gh release create "$TAG" --verify-tag --generate-notes --notes-file assets/release-notes.md \
-            assets/JenkinsAsService_*
+            assets/JenkinsAsService_* assets/SHA256SUMS assets/FINGERPRINT.txt \
+            assets/release-signing-key.pem assets/release-allowed-signers.txt
