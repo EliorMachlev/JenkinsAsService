@@ -9,6 +9,10 @@ tags the workflow signs with it. Rotating the key means changing all five togeth
 is left behind, naming it.
 
   python3 -I .github/scripts/check_signing_key.py
+  python3 -I .github/scripts/check_signing_key.py --write-fingerprint FINGERPRINT.txt
+
+The second form, after the same check, writes the fingerprint to the file (release.yml publishes it next to
+the key, as FINGERPRINT.txt). Nothing is written when the check fails.
 """
 
 from __future__ import annotations
@@ -76,15 +80,20 @@ def problems(root: Path) -> tuple[str | None, list[str]]:
     return expected, found
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
+    if len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--write-fingerprint"):
+        print(__doc__.split("\n\n")[2], file=sys.stderr)
+        return 2
     expected, found = problems(ROOT)
     for problem in found:
         print(f"::error::{problem}")
     if not found:
         print(f"release signing key {expected}: release.yml, Security.md, docs/installation.html and "
               f"{ALLOWED_SIGNERS} agree")
+        if len(argv) == 3:
+            Path(argv[2]).write_text(f"{expected}\n", encoding="ascii", newline="\n")
     return 1 if found else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv))

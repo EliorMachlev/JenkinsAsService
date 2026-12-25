@@ -5,6 +5,10 @@ obj/
 # silently swallowed .github/actions/publish/ — git add skipped it without a word and CI failed
 # with "Can't find 'action.yml'". bin/ and obj/ stay unanchored; those really do occur per-project.
 /publish/
+# Build records the publish action writes for the SBOMs.
+/build-records/
+# Python bytecode from running the .github/scripts tests.
+__pycache__/
 
 # Archives
 *.7z

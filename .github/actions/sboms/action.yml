@@ -1,0 +1,38 @@
+name: Write the SBOMs
+description: >-
+  Writes the four SBOMs of each architecture's release files (CycloneDX 1.6 and SPDX 3.0.1 from Syft, SPDX 2.3
+  from the build record, SPDX 3.0 from Microsoft's SBOM tool), each validated; see make_sboms.py. Shared by
+  build.yml and release.yml, so CI runs exactly what a release runs.
+
+inputs:
+  version:
+    description: Release version in the file names (JenkinsAsService_<version>_<arch>.*).
+    required: true
+  tag:
+    description: Release tag the download locations in the build view point at.
+    required: true
+  architectures:
+    description: Space-separated architectures (x64 x86 arm64).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write the SBOMs
+      shell: pwsh
+      # Inputs as env, never ${{ }} inside run: release.yml feeds the version from a tag or a dispatch input.
+      # The pins: version and the SHA-256 of the Windows x64 download, checked before use. pinned_tools.py
+      # updates them (Dependabot has no ecosystem for them); Syft's digest is also in its checksums file.
+      env:
+        SBOM_VERSION: ${{ inputs.version }}
+        SBOM_TAG: ${{ inputs.tag }}
+        SBOM_ARCHITECTURES: ${{ inputs.architectures }}
+        SYFT_VERSION: 1.58.0
+        SYFT_SHA256: ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f
+        SBOM_TOOL_VERSION: 4.1.5
+        SBOM_TOOL_SHA256: 625767b371b7fdd58f40f618b8a86da0247a33c89e419039c86b4edba1dad4b5
+        SPDX_TOOLS_VERSION: 2.0.7
+        SPDX_TOOLS_SHA256: 2dc63c3399c5178058b1be8a3de6f13b9f24981cd86c4292ef98f4a7e90de36d
+      run: |
+        python -I .github/scripts/make_sboms.py $env:SBOM_VERSION $env:SBOM_TAG @($env:SBOM_ARCHITECTURES.Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

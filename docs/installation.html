@@ -690,8 +690,8 @@ sc.exe delete Jenkins</code></pre>
       <li>Builds MSI installers for all three architectures via WiX v5, and verifies each really targets the architecture it claims</li>
       <li>Builds the self-selecting <code>.exe</code> installer, which embeds all three</li>
       <li>Creates <code>.7z</code> (LZMA2, max compression) archives</li>
-      <li>Generates a CycloneDX SBOM for the service project</li>
-      <li>Generates <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOM included)</li>
+      <li>Generates a CycloneDX SBOM for the service project, and per architecture four SBOMs of the release files: CycloneDX 1.6 and SPDX 3.0.1 from Syft, SPDX 3.0 from Microsoft&rsquo;s SBOM tool, and an SPDX 2.3 build view (the locked NuGet packages, the .NET packs and SDK, WiX and the commit the files were built from), each validated</li>
+      <li>Generates <code>SHA256SUMS</code> and <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOMs and key files included)</li>
       <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build job never holds a token that can change the repository</li>
       <li>Records signed build provenance for every artifact (GitHub artifact attestations, Sigstore)</li>
       <li>Signs the checksums file and, for a run started by hand, creates an annotated tag signed with the same release key (a pushed tag must carry a signature GitHub verifies)</li>
@@ -746,8 +746,48 @@ sc.exe delete Jenkins</code></pre>
             <td>CycloneDX SBOM of the service project</td>
           </tr>
           <tr>
+            <td><code>JenkinsAsService_1.0.4_&lt;arch&gt;.cdx.json</code></td>
+            <td>CycloneDX 1.6 SBOM of that architecture&rsquo;s files (Syft), one per architecture</td>
+          </tr>
+          <tr>
+            <td><code>JenkinsAsService_1.0.4_&lt;arch&gt;.syft.spdx3.json</code></td>
+            <td>SPDX 3.0.1 SBOM of the same files (Syft)</td>
+          </tr>
+          <tr>
+            <td><code>JenkinsAsService_1.0.4_&lt;arch&gt;.msft.spdx3.json</code></td>
+            <td>SPDX 3.0 SBOM of the same files (Microsoft SBOM tool)</td>
+          </tr>
+          <tr>
+            <td><code>JenkinsAsService_1.0.4_&lt;arch&gt;.build.spdx.json</code></td>
+            <td>SPDX 2.3 build view: the MSI and 7z, the locked NuGet packages, .NET packs and SDK, WiX, and the commit</td>
+          </tr>
+          <tr>
+            <td><code>SHA256SUMS</code></td>
+            <td>SHA256 of every asset, for <code>sha256sum --check</code></td>
+          </tr>
+          <tr>
             <td><code>JenkinsAsService_1.0.4_checksums.json</code></td>
-            <td>SHA256 hashes of every artifact above (SBOM included)</td>
+            <td>SHA256 hashes of every artifact above, <code>SHA256SUMS</code> and the loose payload</td>
+          </tr>
+          <tr>
+            <td><code>JenkinsAsService_1.0.4_checksums.json.sig</code></td>
+            <td>Signature over the checksums file, made with the release key</td>
+          </tr>
+          <tr>
+            <td><code>JenkinsAsService_1.0.4.intoto.jsonl</code></td>
+            <td>The build provenance attestation (Sigstore bundle), for checking offline</td>
+          </tr>
+          <tr>
+            <td><code>release-signing-key.pem</code></td>
+            <td>The release public key</td>
+          </tr>
+          <tr>
+            <td><code>release-allowed-signers.txt</code></td>
+            <td>The same key in OpenSSH form, for <code>git verify-tag</code></td>
+          </tr>
+          <tr>
+            <td><code>FINGERPRINT.txt</code></td>
+            <td>The key&rsquo;s SHA-256 fingerprint (of the DER public key)</td>
           </tr>
         </tbody>
       </table>
@@ -758,7 +798,7 @@ sc.exe delete Jenkins</code></pre>
     <pre data-lang="powershell"><code>gh attestation verify JenkinsAsService_1.0.4.exe `
     --repo EliorMachlev/JenkinsAsService `
     --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml</code></pre>
-    <p>It fails if the file was changed after the build, or was built anywhere other than this repository's release workflow. Releases published before attestations were added have none.</p>
+    <p>It fails if the file was changed after the build, or was built anywhere other than this repository's release workflow. Releases published before attestations were added have none. The attestation also ships with the release as <code>JenkinsAsService_&lt;version&gt;.intoto.jsonl</code>; add <code>--bundle JenkinsAsService_1.0.4.intoto.jsonl</code> to check against that file instead of GitHub&rsquo;s attestation store.</p>
     <p>Releases are also <strong>immutable</strong>: once published, a release's assets cannot be replaced or added to, its tag cannot be moved to another commit, and the tag name is never reused, even if the release is deleted. GitHub signs a release attestation binding the tag to its commit and to the SHA-256 of every asset, so these check that a tag still names the commit and the files it was published with:</p>
     <pre data-lang="powershell"><code>gh release verify v1.0.4 --repo EliorMachlev/JenkinsAsService
 gh release verify-asset v1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>
@@ -781,7 +821,7 @@ if (-not $ok) { throw 'Bad signature: do not use these files' }
     $actual = (Get-FileHash $_.Name -Algorithm SHA256).Hash
     '{0}  {1}' -f ($actual -eq $_.Value ? 'OK  ' : 'FAIL'), $_.Name
 }</code></pre>
-    <p>With OpenSSL: <code>openssl dgst -sha256 -verify release-signing-key.pem -signature JenkinsAsService_1.0.4_checksums.json.sig JenkinsAsService_1.0.4_checksums.json</code> prints <code>Verified OK</code>, after which <code>sha256sum</code> of each file must match its entry. A checksums file on its own detects a damaged download but not a swapped one; with the signature, or the attestation, it detects both. Releases published before signing was added have no <code>.sig</code>.</p>
+    <p>With OpenSSL: <code>openssl dgst -sha256 -verify release-signing-key.pem -signature JenkinsAsService_1.0.4_checksums.json.sig JenkinsAsService_1.0.4_checksums.json</code> prints <code>Verified OK</code>, after which <code>sha256sum</code> of each file must match its entry. <code>SHA256SUMS</code> is covered by the signed file, so once its own hash matches, <code>sha256sum --check --ignore-missing SHA256SUMS</code> checks the rest. A checksums file on its own detects a damaged download but not a swapped one; with the signature, or the attestation, it detects both. Releases published before signing was added have no <code>.sig</code>.</p>
 
     <h4 id="verify-tag">The signed release tag</h4>
     <p>A release made by the workflow has an annotated tag signed (SSH signature format) with the same release key. <a href="release-allowed-signers.txt"><code>release-allowed-signers.txt</code></a> holds that key in OpenSSH form; in a clone of the repository:</p>

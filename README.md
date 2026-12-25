@@ -317,7 +317,7 @@ dotnet build src/JenkinsAsService.Installer -c Release `
 - Least-privilege virtual service account, deny-by-default environment block for the agent child, and Win32 process-mitigation policies (no remote/low-IL DLL loads, System32-first DLL resolution, extension-point injection disabled). Mitigation policies are **inherited by the build tree**; `ExternalDllExeProtection` (EDEP) selects how much is applied
 - Binary/data separation: read-only binaries in `Program Files`, writable runtime data in `ProgramData` — a malicious pipeline can't overwrite the service `.exe`. The cached `agent.jar` (+ SHA-256) lives in an `agent\` subfolder isolated from the build `work\` dir and is integrity-checked before each launch, so a build step can't swap the binary the watchdog runs
 - Deterministic builds with locked NuGet restore and embedded PDB symbols
-- CycloneDX **SBOM** generated in CI and attached to every release (with SHA-256 checksum)
+- **SBOMs** attached to every release: CycloneDX of the service project, and per architecture CycloneDX 1.6, SPDX 3.0.1, SPDX 3.0 (Microsoft SBOM tool) and an SPDX 2.3 build view, each validated
 - Unit tests run on every push and PR
 - 8 security scans: **CodeQL** (C# SAST + Actions YAML), **Semgrep** (pattern SAST + secrets), **Gitleaks**, **Betterleaks** and **TruffleHog** (git history), **PSScriptAnalyzer** (PowerShell, via direct `pwsh` step), **Dependency Review** (CVE gate), **Trivy** (SCA, NVD + GHSA + OSV); all actions SHA-pinned against tag mutation
 - Automated tri-arch release pipeline with signed SHA256 checksums (ECDSA, pinned key), signed release tags (same key), immutable releases and signed build provenance (`gh attestation verify`)

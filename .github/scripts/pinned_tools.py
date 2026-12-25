@@ -1,7 +1,7 @@
 """List or apply updates to the scanner binaries pinned by hand in the workflows.
 
-Dependabot has no ecosystem for these pins (the gitleaks and trivy binaries the actions download, and
-the TruffleHog release archive), so this does its job for them: for each tool it finds the newest
+Dependabot has no ecosystem for these pins (the gitleaks and trivy binaries the actions download, the
+TruffleHog release archive, and the SBOM tools), so this does its job for them: for each tool it finds the newest
 stable GitHub release that is at least COOLDOWN_DAYS old (the cooldown .github/dependabot.yml gives
 every ecosystem), and, where the workflow also pins a SHA-256, the digest of the asset it downloads.
 
@@ -61,6 +61,31 @@ TOOLS = [
         sha_key="TRUFFLEHOG_SHA256",
         asset="trufflehog_{v}_linux_amd64.tar.gz",
         checksums="trufflehog_{v}_checksums.txt",
+    ),
+    Tool(
+        "syft",
+        ".github/actions/sboms/action.yml",
+        "SYFT_VERSION",
+        "anchore/syft",
+        sha_key="SYFT_SHA256",
+        asset="syft_{v}_windows_amd64.zip",
+        checksums="syft_{v}_checksums.txt",
+    ),
+    Tool(
+        "sbom-tool",
+        ".github/actions/sboms/action.yml",
+        "SBOM_TOOL_VERSION",
+        "microsoft/sbom-tool",
+        sha_key="SBOM_TOOL_SHA256",
+        asset="sbom-tool-win-x64.exe",
+    ),
+    Tool(
+        "tools-java",
+        ".github/actions/sboms/action.yml",
+        "SPDX_TOOLS_VERSION",
+        "spdx/tools-java",
+        sha_key="SPDX_TOOLS_SHA256",
+        asset="tools-java-{v}.zip",
     ),
 ]
 
