@@ -132,7 +132,7 @@ public readonly struct ExternalDllExeProtectionMask : IEquatable<ExternalDllExeP
     }
 
     /// <summary>
-    /// Maps what earlier builds wrote to <c>Hardening:ProcessMitigations</c> (now <c>Hardening:ExternalDllExeProtection</c>) to the mask with the same effect, so
+    /// Maps what earlier builds wrote to <c>Hardening:ProcessMitigations</c> (now <c>ExternalDllExeProtection</c>) to the mask with the same effect, so
     /// a stored config keeps its meaning instead of being reset to <see cref="All"/>: three <c>0</c>/<c>1</c> digits
     /// in the order BlockRemoteDlls, BlockLowLabelDlls, PreferSystem32Dlls, and the older level names <c>Full</c> and
     /// <c>AllowNetworkImages</c> (<c>011</c>), case-insensitive. The old <c>Off</c> needs no mapping: it is the

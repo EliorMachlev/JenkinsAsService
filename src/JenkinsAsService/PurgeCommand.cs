@@ -39,7 +39,7 @@ internal static class PurgeCommand
           * the work\ tree - build workspaces and remoting state
         and appsettings.json, which may hold the (protected) agent secret. Copy out anything you need first.
 
-        The data directory is read from appsettings.json, so a relocated Agent:DataDirectory is honoured.
+        The data directory is read from appsettings.json, so a relocated Folders:Data is honoured.
         Paths that are not fully qualified, drive roots, and well-known system directories are refused.
 
         Options:
@@ -82,19 +82,20 @@ internal static class PurgeCommand
         // directory is, which store holds the secret) and one of the things being removed.
         var settings = ReadSettings(basePath);
 
-        var outcome = SecretPurger.Purge(settings.Mode, settings.SecretValue, Console.WriteLine);
+        var outcome = SecretPurger.Purge(settings.Secret.Mode, settings.Secret.Payload, Console.WriteLine);
+        var failedStore = settings.Secret.Mode;
 
-        // The protected Connection settings (proxy password, WebSocket headers, HTTP Basic password) follow the
-        // secret's mode; only the pointer modes keep them outside the config.
-        if (settings.Mode is SecretMode.EnvironmentVariable or SecretMode.CredentialManager)
+        // The protected settings (proxy password, WebSocket headers, HTTP Basic password) each carry their own scheme
+        // (#190); only the pointer schemes keep a value outside the config.
+        foreach (var setting in ProtectedSetting.All)
         {
-            foreach (var setting in ProtectedSetting.All)
+            var stored = SecretReference.Parse(settings.Protected?.GetValueOrDefault(setting.Path));
+            if (stored is { IsEmpty: false, Mode: SecretMode.EnvironmentVariable or SecretMode.CredentialManager }
+                && SecretPurger.PurgeProtected(setting, stored.Mode, stored.Payload, Console.WriteLine)
+                == SecretStoreOutcome.Failed)
             {
-                if (SecretPurger.PurgeProtected(setting, settings.Mode, settings.Protected?.GetValueOrDefault(setting.Key),
-                        Console.WriteLine) == SecretStoreOutcome.Failed)
-                {
-                    outcome = SecretStoreOutcome.Failed;
-                }
+                outcome = SecretStoreOutcome.Failed;
+                failedStore = stored.Mode;
             }
         }
 
@@ -106,7 +107,7 @@ internal static class PurgeCommand
             // Said once more at the end, because by now it has scrolled past several lines of file deletions
             // and it is the only part of the uninstall that leaves something behind for a human to do.
             Console.WriteLine(
-                $"WARNING: the secret could not be removed from its {settings.Mode} store and is still on this machine.");
+                $"WARNING: the secret could not be removed from its {failedStore} store and is still on this machine.");
         }
 
         // Still 0: the custom action runs with Return="ignore" and a failed secret removal must not fail the
@@ -186,13 +187,13 @@ internal static class PurgeCommand
 
     /// <summary>What the purge needs out of the config before it deletes it.</summary>
     // Protected: each ProtectedSetting's stored value (the pointer, under the pointer modes), by key.
-    private readonly record struct PurgeSettings(SecretMode Mode, string? SecretValue, string? DataDirectory,
+    private readonly record struct PurgeSettings(SecretReference Secret, string? DataDirectory,
         IReadOnlyDictionary<string, string?>? Protected);
 
     /// <summary>
     /// Reads the data directory and the secret's storage details. An operator who moved
-    /// <c>Agent:DataDirectory</c> must have <em>their</em> directory removed, not the default, and for the
-    /// pointer-style secret modes <c>Secret:Value</c> names the environment variable or credential target.
+    /// <c>Folders:Data</c> must have <em>their</em> directory removed, not the default, and for the
+    /// pointer-style secret modes <c>Secret</c> names the environment variable or credential target.
     /// A missing or unreadable config falls back to defaults, which is where those artifacts would be anyway.
     /// </summary>
     private static PurgeSettings ReadSettings(string basePath)
@@ -208,9 +209,8 @@ internal static class PurgeCommand
         }
 
         return new PurgeSettings(
-            InstalledConfig.ParseSecretMode(jenkins[ConfigKeys.Secret.ModePath]) ?? default,
-            jenkins[ConfigKeys.Secret.ValuePath],
-            jenkins[ConfigKeys.Agent.DataDirectoryPath],
-            ProtectedSetting.All.ToDictionary(setting => setting.Key, setting => jenkins[setting.Path]));
+            SecretReference.Parse(jenkins[ConfigKeys.Secret]),
+            jenkins[ConfigKeys.Folders.DataPath],
+            ProtectedSetting.All.ToDictionary(setting => setting.Path, setting => jenkins[setting.Path]));
     }
 }

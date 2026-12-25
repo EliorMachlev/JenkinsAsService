@@ -23,13 +23,13 @@ internal static class InstalledConfig
         try
         {
             return new ConfigurationBuilder()
-                .SetBasePath(basePath)
-                .AddJsonFile(ConfigKeys.FileName, optional: true)
+                .AddJenkinsConfigFile(Path.Combine(Path.GetFullPath(basePath), ConfigKeys.FileName), optional: true)
                 .Build()
                 .GetSection(ConfigKeys.Section);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
-                                       or System.Text.Json.JsonException or InvalidOperationException)
+                                       or System.Text.Json.JsonException or InvalidOperationException
+                                       or FormatException)
         {
             // InvalidDataException: ConfigurationBuilder wraps a malformed JSON file's JsonException in it.
             onError?.Invoke($"Could not read {ConfigKeys.FileName} ({ex.Message}).");
@@ -38,9 +38,11 @@ internal static class InstalledConfig
     }
 
     /// <summary>
-    /// The mode a stored <c>Secret:Mode</c> names, matched case-insensitively as the service's configuration binder
-    /// matches it, or <see langword="null"/> when it is empty or names no mode.
+    /// The protection of the agent secret in an installed config, read from the scheme of the stored value; null
+    /// when the config could not be read or sets no secret.
     /// </summary>
-    internal static SecretMode? ParseSecretMode(string? value) =>
-        EnumNames.TryParse<SecretMode>(value, out var mode) ? mode : null;
+    internal static SecretMode? StoredSecretMode(IConfigurationSection? jenkins) =>
+        jenkins?[ConfigKeys.Secret] is { } stored && SecretReference.Parse(stored) is { IsEmpty: false } secret
+            ? secret.Mode
+            : null;
 }

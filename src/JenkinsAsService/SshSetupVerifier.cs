@@ -11,7 +11,7 @@ namespace JenkinsAsService;
 /// <item>Always: <c>sshd</c> is running, the keys file holds exactly the keys written, the firewall rule exists when one
 /// was asked for, and sshd's effective config for the agent account (<c>sshd -T -C user=...</c>) takes its keys from that
 /// file with public-key logon only. These check this setup's own writes and need no network.</item>
-/// <item>Unless skipped (<c>--skip-verification</c>, the installer's <c>JENKINS_SKIP_VERIFICATION=1</c>): sshd answers
+/// <item>Unless skipped (<c>--skip-verification</c>, the installer's <c>JENKINS_SKIP_VERIFICATION=true</c>): sshd answers
 /// with its <c>SSH-</c> banner on the address and port it listens on, and <c>java.exe</c> is found.</item>
 /// </list>
 /// A failure fails <c>setup-ssh</c>, and so the install, which rolls the setup back.
@@ -21,7 +21,7 @@ internal static class SshSetupVerifier
     /// <summary>How long sshd, just restarted, has to answer on its port.</summary>
     internal static readonly TimeSpan BannerWait = TimeSpan.FromSeconds(15);
 
-    private const string SkipHint = " To install anyway, set JENKINS_SKIP_VERIFICATION=1 (setup-ssh --skip-verification true).";
+    private const string SkipHint = " To install anyway, set JENKINS_SKIP_VERIFICATION=true (setup-ssh --skip-verification true).";
 
     /// <summary>
     /// Runs every check, logging each failure. True when all passed. <paramref name="effective"/> is <c>sshd -T</c>'s

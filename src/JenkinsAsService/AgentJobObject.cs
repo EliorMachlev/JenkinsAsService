@@ -81,7 +81,7 @@ internal sealed class AgentJobObject : IDisposable
             if (!NativeMethods.SetInformationJobObject(job, NativeMethods.JobObjectCpuRateControlInformationClass,
                     ref rate, Marshal.SizeOf<NativeMethods.JobObjectCpuRateControlInformation>()))
             {
-                var cpuError = $"{ConfigKeys.Agent.CpuRatePercentPath} not applied: " +
+                var cpuError = $"{ConfigKeys.Limits.CpuPercentPath} not applied: " +
                                new Win32Exception(Marshal.GetLastWin32Error()).Message;
                 limitError = limitError is null ? cpuError : $"{limitError}; {cpuError}";
             }
@@ -110,7 +110,7 @@ internal sealed class AgentJobObject : IDisposable
     /// <summary>
     /// Sets the job's extended limits through <paramref name="trySet"/>, which applies one whole limit set and
     /// returns null, or why Windows refused it. First the breakaway flag alone: false, with <paramref name="error"/>,
-    /// when even that is refused. Then <c>Agent:PriorityClass</c> and <c>Agent:JobMemoryLimitMb</c> one at a time,
+    /// when even that is refused. Then <c>Limits:Priority</c> and <c>Limits:MemoryMb</c> one at a time,
     /// each call carrying what was accepted before it (a set replaces the job's limits), so a refused priority does
     /// not cost the memory cap or the reverse. After a refusal the accepted set is applied again, in case the failed
     /// call changed anything. <paramref name="limitError"/> names each refused setting with the reason.
@@ -129,12 +129,12 @@ internal sealed class AgentJobObject : IDisposable
         var refused = new List<string>();
         if (limits.Priority != AgentPriority.Normal)
         {
-            applied = Add(applied with { Priority = limits.Priority }, ConfigKeys.Agent.PriorityClassPath);
+            applied = Add(applied with { Priority = limits.Priority }, ConfigKeys.Limits.PriorityPath);
         }
 
         if (limits.MemoryLimitMb > 0)
         {
-            applied = Add(applied with { MemoryLimitMb = limits.MemoryLimitMb }, ConfigKeys.Agent.JobMemoryLimitMbPath);
+            applied = Add(applied with { MemoryLimitMb = limits.MemoryLimitMb }, ConfigKeys.Limits.MemoryMbPath);
         }
 
         limitError = refused.Count == 0 ? null : string.Join("; ", refused);

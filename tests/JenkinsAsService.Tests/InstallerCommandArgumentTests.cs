@@ -37,7 +37,7 @@ public class InstallerCommandArgumentTests
     }
 
     /// <summary>
-    /// With Agent:FailIfWorkDirIsMissing, remoting refuses to start unless work\ and its internal folder both
+    /// With Remoting:FailIfWorkDirIsMissing, remoting refuses to start unless work\ and its internal folder both
     /// exist, so grant-data-access provisions the configured one (default <c>remoting</c>) before the first start.
     /// </summary>
     [Theory]
@@ -110,7 +110,7 @@ public class InstallerCommandArgumentTests
     [Fact]
     public void GrantDataAccess_defers_the_path_when_it_is_not_given()
     {
-        // Null means "use the configured data directory", which is how a relocated Agent:DataDirectory
+        // Null means "use the configured data directory", which is how a relocated Folders:Data
         // stays honoured. An account, by contrast, has no safe default.
         var (path, account, error) = GrantDataAccessCommand.ParseArguments(["--account", "svc"]);
 

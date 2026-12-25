@@ -24,6 +24,39 @@ public class JavaRuntimeVersionTests
         JavaRuntimeVersion.ParseMajor(version).Should().Be(major);
     }
 
+    [Theory]
+    [InlineData("17.0.12", 17, 12)]
+    [InlineData("17.0.17", 17, 17)]
+    [InlineData("21.0.5+11-LTS", 21, 5)]
+    [InlineData("21", 21, 0)]
+    [InlineData("21.0", 21, 0)]
+    [InlineData("22-ea", 22, 0)]
+    [InlineData("11.0.18.1", 11, 18)]
+    [InlineData("1.8.0_392", 8, 392)]
+    [InlineData("1.8.0_392-b08", 8, 392)]
+    [InlineData("1.8.0", 8, 0)]
+    [InlineData("17.0.x", 17, 0)]
+    public void ParseVersion_reads_the_feature_and_update_numbers(string version, int feature, int update) =>
+        JavaRuntimeVersion.ParseVersion(version).Should().Be(new JavaVersion(feature, update));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("abc")]
+    public void ParseVersion_is_null_where_ParseMajor_is(string? version) =>
+        JavaRuntimeVersion.ParseVersion(version).Should().BeNull();
+
+    [Fact]
+    public void DetectVersion_reads_the_same_release_file_as_Detect()
+    {
+        const string java = @"C:\jdk\bin\java.exe";
+        string? Read(string path) => path == Path.Join(@"C:\jdk", "release") ? "JAVA_VERSION=\"21.0.9\"\n" : null;
+
+        JavaRuntimeVersion.DetectVersion(java, Read).Should().Be(new JavaVersion(21, 9));
+        JavaRuntimeVersion.Detect(java, Read).Should().Be(21);
+        JavaRuntimeVersion.DetectVersion(java, _ => null).Should().BeNull();
+    }
+
     [Fact]
     public void ParseReleaseFile_reads_JAVA_VERSION_and_ignores_similar_keys()
     {

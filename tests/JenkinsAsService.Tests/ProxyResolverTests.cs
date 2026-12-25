@@ -53,7 +53,7 @@ public class ProxyResolverTests
         // Fails at startup with a usable message rather than looking like an unreachable controller later.
         var act = () => ProxyResolver.ParseAddress(configured);
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:Proxy*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Proxy:Url*");
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public class ProxyResolverTests
     [Fact]
     public void The_bypass_list_is_attached_to_an_explicit_proxy()
     {
-        var proxy = (WebProxy)ProxyResolver.Create("proxy:8080", "*.corp.local;jenkins.internal")!;
+        var proxy = (WebProxy)ProxyResolver.Create("proxy:8080", ["*.corp.local", "jenkins.internal"])!;
 
         proxy.BypassList.Should().HaveCount(2 + ProxyResolver.LoopbackBypass.Length);
         proxy.IsBypassed(new Uri("https://jenkins.corp.local:8443")).Should().BeTrue();
@@ -143,7 +143,7 @@ public class ProxyResolverTests
     [InlineData("jenkins", "https://jenkins/", true)]
     public void A_bypass_entry_naming_the_default_port_matches_the_url_that_leaves_it_out(
         string entry, string url, bool bypassed) =>
-        ProxyResolver.Create("proxy:8080", entry)!.IsBypassed(new Uri(url)).Should().Be(bypassed);
+        ProxyResolver.Create("proxy:8080", [entry])!.IsBypassed(new Uri(url)).Should().Be(bypassed);
 
     [Theory]
     [InlineData("http://proxy.corp:3128", "", "proxy.corp", 3128, true)]
@@ -153,7 +153,7 @@ public class ProxyResolverTests
         string proxy, string bypass, string host, int port, bool viaProxy)
     {
         var controller = new Uri("https://jenkins.example:8443/");
-        ProxyResolver.ReachabilityTarget(controller, ProxyResolver.ForReachability(proxy, bypass))
+        ProxyResolver.ReachabilityTarget(controller, ProxyResolver.ForReachability(proxy, TestSettings.List(bypass)))
             .Should().Be((host, port, viaProxy));
     }
 

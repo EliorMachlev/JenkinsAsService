@@ -7,7 +7,7 @@ namespace JenkinsAsService;
 /// <summary>
 /// Splits a single command-line string into individual arguments, honouring double-quoted spans (which
 /// may contain spaces) and backslash-escaped quotes (<c>\"</c>), with the Windows rules for backslashes before a quote. Used to parse the user-supplied
-/// <see cref="AgentSettings.CustomArguments"/> and <see cref="AgentSettings.JvmArguments"/> before they are added to the Java agent command line.
+/// <see cref="RemotingSettings.Arguments"/> and <see cref="JvmSettings.Arguments"/> before they are added to the Java agent command line.
 /// A quote may open a span anywhere in a token (<c>-Dx="a b"</c> is one argument, <c>-Dx=a b</c>).
 /// </summary>
 internal static class AgentArgumentParser
@@ -36,6 +36,11 @@ internal static class AgentArgumentParser
     }
 
     internal static List<string> Parse(string? input) => Split(input, out _);
+
+    /// <summary>A list setting (<c>Jvm:Arguments</c>, <c>Remoting:Arguments</c>): one argument per item, as written,
+    /// blank items dropped. No quoting rules apply: an item with a space is one argument.</summary>
+    internal static List<string> Parse(IEnumerable<string?>? items) =>
+        [.. (items ?? []).Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i!)];
 
     /// <summary>
     /// True when <paramref name="input"/> leaves a double quote open: everything after it would be read as one

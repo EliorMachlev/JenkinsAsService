@@ -6,14 +6,14 @@ using System.Text.RegularExpressions;
 
 namespace JenkinsAsService;
 
-/// <summary>A JVM option a native setting would have emitted, skipped because <c>Agent:JvmArguments</c> already sets it.</summary>
-/// <param name="Setting">The setting that was overridden, e.g. <c>Agent:MaxHeap</c>.</param>
+/// <summary>A JVM option a native setting would have emitted, skipped because <c>Jvm:Arguments</c> already sets it.</summary>
+/// <param name="Setting">The setting that was overridden, e.g. <c>Jvm:MaxHeap</c>.</param>
 /// <param name="Flag">The option key both name, e.g. <c>-Xmx</c> or <c>-Dfile.encoding</c> (never its value).</param>
 internal readonly record struct JvmOptionConflict(string Setting, string Flag);
 
-/// <summary>The JVM options the native <c>Agent</c> settings produce, ahead of the operator's own <c>Agent:JvmArguments</c>.</summary>
-/// <param name="Arguments">Options to place before <c>Agent:JvmArguments</c> and <c>-jar</c>, in order.</param>
-/// <param name="Conflicts">Options skipped because <c>Agent:JvmArguments</c> sets the same key; the operator's value wins.</param>
+/// <summary>The JVM options the native <c>Agent</c> settings produce, ahead of the operator's own <c>Jvm:Arguments</c>.</summary>
+/// <param name="Arguments">Options to place before <c>Jvm:Arguments</c> and <c>-jar</c>, in order.</param>
+/// <param name="Conflicts">Options skipped because <c>Jvm:Arguments</c> sets the same key; the operator's value wins.</param>
 /// <param name="OutputEncoding">
 /// The charset the agent's stdout/stderr will be written in, when these options fully decide it (an encoding is
 /// configured and none of its options was overridden); null otherwise, and the reader keeps its default.
@@ -22,12 +22,11 @@ internal sealed record JvmOptions(
     IReadOnlyList<string> Arguments, IReadOnlyList<JvmOptionConflict> Conflicts, string? OutputEncoding);
 
 /// <summary>
-/// Builds the JVM options behind the native settings <c>Agent:MaxHeap</c>, <c>Agent:ExitOnOutOfMemory</c>,
-/// <c>Agent:HeapDumpOnOutOfMemory</c>, <c>Agent:TempDirectory</c>, <c>Agent:HomeDirectory</c>,
-/// <c>Agent:Encoding</c> and the <c>Jenkins:Remoting</c> properties, and states their validation rules once (the startup validator and <c>update-secret</c>
+/// Builds the JVM options behind the native settings <c>Jvm:MaxHeap</c>, <c>Jvm:OnOutOfMemory</c>, <c>Folders:Temp</c>, <c>Folders:Home</c>,
+/// <c>Jvm:Encoding</c> and the <c>Jenkins:Remoting</c> properties, and states their validation rules once (the startup validator and <c>update-secret</c>
 /// both use them). Pure: no I/O, no logging.
 /// <para>
-/// <c>Agent:JvmArguments</c> stays the escape hatch. When it already sets an option a native setting would
+/// <c>Jvm:Arguments</c> stays the escape hatch. When it already sets an option a native setting would
 /// emit (same <c>-X</c>/<c>-XX</c>/<c>-D</c> key), the native one is skipped and reported as a
 /// <see cref="JvmOptionConflict"/>: the operator wrote that value explicitly, so it wins.
 /// </para>
@@ -78,15 +77,15 @@ internal static partial class AgentJvmOptions
     /// <summary>The setting value that makes the CLI write an empty (JVM default) value; empty itself means "unset".</summary>
     internal const string DefaultKeyword = "default";
 
-    /// <param name="agent">The native settings.</param>
+    /// <param name="jvm">The <c>Jvm</c> settings.</param>
     /// <param name="javaMajor">The detected JDK major version, or null when unknown.</param>
-    /// <param name="heapDumpDirectory">Where heap dumps go, when <c>Agent:HeapDumpOnOutOfMemory</c> is on. Without one
+    /// <param name="heapDumpDirectory">Where heap dumps go, when <c>Jvm:OnOutOfMemory</c> asks for one. Without one
     /// no dump is enabled: the JVM would write it to its working directory, which builds can read.</param>
-    /// <param name="userJvmArguments">The parsed <c>Agent:JvmArguments</c>.</param>
-    /// <param name="tempDirectory">The resolved <c>Agent:TempDirectory</c>, or null to keep the JVM default.</param>
-    /// <param name="homeDirectory">The resolved <c>Agent:HomeDirectory</c>, or null to keep the JVM default.</param>
+    /// <param name="userJvmArguments">The parsed <c>Jvm:Arguments</c>.</param>
+    /// <param name="tempDirectory">The resolved <c>Folders:Temp</c>, or null to keep the JVM default.</param>
+    /// <param name="homeDirectory">The resolved <c>Folders:Home</c>, or null to keep the JVM default.</param>
     /// <param name="remoting">The <c>Jenkins:Remoting</c> properties, or null for none.</param>
-    internal static JvmOptions Build(AgentSettings agent, int? javaMajor, string? heapDumpDirectory,
+    internal static JvmOptions Build(JvmSettings jvm, int? javaMajor, string? heapDumpDirectory,
         IEnumerable<string> userJvmArguments, string? tempDirectory = null, string? homeDirectory = null,
         RemotingSettings? remoting = null)
     {
@@ -107,30 +106,30 @@ internal static partial class AgentJvmOptions
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(agent.MaxHeap))
+        if (!string.IsNullOrWhiteSpace(jvm.MaxHeap))
         {
-            Add(ConfigKeys.Agent.MaxHeapPath, MaxHeapOption + agent.MaxHeap.Trim());
+            Add(ConfigKeys.Jvm.MaxHeapPath, MaxHeapOption + jvm.MaxHeap.Trim());
         }
 
-        if (agent.ExitOnOutOfMemory)
+        if (jvm.ExitOnOutOfMemory)
         {
-            Add(ConfigKeys.Agent.ExitOnOutOfMemoryPath, ExitOnOutOfMemoryOption);
+            Add(ConfigKeys.Jvm.OnOutOfMemoryPath, ExitOnOutOfMemoryOption);
         }
 
-        if (agent.HeapDumpOnOutOfMemory && !string.IsNullOrWhiteSpace(heapDumpDirectory))
+        if (jvm.HeapDumpOnOutOfMemory && !string.IsNullOrWhiteSpace(heapDumpDirectory))
         {
-            Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpOnOutOfMemoryOption);
-            Add(ConfigKeys.Agent.HeapDumpOnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
+            Add(ConfigKeys.Jvm.OnOutOfMemoryPath, HeapDumpOnOutOfMemoryOption);
+            Add(ConfigKeys.Jvm.OnOutOfMemoryPath, HeapDumpPathOption + heapDumpDirectory);
         }
 
         if (!string.IsNullOrWhiteSpace(tempDirectory))
         {
-            Add(ConfigKeys.Agent.TempDirectoryPath, $"-D{TempDirectoryProperty}={tempDirectory}");
+            Add(ConfigKeys.Folders.TempPath, $"-D{TempDirectoryProperty}={tempDirectory}");
         }
 
         if (!string.IsNullOrWhiteSpace(homeDirectory))
         {
-            Add(ConfigKeys.Agent.HomeDirectoryPath, $"-D{HomeDirectoryProperty}={homeDirectory}");
+            Add(ConfigKeys.Folders.HomePath, $"-D{HomeDirectoryProperty}={homeDirectory}");
         }
 
         if (remoting is not null)
@@ -142,13 +141,13 @@ internal static partial class AgentJvmOptions
         }
 
         string? outputEncoding = null;
-        if (!string.IsNullOrWhiteSpace(agent.Encoding))
+        if (!string.IsNullOrWhiteSpace(jvm.EffectiveEncoding))
         {
-            var encoding = agent.Encoding.Trim();
+            var encoding = jvm.EffectiveEncoding.Trim();
             var before = conflicts.Count;
             foreach (var property in EncodingProperties(javaMajor))
             {
-                Add(ConfigKeys.Agent.EncodingPath, $"-D{property}={encoding}");
+                Add(ConfigKeys.Jvm.EncodingPath, $"-D{property}={encoding}");
             }
 
             // Every option that decides the output charset was ours, so the reader can decode it exactly. If the
@@ -227,11 +226,11 @@ internal static partial class AgentJvmOptions
         return last is null ? null : last.Length > key.Length ? last[(key.Length + 1)..] : "";
     }
 
-    /// <summary>What <c>Agent:MaxHeap</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Jvm:MaxHeap</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string MaxHeapFormat = "a whole number followed by k, m, g or t (e.g. 512m or 1g), at least 2m";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Agent:MaxHeap</c>: empty (JVM default), or a whole
+    /// Whether <paramref name="value"/> is a usable <c>Jvm:MaxHeap</c>: empty (JVM default), or a whole
     /// number followed by <c>k</c>/<c>m</c>/<c>g</c>/<c>t</c> (any case) of at least 2 MB. A bare number is
     /// refused: the JVM reads it as bytes, so <c>1024</c> would mean one kilobyte, not what was meant.
     /// </summary>
@@ -260,13 +259,13 @@ internal static partial class AgentJvmOptions
         return amount <= long.MaxValue >> shift && amount << shift >= MinimumHeapBytes;
     }
 
-    /// <summary>What <c>Agent:Encoding</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Jvm:Encoding</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string EncodingFormat =
-        "a charset name such as UTF-8 (letters, digits and . : _ + -, starting with a letter or digit) that " +
+        "Off (the JVM's default) or a charset name such as UTF-8 (letters, digits and . : _ + -, starting with a letter or digit) that " +
         "writes plain ASCII unchanged (not UTF-16, UTF-32 or EBCDIC)";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Agent:Encoding</c>: empty (JVM default), or a Java
+    /// Whether <paramref name="value"/> is a usable <c>Jvm:Encoding</c>: empty or <c>Off</c> (JVM default), or a Java
     /// charset name - a letter or digit followed by letters, digits and <c>. : _ + -</c>, at most 64
     /// characters. Whether the JVM actually supports that charset is the JVM's call; this keeps quotes,
     /// spaces and option-looking text off the command line.

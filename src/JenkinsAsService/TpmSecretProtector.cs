@@ -64,7 +64,7 @@ internal static class TpmSecretProtector
         }
     }
 
-    internal static string Resolve(string base64Cipher, bool machineKey, string settingName = ConfigKeys.Secret.ValuePath)
+    internal static string Resolve(string base64Cipher, bool machineKey, string settingName = ConfigKeys.Secret)
     {
         byte[] cipher;
         try

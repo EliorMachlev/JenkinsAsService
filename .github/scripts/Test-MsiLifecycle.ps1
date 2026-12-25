@@ -197,7 +197,7 @@ $controllerUrl = "https://127.0.0.1:$(([System.Net.IPEndPoint]$listener.LocalEnd
 try {
     Invoke-Msi -LogName 'install-v1' `
         -Arguments (@('/i', $V1Msi) + $installProperties + "JENKINS_URL=$controllerUrl" + 'JENKINS_AGENT_NAME=ci-node' +
-            'JENKINS_DELAYED_AUTO_START=1' + 'JENKINS_SERVICE_DEPENDENCIES=Tcpip')
+            'JENKINS_DELAYED_AUTO_START=true' + 'JENKINS_SERVICE_DEPENDENCIES=Tcpip')
 }
 finally {
     $listener.Stop()
@@ -209,11 +209,11 @@ Assert-That (Test-Path $configPath) "appsettings.json written to the install fol
 Assert-That (Test-Path $dataFolder) "data folder created at $dataFolder"
 
 $cfg = Get-InstalledConfig -Path $configPath
-Assert-That ($cfg.Jenkins.Connection.Url -eq $controllerUrl) "Connection:Url persisted from the property"
-Assert-That ($cfg.Jenkins.Connection.AgentName -eq 'ci-node') "Connection:AgentName persisted from the property"
-Assert-That ($cfg.Jenkins.Secret.Value -eq 'ci-smoke-secret') "Secret:Value persisted"
-Assert-That ($null -ne $cfg.Telemetry) "the Telemetry section is emitted on a fresh install"
-Assert-That ($cfg.Jenkins.Agent.DataDirectory -eq $dataFolder) "Agent:DataDirectory points at DATAFOLDER"
+Assert-That ($cfg.Version -eq 2) "the config is written in format version 2"
+Assert-That ($cfg.Url -eq $controllerUrl) "Url persisted from the property"
+Assert-That ($cfg.AgentName -eq 'ci-node') "AgentName persisted from the property"
+Assert-That ($cfg.Secret -eq 'ci-smoke-secret') "Secret persisted"
+Assert-That ($cfg.Folders.Data -eq $dataFolder) "Folders:Data points at DATAFOLDER"
 
 # The service is expected to be running even though the controller is unreachable: bring-up retries
 # forever rather than faulting. A stopped service here means startup itself broke - exactly the class of
@@ -253,14 +253,14 @@ $failureFlag = & "$env:SystemRoot\System32\sc.exe" qfailureflag $serviceName 2>&
 Assert-That ($failureFlag -match 'NONCRASH_FAILURES\s*:\s*TRUE') `
     "SCM failure actions also run for a stop with a failure exit code"
 
-# Jenkins:Service, applied by the same custom action (issues #133/#134): read back from the SCM's own registry
+# The Service settings, applied by the same custom action (issues #133/#134): read back from the SCM's own registry
 # key, for the same reason as the failure actions above. The pre-shutdown timeout is the default stop timeout
 # (10 s) plus the 15 s margin; the other two come from the properties passed to the install.
 function Assert-ServiceLifecycle([string]$When) {
     $key = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName" -ErrorAction SilentlyContinue
     Assert-That ($key.PreshutdownTimeout -eq 25000) `
         "SCM pre-shutdown timeout is 25000 ms $When - found '$($key.PreshutdownTimeout)'"
-    Assert-That ($key.DelayedAutostart -eq 1) "delayed automatic start is on $When (JENKINS_DELAYED_AUTO_START=1)"
+    Assert-That ($key.DelayedAutostart -eq 1) "delayed automatic start is on $When (JENKINS_DELAYED_AUTO_START=true)"
     Assert-That (@($key.DependOnService) -contains 'Tcpip') `
         "the service depends on Tcpip $When (JENKINS_SERVICE_DEPENDENCIES=Tcpip)"
 }
@@ -304,13 +304,15 @@ Assert-That ($configService.Count -eq 1 -and
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 2. Operator edits the config, then upgrades to $v2Version ==="
 
-# (a) an edited in-schema value that must survive; (b) a schema key removed, standing in for a config
-# written by an older version, which the reconcile must re-add at its default; (c) an unknown key that
-# must be pruned.
+# (a) an edited value that must survive; (b) an unknown key, at the root and in a group, that must be pruned.
+# The file is sparse (#190): an absent setting reads as its release default, so nothing is re-added.
 $raw = Get-Content $configPath -Raw | ConvertFrom-Json
-$raw.Jenkins.Logging.RetainedLogs = 9
-$raw.Jenkins.Connection.PSObject.Properties.Remove('ControllerCertThumbprint')
-$raw.Jenkins.Logging | Add-Member -NotePropertyName 'NoSuchSetting' -NotePropertyValue 'remove-me'
+if ($null -eq $raw.PSObject.Properties['Logging']) {
+    $raw | Add-Member -NotePropertyName 'Logging' -NotePropertyValue ([pscustomobject]@{})
+}
+$raw.Logging | Add-Member -NotePropertyName 'Retained' -NotePropertyValue 9 -Force
+$raw.Logging | Add-Member -NotePropertyName 'NoSuchSetting' -NotePropertyValue 'remove-me'
+$raw | Add-Member -NotePropertyName 'NoSuchRootSetting' -NotePropertyValue 'remove-me'
 $raw | ConvertTo-Json -Depth 8 | Set-Content $configPath -Encoding utf8
 
 # Uninstall now purges the data folder, and a major upgrade removes the OLD product first
@@ -329,24 +331,19 @@ Invoke-Msi -LogName 'upgrade-v2' -Arguments @('/i', $V2Msi)
 
 $cfg = Get-InstalledConfig -Path $configPath
 Assert-That ($null -ne $cfg) "appsettings.json still exists after the upgrade"
-Assert-That ($cfg.Jenkins.Logging.RetainedLogs -eq 9) "an operator's edited value survives the upgrade"
-Assert-That ($cfg.Jenkins.Connection.AgentName -eq 'ci-node') "an unrelated value survives the upgrade"
-Assert-That ($cfg.Jenkins.Connection.Url -eq $controllerUrl) `
-    "Connection:Url survives an upgrade that was never given JENKINS_URL"
-Assert-That ($cfg.Jenkins.Agent.DataDirectory -eq $dataFolder) `
-    "Agent:DataDirectory survives an upgrade that was never given DATAFOLDER"
-Assert-That ($cfg.Jenkins.Secret.Value -eq 'ci-smoke-secret') `
-    "the secret survives an upgrade that was never given JENKINS_SECRET"
-Assert-That ($null -ne $cfg.Jenkins.Connection.PSObject.Properties['ControllerCertThumbprint']) `
-    "a schema key missing from the old config is re-added by the reconcile"
-Assert-That ($null -eq $cfg.Jenkins.Logging.PSObject.Properties['NoSuchSetting']) `
-    "a key the schema does not define is pruned"
+Assert-That ($cfg.Logging.Retained -eq 9) "an operator's edited value survives the upgrade"
+Assert-That ($cfg.AgentName -eq 'ci-node') "an unrelated value survives the upgrade"
+Assert-That ($cfg.Url -eq $controllerUrl) "Url survives an upgrade that was never given JENKINS_URL"
+Assert-That ($cfg.Folders.Data -eq $dataFolder) "Folders:Data survives an upgrade that was never given DATAFOLDER"
+Assert-That ($cfg.Secret -eq 'ci-smoke-secret') "the secret survives an upgrade that was never given JENKINS_SECRET"
+Assert-That ($null -eq $cfg.Logging.PSObject.Properties['NoSuchSetting']) "a group key no setting has is pruned"
+Assert-That ($null -eq $cfg.PSObject.Properties['NoSuchRootSetting']) "a root key no setting has is pruned"
 
 Assert-That (Test-Path $sentinel) "the data folder SURVIVES an upgrade (the purge must be gated on NOT UPGRADINGPRODUCTCODE)"
 
 # The upgrade was given no DATAFOLDER, so it had to recover the recorded one. If it fell back to the default
 # instead, the DataFolderAcl component would create and ACL a stray %ProgramData%\JenkinsAsService - granting
-# the service account write on a folder nothing uses, which uninstall's purge (it reads DataDirectory out of
+# the service account write on a folder nothing uses, which uninstall's purge (it reads Folders:Data out of
 # the config) would then leave behind for good. Nothing here should ever create the default path.
 $strayDataFolder = Join-Path $env:ProgramData 'JenkinsAsService'
 Assert-That (-not (Test-Path $strayDataFolder)) `
@@ -358,7 +355,7 @@ Assert-That ((Get-RecordedLocation -Platform $Platform -Name 'DataPath') -eq "$d
 
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 Assert-That ($null -ne $service -and $service.Status -eq 'Running') "service is Running after the upgrade"
-# The upgrade passed no properties: ConfigureRecovery re-applies Jenkins:Service from the preserved config to
+# The upgrade passed no properties: ConfigureRecovery re-applies the Service settings from the preserved config to
 # the freshly registered service, so the settings survive rather than reverting to the SCM defaults.
 Assert-ServiceLifecycle -When 'after the upgrade'
 

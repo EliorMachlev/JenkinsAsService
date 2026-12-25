@@ -29,7 +29,7 @@ internal sealed record VerificationFailure(VerifiedValue Value, string Message, 
 /// <list type="number">
 /// <item>the URL obeys <see cref="ControllerUrl"/> - the very rule <see cref="ServiceSettingsValidator"/>
 /// applies at startup;</item>
-/// <item>the controller answers a TCP connect at the URL's host and port - or, when <c>Connection:Proxy</c>
+/// <item>the controller answers a TCP connect at the URL's host and port - or, when <c>Proxy:Url</c>
 /// routes the download through a proxy, that proxy does (<see cref="ProxyResolver.ReachabilityTarget"/>, the
 /// service's own choice) - through the same <see cref="IConnectivityChecker"/> the service's bring-up uses;</item>
 /// <item>an explicitly given Java path contains <c>java.exe</c>, through <see cref="JavaPathResolver"/> with
@@ -150,9 +150,9 @@ internal sealed class UpdateSecretVerifier
         {
             // TcpConnectivityChecker's own message names the host and port (never the userinfo) and the reason.
             var what = viaProxy
-                ? $"the proxy {host}:{port} that {ConfigKeys.Connection.ProxyPath} reaches the controller at '{shown}' through"
+                ? $"the proxy {host}:{port} that {ConfigKeys.Proxy.UrlPath} reaches the controller at '{shown}' through"
                 : $"the controller at '{shown}'";
-            var how = viaProxy ? "" : $", made directly because {ConfigKeys.Connection.ProxyPath} routes this host through no proxy";
+            var how = viaProxy ? "" : $", made directly because {ConfigKeys.Proxy.UrlPath} routes this host through no proxy";
             return new VerificationFailure(VerifiedValue.Url,
                 $"--url: {what} is not reachable ({ex.Message}). This is a TCP connect with a "
                 + $"{_timeoutMs} ms timeout{how}; at install time it runs as SYSTEM, and the controller or proxy may "
@@ -172,7 +172,7 @@ internal sealed class UpdateSecretVerifier
         }
         catch (InvalidOperationException)
         {
-            // Agent:JavaPath is the folder that CONTAINS java.exe. A JDK root (what JAVA_HOME holds) is the
+            // Jvm:Path is the folder that CONTAINS java.exe. A JDK root (what JAVA_HOME holds) is the
             // common mistake, so say so when its bin folder would have been right.
             var bin = Path.Join(javaPath, JavaBinFolder);
             var hint = File.Exists(Path.Join(bin, JavaExe))

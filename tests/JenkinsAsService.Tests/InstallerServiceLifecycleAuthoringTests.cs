@@ -17,8 +17,11 @@ public class InstallerServiceLifecycleAuthoringTests
     private const string DelayedProperty = "JENKINS_DELAYED_AUTO_START";
     private const string DependenciesProperty = "JENKINS_SERVICE_DEPENDENCIES";
 
+    [Fact]
+    public void Delayed_auto_start_starts_as_default() =>
+        WizardChoices.ShouldStartAsDefault(RepoFiles.Installer("Package.wxs"), DelayedProperty);
+
     [Theory]
-    [InlineData(DelayedProperty)]
     [InlineData(DependenciesProperty)]
     public void The_properties_are_secure_with_no_default_and_no_restore(string name)
     {
@@ -26,7 +29,7 @@ public class InstallerServiceLifecycleAuthoringTests
 
         var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
         ((string?)property.Attribute("Secure")).Should().Be("yes", "it must survive the UI-to-execute handoff");
-        property.Attribute("Value").Should().BeNull("empty is 'unchecked' / 'no dependencies'");
+        property.Attribute("Value").Should().BeNull("empty is 'no dependencies'");
         package.Descendants(Wix + "SetProperty").Should().NotContain(s => Id(s) == name);
     }
 
@@ -59,7 +62,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [Fact]
     public void WriteAdvanced5_carries_both_properties_into_the_config()
     {
-        var values = new Dictionary<string, string> { [DelayedProperty] = "1", [DependenciesProperty] = "Tcpip; Dnscache" };
+        var values = new Dictionary<string, string> { [DelayedProperty] = "true", [DependenciesProperty] = "Tcpip; Dnscache" };
 
         var parsed = UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(
@@ -68,7 +71,7 @@ public class InstallerServiceLifecycleAuthoringTests
         parsed.Should().NotBeNull();
         parsed!.Merge.Should().BeTrue("it must not touch the secret WriteConfig wrote");
         parsed.Fields.DelayedAutoStart.Should().BeTrue();
-        parsed.Fields.Dependencies.Should().Be("Tcpip;Dnscache");
+        parsed.Fields.Dependencies.Should().Equal("Tcpip", "Dnscache");
     }
 
     [Fact]
@@ -127,9 +130,9 @@ public class InstallerServiceLifecycleAuthoringTests
         var controls = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog")
             .Single(d => Id(d) == "AdvancedOptionsDlg").Elements(Wix + "Control").ToList();
 
-        var box = controls.Single(c => (string?)c.Attribute("Property") == DelayedProperty);
-        ((string?)box.Attribute("Type")).Should().Be("CheckBox");
-        ((string?)box.Attribute("CheckBoxValue")).Should().Be("1");
+        WizardChoices.ShouldBeDefaultOnOffList(
+            controls.Single(c => (string?)c.Attribute("Property") == "JAS_DELAYED_AUTO_START_CHOICE"),
+            "JAS_DELAYED_AUTO_START_CHOICE");
 
         ((string?)controls.Single(c => (string?)c.Attribute("Property") == DependenciesProperty).Attribute("Type"))
             .Should().Be("Edit");

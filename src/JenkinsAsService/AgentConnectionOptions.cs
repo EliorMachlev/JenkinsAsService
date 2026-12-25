@@ -5,22 +5,22 @@ using System.Text.RegularExpressions;
 
 namespace JenkinsAsService;
 
-/// <summary>Where the agent connects: through <c>Connection:Url</c>, straight to the TCP agent port, or by a JNLP file.</summary>
+/// <summary>Where the agent connects: through <c>Url</c>, straight to the TCP agent port, or by a JNLP file.</summary>
 internal enum AgentEndpoint
 {
     /// <summary><c>-url</c> (the default): the controller URL, WebSocket or direct TCP.</summary>
     Url,
 
-    /// <summary><c>-direct</c> with <c>-instanceIdentity</c> (<c>Connection:Direct</c>): always direct TCP.</summary>
+    /// <summary><c>-direct</c> with <c>-instanceIdentity</c> (<c>Inbound:Direct</c>): always direct TCP.</summary>
     Direct,
 
-    /// <summary><c>-jnlpUrl</c> (<c>Connection:JnlpUrl</c>, legacy): always direct TCP.</summary>
+    /// <summary><c>-jnlpUrl</c> (<c>Inbound:JnlpUrl</c>, legacy): always direct TCP.</summary>
     JnlpUrl,
 }
 
 /// <summary>
 /// The rules behind the connection settings that change how <c>agent.jar</c> reaches the controller:
-/// <c>Connection:Direct</c>/<c>InstanceIdentity</c> (#115), <c>JnlpUrl</c> (#114), <c>CaCertificate</c> (#121),
+/// <c>Inbound:Direct</c>/<c>InstanceIdentity</c> (#115), <c>JnlpUrl</c> (#114), <c>CaCertificate</c> (#121),
 /// <c>WebSocketHeaders</c> (#120) and <c>HttpUsername</c>/<c>HttpPassword</c> (#127). Stated once for the startup
 /// validator, the worker and <c>update-secret</c>. Pure: no I/O, no logging.
 /// <para>
@@ -39,24 +39,24 @@ internal static partial class AgentConnectionOptions
     internal const string WebSocketHeaderOption = "-webSocketHeader";
 
     /// <summary>The endpoint <paramref name="connection"/> selects.</summary>
-    internal static AgentEndpoint EndpointOf(ConnectionSettings connection) =>
-        !string.IsNullOrWhiteSpace(connection.Direct) ? AgentEndpoint.Direct
-        : !string.IsNullOrWhiteSpace(connection.JnlpUrl) ? AgentEndpoint.JnlpUrl
+    internal static AgentEndpoint EndpointOf(ServiceSettings connection) =>
+        !string.IsNullOrWhiteSpace(connection.Inbound.Direct) ? AgentEndpoint.Direct
+        : !string.IsNullOrWhiteSpace(connection.Inbound.JnlpUrl) ? AgentEndpoint.JnlpUrl
         : AgentEndpoint.Url;
 
     /// <summary>
-    /// The method the transport logic works with: <c>Connection:Method</c>, except that <c>-direct</c> and
+    /// The method the transport logic works with: <c>Inbound:Method</c>, except that <c>-direct</c> and
     /// <c>-jnlpUrl</c> are always direct TCP (remoting refuses <c>-webSocket</c> with either), so Auto has nothing
     /// to alternate with and is <see cref="ConnectionMethod.Https"/> there.
     /// </summary>
-    internal static ConnectionMethod TransportMethod(ConnectionSettings connection) =>
-        EndpointOf(connection) == AgentEndpoint.Url ? connection.Method : ConnectionMethod.Https;
+    internal static ConnectionMethod TransportMethod(ServiceSettings connection) =>
+        EndpointOf(connection) == AgentEndpoint.Url ? connection.Inbound.Method : ConnectionMethod.Https;
 
-    /// <summary>What <c>Connection:Direct</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Inbound:Direct</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string DirectFormat = "HOST:PORT (or [IPv6]:PORT) with a port of 1-65535";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Connection:Direct</c>: empty, or <c>HOST:PORT</c> /
+    /// Whether <paramref name="value"/> is a usable <c>Inbound:Direct</c>: empty, or <c>HOST:PORT</c> /
     /// <c>[IPv6]:PORT</c> with both halves (remoting's <c>HostPort</c>; there is no controller to fill one in).
     /// </summary>
     internal static bool IsValidDirect(string? value)
@@ -69,12 +69,12 @@ internal static partial class AgentConnectionOptions
         return AgentRemotingOptions.ParseHostPort(value) is { Host.Length: > 0, Port: not null };
     }
 
-    /// <summary>What <c>Connection:InstanceIdentity</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Inbound:InstanceIdentity</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string InstanceIdentityFormat =
         "the controller's instance identity: the base64 RSA public key shown at /instance-identity/ (one line, no spaces)";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Connection:InstanceIdentity</c>: empty, or the base64 of an
+    /// Whether <paramref name="value"/> is a usable <c>Inbound:InstanceIdentity</c>: empty, or the base64 of an
     /// RSA public key (X.509 SubjectPublicKeyInfo), which is what remoting decodes it as. Strict base64, as remoting's
     /// decoder is: no whitespace or line breaks inside.
     /// </summary>
@@ -104,11 +104,11 @@ internal static partial class AgentConnectionOptions
         }
     }
 
-    /// <summary>What <c>Connection:JnlpUrl</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Inbound:JnlpUrl</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string JnlpUrlFormat =
         "an absolute http(s) URL without credentials, e.g. https://ci.example.com:8443/computer/NAME/jenkins-agent.jnlp";
 
-    /// <summary>Whether <paramref name="value"/> is a usable <c>Connection:JnlpUrl</c>: empty, or an absolute
+    /// <summary>Whether <paramref name="value"/> is a usable <c>Inbound:JnlpUrl</c>: empty, or an absolute
     /// <c>http(s)</c> URL with a host and no user info (credentials belong in <c>HttpUsername</c>/<c>HttpPassword</c>).</summary>
     internal static bool IsValidJnlpUrl(string? value)
     {
@@ -123,22 +123,22 @@ internal static partial class AgentConnectionOptions
                && string.IsNullOrEmpty(uri.UserInfo);
     }
 
-    /// <summary>What <c>Connection:HttpUsername</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>HttpAuth:Username</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string HttpUsernameFormat = "a user name without ':' or control characters";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Connection:HttpUsername</c>: empty, or a name without a
+    /// Whether <paramref name="value"/> is a usable <c>HttpAuth:Username</c>: empty, or a name without a
     /// colon (remoting sends <c>USER:PASSWORD</c> and the server splits at the first colon) and without control
     /// characters (it travels as one line of an argument file).
     /// </summary>
     internal static bool IsValidHttpUsername(string? value) =>
         string.IsNullOrEmpty(value) || (!value.Contains(':', StringComparison.Ordinal) && !value.Any(char.IsControl));
 
-    /// <summary>Why a resolved <c>Connection:HttpPassword</c> is unusable, or null: it travels as one line of an
+    /// <summary>Why a resolved <c>HttpAuth:Password</c> is unusable, or null: it travels as one line of an
     /// argument file, so it must not be empty or hold line breaks or other control characters.</summary>
     internal static string? CheckHttpPassword(string password) =>
         password.Length == 0 || password.Any(char.IsControl)
-            ? $"'{ConfigKeys.Connection.HttpPasswordPath}' must not be empty or contain line breaks or other control characters."
+            ? $"'{ConfigKeys.HttpAuth.PasswordPath}' must not be empty or contain line breaks or other control characters."
             : null;
 
     /// <summary>The first JDK whose default charset is UTF-8 whatever the locale (JEP 400).</summary>
@@ -146,7 +146,7 @@ internal static partial class AgentConnectionOptions
 
     /// <summary>
     /// Whether the agent JVM reads the argument files, which the service writes in UTF-8, as UTF-8: remoting's
-    /// <c>@file</c> expansion uses the default charset. That is <c>Agent:Encoding</c> when set (it becomes
+    /// <c>@file</c> expansion uses the default charset. That is <c>Jvm:Encoding</c> when set (it becomes
     /// <c>file.encoding</c>), else UTF-8 from JDK 18 and the Windows code page before it. An undetected JDK counts
     /// as an old one.
     /// </summary>
@@ -157,15 +157,15 @@ internal static partial class AgentConnectionOptions
 
     /// <summary>
     /// The <c>file.encoding</c> the agent JVM runs with and the setting it comes from: the last
-    /// <c>-Dfile.encoding=</c> in <paramref name="userJvmArguments"/> (<c>Agent:JvmArguments</c>, which replaces the
+    /// <c>-Dfile.encoding=</c> in <paramref name="userJvmArguments"/> (<c>Jvm:Arguments</c>, which replaces the
     /// generated one, see <see cref="AgentJvmOptions.Build"/>; the JVM keeps the last of repeated properties), else
-    /// <paramref name="encoding"/> (<c>Agent:Encoding</c>). A null value means the JDK default.
+    /// <paramref name="encoding"/> (<c>Jvm:Encoding</c>). A null value means the JDK default.
     /// </summary>
     internal static (string? Value, string Setting) EffectiveEncoding(IEnumerable<string> userJvmArguments, string? encoding)
     {
         return AgentJvmOptions.LastPropertyValue(userJvmArguments, AgentJvmOptions.FileEncodingProperty) is { } user
-            ? (user, ConfigKeys.Agent.JvmArgumentsPath)
-            : (encoding, ConfigKeys.Agent.EncodingPath);
+            ? (user, ConfigKeys.Jvm.ArgumentsPath)
+            : (encoding, ConfigKeys.Jvm.EncodingPath);
     }
 
     /// <summary>
@@ -187,13 +187,13 @@ internal static partial class AgentConnectionOptions
         {
             if (value is not null && value.Any(c => c > '\u007F'))
             {
-                var how = source == ConfigKeys.Agent.JvmArgumentsPath
+                var how = source == ConfigKeys.Jvm.ArgumentsPath
                     ? $"Make the -D{AgentJvmOptions.FileEncodingProperty} in '{source}' UTF-8"
                     : $"Set '{source}' to UTF-8";
                 return $"'{setting}' holds non-ASCII characters, which this Java ({(javaMajor is { } major ? $"version {major}" : "version unknown")}) " +
                        $"reads from the agent's argument file in {(string.IsNullOrWhiteSpace(effective) ? "the Windows code page" : $"'{effective.Trim()}'")}, " +
                        $"not the UTF-8 it is written in. {how}, or use Java {FirstJdkDefaultingToUtf8} or later" +
-                       $"{(source == ConfigKeys.Agent.JvmArgumentsPath ? " without that override" : "")}.";
+                       $"{(source == ConfigKeys.Jvm.ArgumentsPath ? " without that override" : "")}.";
             }
         }
 
@@ -201,7 +201,7 @@ internal static partial class AgentConnectionOptions
     }
 
     /// <summary>
-    /// The headers in a resolved <c>Connection:WebSocketHeaders</c>: one <c>NAME=VALUE</c> per line, blank lines
+    /// The headers in a resolved <c>Inbound:WebSocketHeaders</c>: one <c>NAME=VALUE</c> per line, blank lines
     /// ignored. Null with <paramref name="problem"/> set when a line is not a header: NAME must be an HTTP token
     /// and VALUE must have no control characters (it becomes one line of an argument file and one header). The
     /// problem names the line number only: the values are secrets.
@@ -224,7 +224,7 @@ internal static partial class AgentConnectionOptions
             var value = separator < 0 ? "" : line[(separator + 1)..].Trim();
             if (!HeaderNamePattern().IsMatch(name) || value.Any(char.IsControl))
             {
-                problem = $"'{ConfigKeys.Connection.WebSocketHeadersPath}' line {i + 1} must be NAME=VALUE, with NAME an " +
+                problem = $"'{ConfigKeys.Inbound.WebSocketHeadersPath}' line {i + 1} must be NAME=VALUE, with NAME an " +
                           "HTTP header name (letters, digits and ! # $ % & ' * + - . ^ _ ` | ~) and VALUE without control characters.";
                 return null;
             }
@@ -234,7 +234,7 @@ internal static partial class AgentConnectionOptions
 
         if (headers.Count == 0)
         {
-            problem = $"'{ConfigKeys.Connection.WebSocketHeadersPath}' holds no NAME=VALUE line.";
+            problem = $"'{ConfigKeys.Inbound.WebSocketHeadersPath}' holds no NAME=VALUE line.";
             return null;
         }
 
@@ -245,73 +245,73 @@ internal static partial class AgentConnectionOptions
     /// The first cross-field conflict in <paramref name="connection"/>, or null when the combination is one remoting
     /// accepts. Only presence is checked for the protected settings: their values are checked once resolved.
     /// </summary>
-    internal static string? Conflict(ConnectionSettings connection)
+    internal static string? Conflict(ServiceSettings connection)
     {
         static bool Set(string? value) => !string.IsNullOrWhiteSpace(value);
-        var method = ConfigKeys.Connection.MethodPath;
+        var method = ConfigKeys.Inbound.MethodPath;
 
-        if (Set(connection.Direct) != Set(connection.InstanceIdentity))
+        if (Set(connection.Inbound.Direct) != Set(connection.Inbound.InstanceIdentity))
         {
-            return $"'{ConfigKeys.Connection.DirectPath}' and '{ConfigKeys.Connection.InstanceIdentityPath}' go together: " +
+            return $"'{ConfigKeys.Inbound.DirectPath}' and '{ConfigKeys.Inbound.InstanceIdentityPath}' go together: " +
                    "set both (a direct connection) or neither.";
         }
 
-        if (Set(connection.Direct) && Set(connection.JnlpUrl))
+        if (Set(connection.Inbound.Direct) && Set(connection.Inbound.JnlpUrl))
         {
-            return $"'{ConfigKeys.Connection.DirectPath}' and '{ConfigKeys.Connection.JnlpUrlPath}' are two ways to " +
+            return $"'{ConfigKeys.Inbound.DirectPath}' and '{ConfigKeys.Inbound.JnlpUrlPath}' are two ways to " +
                    "connect: set one of them.";
         }
 
         var endpoint = EndpointOf(connection);
-        var endpointPath = endpoint == AgentEndpoint.Direct ? ConfigKeys.Connection.DirectPath : ConfigKeys.Connection.JnlpUrlPath;
+        var endpointPath = endpoint == AgentEndpoint.Direct ? ConfigKeys.Inbound.DirectPath : ConfigKeys.Inbound.JnlpUrlPath;
         if (endpoint != AgentEndpoint.Url)
         {
-            if (connection.Method == ConnectionMethod.WebSocket)
+            if (connection.Inbound.Method == ConnectionMethod.WebSocket)
             {
                 return $"'{endpointPath}' connects over direct TCP and cannot be used with '{method}' = WebSocket. " +
                        "Use Auto or Https.";
             }
 
-            if (Set(connection.Tunnel))
+            if (Set(connection.Inbound.Tunnel))
             {
-                return $"'{endpointPath}' cannot be used with '{ConfigKeys.Connection.TunnelPath}': remoting refuses " +
+                return $"'{endpointPath}' cannot be used with '{ConfigKeys.Inbound.TunnelPath}': remoting refuses " +
                        "-tunnel with it. Clear the tunnel.";
             }
         }
 
-        if (Set(connection.WebSocketHeaders) && TransportMethod(connection) == ConnectionMethod.Https)
+        if (Set(connection.Inbound.WebSocketHeaders) && TransportMethod(connection) == ConnectionMethod.Https)
         {
-            return $"'{ConfigKeys.Connection.WebSocketHeadersPath}' applies to WebSocket only, and this configuration " +
-                   $"never uses it ('{method}' = Https, or '{ConfigKeys.Connection.DirectPath}' / " +
-                   $"'{ConfigKeys.Connection.JnlpUrlPath}' set). Clear the headers, or use Auto or WebSocket.";
+            return $"'{ConfigKeys.Inbound.WebSocketHeadersPath}' applies to WebSocket only, and this configuration " +
+                   $"never uses it ('{method}' = Https, or '{ConfigKeys.Inbound.DirectPath}' / " +
+                   $"'{ConfigKeys.Inbound.JnlpUrlPath}' set). Clear the headers, or use Auto or WebSocket.";
         }
 
-        if (Set(connection.HttpUsername) != Set(connection.HttpPassword))
+        if (Set(connection.HttpAuth.Username) != Set(connection.HttpAuth.Password))
         {
-            return $"'{ConfigKeys.Connection.HttpUsernamePath}' and '{ConfigKeys.Connection.HttpPasswordPath}' go " +
+            return $"'{ConfigKeys.HttpAuth.UsernamePath}' and '{ConfigKeys.HttpAuth.PasswordPath}' go " +
                    "together: set both or neither.";
         }
 
-        if (Set(connection.HttpUsername))
+        if (Set(connection.HttpAuth.Username))
         {
-            if (connection.Method == ConnectionMethod.WebSocket && endpoint == AgentEndpoint.Url)
+            if (connection.Inbound.Method == ConnectionMethod.WebSocket && endpoint == AgentEndpoint.Url)
             {
-                return $"'{ConfigKeys.Connection.HttpUsernamePath}' cannot be used with '{method}' = WebSocket: remoting " +
+                return $"'{ConfigKeys.HttpAuth.UsernamePath}' cannot be used with '{method}' = WebSocket: remoting " +
                        "refuses -credentials with -webSocket. Use Auto (direct-TCP attempts only) or Https.";
             }
 
             if (endpoint == AgentEndpoint.JnlpUrl)
             {
-                return $"'{ConfigKeys.Connection.HttpUsernamePath}' cannot be used with '{ConfigKeys.Connection.JnlpUrlPath}': " +
+                return $"'{ConfigKeys.HttpAuth.UsernamePath}' cannot be used with '{ConfigKeys.Inbound.JnlpUrlPath}': " +
                        "remoting refuses -credentials together with the agent secret there.";
             }
         }
 
         if (Set(connection.CaCertificate) && endpoint == AgentEndpoint.JnlpUrl)
         {
-            return $"'{ConfigKeys.Connection.CaCertificatePath}' cannot be used with '{ConfigKeys.Connection.JnlpUrlPath}': " +
+            return $"'{ConfigKeys.CaCertificate}' cannot be used with '{ConfigKeys.Inbound.JnlpUrlPath}': " +
                    "remoting re-reads its -cert options there in a form that cannot name a file. Use " +
-                   $"'{ConfigKeys.Connection.UrlPath}', or '{ConfigKeys.Agent.UseWindowsTrustStorePath}'.";
+                   $"'{ConfigKeys.Url}', or '{ConfigKeys.TrustStore.TypePath}'.";
         }
 
         return null;

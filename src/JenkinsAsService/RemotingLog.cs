@@ -3,7 +3,7 @@
 namespace JenkinsAsService;
 
 /// <summary>
-/// Remoting's own logging (#125): <c>Agent:RemotingLogFile</c> (<c>-agentLog</c>), which remoting truncates at every
+/// Remoting's own logging (#125): <c>Remoting:LogFile</c> (<c>-agentLog</c>), which remoting truncates at every
 /// agent start, and the generated <c>-loggingConfig</c> used in debug mode.
 /// </summary>
 internal static class RemotingLog
@@ -15,7 +15,7 @@ internal static class RemotingLog
     internal const string DebugConfigFileName = "remoting-debug-logging.properties";
 
     /// <summary>
-    /// <c>java.util.logging</c> configuration for <c>Logging:DebugMode</c> with no <c>Agent:LoggingConfig</c>:
+    /// <c>java.util.logging</c> configuration for <c>Logging:Level</c> with no <c>Remoting:LoggingConfig</c>:
     /// remoting's own loggers at FINE, to the console the service reads (each line arrives as <c>FINE: ...</c>
     /// and is logged at Debug), everything else at INFO as before.
     /// </summary>
@@ -38,7 +38,7 @@ internal static class RemotingLog
     /// </summary>
     internal static string? PrepareFolder(string logPath, string dataDirectory, Action<string>? warn = null)
     {
-        var setting = ConfigKeys.Agent.RemotingLogFilePath;
+        var setting = ConfigKeys.Remoting.LogFilePath;
         var folder = Path.GetDirectoryName(Path.GetFullPath(logPath));
         if (string.IsNullOrEmpty(folder))
         {
@@ -99,7 +99,7 @@ internal static class RemotingLog
     /// <summary>
     /// Keeps the previous runs' logs before remoting truncates <paramref name="path"/>: <c>NAME.EXT</c> becomes
     /// <c>NAME.1.EXT</c>, <c>NAME.1.EXT</c> becomes <c>NAME.2.EXT</c>, and so on, so that at most
-    /// <paramref name="retained"/> files exist counting the one about to be written (<c>Logging:RetainedLogs</c>,
+    /// <paramref name="retained"/> files exist counting the one about to be written (<c>Logging:Retained</c>,
     /// as for the service log). Best effort: a file that cannot be moved is reported to <paramref name="warn"/> and
     /// the agent still starts. Never throws.
     /// </summary>
@@ -114,7 +114,7 @@ internal static class RemotingLog
 
             var keep = Math.Max(retained - 1, 0);
 
-            // Backups beyond the limit, left by a larger Logging:RetainedLogs earlier, never expire otherwise.
+            // Backups beyond the limit, left by a larger Logging:Retained earlier, never expire otherwise.
             for (var i = keep + 1; File.Exists(Numbered(path, i)); i++)
             {
                 File.Delete(Numbered(path, i));
@@ -140,7 +140,7 @@ internal static class RemotingLog
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            warn?.Invoke($"{ConfigKeys.Agent.RemotingLogFilePath}: the previous log could not be kept ({ex.Message}).");
+            warn?.Invoke($"{ConfigKeys.Remoting.LogFilePath}: the previous log could not be kept ({ex.Message}).");
         }
     }
 
@@ -192,7 +192,7 @@ internal static class RemotingLog
 
     /// <summary>
     /// Whether <paramref name="logPath"/> is one of the service's own log files in <paramref name="dataDirectory"/>:
-    /// <c>agent.log</c> or <c>agent.clef</c>, either form whatever <c>Logging:CompactLog</c> says now, or a file Serilog
+    /// <c>agent.log</c> or <c>agent.clef</c>, either form whatever <c>Logging:Compact</c> says now, or a file Serilog
     /// rolls one into (<c>agent_001.log</c>, ...), which it writes and prunes. Remoting would truncate it, and
     /// <see cref="Rotate"/> would move the file the service is writing.
     /// </summary>

@@ -1,0 +1,57 @@
+# Release notes
+
+What a pull request title does not tell: a changed default, a setting that now behaves differently,
+anything an upgrade must know. The release workflow puts the section headed with the release's version
+above GitHub's generated list of pull requests.
+
+Write entries under **Unreleased**. Before a release, rename that heading to the version (`## 1.16`) and
+add an empty `## Unreleased` above it: a release fails while `## Unreleased` still holds notes, so none is
+left out.
+
+## Unreleased
+
+- **Configuration format version 2 (#190).** `appsettings.json` is now sparse root-level keys
+  (`Url`, `Secret`, `Proxy:Url`, ...): a missing or `null` key takes the release default. A version 1
+  file is upgraded in place on install. A file declaring a version this release does not read (a newer
+  one) is refused, at service start and by `update-secret`, never rewritten.
+- **Release defaults apply to settings a configuration does not set.** On an upgrade, a setting the
+  existing file does not name takes this release's default, as on a fresh install; set it to keep the
+  previous behaviour. Settings that were absent before this release and are now on by default:
+  - `TrustStore:Type` = `Windows-ROOT-Auto`: the agent JVM trusts the Windows root certificates (the
+    machine store on Java 17.0.17, 21.0.9, 24 or later, falling back to the service account's store for
+    the rest of the service run if the machine store does not trust the controller's certificate; the
+    service account's store on older Java), in place of the JDK's `cacerts`. `"Off"` keeps `cacerts`. Unset with `CaCertificate` set is `Off`, and the service logs a warning at each agent launch (set `"Off"` to silence it). The installer refuses a CA certificate with a Windows type or `PKCS11`, and so does the wizard's Next.
+  - `Proxy:ForAgent` = `true`: the agent JVM is given proxy flags from `Proxy:Url` (none set =
+    `-Djava.net.useSystemProxies=true`). `false` leaves the JVM's own default.
+  - `Jvm:Encoding` = `UTF-8` (`-Dfile.encoding` and the related flags the JDK honours). `"Off"` leaves
+    the JVM default (the Windows ANSI code page before JDK 18).
+- **A key that names no setting fails the service start**, in the file or a `Jenkins__` environment
+  variable (a misspelt `Proxy:Ur1` used to be ignored, leaving the setting at its default). The upgrade
+  removes such keys from the file first. The upgrade does not touch environment variables: a version 1
+  key set that way (`Jenkins__Connection__Proxy`, `Jenkins__Agent__JavaPath`, ...) no longer applies. The
+  service still starts but logs a warning naming the new key (`Jenkins__Proxy__Url`); rename the variable.
+- **`update-secret` refuses a trust store the service would refuse** (a file type without
+  `--trust-store-path`, a path with a Windows type) and writes nothing.
+- **On/off settings take `default`.** Every on/off option of `update-secret` (`--via-file`,
+  `--sanitize-env`, `--debug`, `--use-connection-proxy`, ...) and the matching MSI property accepts
+  `default`, which removes the key so the release default applies. The setup wizard's checkboxes for
+  these settings are now Default / On / Off lists; Default (the start, unless the command line set the
+  property) leaves the key out, so a later release's default applies to it. Install-time actions (the SSH
+  firewall rule, skipping verification, uninstall choices) stay checkboxes.
+  Every on/off MSI property now starts as `default`, and an empty value (as the bundle forwards an
+  unset one) is read as `default`: a silent install that sets none writes none of their keys. Before, an
+  unset `JENKINS_DEBUG`, `JENKINS_COMPACT_LOG`, `JENKINS_EXIT_ON_OOM` and the like wrote `false`.
+- **Breaking: on/off values are `true` / `false` only.** `update-secret`, `setup-ssh`, `remove-ssh` and
+  every on/off MSI property (including `JENKINS_SKIP_VERIFICATION`, `JENKINS_SSH_FIREWALL`, the
+  `JENKINS_SSH_*` uninstall choices) take `true` or
+  `false` (any case; the config switches also `default`). Any other value, `1` / `0`, `yes` / `no`
+  and `on` / `off` included, is refused: by a launch condition before an MSI install, uninstall or
+  wizard starts, and by `update-secret` from the command line (`setup-ssh` / `remove-ssh` treat it
+  as not on). Replace `=1` with `=true`. `APPROVE_ACCOUNT_CHANGE` and `FORCE_UPGRADE` are still
+  on for any non-empty value; the docs now spell them `=true`.
+- **The wizard's trust store is a list of every choice**: Default, each KeyStore type
+  (`Windows-ROOT-Auto`, ..., `PKCS12`, `JKS`, ..., `PKCS11`) and Off. A file type takes its file in the
+  field below the list, and Next refuses a file type without one. New MSI property
+  `JENKINS_TRUST_STORE_PATH` (`TrustStore:Path`), forwarded by the bundle.
+- **The MSI accepts `JENKINS_CA_CERTIFICATE` with `JENKINS_TRUST_STORE` unset**: with a CA certificate
+  an unset trust store is `Off`. Only an explicit Windows type or `PKCS11` is refused before the install starts.

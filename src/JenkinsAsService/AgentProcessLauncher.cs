@@ -57,7 +57,7 @@ public interface IAgentProcess : IDisposable
     IReadOnlyList<string> RunningProcesses();
 
     /// <summary>
-    /// What the agent's tree is doing (<c>Agent:AutoUpdateJar</c>), or null when it cannot be seen (no job object,
+    /// What the agent's tree is doing (<c>JarUpdate:Enabled</c>), or null when it cannot be seen (no job object,
     /// or the process is gone). Never throws.
     /// </summary>
     AgentTreeActivity? SampleActivity() => null;
@@ -394,7 +394,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
         }
 
         // "name (pid)", or null for a process that exited in the meantime. Names only: a command line could
-        // carry the agent secret (Secret:ViaFile off) or a build's own.
+        // carry the agent secret (Inbound:SecretViaFile off) or a build's own.
         private static string? Describe(int id)
         {
             try

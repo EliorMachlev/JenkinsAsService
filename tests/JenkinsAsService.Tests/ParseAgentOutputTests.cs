@@ -22,14 +22,14 @@ public class ParseAgentOutputTests
     /// </summary>
     private static JenkinsAgentWorker CreateWorker(ILogger<JenkinsAgentWorker> logger, bool debugMode)
     {
-        // The worker asks the logger, not the start-up settings, whether Debug is on (Logging:DebugMode is live).
+        // The worker asks the logger, not the start-up settings, whether Debug is on (Logging:Level is live).
         logger.IsEnabled(LogLevel.Debug).Returns(debugMode);
         return new(logger,
             Options.Create(new ServiceSettings
             {
-                Connection = new() { Url = "https://jenkins:8443" },
-                Secret = new() { Value = "secret" },
-                Logging = new() { DebugMode = debugMode }
+                Url = "https://jenkins:8443",
+                Secret = "secret",
+                Logging = new() { Level = debugMode ? ServiceLogLevel.Debug : ServiceLogLevel.Information }
             }),
             Substitute.For<IJarDownloader>(),
             Substitute.For<IConnectivityChecker>(),
@@ -104,7 +104,7 @@ public class ParseAgentOutputTests
     [InlineData("CONFIG: logging configured")]
     public void A_fine_level_line_after_debug_is_turned_off_stays_at_Debug(string line)
     {
-        // The JVM keeps the FINE logging configuration it started with when Logging:DebugMode is turned off live.
+        // The JVM keeps the FINE logging configuration it started with when Logging:Level is turned off live.
         var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
         var worker = CreateWorker(logger, debugMode: false);
 
@@ -260,7 +260,7 @@ public class ParseAgentOutputTests
     [Fact]
     public void Debug_turned_on_after_start_applies_to_raw_output()
     {
-        // Started with Logging:DebugMode off; LogLevelController has since lowered the level.
+        // Started with Logging:Level off; LogLevelController has since lowered the level.
         var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
         var worker = CreateWorker(logger, debugMode: false);
         logger.IsEnabled(LogLevel.Debug).Returns(true);

@@ -1,5 +1,4 @@
 // Copyright (c) 2024 All rights reserved
-using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 
@@ -15,23 +14,29 @@ public class ConfigValueTypesTests
             .AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>(v.Key, v.Value)))
             .Build();
 
+    // As the service reads appsettings.json: the file's root is the Jenkins section.
     private static IConfiguration Json(string json) =>
-        new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build();
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(JenkinsConfigFile.Flatten(JenkinsConfigFile.Parse(json, out _)))
+            .Build();
 
     [Theory]
-    [InlineData("Jenkins:Logging:RetainedLogs", "three", "'Logging:RetainedLogs' must be a whole number.")]
+    [InlineData("Jenkins:Logging:Retained", "three", "'Logging:Retained' must be a whole number.")]
     [InlineData("Jenkins:Recovery:MaxRetries", "7.5", "'Recovery:MaxRetries' must be a whole number.")]
-    [InlineData("Jenkins:Service:StopTimeoutSeconds", "10s", "'Service:StopTimeoutSeconds' must be a whole number.")]
-    [InlineData("Jenkins:Logging:DebugMode", "yes", "'Logging:DebugMode' must be true or false.")]
-    [InlineData("Jenkins:Connection:Method", "5", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
-    [InlineData("Jenkins:Connection:Method", "Carrier-Pigeon", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
-    [InlineData("Jenkins:Connection:Method", "1", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
-    [InlineData("Jenkins:Connection:Method", "Auto,WebSocket", "'Connection:Method' must be one of Auto, WebSocket, Https.")]
-    [InlineData("Telemetry:Enabled", "on", "'Telemetry:Enabled' must be true or false.")]
-    [InlineData("Jenkins:Logging:RetainedLogs", "0x10", "'Logging:RetainedLogs' must be a whole number.")]
+    [InlineData("Jenkins:Service:StopTimeout", "10", "'Service:StopTimeout' must be " + Duration.Format + ".")]
+    [InlineData("Jenkins:JarUpdate:CheckEvery", "2w", "'JarUpdate:CheckEvery' must be " + Duration.Format + ".")]
+    [InlineData("Jenkins:Logging:Compact", "yes", "'Logging:Compact' must be true or false.")]
+    [InlineData("Jenkins:Logging:Level", "Verbose", "'Logging:Level' must be one of Information, Debug.")]
+    [InlineData("Jenkins:Inbound:Method", "5", "'Inbound:Method' must be one of Auto, WebSocket, Https.")]
+    [InlineData("Jenkins:Inbound:Method", "Carrier-Pigeon", "'Inbound:Method' must be one of Auto, WebSocket, Https.")]
+    [InlineData("Jenkins:Inbound:Method", "1", "'Inbound:Method' must be one of Auto, WebSocket, Https.")]
+    [InlineData("Jenkins:Inbound:Method", "Auto,WebSocket", "'Inbound:Method' must be one of Auto, WebSocket, Https.")]
+    [InlineData("Jenkins:Telemetry:Enabled", "on", "'Telemetry:Enabled' must be true or false.")]
+    [InlineData("Jenkins:Logging:Retained", "0x10", "'Logging:Retained' must be a whole number.")]
     [InlineData("Jenkins:Recovery:MaxRetries", "#10", "'Recovery:MaxRetries' must be a whole number.")]
-    [InlineData("Jenkins:Hardening", "off", "'Hardening' must be a section of settings, not a single value.")]
-    [InlineData("Telemetry", "off", "'Telemetry' must be a section of settings, not a single value.")]
+    [InlineData("Jenkins:Proxy", "off", "'Proxy' must be a section of settings, not a single value.")]
+    [InlineData("Jenkins:Telemetry", "off", "'Telemetry' must be a section of settings, not a single value.")]
+    [InlineData("Jenkins:Proxy:Bypass", "*.corp", "'Proxy:Bypass' must be a list of values, like [\"a\", \"b\"].")]
     public void A_value_not_of_its_type_is_refused_by_name_without_echoing_it(string key, string value, string message)
     {
         var problems = ConfigValueTypes.Check(Config((key, value)));
@@ -42,7 +47,7 @@ public class ConfigValueTypesTests
     }
 
     [Theory]
-    [InlineData("Jenkins:Logging:RetainedLogs", " 12 ")]
+    [InlineData("Jenkins:Logging:Retained", " 12 ")]
     [InlineData("Jenkins:Recovery:MaxRetries", "-1")]
     [InlineData("Jenkins:Recovery:MaxRetries", "+3")]
     public void A_decimal_whole_number_is_accepted(string key, string value) =>
@@ -58,22 +63,23 @@ public class ConfigValueTypesTests
         AgentRemotingOptions.IsValidNoReconnectAfter(value).Should().BeFalse();
 
     [Theory]
-    [InlineData("""{ "Jenkins": { "Hardening": {} }, "Telemetry": {} }""")]
-    [InlineData("""{ "Jenkins": { "Hardening": null }, "Telemetry": null }""")]
+    [InlineData("""{ "Proxy": {}, "Telemetry": {}, "Jvm": { "Arguments": [] } }""")]
+    [InlineData("""{ "Proxy": null, "Telemetry": null, "Jvm": { "Arguments": null } }""")]
     public void An_empty_or_null_section_is_accepted(string json) =>
         ConfigValueTypes.Check(Json(json)).Should().BeEmpty();
 
     [Fact]
     public void A_list_where_a_section_belongs_is_refused_by_name() =>
-        ConfigValueTypes.Check(Json("""{ "Jenkins": { "Recovery": [5] } }""")).Should().ContainSingle()
+        ConfigValueTypes.Check(Json("""{ "Recovery": [5] }""")).Should().ContainSingle()
             .Which.Should().Match<ConfigValueTypes.Problem>(p =>
                 p.Key == "Jenkins:Recovery" && p.Message == "'Recovery' must be a section of settings, not a list.");
 
     [Theory]
-    [InlineData("""{ "Jenkins": { "Logging": { "RetainedLogs": [3] } } }""", "Jenkins:Logging:RetainedLogs")]
-    [InlineData("""{ "Jenkins": { "Logging": { "DebugMode": { "on": true } } } }""", "Jenkins:Logging:DebugMode")]
-    [InlineData("""{ "Jenkins": { "Connection": { "ControllerCertThumbprint": ["AAAA"] } } }""", "Jenkins:Connection:ControllerCertThumbprint")]
-    [InlineData("""{ "Jenkins": { "Agent": { "JavaPath": { "a": "b" } } } }""", "Jenkins:Agent:JavaPath")]
+    [InlineData("""{ "Logging": { "Retained": [3] } }""", "Jenkins:Logging:Retained")]
+    [InlineData("""{ "Logging": { "Compact": { "on": true } } }""", "Jenkins:Logging:Compact")]
+    [InlineData("""{ "ControllerCertThumbprint": ["AAAA"] }""", "Jenkins:ControllerCertThumbprint")]
+    [InlineData("""{ "Jvm": { "Path": { "a": "b" } } }""", "Jenkins:Jvm:Path")]
+    [InlineData("""{ "Service": { "StopTimeout": ["30s"] } }""", "Jenkins:Service:StopTimeout")]
     public void A_list_or_object_where_a_single_value_belongs_is_refused_by_name(string json, string key)
     {
         // The binder would leave the default in its place without a word.
@@ -89,10 +95,10 @@ public class ConfigValueTypesTests
     [InlineData("None")]
     public void A_mitigation_value_that_is_not_the_named_form_fails_the_start(string value)
     {
-        var problems = ConfigValueTypes.Check(Config(("Jenkins:Hardening:ExternalDllExeProtection", value)));
+        var problems = ConfigValueTypes.Check(Config(("Jenkins:ExternalDllExeProtection", value)));
 
         problems.Should().ContainSingle().Which.Should().Match<ConfigValueTypes.Problem>(p =>
-            p.Key == "Jenkins:Hardening:ExternalDllExeProtection" && p.DefaultValue == "All"
+            p.Key == "Jenkins:ExternalDllExeProtection" && p.DefaultValue == "All"
             && p.Message.Contains("BlockRemoteDlls") && !p.Message.Contains(value));
     }
 
@@ -104,35 +110,22 @@ public class ConfigValueTypesTests
     [InlineData("011")]                  // an earlier build's format: honoured with a warning, rewritten on upgrade
     [InlineData("AllowNetworkImages")]
     public void A_usable_mitigation_value_is_not_a_problem(string value) =>
-        ConfigValueTypes.Check(Config(("Jenkins:Hardening:ExternalDllExeProtection", value))).Should().BeEmpty();
+        ConfigValueTypes.Check(Config(("Jenkins:ExternalDllExeProtection", value))).Should().BeEmpty();
 
     [Fact]
-    public void The_settings_earlier_name_is_checked_when_it_is_the_only_one()
+    public void The_settings_earlier_name_is_carried_over_from_a_version_1_file()
     {
-        ConfigValueTypes.Check(Config(("Jenkins:Hardening:ProcessMitigations", "SENTINEL-mit")))
-            .Should().ContainSingle().Which.Key.Should().Be("Jenkins:Hardening:ProcessMitigations");
-        ConfigValueTypes.Check(Config(("Jenkins:Hardening:ProcessMitigations", "011"))).Should().BeEmpty();
-    }
+        var config = Json("""{ "Jenkins": { "Hardening": { "ProcessMitigations": "SENTINEL-mit" } } }""");
 
-    [Fact]
-    public void A_null_new_setting_still_wins_over_the_earlier_name()
-    {
-        // The writer and the upgrade normalizer let a present new key win, null or not; so must the start.
-        var config = Json("""
-            { "Jenkins": { "Hardening": { "ExternalDllExeProtection": null, "ProcessMitigations": "SENTINEL-mit" } } }
-            """);
-
-        var setting = ExternalDllExeProtection.Setting(config.GetSection(ConfigKeys.Section), out var legacy);
-
-        legacy.Should().BeFalse();
-        setting.Path.Should().Be("Jenkins:Hardening:ExternalDllExeProtection");
-        ConfigValueTypes.Check(config).Should().BeEmpty();
+        ConfigValueTypes.Check(config).Should().ContainSingle().Which.Key.Should().Be("Jenkins:ExternalDllExeProtection");
+        ConfigValueTypes.Check(Json("""{ "Jenkins": { "Hardening": { "ProcessMitigations": "011" } } }"""))
+            .Should().BeEmpty();
     }
 
     [Fact]
     public void A_mitigation_list_in_JSON_array_form_is_refused()
     {
-        ConfigValueTypes.Check(Json("""{ "Jenkins": { "Hardening": { "ExternalDllExeProtection": ["BlockRemoteDlls"] } } }"""))
+        ConfigValueTypes.Check(Json("""{ "ExternalDllExeProtection": ["BlockRemoteDlls"] }"""))
             .Should().ContainSingle().Which.Message.Should().EndWith("not a list or object.");
     }
 
@@ -140,23 +133,26 @@ public class ConfigValueTypesTests
     public void Every_refused_value_is_reported_not_only_the_first()
     {
         var problems = ConfigValueTypes.Check(Config(
-            ("Jenkins:Logging:RetainedLogs", "three"),
+            ("Jenkins:Logging:Retained", "three"),
             ("Jenkins:Recovery:MaxRetries", "fifty"),
-            ("Jenkins:Hardening:SanitizeEnvironment", "sometimes")));
+            ("Jenkins:Environment:Sanitize", "sometimes")));
 
         problems.Select(p => p.Key).Should().BeEquivalentTo(
-            "Jenkins:Logging:RetainedLogs", "Jenkins:Recovery:MaxRetries", "Jenkins:Hardening:SanitizeEnvironment");
+            "Jenkins:Logging:Retained", "Jenkins:Recovery:MaxRetries", "Jenkins:Environment:Sanitize");
     }
 
     [Fact]
     public void A_valid_config_has_no_problems()
     {
         var problems = ConfigValueTypes.Check(Json("""
-            { "Jenkins": {
-                "Connection": { "Url": "https://jenkins:8443", "Method": "websocket" },
-                "Logging": { "DebugMode": true, "CompactLog": "False", "RetainedLogs": 7 },
-                "Recovery": { "MaxRetries": "5" },
-                "Agent": { "JobMemoryLimitMb": 0, "CustomArguments": "-x 1" } },
+            { "Version": 2, "Url": "https://jenkins:8443",
+              "Inbound": { "Method": "websocket" },
+              "Logging": { "Level": "Debug", "Compact": "False", "Retained": 7 },
+              "Recovery": { "MaxRetries": "5" },
+              "Limits": { "MemoryMb": 0 },
+              "Remoting": { "Arguments": ["-x", "1"], "SocketTimeout": "30s" },
+              "Proxy": { "Bypass": ["*.corp", "jenkins.internal"] },
+              "Service": { "StopTimeout": "2m", "Dependencies": ["Tcpip"] },
               "Telemetry": { "Enabled": false } }
             """));
 
@@ -167,29 +163,34 @@ public class ConfigValueTypesTests
     public void An_out_of_range_number_is_left_to_the_validator()
     {
         // A number is of its type; whether it is allowed is the validator's rule, which names its range.
-        ConfigValueTypes.Check(Config(("Jenkins:Logging:RetainedLogs", "0"))).Should().BeEmpty();
+        ConfigValueTypes.Check(Config(("Jenkins:Logging:Retained", "0"))).Should().BeEmpty();
     }
 
     public static TheoryData<string, string> Samples => new()
     {
-        { "Jenkins:Logging:RetainedLogs", "three" },
-        { "Jenkins:Logging:RetainedLogs", "7.5" },
-        { "Jenkins:Logging:RetainedLogs", "1e3" },
-        { "Jenkins:Logging:RetainedLogs", "0x10" },
-        { "Jenkins:Logging:RetainedLogs", " 7 " },
-        { "Jenkins:Logging:RetainedLogs", "-1" },
-        { "Jenkins:Logging:RetainedLogs", "99999999999" },
-        { "Jenkins:Logging:RetainedLogs", "" },
-        { "Jenkins:Logging:DebugMode", "yes" },
-        { "Jenkins:Logging:DebugMode", "1" },
-        { "Jenkins:Logging:DebugMode", "TRUE" },
-        { "Jenkins:Logging:DebugMode", "" },
-        { "Jenkins:Connection:Method", "auto" },
-        { "Jenkins:Connection:Method", "5" },
-        { "Jenkins:Connection:Method", "1" },
-        { "Jenkins:Connection:Method", "Auto,WebSocket" },
-        { "Jenkins:Connection:Method", "Carrier-Pigeon" },
-        { "Jenkins:Connection:Method", "" },
+        { "Jenkins:Logging:Retained", "three" },
+        { "Jenkins:Logging:Retained", "7.5" },
+        { "Jenkins:Logging:Retained", "1e3" },
+        { "Jenkins:Logging:Retained", "0x10" },
+        { "Jenkins:Logging:Retained", " 7 " },
+        { "Jenkins:Logging:Retained", "-1" },
+        { "Jenkins:Logging:Retained", "99999999999" },
+        { "Jenkins:Logging:Retained", "" },
+        { "Jenkins:Logging:Compact", "yes" },
+        { "Jenkins:Logging:Compact", "1" },
+        { "Jenkins:Logging:Compact", "TRUE" },
+        { "Jenkins:Logging:Compact", "" },
+        { "Jenkins:Logging:Level", "debug" },
+        { "Jenkins:Logging:Level", "Verbose" },
+        { "Jenkins:Inbound:Method", "auto" },
+        { "Jenkins:Inbound:Method", "5" },
+        { "Jenkins:Inbound:Method", "1" },
+        { "Jenkins:Inbound:Method", "Auto,WebSocket" },
+        { "Jenkins:Inbound:Method", "Carrier-Pigeon" },
+        { "Jenkins:Inbound:Method", "" },
+        { "Jenkins:Service:StopTimeout", "30s" },
+        { "Jenkins:Service:StopTimeout", "30" },
+        { "Jenkins:Service:StopTimeout", "" },
     };
 
     [Theory]
@@ -209,8 +210,8 @@ public class ConfigValueTypesTests
 
         // Stricter than binding in two places: an enum number (a member's or not) and a comma list bind, and are
         // refused here, since only a member's name is meant; a hex whole number binds, and only decimal is meant.
-        if ((key == "Jenkins:Connection:Method" && value is "5" or "1" or "Auto,WebSocket")
-            || (key == "Jenkins:Logging:RetainedLogs" && value == "0x10"))
+        if ((key == "Jenkins:Inbound:Method" && value is "5" or "1" or "Auto,WebSocket")
+            || (key == "Jenkins:Logging:Retained" && value == "0x10"))
         {
             bindingThrows.Should().NotThrow();
             problems.Should().ContainSingle().Which.Key.Should().Be(key);
@@ -230,7 +231,7 @@ public class ConfigValueTypesTests
     [Fact]
     public void A_json_null_is_judged_as_binding_judges_it()
     {
-        var config = Json("""{ "Jenkins": { "Logging": { "RetainedLogs": null, "DebugMode": null } } }""");
+        var config = Json("""{ "Logging": { "Retained": null, "Compact": null }, "Service": { "StopTimeout": null } }""");
         var bindingThrows = () => config.GetSection(ConfigKeys.Section).Get<ServiceSettings>();
 
         if (ConfigValueTypes.Check(config).Count == 0)
@@ -246,12 +247,14 @@ public class ConfigValueTypesTests
     [Fact]
     public void The_override_is_the_settings_default()
     {
-        var problem = ConfigValueTypes.Check(Config(("Jenkins:Connection:Method", "x"), ("Jenkins:Hardening:SanitizeEnvironment", "x")));
+        var problem = ConfigValueTypes.Check(Config(("Jenkins:Inbound:Method", "x"), ("Jenkins:Environment:Sanitize", "x"),
+            ("Jenkins:JarUpdate:IdleFor", "x")));
 
         ConfigValueTypes.Overrides(problem).Should().BeEquivalentTo(new Dictionary<string, string?>
         {
-            ["Jenkins:Connection:Method"] = nameof(ConnectionMethod.Auto),
-            ["Jenkins:Hardening:SanitizeEnvironment"] = "true",
+            ["Jenkins:Inbound:Method"] = nameof(ConnectionMethod.Auto),
+            ["Jenkins:Environment:Sanitize"] = "true",
+            ["Jenkins:JarUpdate:IdleFor"] = "30m",
         });
     }
 }

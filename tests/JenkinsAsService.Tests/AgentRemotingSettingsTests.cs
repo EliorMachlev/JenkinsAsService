@@ -6,8 +6,8 @@ using Microsoft.Extensions.Configuration;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// The native remoting settings (Agent:InternalDir / FailIfWorkDirIsMissing / NoReconnectAfter /
-/// JarCacheDirectory / TempDirectory / HomeDirectory, Connection:Tunnel) through every layer that names them:
+/// The native remoting settings (Folders:Internal / FailIfWorkDirIsMissing / NoReconnectAfter /
+/// JarCacheDirectory / TempDirectory / HomeDirectory, Inbound:Tunnel) through every layer that names them:
 /// binding, the startup validator, the upgrade reconcile, the config writer and the update-secret CLI. Every
 /// default is "as before": an upgraded config must launch the agent exactly as it did.
 /// </summary>
@@ -26,11 +26,11 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         var work = Path.Join(_tempDir, "work");
 
         AgentFolderResolver.EffectiveUserHome(work, null).Should().BeNull();
-        AgentFolderResolver.EffectiveUserHome(work, "-Xmx1g -Duser.homeX=a -Duser.home=").Should().BeNull();
-        AgentFolderResolver.EffectiveUserHome(work, "-Duser.home=a -Duser.home=../home")
+        AgentFolderResolver.EffectiveUserHome(work, ["-Xmx1g", "-Duser.homeX=a", "-Duser.home="]).Should().BeNull();
+        AgentFolderResolver.EffectiveUserHome(work, ["-Duser.home=a", "-Duser.home=../home"])
             .Should().Be(Path.GetFullPath(Path.Join(_tempDir, "home")));
         var absolute = Path.Join(_tempDir, "abs home");
-        AgentFolderResolver.EffectiveUserHome(work, $"\"-Duser.home={absolute}\"").Should().Be(absolute);
+        AgentFolderResolver.EffectiveUserHome(work, [$"-Duser.home={absolute}"]).Should().Be(absolute);
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
 
         Directory.CreateDirectory(work);
         AgentFolderResolver.MissingWorkFolder(work, null)!.Value.Path.Should().Be(Path.Join(work, "remoting"));
-        AgentFolderResolver.MissingWorkFolder(work, "meta")!.Value.Kind.Should().Contain("Agent:InternalDir");
+        AgentFolderResolver.MissingWorkFolder(work, "meta")!.Value.Kind.Should().Contain("Folders:Internal");
 
         Directory.CreateDirectory(Path.Join(work, "meta"));
         AgentFolderResolver.MissingWorkFolder(work, "meta").Should().BeNull();
@@ -52,77 +52,77 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void The_settings_bind_from_their_sections()
     {
         const string json = """
-        { "Jenkins": {
-            "Connection": { "Tunnel": "tunnel:50000" },
-            "Agent": { "InternalDir": "meta", "FailIfWorkDirIsMissing": true, "NoReconnectAfter": "10m",
-                       "JarCacheDirectory": "jar-cache", "TempDirectory": "temp", "HomeDirectory": "home" } } }
+        { "Version": 2,
+          "Inbound": { "Tunnel": "tunnel:50000" },
+          "Remoting": { "FailIfWorkDirIsMissing": true, "NoReconnectAfter": "10m" },
+          "Folders": { "Internal": "meta", "JarCache": "jar-cache", "Temp": "temp", "Home": "home" } }
         """;
 
         var settings = TestSettings.Bind(json);
 
-        settings.Connection.Tunnel.Should().Be("tunnel:50000");
-        settings.Agent.InternalDir.Should().Be("meta");
-        settings.Agent.FailIfWorkDirIsMissing.Should().BeTrue();
-        settings.Agent.NoReconnectAfter.Should().Be("10m");
-        settings.Agent.JarCacheDirectory.Should().Be("jar-cache");
-        settings.Agent.TempDirectory.Should().Be("temp");
-        settings.Agent.HomeDirectory.Should().Be("home");
+        settings.Inbound.Tunnel.Should().Be("tunnel:50000");
+        settings.Folders.Internal.Should().Be("meta");
+        settings.Remoting.FailIfWorkDirIsMissing.Should().BeTrue();
+        settings.Remoting.NoReconnectAfter.Should().Be("10m");
+        settings.Folders.JarCache.Should().Be("jar-cache");
+        settings.Folders.Temp.Should().Be("temp");
+        settings.Folders.Home.Should().Be("home");
     }
 
     [Fact]
     public void The_poco_and_shipped_defaults_change_nothing()
     {
-        var shipped = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings)
+        var shipped = new ConfigurationBuilder().AddJenkinsConfigFile(RepoFiles.ShippedAppSettings, optional: false)
             .Build().GetSection(ConfigKeys.Section).Get<ServiceSettings>()!;
 
         foreach (var settings in new[] { new ServiceSettings(), shipped })
         {
-            settings.Connection.Tunnel.Should().BeEmpty();
-            settings.Agent.InternalDir.Should().BeEmpty();
-            settings.Agent.FailIfWorkDirIsMissing.Should().BeFalse();
-            settings.Agent.NoReconnectAfter.Should().BeEmpty();
-            settings.Agent.JarCacheDirectory.Should().BeEmpty();
-            settings.Agent.TempDirectory.Should().BeEmpty();
-            settings.Agent.HomeDirectory.Should().BeEmpty();
+            settings.Inbound.Tunnel.Should().BeEmpty();
+            settings.Folders.Internal.Should().BeEmpty();
+            settings.Remoting.FailIfWorkDirIsMissing.Should().BeFalse();
+            settings.Remoting.NoReconnectAfter.Should().BeEmpty();
+            settings.Folders.JarCache.Should().BeEmpty();
+            settings.Folders.Temp.Should().BeEmpty();
+            settings.Folders.Home.Should().BeEmpty();
         }
     }
 
     [Fact]
-    public void An_upgrade_adds_the_keys_at_their_defaults_and_keeps_set_values()
+    public void An_upgrade_moves_version_1_keys_to_their_groups_and_leaves_unset_keys_out()
     {
         const string existing = """{"Jenkins":{"Connection":{"Url":"https://j:8443"},"Agent":{"TempDirectory":"temp"}}}""";
 
-        var (merged, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
-        var jenkins = JsonNode.Parse(merged)!["Jenkins"]!;
+        var (merged, _, _) = ServiceSettingsNormalizer.NormalizeJson(existing, out var upgraded);
+        var root = JsonNode.Parse(merged)!.AsObject();
 
-        added.Should().Contain(["Jenkins:Connection:Tunnel", "Jenkins:Agent:InternalDir",
-            "Jenkins:Agent:FailIfWorkDirIsMissing", "Jenkins:Agent:NoReconnectAfter",
-            "Jenkins:Agent:JarCacheDirectory", "Jenkins:Agent:HomeDirectory"]);
-        jenkins["Connection"]!["Tunnel"]!.GetValue<string>().Should().BeEmpty();
-        jenkins["Agent"]!["FailIfWorkDirIsMissing"]!.GetValue<bool>().Should().BeFalse();
-        jenkins["Agent"]!["TempDirectory"]!.GetValue<string>().Should().Be("temp");
+        upgraded.Should().BeTrue();
+        root["Url"]!.GetValue<string>().Should().Be("https://j:8443");
+        root["Folders"]!["Temp"]!.GetValue<string>().Should().Be("temp");
+        root["Folders"]!.AsObject().Count.Should().Be(1, "an unset key is left out and reads as its default");
+        root.ContainsKey("Inbound").Should().BeFalse();
+        root.ContainsKey("Remoting").Should().BeFalse();
     }
 
     // ─── Startup validation ──────────────────────────────────────────────────
 
     [Theory]
-    [InlineData("InternalDir", "../escape", "Agent:InternalDir")]
-    [InlineData("NoReconnectAfter", "600", "Agent:NoReconnectAfter")]
-    [InlineData("JarCacheDirectory", @"..\outside", "Agent:JarCacheDirectory")]
-    [InlineData("TempDirectory", "D:relative", "Agent:TempDirectory")]
-    [InlineData("HomeDirectory", "ho|me", "Agent:HomeDirectory")]
-    [InlineData("Tunnel", "no-port-separator", "Connection:Tunnel")]
+    [InlineData("InternalDir", "../escape", "Folders:Internal")]
+    [InlineData("NoReconnectAfter", "600", "Remoting:NoReconnectAfter")]
+    [InlineData("JarCacheDirectory", @"..\outside", "Folders:JarCache")]
+    [InlineData("TempDirectory", "D:relative", "Folders:Temp")]
+    [InlineData("HomeDirectory", "ho|me", "Folders:Home")]
+    [InlineData("Tunnel", "no-port-separator", "Inbound:Tunnel")]
     public void A_malformed_value_fails_startup_naming_the_setting_not_the_value(string key, string value, string setting)
     {
         var settings = TestSettings.Valid();
         switch (key)
         {
-            case "InternalDir": settings.Agent.InternalDir = value; break;
-            case "NoReconnectAfter": settings.Agent.NoReconnectAfter = value; break;
-            case "JarCacheDirectory": settings.Agent.JarCacheDirectory = value; break;
-            case "TempDirectory": settings.Agent.TempDirectory = value; break;
-            case "HomeDirectory": settings.Agent.HomeDirectory = value; break;
-            default: settings.Connection.Tunnel = value; break;
+            case "InternalDir": settings.Folders.Internal = value; break;
+            case "NoReconnectAfter": settings.Remoting.NoReconnectAfter = value; break;
+            case "JarCacheDirectory": settings.Folders.JarCache = value; break;
+            case "TempDirectory": settings.Folders.Temp = value; break;
+            case "HomeDirectory": settings.Folders.Home = value; break;
+            default: settings.Inbound.Tunnel = value; break;
         }
 
         var act = () => ServiceSettingsValidator.Validate(settings);
@@ -140,19 +140,19 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         // The worker resolves these itself to check and protect the folders the agent uses; a malformed one used to
         // fail there with a bare path error naming no setting.
         var settings = TestSettings.Valid();
-        settings.Agent.CustomArguments = custom;
+        settings.Remoting.Arguments = TestSettings.Args(custom);
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
         act.Should().Throw<InvalidOperationException>().Which.Message
-            .Should().Contain(ConfigKeys.Agent.CustomArgumentsPath);
+            .Should().Contain(ConfigKeys.Remoting.ArgumentsPath);
     }
 
     [Fact]
     public void Usable_work_directory_options_in_CustomArguments_pass_startup_validation()
     {
         var settings = TestSettings.Valid();
-        settings.Agent.CustomArguments = @"-workDir ""D:\agent work"" -internalDir meta -jar-cache=..\cache";
+        settings.Remoting.Arguments = ["-workDir", @"D:\agent work", "-internalDir", "meta", @"-jar-cache=..\cache"];
 
         ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
     }
@@ -161,13 +161,13 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void A_tunnel_is_refused_with_the_websocket_method()
     {
         var settings = TestSettings.Valid();
-        settings.Connection.Tunnel = "tunnel:50000";
-        settings.Connection.Method = ConnectionMethod.WebSocket;
+        settings.Inbound.Tunnel = "tunnel:50000";
+        settings.Inbound.Method = ConnectionMethod.WebSocket;
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
         act.Should().Throw<InvalidOperationException>().Which.Message
-            .Should().Contain(ConfigKeys.Connection.TunnelPath).And.Contain("WebSocket").And.NotContain("tunnel:50000");
+            .Should().Contain(ConfigKeys.Inbound.TunnelPath).And.Contain("WebSocket").And.NotContain("tunnel:50000");
     }
 
     [Theory]
@@ -176,13 +176,13 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void Valid_values_pass_startup_validation(ConnectionMethod method)
     {
         var settings = TestSettings.Valid();
-        settings.Connection.Method = method;
-        settings.Connection.Tunnel = "tunnel:50000";
-        settings.Agent.InternalDir = "meta";
-        settings.Agent.NoReconnectAfter = "10m";
-        settings.Agent.JarCacheDirectory = "jar-cache";
-        settings.Agent.TempDirectory = @"C:\agent\temp";
-        settings.Agent.HomeDirectory = "home";
+        settings.Inbound.Method = method;
+        settings.Inbound.Tunnel = "tunnel:50000";
+        settings.Folders.Internal = "meta";
+        settings.Remoting.NoReconnectAfter = "10m";
+        settings.Folders.JarCache = "jar-cache";
+        settings.Folders.Temp = @"C:\agent\temp";
+        settings.Folders.Home = "home";
 
         ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
     }
@@ -192,23 +192,23 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void A_full_write_preserves_existing_values_and_defaults_missing_ones()
     {
-        WriteJson("""{"Jenkins":{"Connection":{"Tunnel":"t:1"},"Agent":{"InternalDir":"meta","FailIfWorkDirIsMissing":true,"TempDirectory":"temp"}}}""");
+        WriteJson("""{"Version":2,"Inbound":{"Tunnel":"t:1"},"Folders":{"Internal":"meta","Temp":"temp"},"Remoting":{"FailIfWorkDirIsMissing":true}}""");
 
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
         var settings = ReadSettings();
-        settings.Connection.Tunnel.Should().Be("t:1");
-        settings.Agent.InternalDir.Should().Be("meta");
-        settings.Agent.FailIfWorkDirIsMissing.Should().BeTrue();
-        settings.Agent.TempDirectory.Should().Be("temp");
-        settings.Agent.NoReconnectAfter.Should().BeEmpty();
-        settings.Agent.HomeDirectory.Should().BeEmpty();
+        settings.Inbound.Tunnel.Should().Be("t:1");
+        settings.Folders.Internal.Should().Be("meta");
+        settings.Remoting.FailIfWorkDirIsMissing.Should().BeTrue();
+        settings.Folders.Temp.Should().Be("temp");
+        settings.Remoting.NoReconnectAfter.Should().BeEmpty();
+        settings.Folders.Home.Should().BeEmpty();
     }
 
     [Fact]
     public void A_merge_applies_supplied_fields_and_leaves_the_rest()
     {
-        WriteJson("""{"Jenkins":{"Agent":{"InternalDir":"meta","NoReconnectAfter":"10m"}}}""");
+        WriteJson("""{"Version":2,"Folders":{"Internal":"meta"},"Remoting":{"NoReconnectAfter":"10m"}}""");
 
         SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields
         {
@@ -216,11 +216,11 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         });
 
         var settings = ReadSettings();
-        settings.Agent.InternalDir.Should().Be("meta", "not supplied, so unchanged");
-        settings.Agent.NoReconnectAfter.Should().BeEmpty("an empty field value is a real value: the default");
-        settings.Agent.FailIfWorkDirIsMissing.Should().BeTrue();
-        settings.Agent.JarCacheDirectory.Should().Be("jar-cache");
-        settings.Connection.Tunnel.Should().Be(":50000");
+        settings.Folders.Internal.Should().Be("meta", "not supplied, so unchanged");
+        settings.Remoting.NoReconnectAfter.Should().BeEmpty("an empty field value is a real value: the default");
+        settings.Remoting.FailIfWorkDirIsMissing.Should().BeTrue();
+        settings.Folders.JarCache.Should().Be("jar-cache");
+        settings.Inbound.Tunnel.Should().Be(":50000");
     }
 
     // ─── update-secret ───────────────────────────────────────────────────────
@@ -253,7 +253,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
         UpdateSecretOptions.Aliases["--home-dir"].Should().Be("--hom", "chosen, so --help keeps --h");
         UpdateSecretOptions.Aliases["--tunnel"].Should().Be("--tu");
 
-        var parsed = Parse("--in", "meta", "--f", "1", "--n", "1h", "--ja", "jc", "--te", "t", "--hom", "h", "--tu", ":1");
+        var parsed = Parse("--in", "meta", "--f", "true", "--n", "1h", "--ja", "jc", "--te", "t", "--hom", "h", "--tu", ":1");
         parsed!.Fields.InternalDir.Should().Be("meta");
         parsed.Fields.FailIfWorkDirIsMissing.Should().BeTrue();
         parsed.Fields.NoReconnectAfter.Should().Be("1h");
@@ -326,7 +326,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void The_service_refuses_a_malformed_tunnel_in_the_words_update_secret_uses()
     {
         var settings = TestSettings.Valid();
-        settings.Connection.Tunnel = "host";
+        settings.Inbound.Tunnel = "host";
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
@@ -337,7 +337,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void The_priority_names_in_messages_come_from_the_enum()
     {
         AgentJobLimits.PriorityNames.Should().Be("Normal, BelowNormal or Idle");
-        UpdateSecretOptions.UsageText.Should().Contain($"Agent:PriorityClass - {AgentJobLimits.PriorityNames}");
+        UpdateSecretOptions.UsageText.Should().Contain($"Limits:Priority - {AgentJobLimits.PriorityNames}");
     }
 
     [Fact]
@@ -363,25 +363,25 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Fact]
     public void A_merge_run_writes_the_settings()
     {
-        WriteJson("""{"Jenkins":{"Agent":{"InternalDir":"keep"}}}""");
+        WriteJson("""{"Version":2,"Folders":{"Internal":"keep"}}""");
 
         var code = UpdateSecretCommand.Run(
-            [UpdateSecretCommand.Name, "--silent", "--merge", "--fail-if-workdir-missing", "1", "--no-reconnect-after", "PT10M",
+            [UpdateSecretCommand.Name, "--silent", "--merge", "--fail-if-workdir-missing", "true", "--no-reconnect-after", "PT10M",
              "--temp-dir", "temp", "--internal-dir", "", "--tunnel", "tunnel:"],
             _tempDir, TestVerifiers.AlwaysReachable());
 
         code.Should().Be(0);
         var settings = ReadSettings();
-        settings.Agent.FailIfWorkDirIsMissing.Should().BeTrue();
-        settings.Agent.NoReconnectAfter.Should().Be("PT10M");
-        settings.Agent.TempDirectory.Should().Be("temp");
-        settings.Agent.InternalDir.Should().Be("keep", "an empty --internal-dir is unset, not cleared");
-        settings.Connection.Tunnel.Should().Be("tunnel:");
+        settings.Remoting.FailIfWorkDirIsMissing.Should().BeTrue();
+        settings.Remoting.NoReconnectAfter.Should().Be("PT10M");
+        settings.Folders.Temp.Should().Be("temp");
+        settings.Folders.Internal.Should().Be("keep", "an empty --internal-dir is unset, not cleared");
+        settings.Inbound.Tunnel.Should().Be("tunnel:");
     }
 
     [Theory]
-    [InlineData("""{"Jenkins":{"Connection":{"Method":"WebSocket"}}}""", new[] { "--tunnel", "tunnel:50000" })]
-    [InlineData("""{"Jenkins":{"Connection":{"Tunnel":"tunnel:50000"}}}""", new[] { "--method", "WebSocket" })]
+    [InlineData("""{"Version":2,"Inbound":{"Method":"WebSocket"}}""", new[] { "--tunnel", "tunnel:50000" })]
+    [InlineData("""{"Version":2,"Inbound":{"Tunnel":"tunnel:50000"}}""", new[] { "--method", "WebSocket" })]
     public void A_merge_that_would_pair_a_tunnel_with_WebSocket_writes_nothing(string existing, string[] options)
     {
         WriteJson(existing);
@@ -394,9 +394,9 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"Jenkins":{"Connection":{"Method":"WebSocket","Tunnel":"tunnel:50000"}}}""", new[] { "--tunnel", "default" })]
-    [InlineData("""{"Jenkins":{"Connection":{"Tunnel":"tunnel:50000"}}}""", new[] { "--method", "Https" })]
-    [InlineData("""{"Jenkins":{"Connection":{"Method":"WebSocket"}}}""", new[] { "--tunnel", "" })]
+    [InlineData("""{"Version":2,"Inbound":{"Method":"WebSocket","Tunnel":"tunnel:50000"}}""", new[] { "--tunnel", "default" })]
+    [InlineData("""{"Version":2,"Inbound":{"Tunnel":"tunnel:50000"}}""", new[] { "--method", "Https" })]
+    [InlineData("""{"Version":2,"Inbound":{"Method":"WebSocket"}}""", new[] { "--tunnel", "" })]
     public void A_merge_that_leaves_a_usable_pair_is_written(string existing, string[] options)
     {
         WriteJson(existing);
@@ -406,10 +406,12 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "ca.pem" })]
-    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "ca.pem", "--windows-trust-store", "" })]
-    [InlineData("""{"Jenkins":{"Connection":{"CaCertificate":"ca.pem"},"Agent":{"UseWindowsTrustStore":false}}}""", new[] { "--windows-trust-store", "true" })]
-    public void A_merge_that_would_pair_a_CA_certificate_with_the_Windows_trust_store_writes_nothing(string existing, string[] options)
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "ca.pem" })]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "ca.pem", "--trust-store", "" })]
+    [InlineData("""{"Version":2,"CaCertificate":"ca.pem","TrustStore":{"Type":"Off"}}""", new[] { "--trust-store", "Windows-ROOT" })]
+    [InlineData("""{"Version":2,"CaCertificate":"ca.pem"}""", new[] { "--trust-store", "Windows-ROOT-LOCALMACHINE" })]
+    [InlineData("""{"Version":2,"CaCertificate":"ca.pem"}""", new[] { "--trust-store", "PKCS11" })]
+    public void A_merge_that_would_pair_a_CA_certificate_with_a_system_trust_store_writes_nothing(string existing, string[] options)
     {
         WriteJson(existing);
 
@@ -421,9 +423,49 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "ca.pem", "--windows-trust-store", "false" })]
-    [InlineData("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":false}}}""", new[] { "--ca-certificate", "ca.pem" })]
-    [InlineData("""{"Jenkins":{"Connection":{"CaCertificate":"ca.pem"},"Agent":{"UseWindowsTrustStore":true}}}""", new[] { "--ca-certificate", "default" })]
+    [InlineData("""{"Version":2}""", new[] { "--trust-store", "PKCS12" })] // a file type with no file
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store-path", "default" })]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--trust-store-path", "ca.p12" })]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store", "Off" })]
+    public void A_merge_leaving_a_trust_store_the_service_refuses_writes_nothing(string existing, string[] options)
+    {
+        WriteJson(existing);
+
+        var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", .. options],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1, "the service would refuse to start with this trust store");
+        File.ReadAllText(SecretWriter.ConfigPath(_tempDir)).Should().Be(existing);
+    }
+
+    [Theory]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store", "Off", "--trust-store-path", "default" })]
+    [InlineData("""{"Version":2}""", new[] { "--trust-store", "PKCS12", "--trust-store-path", "ca.p12" })]
+    public void A_merge_leaving_a_usable_trust_store_is_written(string existing, string[] options)
+    {
+        WriteJson(existing);
+
+        UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--merge", .. options],
+            _tempDir, TestVerifiers.AlwaysReachable()).Should().Be(0);
+    }
+
+    [Fact]
+    public void A_first_write_judges_a_file_trust_store_without_its_file()
+    {
+        var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
+                "--url", "https://jenkins:8443", "--trust-store", "JKS"],
+            _tempDir, TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(1, "the service would refuse to start without the file");
+        File.Exists(SecretWriter.ConfigPath(_tempDir)).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "ca.pem", "--trust-store", "Off" })]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Off"}}""", new[] { "--ca-certificate", "ca.pem" })]
+    [InlineData("""{"Version":2}""", new[] { "--ca-certificate", "ca.pem" })] // unset reads as Off next to a CA
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "ca.pem", "--trust-store", "JKS", "--trust-store-path", "ca.jks" })]
+    [InlineData("""{"Version":2,"CaCertificate":"ca.pem","TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "default" })]
     public void A_merge_that_leaves_the_CA_certificate_usable_is_written(string existing, string[] options)
     {
         WriteJson(existing);
@@ -435,11 +477,10 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_first_write_judges_the_CA_certificate_against_the_trust_store_a_new_config_turns_on()
+    public void A_first_write_judges_the_CA_certificate_against_an_explicit_Windows_trust_store()
     {
-        // No config yet: the full write turns Agent:UseWindowsTrustStore on, which the CA certificate cannot go with.
         var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
-                "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem"],
+                "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem", "--trust-store", "Windows-ROOT"],
             _tempDir, TestVerifiers.AlwaysReachable());
 
         code.Should().Be(1, "the service would refuse to start with this pair");
@@ -450,8 +491,21 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     public void A_first_write_with_the_trust_store_off_keeps_the_CA_certificate()
     {
         UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
-                "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem", "--windows-trust-store", "false"],
+                "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem", "--trust-store", "Off"],
             _tempDir, TestVerifiers.AlwaysReachable()).Should().Be(0);
+    }
+
+    [Fact]
+    public void A_first_write_with_a_CA_certificate_and_no_trust_store_type_leaves_the_type_unset()
+    {
+        // An unset TrustStore:Type reads as Off next to a CA certificate, so the pair is usable and nothing is added.
+        UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
+                "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem"],
+            _tempDir, TestVerifiers.AlwaysReachable()).Should().Be(0);
+
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.TrustStore.Type.Should().BeNull();
+        settings.TrustStore.For(settings.CaCertificate).IsOff.Should().BeTrue();
     }
 
     [Theory]

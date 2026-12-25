@@ -1,254 +1,273 @@
 // Copyright (c) 2024 All rights reserved
 using System.Text.Json.Nodes;
 using FluentAssertions;
-using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService.Tests;
 
+/// <summary>The normalizer and the version 1 upgrade it applies (#190).</summary>
 public class ServiceSettingsNormalizerTests
 {
-    private static JsonObject Merged(string existing) =>
-        JsonNode.Parse(ServiceSettingsNormalizer.NormalizeJson(existing).mergedJson)!.AsObject();
-
-    [Fact]
-    public void Adds_missing_leaf_with_its_default_value()
+    private static (JsonObject Root, IReadOnlyList<string> Removed, bool Changed, bool Upgraded) Normalize(string existing)
     {
-        const string existing = """{"Jenkins":{"Connection":{"Url":"https://j:8443"}}}""";
-
-        var (_, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
-
-        added.Should().Contain("Jenkins:Connection:Method");
-        Merged(existing)["Jenkins"]!["Connection"]!["Method"]!.GetValue<string>().Should().Be("Auto");
+        var (json, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(existing, out var upgraded);
+        return (JsonNode.Parse(json)!.AsObject(), removed, changed, upgraded);
     }
 
-    [Fact]
-    public void Adds_missing_whole_section()
-    {
-        const string existing = """{"Jenkins":{"Secret":{"Value":"s"}}}""";
+    private static string? Text(JsonObject root, string path) =>
+        ConfigSchema.Find(root, path) is { } node ? ConfigSchema.ScalarText(node) : null;
 
-        var (_, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
-
-        added.Should().Contain("Telemetry:ServiceName");
-        Merged(existing)["Telemetry"]!["ServiceName"]!.GetValue<string>().Should().Be("JenkinsAsService");
-    }
+    // ─── Version 2 files ────────────────────────────────────────────────────
 
     [Fact]
-    public void Preserves_existing_in_schema_value()
+    public void Nothing_is_added_so_an_absent_setting_keeps_taking_its_release_default()
     {
-        const string existing = """{"Jenkins":{"Secret":{"Value":"keep-me","Mode":"Tpm"}}}""";
+        var (root, removed, _, upgraded) = Normalize("""{"Url":"https://j:8443"}""");
 
-        var merged = Merged(existing);
-
-        merged["Jenkins"]!["Secret"]!["Value"]!.GetValue<string>().Should().Be("keep-me");
-        merged["Jenkins"]!["Secret"]!["Mode"]!.GetValue<string>().Should().Be("Tpm");
-    }
-
-    [Fact]
-    public void Keys_spelled_in_another_case_keep_their_values_under_the_schema_spelling()
-    {
-        // The configuration binder is case-insensitive, so these are the settings the service runs with.
-        const string existing = """{"jenkins":{"connection":{"URL":"https://j:8443"},"SECRET":{"value":"keep-me"}}}""";
-
-        var (_, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
-        var merged = Merged(existing);
-
-        merged["Jenkins"]!["Connection"]!["Url"]!.GetValue<string>().Should().Be("https://j:8443");
-        merged["Jenkins"]!["Secret"]!["Value"]!.GetValue<string>().Should().Be("keep-me");
-        merged.ContainsKey("jenkins").Should().BeFalse("the key is canonicalised, not duplicated");
-        added.Should().NotContain(["Jenkins:Connection:Url", "Jenkins:Secret:Value"]);
+        root.Select(p => p.Key).Should().Equal(ConfigKeys.Schema, ConfigKeys.Version, ConfigKeys.Url);
         removed.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void An_exact_spelling_wins_over_a_variant_which_is_pruned()
-    {
-        const string existing = """{"Jenkins":{"Connection":{"url":"https://old:8443","Url":"https://new:8443"}}}""";
-
-        var (_, _, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
-
-        Merged(existing)["Jenkins"]!["Connection"]!["Url"]!.GetValue<string>().Should().Be("https://new:8443");
-        removed.Should().Equal("Jenkins:Connection:url");
-    }
-
-    [Fact]
-    public void Prunes_unknown_key_within_a_known_section()
-    {
-        const string existing = """{"Jenkins":{"Secret":{"Value":"s","LegacyFlag":true}}}""";
-
-        var (_, _, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
-
-        removed.Should().Contain("Jenkins:Secret:LegacyFlag");
-        Merged(existing)["Jenkins"]!["Secret"]!.AsObject().ContainsKey("LegacyFlag").Should().BeFalse();
-    }
-
-    [Fact]
-    public void Prunes_unknown_top_level_section()
-    {
-        const string existing = """{"Jenkins":{"Secret":{"Value":"s"}},"Serilog":{"MinimumLevel":"Debug"}}""";
-
-        var (_, _, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
-
-        removed.Should().Contain("Serilog");
-        Merged(existing).ContainsKey("Serilog").Should().BeFalse();
-        Merged(existing).ContainsKey("Jenkins").Should().BeTrue();
-    }
-
-    [Fact]
-    public void No_changes_when_already_schema_shaped()
-    {
-        // A full, in-schema config (built by normalizing an empty doc) must reconcile to no changes.
-        var full = ServiceSettingsNormalizer.NormalizeJson("{}").mergedJson;
-
-        var (_, added, removed) = ServiceSettingsNormalizer.NormalizeJson(full);
-
-        added.Should().BeEmpty();
-        removed.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Shipped_appsettings_reconciles_to_no_changes()
-    {
-        var shipped = File.ReadAllText(RepoFiles.ShippedAppSettings);
-
-        var (_, added, removed) = ServiceSettingsNormalizer.NormalizeJson(shipped);
-
-        added.Should().BeEmpty("the shipped appsettings.json must already equal the schema");
-        removed.Should().BeEmpty("the shipped appsettings.json must not carry keys outside the schema");
-    }
-
-    // Keys match (above); so must values. The POCO is the one source of the defaults, and the shipped file differs
-    // from it only where a new configuration is meant to: Agent:Encoding.
-    [Fact]
-    public void Shipped_appsettings_holds_the_POCO_defaults()
-    {
-        var shipped = new ConfigurationBuilder().AddJsonFile(RepoFiles.ShippedAppSettings).Build()
-            .GetSection(ConfigKeys.Section).Get<ServiceSettings>();
-
-        var expected = new ServiceSettings();
-        expected.Agent.Encoding = SecretWriter.NewConfigEncoding;
-        shipped.Should().BeEquivalentTo(expected);
-    }
-
-    [Fact]
-    public void Invalid_json_is_a_no_op()
-    {
-        const string existing = "{ not json";
-
-        var (mergedJson, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
-
-        mergedJson.Should().Be(existing);
-        added.Should().BeEmpty();
-        removed.Should().BeEmpty();
+        upgraded.Should().BeFalse();
     }
 
     [Theory]
-    [InlineData("""{"Jenkins":{"Secret":{"Value":"a"},"Secret":{"Value":"b"}}}""")]
-    [InlineData("""{"Jenkins":{"Secret":{"Value":"a"}},"Jenkins":{"Logging":{}}}""")]
-    public void A_repeated_key_is_a_no_op_not_an_exception(string existing)
+    [InlineData("""{"Version":3,"Url":"https://j:8443","Future":{"Key":1}}""")]
+    [InlineData("""{"Version":1,"Jenkins":{"Connection":{"Url":"https://j:8443"}}}""")]
+    public void A_file_declaring_a_format_this_release_does_not_read_is_left_as_written(string existing)
     {
-        // It used to parse, then throw ArgumentException on enumeration, past the upgrade's handler.
-        var (mergedJson, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
+        // Pruned as version 2, the newer file would lose its unknown keys and the version 1 one its whole group.
+        var (json, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(existing, out var upgraded);
 
-        mergedJson.Should().Be(existing);
-        added.Should().BeEmpty();
+        json.Should().Be(existing);
         removed.Should().BeEmpty();
+        changed.Should().BeFalse();
+        upgraded.Should().BeFalse();
     }
 
     [Fact]
-    public void Top_level_array_is_a_no_op()
+    public void Schema_and_version_are_stamped_first()
     {
-        const string existing = "[]";
+        var (root, _, changed, _) = Normalize("""{"Url":"https://j:8443","Version":2}""");
 
-        var (mergedJson, added, removed) = ServiceSettingsNormalizer.NormalizeJson(existing);
-
-        mergedJson.Should().Be(existing);
-        added.Should().BeEmpty();
-        removed.Should().BeEmpty();
+        changed.Should().BeTrue();
+        root.ElementAt(0).Key.Should().Be(ConfigKeys.Schema);
+        Text(root, ConfigKeys.Schema).Should().Be(ConfigKeys.SchemaUrl);
+        root.ElementAt(1).Key.Should().Be(ConfigKeys.Version);
+        Text(root, ConfigKeys.Version).Should().Be("2");
     }
 
-    // Issue #82 acceptance: an install predating the setting must gain it at Full on upgrade, and an
-    // operator who already chose a level must keep it. The normalizer is schema-driven so both fall out of
-    // the POCO, but that is exactly why they are asserted - the day the key is renamed on one side only,
-    // an upgrade silently resets every agent to Full and nothing else would notice.
     [Fact]
-    public void Upgrade_adds_the_mitigation_level_at_its_default_when_absent()
+    public void A_stamped_file_is_unchanged()
+    {
+        var first = ServiceSettingsNormalizer.NormalizeJson("""{"Url":"https://j:8443"}""", out _).Json;
+
+        var (json, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(first, out var upgraded);
+
+        changed.Should().BeFalse();
+        upgraded.Should().BeFalse();
+        removed.Should().BeEmpty();
+        json.Should().Be(first);
+    }
+
+    [Fact]
+    public void Every_value_set_is_kept_as_written_a_mistyped_one_too()
+    {
+        var (root, removed, _, _) = Normalize(
+            """{"Url":"https://j:8443","Secret":"tpm:x","Remoting":{"SocketTimeout":"soon"},"Jvm":{"Encoding":"Off"}}""");
+
+        removed.Should().BeEmpty();
+        Text(root, ConfigKeys.Secret).Should().Be("tpm:x");
+        Text(root, ConfigKeys.Remoting.SocketTimeoutPath).Should().Be("soon", "the start refuses it by name");
+        Text(root, ConfigKeys.Jvm.EncodingPath).Should().Be("Off");
+    }
+
+    [Fact]
+    public void A_key_in_another_case_is_a_known_setting_and_kept()
+    {
+        // The configuration binder is case-insensitive, so this is the setting the service runs with.
+        var (root, removed, _, _) = Normalize("""{"url":"https://j:8443","PROXY":{"url":"http://p:3128"}}""");
+
+        removed.Should().BeEmpty();
+        Text(root, ConfigKeys.Url).Should().Be("https://j:8443");
+        Text(root, ConfigKeys.Proxy.UrlPath).Should().Be("http://p:3128");
+    }
+
+    [Fact]
+    public void An_unknown_key_is_pruned_at_any_depth()
+    {
+        var (root, removed, changed, _) = Normalize(
+            """{"Version":2,"Url":"https://j:8443","Serilog":{"MinimumLevel":"Debug"},"Proxy":{"Url":"","LegacyFlag":true}}""");
+
+        changed.Should().BeTrue();
+        removed.Should().BeEquivalentTo("Serilog", "Proxy:LegacyFlag");
+        root.ContainsKey("Serilog").Should().BeFalse();
+        root["Proxy"]!.AsObject().ContainsKey("LegacyFlag").Should().BeFalse();
+    }
+
+    [Fact]
+    public void Null_values_are_kept_since_they_read_as_the_default()
+    {
+        var (root, removed, _, _) = Normalize("""{"Url":"https://j:8443","Jvm":{"MaxHeap":null}}""");
+
+        removed.Should().BeEmpty();
+        root["Jvm"]!.AsObject().ContainsKey("MaxHeap").Should().BeTrue();
+        TestSettings.Bind(root.ToJsonString()).Jvm.MaxHeap.Should().Be(new JvmSettings().MaxHeap);
+    }
+
+    [Fact]
+    public void Empty_text_becomes_a_stamped_empty_file()
+    {
+        var (root, removed, changed, _) = Normalize("");
+
+        changed.Should().BeTrue();
+        removed.Should().BeEmpty();
+        root.Select(p => p.Key).Should().Equal(ConfigKeys.Schema, ConfigKeys.Version);
+    }
+
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("[]")]
+    [InlineData("""{"Url":"a","Url":"b"}""")]
+    [InlineData("""{"Jenkins":{"Secret":{"Value":"a","Mode":"Bogus"}}}""")]
+    public void Text_that_does_not_parse_is_left_as_written_for_the_start_to_refuse(string existing)
+    {
+        var (json, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(existing, out var upgraded);
+
+        json.Should().Be(existing);
+        removed.Should().BeEmpty();
+        changed.Should().BeFalse();
+        upgraded.Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_shipped_appsettings_is_already_normalized()
+    {
+        var shipped = File.ReadAllText(RepoFiles.ShippedAppSettings);
+
+        var (_, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(shipped, out var upgraded);
+
+        changed.Should().BeFalse("the shipped appsettings.json must already be a stamped version 2 file");
+        removed.Should().BeEmpty();
+        upgraded.Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_shipped_appsettings_sets_no_default_so_every_default_follows_the_release()
+    {
+        var shipped = JsonNode.Parse(File.ReadAllText(RepoFiles.ShippedAppSettings))!.AsObject();
+
+        shipped.Select(p => p.Key).Should().BeSubsetOf(
+            [ConfigKeys.Schema, ConfigKeys.Version, ConfigKeys.Url, ConfigKeys.Secret]);
+        TestSettings.Bind(shipped.ToJsonString()).Should().BeEquivalentTo(new ServiceSettings());
+    }
+
+    // ─── Version 1 files ────────────────────────────────────────────────────
+
+    [Fact]
+    public void A_version_1_file_is_upgraded_and_sparse()
     {
         const string existing = """
-            { "Jenkins": { "Hardening": { "SanitizeEnvironment": true } } }
+            {"Jenkins":{
+              "Connection":{"Url":"https://j:8443","Method":"Auto","ProxyBypass":"a.corp; b.corp","Tunnel":""},
+              "Secret":{"Value":"blob","Mode":"Dpapi","DpapiScope":"User"},
+              "Agent":{"Encoding":"UTF-8","JvmArguments":"-Xss2m \"-Dx=a b\"","TempDirectory":"temp",
+                       "JarCheckIntervalMinutes":15,"JarUpdateIdleMinutes":45,"ExitOnOutOfMemory":true,"HeapDumpOnOutOfMemory":true},
+              "Remoting":{"SocketTimeoutMs":60000},
+              "Logging":{"DebugMode":true,"RetainedLogs":3},
+              "Service":{"StopTimeoutSeconds":30,"Dependencies":"Tcpip;Dnscache"}},
+             "Telemetry":{"Enabled":true}}
             """;
 
-        var (_, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
+        var (root, _, changed, upgraded) = Normalize(existing);
 
-        added.Should().Contain("Jenkins:Hardening:ExternalDllExeProtection");
-        Merged(existing)["Jenkins"]!["Hardening"]!["ExternalDllExeProtection"]!.GetValue<string>().Should().Be("All");
+        upgraded.Should().BeTrue();
+        changed.Should().BeTrue();
+        root.ContainsKey("Jenkins").Should().BeFalse();
+        Text(root, ConfigKeys.Url).Should().Be("https://j:8443");
+        Text(root, ConfigKeys.Secret).Should().Be(SecretReference.Format(SecretMode.Dpapi, DpapiScope.User, "blob"));
+        root[ConfigKeys.Proxy.Name]![ConfigKeys.Proxy.Bypass]!.AsArray().Select(n => n!.GetValue<string>())
+            .Should().Equal("a.corp", "b.corp");
+        root[ConfigKeys.Jvm.Name]![ConfigKeys.Jvm.Arguments]!.AsArray().Select(n => n!.GetValue<string>())
+            .Should().Equal("-Xss2m", "-Dx=a b");
+        Text(root, ConfigKeys.Folders.TempPath).Should().Be("temp");
+        Text(root, ConfigKeys.JarUpdate.IdleForPath).Should().Be("45m");
+        Text(root, ConfigKeys.Jvm.OnOutOfMemoryPath).Should().Be(nameof(OutOfMemoryAction.Both));
+        Text(root, ConfigKeys.Remoting.SocketTimeoutPath).Should().Be("60000ms");
+        Text(root, ConfigKeys.Logging.LevelPath).Should().Be(nameof(ServiceLogLevel.Debug));
+        Text(root, ConfigKeys.Service.StopTimeoutPath).Should().Be("30s");
+        root[ConfigKeys.Service.Name]![ConfigKeys.Service.Dependencies]!.AsArray().Should().HaveCount(2);
+        Text(root, ConfigKeys.Telemetry.EnabledPath).Should().Be("true");
+
+        // Values equal to their version 2 default are not carried, so a later default reaches the agent.
+        Text(root, ConfigKeys.Inbound.MethodPath).Should().BeNull();
+        Text(root, ConfigKeys.Inbound.TunnelPath).Should().BeNull();
+        Text(root, ConfigKeys.Jvm.EncodingPath).Should().BeNull();
+        Text(root, ConfigKeys.JarUpdate.CheckEveryPath).Should().BeNull();
+        Text(root, ConfigKeys.Logging.RetainedPath).Should().BeNull();
     }
 
     [Fact]
-    public void Upgrade_preserves_an_explicitly_chosen_mitigation_level()
+    public void A_version_1_file_binds_to_the_same_settings_as_its_upgrade()
     {
-        const string existing = """
-            { "Jenkins": { "Hardening": { "ExternalDllExeProtection": "preferSystem32Dlls,BlockRemoteDlls" } } }
-            """;
+        const string existing = """{"Jenkins":{"Connection":{"Url":"https://j:8443","Proxy":"http://p:3128"},"Agent":{"MaxHeap":"1g"}}}""";
 
-        var (_, added, _) = ServiceSettingsNormalizer.NormalizeJson(existing);
+        var (root, _, _, _) = Normalize(existing);
 
-        added.Should().NotContain("Jenkins:Hardening:ExternalDllExeProtection");
-        Merged(existing)["Jenkins"]!["Hardening"]!["ExternalDllExeProtection"]!.GetValue<string>()
-            .Should().Be("preferSystem32Dlls,BlockRemoteDlls");
+        TestSettings.Bind(existing).Should().BeEquivalentTo(TestSettings.Bind(root.ToJsonString()));
+    }
+
+    [Theory]
+    [InlineData("true", "Windows-ROOT")]
+    [InlineData("false", "Off")]
+    public void The_trust_store_switch_becomes_a_type_keeping_what_the_agent_ran_with(string stored, string expected)
+    {
+        var (root, _, _, _) = Normalize("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":""" + stored + "}}}");
+
+        Text(root, ConfigKeys.TrustStore.TypePath).Should().Be(expected);
+    }
+
+    [Fact]
+    public void An_empty_encoding_becomes_Off_so_the_agent_keeps_the_JVM_default()
+    {
+        var (root, _, _, _) = Normalize("""{"Jenkins":{"Agent":{"Encoding":""}}}""");
+
+        Text(root, ConfigKeys.Jvm.EncodingPath).Should().Be(SettingValues.Off);
     }
 
     [Theory]
     [InlineData("101", "BlockRemoteDlls, PreferSystem32Dlls")]
-    [InlineData("111", "All")]
     [InlineData("000", "Off")]
     [InlineData("AllowNetworkImages", "BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("garbage", "garbage")]   // not migrated, and not reset: it fails the start instead
-    public void Upgrade_rewrites_an_earlier_mitigation_format_in_the_named_form(string stored, string expected)
+    public void An_earlier_protection_format_is_rewritten_in_the_named_form(string stored, string expected)
     {
-        var existing = $$"""{ "Jenkins": { "Hardening": { "ExternalDllExeProtection": "{{stored}}" } } }""";
+        var (root, _, _, _) = Normalize($$"""{ "Jenkins": { "Hardening": { "ExternalDllExeProtection": "{{stored}}" } } }""");
 
-        Merged(existing)["Jenkins"]!["Hardening"]!["ExternalDllExeProtection"]!.GetValue<string>().Should().Be(expected);
-    }
-
-    [Theory]
-    [InlineData("011", "BlockLowLabelDlls, PreferSystem32Dlls")]
-    [InlineData("Off", "Off")]
-    [InlineData("BlockRemoteDlls", "BlockRemoteDlls")]
-    public void Upgrade_moves_the_settings_earlier_name_keeping_its_value(string stored, string expected)
-    {
-        // Reconcile alone would prune ExternalDllExeProtection and add ExternalDllExeProtection at All, silently turning
-        // a protection the operator had switched off back on.
-        var existing = $$"""{ "Jenkins": { "Hardening": { "ProcessMitigations": "{{stored}}" } } }""";
-
-        var hardening = Merged(existing)["Jenkins"]!["Hardening"]!.AsObject();
-
-        hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be(expected);
-        hardening.ContainsKey("ProcessMitigations").Should().BeFalse();
+        Text(root, ConfigKeys.ExternalDllExeProtection).Should().Be(expected);
     }
 
     [Fact]
-    public void Upgrade_keeps_the_new_name_when_both_are_present()
+    public void The_protection_at_its_default_is_not_carried()
     {
-        var existing = """
-            { "Jenkins": { "Hardening": { "ProcessMitigations": "Off", "ExternalDllExeProtection": "BlockRemoteDlls" } } }
-            """;
+        var (root, _, _, _) = Normalize("""{ "Jenkins": { "Hardening": { "ExternalDllExeProtection": "111" } } }""");
 
-        var hardening = Merged(existing)["Jenkins"]!["Hardening"]!.AsObject();
-
-        hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be("BlockRemoteDlls");
-        hardening.ContainsKey("ProcessMitigations").Should().BeFalse();
+        Text(root, ConfigKeys.ExternalDllExeProtection).Should().BeNull();
     }
 
-    // The service reads keys whatever their case, so the rename must too: missed, the old key was pruned and the new
-    // one added at All, turning back on what the operator had switched off.
     [Theory]
+    [InlineData("""{ "Jenkins": { "Hardening": { "ProcessMitigations": "Off" } } }""", "Off")]
+    [InlineData("""{ "Jenkins": { "Hardening": { "ProcessMitigations": "Off", "ExternalDllExeProtection": "BlockRemoteDlls" } } }""", "BlockRemoteDlls")]
     [InlineData("""{ "jenkins": { "hardening": { "processMitigations": "Off" } } }""", "Off")]
-    [InlineData("""{ "JENKINS": { "Hardening": { "PROCESSMITIGATIONS": "Off", "externalDllExeProtection": "BlockRemoteDlls" } } }""", "BlockRemoteDlls")]
-    public void Upgrade_moves_the_earlier_name_whatever_the_case_of_its_keys(string existing, string expected)
+    public void The_protections_earlier_name_moves_and_the_newer_name_wins(string existing, string expected)
     {
-        var hardening = Merged(existing)["Jenkins"]!["Hardening"]!.AsObject();
+        var (root, _, _, _) = Normalize(existing);
 
-        hardening["ExternalDllExeProtection"]!.GetValue<string>().Should().Be(expected);
-        hardening.Select(p => p.Key).Should().NotContain(k => k.Equals("ProcessMitigations", StringComparison.OrdinalIgnoreCase));
+        Text(root, ConfigKeys.ExternalDllExeProtection).Should().Be(expected);
+    }
+
+    [Fact]
+    public void A_version_1_key_that_no_longer_exists_is_dropped()
+    {
+        var (root, _, _, _) = Normalize("""{"Jenkins":{"Connection":{"Url":"https://j:8443"},"Bogus":{"X":1}},"Serilog":{}}""");
+
+        root.Select(p => p.Key).Should().Equal(ConfigKeys.Schema, ConfigKeys.Version, ConfigKeys.Url);
     }
 }

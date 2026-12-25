@@ -26,7 +26,7 @@ internal static class DataPaths
     /// <summary>The service's own log in the data folder (text form); Serilog rolls it into <c>agent_NNN.log</c>.</summary>
     internal const string TextLogFileName = "agent.log";
 
-    /// <summary>The service's own log in the data folder (<c>Logging:CompactLog</c> form), rolled like the text one.</summary>
+    /// <summary>The service's own log in the data folder (<c>Logging:Compact</c> form), rolled like the text one.</summary>
     internal const string CompactLogFileName = "agent.clef";
 
     /// <summary>
@@ -52,7 +52,7 @@ internal static class DataPaths
     }
 
     /// <summary>
-    /// Why <paramref name="configured"/> cannot be <c>Agent:DataDirectory</c>, or null when it can (empty means the
+    /// Why <paramref name="configured"/> cannot be <c>Folders:Data</c>, or null when it can (empty means the
     /// default). The value must be fully qualified once environment variables are expanded: a relative one resolves
     /// against the working folder, which for a service is <c>C:\Windows\System32</c>, so the agent's data, logs and
     /// workspaces would be written there. Also refuses the drive-relative <c>C:data</c> form.
@@ -61,7 +61,7 @@ internal static class DataPaths
         string.IsNullOrWhiteSpace(configured)
         || Path.IsPathFullyQualified(Environment.ExpandEnvironmentVariables(configured.Trim()))
             ? null
-            : $"'{ConfigKeys.Agent.DataDirectoryPath}' must be a full path, such as D:\\JenkinsData or "
+            : $"'{ConfigKeys.Folders.DataPath}' must be a full path, such as D:\\JenkinsData or "
               + "%ProgramData%\\JenkinsAsService: a relative path would resolve against the service's working folder "
               + "(C:\\Windows\\System32). Leave it empty for the default.";
 
@@ -86,12 +86,12 @@ internal static class DataPaths
         EnsureDirectory(ComputeWorkDirectory(dataDirectory));
 
     /// <summary>
-    /// The agent work subfolder, <em>without</em> creating it: with <c>Agent:FailIfWorkDirIsMissing</c> a missing
+    /// The agent work subfolder, <em>without</em> creating it: with <c>Remoting:FailIfWorkDirIsMissing</c> a missing
     /// folder is the error to report, not something to paper over.
     /// </summary>
     internal static string ComputeWorkDirectory(string dataDirectory) => Path.Combine(dataDirectory, WorkFolderName);
 
-    /// <summary>Subfolder the agent JVM writes heap dumps into when <c>Agent:HeapDumpOnOutOfMemory</c> is on.
+    /// <summary>Subfolder the agent JVM writes heap dumps into when <c>Jvm:OnOutOfMemory</c> is HeapDump or Both.
     /// Inside the data directory, so uninstall's purge removes it with the rest of the tree.</summary>
     internal const string HeapDumpFolderName = "heapdumps";
 

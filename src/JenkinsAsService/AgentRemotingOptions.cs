@@ -6,8 +6,8 @@ using System.Text.RegularExpressions;
 namespace JenkinsAsService;
 
 /// <summary>
-/// The rules behind the native remoting settings <c>Agent:InternalDir</c> (<c>-internalDir</c>),
-/// <c>Agent:NoReconnectAfter</c> (<c>-noReconnectAfter</c>) and <c>Connection:Tunnel</c> (<c>-tunnel</c>), stated
+/// The rules behind the native remoting settings <c>Folders:Internal</c> (<c>-internalDir</c>),
+/// <c>Remoting:NoReconnectAfter</c> (<c>-noReconnectAfter</c>) and <c>Inbound:Tunnel</c> (<c>-tunnel</c>), stated
 /// once for the startup validator and <c>update-secret</c>. Pure: no I/O, no logging.
 /// <para>
 /// Each rule mirrors what <c>agent.jar</c> itself accepts (jenkinsci/remoting <c>WorkDirManager</c>,
@@ -29,7 +29,7 @@ internal static partial class AgentRemotingOptions
     internal const string WebSocketOption = "-webSocket";
     internal const string NoReconnectOption = "-noReconnect";
 
-    /// <summary>Longest accepted <c>Agent:InternalDir</c>: a folder name, not a path.</summary>
+    /// <summary>Longest accepted <c>Folders:Internal</c>: a folder name, not a path.</summary>
     private const int MaxInternalDirLength = 64;
 
     private const int MaxPort = 65535;
@@ -47,11 +47,11 @@ internal static partial class AgentRemotingOptions
     internal static string EffectiveInternalDir(string? value) =>
         string.IsNullOrWhiteSpace(value) ? DefaultInternalDir : value.Trim();
 
-    /// <summary>What <c>Agent:InternalDir</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Folders:Internal</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string InternalDirFormat = "one folder name of letters, digits and . _ - (not . or ..), at most 64 characters";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Agent:InternalDir</c>: empty (remoting's default,
+    /// Whether <paramref name="value"/> is a usable <c>Folders:Internal</c>: empty (remoting's default,
     /// <c>remoting</c>), or one folder name of letters, digits and <c>. _ -</c> - remoting's own mask
     /// (<c>[a-zA-Z0-9._-]*</c>), so it can only name a subfolder of the work directory and inherits its ACL.
     /// <c>.</c> and <c>..</c> pass that mask but would put remoting's metadata in, or above, the work directory
@@ -68,12 +68,12 @@ internal static partial class AgentRemotingOptions
         return name.Length <= MaxInternalDirLength && InternalDirPattern().IsMatch(name) && name.Trim('.').Length > 0;
     }
 
-    /// <summary>What <c>Agent:NoReconnectAfter</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Remoting:NoReconnectAfter</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string NoReconnectAfterFormat = "a duration of at least one minute: a whole number with a unit "
         + "(ns, ms, s, m, h or d, e.g. 10m) or ISO-8601 (e.g. PT10M)";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Agent:NoReconnectAfter</c>: empty (remoting reconnects
+    /// Whether <paramref name="value"/> is a usable <c>Remoting:NoReconnectAfter</c>: empty (remoting reconnects
     /// for ever), or a positive duration in one of the two forms remoting's <c>DurationStyle</c> parses -
     /// a whole number with a unit (<c>ns</c>, <c>ms</c>, <c>s</c>, <c>m</c>, <c>h</c>, <c>d</c>; e.g.
     /// <c>10m</c>) or ISO-8601 (<c>PT10M</c>, <c>P1DT2H</c>). A bare number is refused although remoting takes
@@ -96,7 +96,7 @@ internal static partial class AgentRemotingOptions
         return DurationSeconds(value.Trim()) is { } seconds && seconds >= MinNoReconnectAfter.TotalSeconds;
     }
 
-    /// <summary>The shortest accepted <c>Agent:NoReconnectAfter</c>; matches the watchdog's stability window.</summary>
+    /// <summary>The shortest accepted <c>Remoting:NoReconnectAfter</c>; matches the watchdog's stability window.</summary>
     internal static readonly TimeSpan MinNoReconnectAfter = TimeSpan.FromMinutes(1);
 
     // The length of a duration in remoting's syntax, in seconds; null when it is not one. Double, because a
@@ -138,9 +138,9 @@ internal static partial class AgentRemotingOptions
     }
 
     /// <summary>
-    /// What <c>Agent:CustomArguments</c> sets among the work-directory options the service also derives from its
+    /// What <c>Remoting:Arguments</c> sets among the work-directory options the service also derives from its
     /// own settings. Remoting's parser takes the last occurrence, and custom arguments go last, so these win over
-    /// <c>Agent:InternalDir</c>, <c>Agent:JarCacheDirectory</c> and the data directory's <c>work</c> folder; the
+    /// <c>Folders:Internal</c>, <c>Folders:JarCache</c> and the data directory's <c>work</c> folder; the
     /// service must check and protect the folders the agent really uses. Values are as written (relative ones
     /// resolve against the agent's working directory, the work folder).
     /// </summary>
@@ -153,18 +153,18 @@ internal static partial class AgentRemotingOptions
         customArguments.Any(a => string.Equals(a, FailIfWorkDirIsMissingOption, StringComparison.Ordinal)));
 
     /// <summary>
-    /// Why the work-directory options of <c>Agent:CustomArguments</c> cannot be used, naming the setting and the
+    /// Why the work-directory options of <c>Remoting:Arguments</c> cannot be used, naming the setting and the
     /// option, or null when they can. The service resolves them itself (<see cref="OverridesIn"/>) to check and
     /// protect the folders the agent really uses, so a malformed one used to surface as a path error naming no
     /// setting. An <c>-internalDir</c> must pass remoting's own mask, which the agent would otherwise refuse on
-    /// every launch (it is looser than <c>Agent:InternalDir</c>, so values remoting accepts are not refused here);
+    /// every launch (it is looser than <c>Folders:Internal</c>, so values remoting accepts are not refused here);
     /// a <c>-workDir</c> or <c>-jar-cache</c> must be a path that can be resolved. The value is not echoed.
     /// </summary>
     internal static string? OverridesProblem(CustomOverrides overrides)
     {
         if (overrides.InternalDir is { } internalDir && !InternalDirPattern().IsMatch(internalDir))
         {
-            return $"'{ConfigKeys.Agent.CustomArgumentsPath}' sets {InternalDirOption} to a value remoting refuses: it " +
+            return $"'{ConfigKeys.Remoting.ArgumentsPath}' sets {InternalDirOption} to a value remoting refuses: it " +
                    "must be one folder name of letters, digits and . _ - only. Correct or remove it.";
         }
 
@@ -172,7 +172,7 @@ internal static partial class AgentRemotingOptions
         {
             if (value is not null && !IsResolvablePath(value))
             {
-                return $"'{ConfigKeys.Agent.CustomArgumentsPath}' sets {option} to a path that cannot be resolved (it " +
+                return $"'{ConfigKeys.Remoting.ArgumentsPath}' sets {option} to a path that cannot be resolved (it " +
                        "holds a control character, or is not a path at all). Correct or remove it.";
             }
         }
@@ -201,21 +201,21 @@ internal static partial class AgentRemotingOptions
     }
 
     /// <summary>
-    /// The one cross-field rule of <c>Connection:Tunnel</c>: remoting refuses <c>-tunnel</c> together with
+    /// The one cross-field rule of <c>Inbound:Tunnel</c>: remoting refuses <c>-tunnel</c> together with
     /// <c>-webSocket</c>, so a tunnel with a fixed WebSocket method is an error (Auto passes it on direct-TCP
     /// attempts only). Shared by the startup validator and <c>update-secret</c>. Null when the pair is usable.
     /// </summary>
     internal static string? TunnelConflict(string? tunnel, ConnectionMethod method) =>
         !string.IsNullOrWhiteSpace(tunnel) && method == ConnectionMethod.WebSocket
-            ? $"'{ConfigKeys.Connection.TunnelPath}' applies to direct TCP only and cannot be used with " +
-              $"'{ConfigKeys.Connection.MethodPath}' = WebSocket. Clear it, or use Auto or Https."
+            ? $"'{ConfigKeys.Inbound.TunnelPath}' applies to direct TCP only and cannot be used with " +
+              $"'{ConfigKeys.Inbound.MethodPath}' = WebSocket. Clear it, or use Auto or Https."
             : null;
 
-    /// <summary>What <c>Connection:Tunnel</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
+    /// <summary>What <c>Inbound:Tunnel</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string TunnelFormat = "HOST:PORT, HOST: or :PORT (or [IPv6]:PORT), with a port of 1-65535";
 
     /// <summary>
-    /// Whether <paramref name="value"/> is a usable <c>Connection:Tunnel</c>: empty (no tunnel), or remoting's
+    /// Whether <paramref name="value"/> is a usable <c>Inbound:Tunnel</c>: empty (no tunnel), or remoting's
     /// <c>HOST:PORT</c>, <c>HOST:</c> or <c>:PORT</c> (the missing half comes from the controller, as without a
     /// tunnel), or <c>[IPv6]:PORT</c>. HOST is a DNS name or an IP address; PORT is 1-65535.
     /// </summary>
@@ -228,7 +228,7 @@ internal static partial class AgentRemotingOptions
     /// <summary>
     /// Remoting's <c>HOST:PORT</c>, <c>HOST:</c>, <c>:PORT</c> or <c>[IPv6]:PORT</c> (surrounding spaces ignored), the
     /// IPv6 host without its brackets; null when it is none of these. HOST is a DNS name or an IP address; PORT is
-    /// 1-65535. The one parse behind <c>Connection:Tunnel</c> and <c>Connection:Direct</c>, checked and used.
+    /// 1-65535. The one parse behind <c>Inbound:Tunnel</c> and <c>Inbound:Direct</c>, checked and used.
     /// </summary>
     internal static HostPort? ParseHostPort(string text)
     {

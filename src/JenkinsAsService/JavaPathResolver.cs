@@ -37,7 +37,7 @@ internal static class JavaPathResolver
         }
 
         throw new InvalidOperationException(
-            $"Cannot find java.exe. Set '{ConfigKeys.Agent.JavaPathPath}' in appsettings.json or the JAVA_HOME environment variable.");
+            $"Cannot find java.exe. Set '{ConfigKeys.Jvm.PathPath}' in appsettings.json or the JAVA_HOME environment variable.");
     }
 
     /// <summary>Which of <see cref="Resolve"/>'s candidates <paramref name="resolvedExe"/> came from.</summary>

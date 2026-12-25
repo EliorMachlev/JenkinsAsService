@@ -1,7 +1,7 @@
 # TruffleHog findings reviewed as non-secrets: EXCEPTIONS.md #12. One SHA-256 per line, of the exact
 # value TruffleHog reports (RawV2, else Raw); .github/scripts/trufflehog_gate.py skips these and fails
 # on anything else. All ten are user:password URLs from the tests and docs of the refusal of credentials
-# in Connection:Url / Connection:Proxy. The comments name each value without its scheme, so this file
+# in Url / Proxy:Url. The comments name each value without its scheme, so this file
 # does not match TruffleHog's URI detector itself.
 
 a2833599e2b89241559223f76ce70fcddfe54e1d6abe825b32aafeeddf58d848  # SENTINEL-u:SENTINEL-p@jenkins:8443 - UpdateSecretVerificationTests.cs

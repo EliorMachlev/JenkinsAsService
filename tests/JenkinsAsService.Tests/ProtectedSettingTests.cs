@@ -9,48 +9,65 @@ namespace JenkinsAsService.Tests;
 /// </summary>
 public class ProtectedSettingTests
 {
-    public static TheoryData<string> Keys() => new(ProtectedSetting.All.Select(s => s.Key));
+    public static TheoryData<string> Paths() => new(ProtectedSetting.All.Select(s => s.Path));
 
-    private static ProtectedSetting Setting(string key) => ProtectedSetting.All.Single(s => s.Key == key);
+    private static ProtectedSetting Setting(string path) => ProtectedSetting.All.Single(s => s.Path == path);
 
-    [Theory]
-    [MemberData(nameof(Keys))]
-    public void The_stored_value_is_the_connection_property_named_by_the_key(string key)
+    /// <summary>The <see cref="ConfigMergeFields"/> property that supplies each setting.</summary>
+    private static string FieldName(ProtectedSetting setting) => setting.Path.Replace(":", "") switch
     {
-        var connection = new ConnectionSettings();
-        foreach (var other in ProtectedSetting.All)
-        {
-            typeof(ConnectionSettings).GetProperty(other.Key)!.SetValue(connection, "stored-" + other.Key);
-        }
+        "ProxyPassword" => nameof(ConfigMergeFields.ProxyPassword),
+        "InboundWebSocketHeaders" => nameof(ConfigMergeFields.WebSocketHeaders),
+        "HttpAuthPassword" => nameof(ConfigMergeFields.HttpPassword),
+        var other => throw new InvalidOperationException("No merge field for " + other),
+    };
 
-        Setting(key).StoredValue(connection).Should().Be("stored-" + key);
+    /// <summary>Sets the bound property a <c>Group:Key</c> path names.</summary>
+    private static void SetAtPath(ServiceSettings settings, string path, string value)
+    {
+        var parts = path.Split(':');
+        var group = typeof(ServiceSettings).GetProperty(parts[0])!.GetValue(settings)!;
+        group.GetType().GetProperty(parts[1])!.SetValue(group, value);
     }
 
     [Theory]
-    [MemberData(nameof(Keys))]
-    public void The_supplied_value_is_the_merge_field_named_by_the_key(string key)
+    [MemberData(nameof(Paths))]
+    public void The_stored_value_is_the_settings_property_named_by_the_path(string path)
+    {
+        var settings = new ServiceSettings();
+        foreach (var other in ProtectedSetting.All)
+        {
+            SetAtPath(settings, other.Path, "stored-" + other.Path);
+        }
+
+        Setting(path).StoredValue(settings).Should().Be("stored-" + path);
+    }
+
+    [Theory]
+    [MemberData(nameof(Paths))]
+    public void The_supplied_value_is_the_merge_field_for_the_setting(string path)
     {
         var fields = new ConfigMergeFields();
         foreach (var other in ProtectedSetting.All)
         {
-            typeof(ConfigMergeFields).GetProperty(other.Key)!.SetValue(fields, "plain-" + other.Key);
+            typeof(ConfigMergeFields).GetProperty(FieldName(other))!.SetValue(fields, "plain-" + other.Path);
         }
 
-        Setting(key).SuppliedValue(fields).Should().Be("plain-" + key);
-        Setting(key).SuppliedValue(new ConfigMergeFields()).Should().BeNull("an unset field leaves the setting unchanged");
+        Setting(path).SuppliedValue(fields).Should().Be("plain-" + path);
+        Setting(path).SuppliedValue(new ConfigMergeFields()).Should().BeNull("an unset field leaves the setting unchanged");
     }
 
     [Theory]
-    [MemberData(nameof(Keys))]
-    public void Each_setting_is_resolved_from_its_own_stored_value(string key)
+    [MemberData(nameof(Paths))]
+    public void Each_setting_is_resolved_from_its_own_stored_value(string path)
     {
-        var settings = new ServiceSettings { Secret = new() { Mode = SecretMode.Unprotected } };
+        var settings = new ServiceSettings { Secret = "" };
         foreach (var other in ProtectedSetting.All)
         {
-            typeof(ConnectionSettings).GetProperty(other.Key)!.SetValue(settings.Connection, "plain-" + other.Key);
+            SetAtPath(settings, other.Path, "plain-" + other.Path);
         }
 
-        new SecretResolver().ResolveProtected(settings, Setting(key)).Should().Be("plain-" + key);
+        new SecretResolver().ResolveProtected(settings, Setting(path)).Should().Be("plain-" + path);
     }
 
     [Fact]
@@ -59,6 +76,6 @@ public class ProtectedSettingTests
         ProtectedSetting.All.Select(s => s.Path).Should().OnlyHaveUniqueItems();
         ProtectedSetting.All.Select(s => s.EnvironmentVariable).Should().OnlyHaveUniqueItems();
         ProtectedSetting.All.Select(s => s.CredentialTarget).Should().OnlyHaveUniqueItems();
-        ProtectedSetting.All.Should().OnlyContain(s => s.Path == $"{ConfigKeys.Connection.Name}:{s.Key}");
+        ProtectedSetting.All.Should().OnlyContain(s => s.Path.EndsWith(":" + s.Key, StringComparison.Ordinal));
     }
 }

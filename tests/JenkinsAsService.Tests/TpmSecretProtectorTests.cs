@@ -183,10 +183,10 @@ public class TpmSecretProtectorTests : IDisposable
     public void A_resolve_failure_names_the_setting_it_came_from()
     {
         var act = () => SecretResolver.ResolveValue("not valid base64!!!", SecretMode.Tpm, DpapiScope.Machine,
-            ConfigKeys.Connection.ProxyPasswordPath);
+            ConfigKeys.Proxy.PasswordPath);
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*Connection:ProxyPassword*not valid Base64*")
-            .Which.Message.Should().NotContain("AgentSecret").And.NotContain(ConfigKeys.Secret.ValuePath);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Proxy:Password*not valid Base64*")
+            .Which.Message.Should().NotContain("AgentSecret").And.NotContain(ConfigKeys.Secret);
     }
 
     [Fact]

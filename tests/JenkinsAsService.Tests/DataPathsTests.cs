@@ -52,7 +52,7 @@ public class DataPathsTests
     public void A_relative_data_directory_is_a_problem_naming_the_setting(string configured)
     {
         DataPaths.DataDirectoryProblem(configured).Should()
-            .Contain(ConfigKeys.Agent.DataDirectoryPath).And.Contain("full path").And.NotContain(configured);
+            .Contain(ConfigKeys.Folders.DataPath).And.Contain("full path").And.NotContain(configured);
     }
 
     [Theory]

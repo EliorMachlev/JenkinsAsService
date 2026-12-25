@@ -24,7 +24,7 @@ namespace JenkinsAsService;
 /// — so the attribute is honoured, and inheritance simply wins.
 /// </para>
 /// <para>
-/// So <c>Jenkins:Hardening:ExternalDllExeProtection</c> selects what the <em>service</em> takes, not what it
+/// So <c>Jenkins:ExternalDllExeProtection</c> selects what the <em>service</em> takes, not what it
 /// passes down — three independent switches, see <see cref="ExternalDllExeProtectionMask"/>. The
 /// <see cref="ExternalDllExeProtectionMask.NoRemoteImagesFlag"/> block is the one builds most often hit, but each is its own
 /// decision because none of them can be withheld from the build tree while the service holds it.
@@ -77,7 +77,7 @@ internal static class ExternalDllExeProtection
         if (ExternalDllExeProtectionMask.TryFromLegacy(configured, out var legacy))
         {
             warn?.Invoke(
-                $"{ConfigKeys.Hardening.ExternalDllExeProtectionPath} uses the format of an earlier version; applying "
+                $"{ConfigKeys.ExternalDllExeProtection} uses the format of an earlier version; applying "
                 + $"'{legacy}'. Rewrite the setting as '{legacy}'.");
             return legacy;
         }
@@ -86,26 +86,14 @@ internal static class ExternalDllExeProtection
     }
 
     /// <summary>
-    /// The configured setting under <paramref name="jenkins"/>: <c>Hardening:ExternalDllExeProtection</c>, or the
-    /// name earlier builds used (<c>Hardening:ProcessMitigations</c>) when only that is present - an upgrade moves
-    /// it, so this only covers a config edited by hand after the upgrade. <paramref name="legacy"/> says which.
+    /// The configured setting under <paramref name="jenkins"/>. The name earlier builds used
+    /// (<c>Hardening:ProcessMitigations</c>) is carried over by <see cref="ConfigFormatUpgrade"/>, so there is one.
     /// </summary>
-    internal static IConfigurationSection Setting(IConfiguration jenkins, out bool legacy)
-    {
-        var current = jenkins.GetSection(ConfigKeys.Hardening.ExternalDllExeProtectionPath);
-        var old = jenkins.GetSection(ConfigKeys.Hardening.LegacyProcessMitigationsPath);
-        // By key presence, not Exists(): a JSON null is no value but still a present key, and the writer and the
-        // upgrade normalizer both let a present new key win. Exists() would hand a stale old value the start.
-        legacy = !IsPresent(jenkins, ConfigKeys.Hardening.ExternalDllExeProtection) && old.Exists();
-        return legacy ? old : current;
-    }
-
-    private static bool IsPresent(IConfiguration jenkins, string key) =>
-        jenkins.GetSection(ConfigKeys.Hardening.Name).GetChildren()
-            .Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));
+    internal static IConfigurationSection Setting(IConfiguration jenkins) =>
+        jenkins.GetSection(ConfigKeys.ExternalDllExeProtection);
 
     /// <summary>
-    /// Why a stored <c>Hardening:ExternalDllExeProtection</c> value is refused, or <c>null</c> when it is usable (empty,
+    /// Why a stored <c>ExternalDllExeProtection</c> value is refused, or <c>null</c> when it is usable (empty,
     /// the named form, or an earlier build's format). Names the setting, never echoes the value.
     /// </summary>
     internal static string? Problem(string? configured) =>
@@ -113,7 +101,7 @@ internal static class ExternalDllExeProtection
         || ExternalDllExeProtectionMask.TryParse(configured, out _)
         || ExternalDllExeProtectionMask.TryFromLegacy(configured, out _)
             ? null
-            : $"'{ConfigKeys.Hardening.ExternalDllExeProtectionPath}' must be {ExternalDllExeProtectionMask.ValidForms}.";
+            : $"'{ConfigKeys.ExternalDllExeProtection}' must be {ExternalDllExeProtectionMask.ValidForms}.";
 
     /// <summary>
     /// Applies the image-load mitigations selected by <paramref name="mask"/>, plus extension-point-disable
