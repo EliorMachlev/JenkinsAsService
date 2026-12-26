@@ -733,12 +733,13 @@ sc.exe delete Jenkins</code></pre>
     <ol>
       <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag named after the version, with no <code>v</code> (e.g., <code>1.0.4</code>)</li>
       <li>Runs tests, publishes optimized self-contained executables for <strong>x64</strong>, <strong>x86</strong> and <strong>ARM64</strong> (all cross-compiled from the x64 runner)</li>
+      <li>Publishes the executables again on a second runner, and Authenticode-signs them only if both builds are byte-identical</li>
       <li>Builds MSI installers for all three architectures via WiX v5, and verifies each really targets the architecture it claims</li>
       <li>Builds the self-selecting <code>.exe</code> installer, which embeds all three</li>
       <li>Creates <code>.7z</code> (LZMA2, max compression) archives</li>
       <li>Generates a CycloneDX SBOM for the service project, and per architecture four SBOMs of the release files: CycloneDX 1.6 and SPDX 3.0.1 from Syft, SPDX 3.0 from Microsoft&rsquo;s SBOM tool, and an SPDX 2.3 build view (the locked NuGet packages, the .NET packs and SDK, WiX and the commit the files were built from), each validated</li>
       <li>Generates <code>SHA256SUMS</code> and <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOMs and key files included)</li>
-      <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build job never holds a token that can change the repository</li>
+      <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build, signing and packaging jobs never hold a token that can change the repository</li>
       <li>Records signed build provenance for every artifact (GitHub artifact attestations, Sigstore)</li>
       <li>Signs the checksums file and, for a run started by hand, creates an annotated tag signed with the same release key (a pushed tag must carry a signature GitHub verifies)</li>
       <li>Creates the immutable GitHub Release on that tag, with auto-generated release notes</li>
