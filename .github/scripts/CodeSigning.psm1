@@ -224,39 +224,51 @@ function Connect-SimplySign {
     #>
     $thumbprint = Get-PinnedThumbprint
     $user = "$env:CERTUM_USERNAME".Trim()
-    if (-not $user -or -not "$env:CERTUM_OTP_URI".Trim()) { throw 'CERTUM_USERNAME or CERTUM_OTP_URI is empty: both are secrets of the code-signing environment.' }
-    $otp = ConvertFrom-OtpSecret $env:CERTUM_OTP_URI
+    $uri = "$env:CERTUM_OTP_URI".Trim()
+    # Out of the environment before any process starts: SimplySign Desktop, which stays up for the rest of the
+    # job, would otherwise inherit the TOTP seed.
+    Remove-Item Env:CERTUM_USERNAME, Env:CERTUM_OTP_URI -ErrorAction SilentlyContinue
+    if (-not $user -or -not $uri) { throw 'CERTUM_USERNAME or CERTUM_OTP_URI is empty: both are secrets of the code-signing environment.' }
+    $otp = ConvertFrom-OtpSecret $uri
     [Console]::WriteLine("::add-mask::$($otp.Secret)")
     $key = ConvertFrom-Base32 $otp.Secret
+    $uri = $null
 
     $code = $null
     $certificate = $null
-    for ($attempt = 1; $attempt -le $script:MaxLoginAttempts -and -not $certificate; $attempt++) {
-        $code = Get-FreshTotp -Otp $otp -Key $key -After $code
-        if ($attempt -lt $script:MaxLoginAttempts) {
-            Write-Information "Login attempt $attempt (/autologin)" -InformationAction Continue
-            Start-Process -FilePath $script:SimplySignExe -ArgumentList @('/autologin', $user, $code.Code) | Out-Null
+    try {
+        for ($attempt = 1; $attempt -le $script:MaxLoginAttempts -and -not $certificate; $attempt++) {
+            $code = Get-FreshTotp -Otp $otp -Key $key -After $code
+            if ($attempt -lt $script:MaxLoginAttempts) {
+                Write-Information "Login attempt $attempt (/autologin)" -InformationAction Continue
+                Start-Process -FilePath $script:SimplySignExe -ArgumentList @('/autologin', $user, $code.Code) | Out-Null
+            }
+            else {
+                Write-Information "Login attempt $attempt (login dialog)" -InformationAction Continue
+                Get-Process SimplySignDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
+                Set-ItemProperty -Path 'HKCU:\Software\Certum\SimplySign' -Name ShowLoginDialogOnStart -Value 1
+                $process = Start-Process -FilePath $script:SimplySignExe -PassThru
+                $shell = New-Object -ComObject WScript.Shell
+                $deadline = (Get-Date).AddSeconds(30)
+                while (-not $shell.AppActivate($process.Id) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+                # The window took time to come up: a code about to expire is replaced by the next step's.
+                if ($code.Expires -lt [DateTimeOffset]::UtcNow.AddSeconds(10)) { $code = Get-FreshTotp -Otp $otp -Key $key -After $code }
+                # Typed through the clipboard: SendKeys gives + ^ % ~ ( ) { } meanings, and an account name may hold them.
+                Set-Clipboard -Value $user
+                $shell.SendKeys('^a'); $shell.SendKeys('^v'); Start-Sleep -Milliseconds 300
+                $shell.SendKeys('{TAB}'); Start-Sleep -Milliseconds 300
+                Set-Clipboard -Value $code.Code
+                $shell.SendKeys('^a'); $shell.SendKeys('^v'); Start-Sleep -Milliseconds 300
+                $shell.SendKeys('{ENTER}')
+                Set-Clipboard -Value ' '
+            }
+            $certificate = Wait-SigningCertificate -Thumbprint $thumbprint -Seconds 60
         }
-        else {
-            Write-Information "Login attempt $attempt (login dialog)" -InformationAction Continue
-            Get-Process SimplySignDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
-            Set-ItemProperty -Path 'HKCU:\Software\Certum\SimplySign' -Name ShowLoginDialogOnStart -Value 1
-            $process = Start-Process -FilePath $script:SimplySignExe -PassThru
-            $shell = New-Object -ComObject WScript.Shell
-            $deadline = (Get-Date).AddSeconds(30)
-            while (-not $shell.AppActivate($process.Id) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
-            # The window took time to come up: a code about to expire is replaced by the next step's.
-            if ($code.Expires -lt [DateTimeOffset]::UtcNow.AddSeconds(10)) { $code = Get-FreshTotp -Otp $otp -Key $key -After $code }
-            # Typed through the clipboard: SendKeys gives + ^ % ~ ( ) { } meanings, and an account name may hold them.
-            Set-Clipboard -Value $user
-            $shell.SendKeys('^a'); $shell.SendKeys('^v'); Start-Sleep -Milliseconds 300
-            $shell.SendKeys('{TAB}'); Start-Sleep -Milliseconds 300
-            Set-Clipboard -Value $code.Code
-            $shell.SendKeys('^a'); $shell.SendKeys('^v'); Start-Sleep -Milliseconds 300
-            $shell.SendKeys('{ENTER}')
-            Set-Clipboard -Value ' '
-        }
-        $certificate = Wait-SigningCertificate -Thumbprint $thumbprint -Seconds 60
+    }
+    finally {
+        # The seed is no longer needed once the session is up (or the login has failed).
+        [Array]::Clear($key, 0, $key.Length)
+        $otp.Secret = $null
     }
     if (-not $certificate) {
         throw "No certificate with thumbprint $thumbprint and its key appeared in Cert:\CurrentUser\My: the SimplySign login failed, or the account's certificate is not the pinned one."
