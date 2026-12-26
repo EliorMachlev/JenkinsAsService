@@ -23,7 +23,7 @@ inputs:
     required: true
   preview:
     description: >-
-      'true' for a pre-release: the bundle gets the preview name and UpgradeCode (see Bundle.wxs).
+      'true' for the preview channel's bundle: the preview name and UpgradeCode (see Bundle.wxs).
     required: false
     default: 'false'
   sign:
@@ -37,8 +37,9 @@ runs:
   steps:
     - name: Build bundle ${{ inputs.version }}
       shell: pwsh
-      # Version-scoped intermediate directory, for the reason spelled out in build-msi: MSBuild's up-to-date
-      # check does not track property changes, so a shared obj/ turns a second build into a copy of the first.
+      # Version- and channel-scoped intermediate directory (a stable release builds both channels at one version),
+      # for the reason spelled out in build-msi: MSBuild's up-to-date check does not track property changes, so a
+      # shared obj/ turns a second build into a copy of the first.
       # Inputs reach the script through env, never as ${{ }} expressions inside run (see the publish action:
       # an expression is pasted into the script text, so a crafted version would run as code).
       env:
@@ -60,7 +61,7 @@ runs:
           "-p:Arm64Msi=$env:BUNDLE_ARM64_MSI"
           "-p:Version=$env:BUNDLE_VERSION_INPUT"
           "-p:Preview=$env:BUNDLE_PREVIEW"
-          "-p:BaseIntermediateOutputPath=obj/bundle-$env:BUNDLE_VERSION_INPUT/"
+          "-p:BaseIntermediateOutputPath=obj/bundle-$env:BUNDLE_VERSION_INPUT-preview-$env:BUNDLE_PREVIEW/"
           '--output', $env:BUNDLE_OUTPUT
         )
         if ($env:BUNDLE_SIGN -eq 'true') { $arguments += '-p:SignOutput=true' }

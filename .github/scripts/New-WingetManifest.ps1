@@ -31,8 +31,8 @@ param(
     [Parameter(Mandatory)][string]$BundlePath,
     [Parameter(Mandatory)][string]$InstallerUrl,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    # A pre-release: the manifests describe the separate preview package, which matches the bundle's preview
-    # name in Bundle.wxs.
+    # The manifests describe the preview package, which gets every release. -BundlePath is then the preview bundle,
+    # whose name and id differ from the stable one's (Bundle.wxs).
     [switch]$Preview
 )
 
@@ -54,7 +54,7 @@ if ($Preview) {
     $packageId += '.Preview'
     $packageName += ' Preview'
     $moniker += '-preview'
-    $channelNote = "`n`n  This is the pre-release channel. It installs the same service as the stable package and replaces it."
+    $channelNote = "`n`n  This is the preview channel: it gets pre-releases as well as stable releases. It installs the same service as the stable package and replaces it."
 }
 # Pinned rather than tracking the newest: a schema bump can add required fields, and finding that out during
 # a release is the wrong time.

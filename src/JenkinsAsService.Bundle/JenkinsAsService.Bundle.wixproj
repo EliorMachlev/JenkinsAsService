@@ -10,7 +10,7 @@
 
   <PropertyGroup>
     <Version Condition="'$(Version)' == ''">1.0.0</Version>
-    <!-- true for a pre-release: its own bundle name and UpgradeCode (see Bundle.wxs). -->
+    <!-- true for the preview channel: its own bundle name and UpgradeCode (see Bundle.wxs). -->
     <Preview Condition="'$(Preview)' == ''">false</Preview>
     <!-- The three MSIs to embed. All are REQUIRED and none is built by this project: a bundle that silently
          packaged a stale MSI would be indistinguishable from a good one, so the paths are passed in by the

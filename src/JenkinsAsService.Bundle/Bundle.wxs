@@ -21,11 +21,12 @@
        gate in the MSI stays strict for anyone running a raw .msi by hand, where a wrong-architecture install
        is a mistake rather than a decision; the bundle is the path that has already made the decision.
        ════════════════════════════════════════════════════════════════════════════════════════════════ -->
-  <!-- Two channels, one product. A pre-release's bundle (-p:Preview=true) has its own name and UpgradeCode, so
+  <!-- Two channels, one product. The stable channel gets stable releases, the preview channel gets every release,
+       so a stable release ships both bundles. The preview one (-p:Preview=true) has its own name and UpgradeCode, so
        winget can tell its package (EliorMachlev.JenkinsAsService.Preview) from the stable one. Both install the
        same MSIs and the same service, so they cannot sit side by side: each names the other as a related bundle
-       to upgrade, and the newer one replaces the older across channels. Without that the replaced bundle would
-       stay listed in Add/Remove Programs with nothing behind it. Neither code may ever change. -->
+       to upgrade, and one replaces another of the same or an older version across channels.
+       Without that the replaced bundle would stay listed in Add/Remove Programs with nothing behind it. Neither code may ever change. -->
   <?define JasStableUpgradeCode = 015B49BD-10B0-4FC7-802B-A248BD50A205 ?>
   <?define JasPreviewUpgradeCode = 4FDD44A3-EF98-4355-9E84-F08AE0917A89 ?>
   <?if $(var.Preview) = true ?>

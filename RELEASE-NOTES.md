@@ -57,7 +57,8 @@ left out.
   `JENKINS_TRUST_STORE_PATH` (`TrustStore:Path`), forwarded by the bundle.
 - **The MSI accepts `JENKINS_CA_CERTIFICATE` with `JENKINS_TRUST_STORE` unset**: with a CA certificate
   an unset trust store is `Off`. Only an explicit Windows type or `PKCS11` is refused before the install starts.
-- **Pre-releases are a channel of their own.** A pre-release's `.exe` installs as "Jenkins Agent Service
-  Preview", and its winget manifests are for `EliorMachlev.JenkinsAsService.Preview`. It is the same service:
-  the preview and the stable version replace each other and keep the configuration and secret.
+- **A preview channel.** `JenkinsAsService_<version>_preview.exe` installs as "Jenkins Agent Service Preview",
+  winget package `EliorMachlev.JenkinsAsService.Preview`. It gets pre-releases and stable releases; the stable
+  package gets stable releases only. It is the same service: the preview and the stable version replace each
+  other and keep the configuration and secret. A pre-release has only the `_preview.exe`.
 - **winget manifests carry the installer's bundle id**, which winget matches an installed `.exe` by.

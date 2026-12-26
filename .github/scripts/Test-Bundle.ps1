@@ -62,8 +62,8 @@ param(
     # unpacking the .exe, and a wrong value read out of the file version block would be worse than none.
     # This is the rung of the ladder that had no check at all - see the note at the ladder assertion below.
     [Parameter(Mandatory)][string]$BundleVersion,
-    # Both or neither: a preview bundle newer than -BundleExe, and a stable one newer than that. With them the
-    # run also switches channel both ways.
+    # Both or neither: a preview bundle newer than -BundleExe, and a stable one of the SAME version as the preview,
+    # as a stable release ships them. With them the run also switches channel both ways.
     [string]$PreviewBundleExe,
     [string]$NextStableBundleExe
 )
