@@ -30,8 +30,6 @@ param(
     # with the artifact.
     [Parameter(Mandatory)][string]$BundlePath,
     [Parameter(Mandatory)][string]$InstallerUrl,
-    # The release's tag: the version, plus PR for a pre-release.
-    [Parameter(Mandatory)][string]$Tag,
     [Parameter(Mandatory)][string]$OutputDirectory,
     # The bundle's UpgradeCode, which is how winget matches an installed Burn bundle in ARP. Left empty by
     # default and read back out of Bundle.wxs below, for the same reason the installer hash is computed from
@@ -144,7 +142,7 @@ Tags:
   - agent
   - windows-service
   - devops
-ReleaseNotesUrl: https://github.com/EliorMachlev/JenkinsAsService/releases/tag/$Tag
+ReleaseNotesUrl: https://github.com/EliorMachlev/JenkinsAsService/releases/tag/$Version
 Documentations:
   - DocumentLabel: Documentation
     DocumentUrl: https://jenkinsasservice.machlev.org
