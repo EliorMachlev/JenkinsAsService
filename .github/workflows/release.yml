@@ -388,6 +388,7 @@ jobs:
           arm64-msi: ../../msi/arm64/JenkinsAsService.Installer.msi
           version: ${{ needs.version.outputs.version }}
           output: bundle/
+          preview: ${{ inputs.prerelease == true }}
           sign: 'true'
 
       # Ends the session as soon as nothing is left to sign, and on any failure before that.
@@ -531,18 +532,17 @@ jobs:
 
       # Generated from the artifact itself, so the SHA256 in the manifest cannot disagree with the file that
       # ships. Attached to the release rather than submitted: opening the winget-pkgs PR stays a deliberate act.
-      # Not for a pre-release: the package id is the stable one, so submitting its manifest would offer the
-      # pre-release to every winget user as an upgrade.
+      # A pre-release gets the manifests of the separate .Preview package, so stable users are never offered it.
       - name: Generate winget manifests
-        if: ${{ !inputs.prerelease }}
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease == true }}
         run: |
           $v = $env:VERSION
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/JenkinsAsService_${v}.exe"
-          .github/scripts/New-WingetManifest.ps1 -Version $v -BundlePath "JenkinsAsService_${v}.exe" -InstallerUrl $url -OutputDirectory winget/
+          .github/scripts/New-WingetManifest.ps1 -Version $v -BundlePath "JenkinsAsService_${v}.exe" -InstallerUrl $url -OutputDirectory winget/ -Preview:($env:PRERELEASE -eq 'true')
           Compress-Archive -Path winget/* -DestinationPath "JenkinsAsService_${v}_winget-manifests.zip"
 
       # Two checksum files. SHA256SUMS: every downloadable asset in
@@ -551,14 +551,12 @@ jobs:
       - name: Generate checksums
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          PRERELEASE: ${{ inputs.prerelease == true }}
         run: |
           $v = $env:VERSION
           # Every release asset, in one list. The per-architecture names are GENERATED from the architecture
           # list rather than written out: the failure mode of missing one is a release whose checksum files
           # quietly do not cover an artifact that shipped. Released from the repo root: name = path.
-          $assets = @("JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json")
-          if ($env:PRERELEASE -ne 'true') { $assets += "JenkinsAsService_${v}_winget-manifests.zip" }
+          $assets = @("JenkinsAsService_${v}.exe", "JenkinsAsService_${v}_sbom.json", "JenkinsAsService_${v}_winget-manifests.zip")
           foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
             foreach ($ext in 'msi', '7z', 'cdx.json', 'build.spdx.json', 'syft.spdx3.json', 'msft.spdx3.json') {
               $assets += "JenkinsAsService_${v}_${arch}.${ext}"
@@ -588,15 +586,12 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          PRERELEASE: ${{ inputs.prerelease == true }}
         run: |
           $v = $env:VERSION
           # Every name the checksum file lists (SBOMs and key files included), plus the checksum file.
           $listed = (Get-Content -Raw "JenkinsAsService_${v}_checksums.json" | ConvertFrom-Json).files.PSObject.Properties.Name
           $names = @($listed | Where-Object { $_ -notmatch '/' }) + "JenkinsAsService_${v}_checksums.json"
-          # The bundle and the service SBOM, plus the winget zip, which a pre-release does not have.
-          $single = if ($env:PRERELEASE -eq 'true') { 2 } else { 3 }
-          if ($names.Count -ne $single + 6 * $env:ARCHITECTURES.Split(' ').Count + 3 + 2) {
+          if ($names.Count -ne 3 + 6 * $env:ARCHITECTURES.Split(' ').Count + 3 + 2) {
             throw "The checksum file lists $($names.Count - 1) assets; expected one per release file"
           }
           $missing = @($names | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })

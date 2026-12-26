@@ -35,6 +35,9 @@ env:
   BASELINE_VERSION: 1.0.0
   X86_VERSION: 1.0.2
   BUNDLE_VERSION: 1.0.3
+  # Newer again, for the bundle suite's switch to the preview channel and back.
+  PREVIEW_BUNDLE_VERSION: 1.0.4
+  NEXT_BUNDLE_VERSION: 1.0.5
 
 jobs:
   build:
@@ -300,6 +303,27 @@ jobs:
           version: ${{ env.BUNDLE_VERSION }}
           output: bundle/
 
+      # The channel switch (stable -> preview -> stable) in the bundle suite. Same MSIs: only the bundle's identity
+      # and version are under test, and those are its own.
+      - name: Build preview bundle ${{ env.PREVIEW_BUNDLE_VERSION }}
+        uses: $/.github/actions/build-bundle
+        with:
+          x64-msi: ../../msi/bundle-x64/JenkinsAsService.Installer.msi
+          x86-msi: ../../msi/bundle-x86/JenkinsAsService.Installer.msi
+          arm64-msi: ../../msi/bundle-arm64/JenkinsAsService.Installer.msi
+          version: ${{ env.PREVIEW_BUNDLE_VERSION }}
+          output: bundle-preview/
+          preview: 'true'
+
+      - name: Build next stable bundle ${{ env.NEXT_BUNDLE_VERSION }}
+        uses: $/.github/actions/build-bundle
+        with:
+          x64-msi: ../../msi/bundle-x64/JenkinsAsService.Installer.msi
+          x86-msi: ../../msi/bundle-x86/JenkinsAsService.Installer.msi
+          arm64-msi: ../../msi/bundle-arm64/JenkinsAsService.Installer.msi
+          version: ${{ env.NEXT_BUNDLE_VERSION }}
+          output: bundle-next/
+
       # Every package exists by this point, so the three real-install suites run back to back. They install
       # the SAME product on the SAME machine, so they cannot be split across parallel jobs without either
       # rebuilding every package per job or shipping them between jobs as artifacts - both of which cost more
@@ -351,6 +375,8 @@ jobs:
           -ExpectedArchitecture x64
           -BundleExe (Get-Item bundle/*.exe).FullName
           -BundleVersion $env:BUNDLE_VERSION
+          -PreviewBundleExe (Get-Item bundle-preview/*.exe).FullName
+          -NextStableBundleExe (Get-Item bundle-next/*.exe).FullName
 
       - name: Upload MSI logs on failure
         if: failure() || cancelled()

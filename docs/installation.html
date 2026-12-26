@@ -275,6 +275,7 @@ function Get-PeImageHash([string]$Path) {
       <pre><code>JenkinsAsService_1.16.0.exe -quiet JENKINS_URL=https://ci.example.com:8443 JENKINS_SECRET=...</code></pre>
       <p>Or through winget:</p>
       <pre><code>winget install EliorMachlev.JenkinsAsService</code></pre>
+      <p><strong>Pre-releases</strong> have a winget package of their own, <code>EliorMachlev.JenkinsAsService.Preview</code>, and appear in Installed apps as <em>Jenkins Agent Service Preview</em>. It installs the same service, so it replaces the stable version rather than running beside it, keeping your configuration and secret; a newer stable <code>.exe</code> replaces it in turn. winget keeps you on the channel you installed: a stable user is never offered a pre-release, and a preview user moves to a stable release by installing the stable package.</p>
       <p>The three <code>.msi</code> packages are still published for deployment tools that only speak MSI. They install exactly one architecture and do not select for you.</p>
       <p><strong>Windows on ARM</strong> gets the <em>native</em> ARM64 build. The choice cannot be made from <code>VersionNT64</code>, which Windows on ARM sets just as x64 Windows does; it is made from the machine's real architecture, so an ARM64 machine is never handed the x64 package to run under emulation. If you installed before ARM64 support existed you have exactly that &mdash; the emulated x64 build &mdash; and the next run of the <code>.exe</code> migrates it to native in place.</p>
     </div>
@@ -786,7 +787,7 @@ sc.exe delete Jenkins</code></pre>
           </tr>
           <tr>
             <td><code>JenkinsAsService_1.0.4_winget-manifests.zip</code></td>
-            <td>Generated winget manifests for the release (not attached to a pre-release)</td>
+            <td>Generated winget manifests for the release (for the <code>.Preview</code> package on a pre-release)</td>
           </tr>
           <tr>
             <td><code>JenkinsAsService_1.0.4_sbom.json</code></td>

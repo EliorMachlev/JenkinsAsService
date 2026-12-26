@@ -31,33 +31,31 @@ param(
     [Parameter(Mandatory)][string]$BundlePath,
     [Parameter(Mandatory)][string]$InstallerUrl,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    # The bundle's UpgradeCode, which is how winget matches an installed Burn bundle in ARP. Left empty by
-    # default and read back out of Bundle.wxs below, for the same reason the installer hash is computed from
-    # the artifact rather than passed in: a second copy of the GUID that drifts from the authoring stops
-    # winget recognising the installed package, and every upgrade then fails on a user's machine with
-    # nothing failing in CI. Overridable only for a bundle built from different authoring.
-    [string]$BundleUpgradeCode
+    # A pre-release: the manifests describe the separate preview package, which matches the bundle's preview
+    # name in Bundle.wxs.
+    [switch]$Preview
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if ([string]::IsNullOrWhiteSpace($BundleUpgradeCode)) {
-    $bundleAuthoring = Join-Path $PSScriptRoot '..' |
-        Join-Path -ChildPath '..' |
-        Join-Path -ChildPath 'src' |
-        Join-Path -ChildPath 'JenkinsAsService.Bundle' |
-        Join-Path -ChildPath 'Bundle.wxs'
-    $authored = ([xml](Get-Content -LiteralPath $bundleAuthoring -Raw)).Wix.Bundle.UpgradeCode
-    if ([string]::IsNullOrWhiteSpace($authored)) {
-        throw "No UpgradeCode found in $bundleAuthoring - the manifest cannot be generated without it."
-    }
-    # ARP, and therefore winget, spells it with braces; the WiX authoring does not.
-    $BundleUpgradeCode = '{' + $authored.Trim('{', '}') + '}'
-    Write-Host "  bundle UpgradeCode $BundleUpgradeCode (read from Bundle.wxs)"
-}
+Import-Module (Join-Path $PSScriptRoot 'BundleInfo.psm1') -Force
+
+# winget matches an installed .exe to a package by the name of its Add/Remove Programs key, which for a Burn
+# bundle is the bundle id, new in every build. The UpgradeCode would never match: winget looks that up for MSIs only.
+$bundleId = Get-BundleId -Path $BundlePath
+Write-Host "  bundle id $bundleId"
 
 $packageId = 'EliorMachlev.JenkinsAsService'
+$packageName = 'Jenkins Agent Service'
+$moniker = 'jenkinsasservice'
+$channelNote = ''
+if ($Preview) {
+    $packageId += '.Preview'
+    $packageName += ' Preview'
+    $moniker += '-preview'
+    $channelNote = "`n`n  This is the pre-release channel. It installs the same service as the stable package and replaces it."
+}
 # Pinned rather than tracking the newest: a schema bump can add required fields, and finding that out during
 # a release is the wrong time.
 $manifestVersion = '1.6.0'
@@ -83,7 +81,7 @@ ManifestVersion: $manifestVersion
 "@
 
 # InstallerType: burn - a WiX bundle, which winget understands natively (it knows the -quiet/-norestart and
-# -uninstall switches, and that ARP registration is the bundle's UpgradeCode rather than an MSI ProductCode).
+# -uninstall switches, and that the ARP key is the bundle id rather than an MSI ProductCode).
 # The same file is listed for every architecture because the bundle selects internally; see the note above.
 Write-Manifest -Name "$packageId.installer.yaml" -Content @"
 # yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$manifestVersion.schema.json
@@ -96,7 +94,7 @@ InstallModes:
   - silent
   - silentWithProgress
 UpgradeBehavior: install
-ProductCode: '$BundleUpgradeCode'
+ProductCode: '$bundleId'
 ReleaseDate: $(Get-Date -Format 'yyyy-MM-dd')
 Installers:
   - Architecture: x64
@@ -120,7 +118,7 @@ PackageLocale: en-US
 Publisher: EliorMachlev
 PublisherUrl: https://github.com/EliorMachlev
 PublisherSupportUrl: https://github.com/EliorMachlev/JenkinsAsService/issues
-PackageName: Jenkins Agent Service
+PackageName: $packageName
 PackageUrl: https://github.com/EliorMachlev/JenkinsAsService
 License: BSD-3-Clause
 LicenseUrl: https://github.com/EliorMachlev/JenkinsAsService/blob/main/LICENSE
@@ -134,8 +132,8 @@ Description: |-
 
   The agent secret is protected at rest (TPM, DPAPI, Credential Manager or environment variable), kept off
   the process table and redacted from logs. The service runs under a least-privilege virtual account, and
-  the install folder stays non-writable by the agent identity.
-Moniker: jenkinsasservice
+  the install folder stays non-writable by the agent identity.$channelNote
+Moniker: $moniker
 Tags:
   - jenkins
   - ci

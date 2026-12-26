@@ -61,7 +61,11 @@ param(
     # keeps its chain in an attached container: getting at the embedded packages' ProductVersion means
     # unpacking the .exe, and a wrong value read out of the file version block would be worse than none.
     # This is the rung of the ladder that had no check at all - see the note at the ladder assertion below.
-    [Parameter(Mandatory)][string]$BundleVersion
+    [Parameter(Mandatory)][string]$BundleVersion,
+    # Both or neither: a preview bundle newer than -BundleExe, and a stable one newer than that. With them the
+    # run also switches channel both ways.
+    [string]$PreviewBundleExe,
+    [string]$NextStableBundleExe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,6 +73,29 @@ Set-StrictMode -Version Latest
 
 Import-Module (Join-Path $PSScriptRoot 'MsiQuery.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'MsiTestHelpers.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'BundleInfo.psm1') -Force
+
+if ([bool]$PreviewBundleExe -ne [bool]$NextStableBundleExe) {
+    throw 'Pass -PreviewBundleExe and -NextStableBundleExe together, or neither.'
+}
+
+function Get-RegisteredBundle {
+    # This product's bundles in Add/Remove Programs. Burn is x86, so its keys are normally in the 32-bit view.
+    foreach ($root in 'SOFTWARE\WOW6432Node', 'SOFTWARE') {
+        Get-ChildItem "HKLM:\$root\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
+            Where-Object { $_.GetValue('BundleUpgradeCode') -and $_.GetValue('Publisher') -eq 'EliorMachlev' } |
+            ForEach-Object { [pscustomobject]@{ Id = $_.PSChildName; Name = $_.GetValue('DisplayName') } }
+    }
+}
+
+function Assert-OnlyBundle {
+    # Exactly one entry, and its key is the id New-WingetManifest.ps1 writes as ProductCode: winget matches on it.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Name)
+    $found = @(Get-RegisteredBundle)
+    $listed = ($found | ForEach-Object { "$($_.Name) $($_.Id)" }) -join '; '
+    Assert-That ($found.Count -eq 1 -and $found[0].Id -eq (Get-BundleId -Path $Path) -and $found[0].Name -eq $Name) `
+        "'$Name' is the only bundle listed, under its own bundle id (found: $listed)"
+}
 
 # Where the baseline lands, and therefore what the migration must PRESERVE rather than reset - the same path
 # before and after the bundle runs. It follows the BASELINE's architecture (ProgramFiles6432Folder resolves to
@@ -219,16 +246,40 @@ Assert-That (Test-InstallerSuccess -ExitCode $code) "re-running the bundle succe
 $cfg = Get-InstalledConfig -Path $configPath
 Assert-That ($null -ne $cfg -and $cfg.Secret -eq 'bundle-smoke-secret') `
     "the secret survives re-running the bundle over an identical install"
+Assert-OnlyBundle -Path $BundleExe -Name 'Jenkins Agent Service'
+
+# --------------------------------------------------------------------------------------------------
+# The two channels have different UpgradeCodes and are related only by Bundle.wxs's RelatedBundle. Were that lost,
+# the replaced bundle would stay listed; were the replaced one to remove the MSI, the purge would take the secret.
+$installedBundle = $BundleExe
+if ($PreviewBundleExe) {
+    foreach ($channel in @(
+            @{ Exe = $PreviewBundleExe; Name = 'Jenkins Agent Service Preview'; Log = 'bundle-to-preview' }
+            @{ Exe = $NextStableBundleExe; Name = 'Jenkins Agent Service'; Log = 'bundle-to-stable' })) {
+        Write-Host "`n=== 3b. Switch channel to '$($channel.Name)' ==="
+        $log = Get-MsiLogPath -Name $channel.Log
+        $code = Invoke-InstallerProcess -FilePath $channel.Exe -Arguments @('-quiet', '-norestart', '-log', $log)
+        Assert-InstallerSucceeded -ExitCode $code -LogPath $log -Activity "switch to $($channel.Name)" -TailLines 60
+        $installedBundle = $channel.Exe
+        Assert-OnlyBundle -Path $channel.Exe -Name $channel.Name
+        $cfg = Get-InstalledConfig -Path $configPath
+        Assert-That ($null -ne $cfg -and $cfg.Secret -eq 'bundle-smoke-secret') "the secret survives the channel switch"
+        Assert-That (Test-Path $sentinel) "the data folder survives the channel switch"
+        $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+        Assert-That ($null -ne $service -and $service.Status -eq 'Running') "the service is Running after the channel switch"
+    }
+}
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 4. Uninstall through the bundle ==="
 $uninstallLog = Get-MsiLogPath -Name 'bundle-uninstall'
-$code = Invoke-InstallerProcess -FilePath $BundleExe -Arguments @('-uninstall', '-quiet', '-norestart', '-log', $uninstallLog)
+$code = Invoke-InstallerProcess -FilePath $installedBundle -Arguments @('-uninstall', '-quiet', '-norestart', '-log', $uninstallLog)
 Assert-UninstallClean -ExitCode $code -LogPath $uninstallLog -Activity 'the bundle uninstall'
 Assert-That ($null -eq (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) "service is removed"
 Assert-That (-not (Test-Path $installFolder)) "the install folder is removed"
 Assert-That (-not (Test-Path $dataFolder)) "the data folder is removed"
 Assert-That ($null -eq (Get-InstalledPlatform)) "neither architecture key survives the uninstall"
+Assert-That (@(Get-RegisteredBundle).Count -eq 0) "no bundle is left in Add/Remove Programs"
 
 # --------------------------------------------------------------------------------------------------
 Complete-AssertionReport -Subject 'bundle'

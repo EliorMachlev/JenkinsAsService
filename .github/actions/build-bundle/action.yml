@@ -21,6 +21,11 @@ inputs:
   output:
     description: Output directory for the built .exe.
     required: true
+  preview:
+    description: >-
+      'true' for a pre-release: the bundle gets the preview name and UpgradeCode (see Bundle.wxs).
+    required: false
+    default: 'false'
   sign:
     description: >-
       'true' to Authenticode-sign the Burn engine and the bundle (release.yml, inside a SimplySign session; see src/Signing.targets).
@@ -42,6 +47,7 @@ runs:
         BUNDLE_ARM64_MSI: ${{ inputs.arm64-msi }}
         BUNDLE_VERSION_INPUT: ${{ inputs.version }}
         BUNDLE_OUTPUT: ${{ inputs.output }}
+        BUNDLE_PREVIEW: ${{ inputs.preview }}
         BUNDLE_SIGN: ${{ inputs.sign }}
       run: |
         $arguments = @(
@@ -53,6 +59,7 @@ runs:
           "-p:X86Msi=$env:BUNDLE_X86_MSI"
           "-p:Arm64Msi=$env:BUNDLE_ARM64_MSI"
           "-p:Version=$env:BUNDLE_VERSION_INPUT"
+          "-p:Preview=$env:BUNDLE_PREVIEW"
           "-p:BaseIntermediateOutputPath=obj/bundle-$env:BUNDLE_VERSION_INPUT/"
           '--output', $env:BUNDLE_OUTPUT
         )
