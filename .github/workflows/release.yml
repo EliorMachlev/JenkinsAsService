@@ -242,7 +242,7 @@ jobs:
 
   # Authenticode, the only job with the code-signing environment (required reviewer; main and release tags
   # only), whose secrets are the SimplySign login: CERTUM_USERNAME and CERTUM_OTP_URI (the otpauth:// URI of
-  # the SimplySign activation QR code). It runs what packaging needs and nothing else: WiX (packages restored
+  # the SimplySign activation QR code). It runs no tests, only what packaging needs: WiX (packages restored
   # against the lock files), the wizard check DLL's build, signtool and SimplySign Desktop (pinned, hash and
   # publisher checked). The secrets reach one step, which removes them from its environment before SimplySign
   # starts; the session is opened after the exes are checked and closed once the bundle is signed.
@@ -302,6 +302,13 @@ jobs:
       # the release ships is signed: the three exes (before the MSIs take them), the wizard check DLLs, the
       # MSIs, and the bundle with its Burn engine. CodeSigning.psm1 checks each signature: valid, the pinned
       # certificate, timestamped.
+      # Installed in a step of its own, so msiexec never inherits the login secrets.
+      - name: Install SimplySign Desktop
+        shell: pwsh
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Install-SimplySign
+
       - name: Sign in to SimplySign
         shell: pwsh
         env:
@@ -309,7 +316,6 @@ jobs:
           CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
         run: |
           Import-Module ./.github/scripts/CodeSigning.psm1
-          Install-SimplySign
           Connect-SimplySign
           "JAS_SIGNTOOL=$(Get-SignTool)" >> $env:GITHUB_ENV
 
@@ -364,14 +370,6 @@ jobs:
           -X64Msi (Get-Item msi/x64/*.msi).FullName
           -X86Msi (Get-Item msi/x86/*.msi).FullName
           -Arm64Msi (Get-Item msi/arm64/*.msi).FullName
-
-      # The wizard's check-before-Next DLL, run out of the packages this x64 host can execute (the arm64 one runs
-      # in msi-lifecycle-arm64). Nothing else exercises it: /quiet installs never press Next.
-      - name: Run the wizard check out of the x64 and x86 MSIs
-        shell: pwsh
-        run: >-
-          .github/scripts/Test-WizardCheck.ps1
-          -Msi (Get-Item msi/x64/*.msi).FullName, (Get-Item msi/x86/*.msi).FullName
 
       # The single self-selecting installer, built from the three packages just verified above.
       - name: Build bundle
@@ -451,6 +449,17 @@ jobs:
           Move-Item msi/x86/JenkinsAsService.Installer.msi "JenkinsAsService_${v}_x86.msi"
           Move-Item msi/arm64/JenkinsAsService.Installer.msi "JenkinsAsService_${v}_arm64.msi"
           Move-Item bundle/JenkinsAsService.Bundle.exe "JenkinsAsService_${v}.exe"
+
+      # The wizard's check-before-Next DLL, run out of the signed packages this x64 host can execute (the arm64
+      # one runs in msi-lifecycle-arm64). Nothing else exercises it: /quiet installs never press Next. Here, not in
+      # the sign job, so the DLL never runs while a SimplySign session is open.
+      - name: Run the wizard check out of the x64 and x86 MSIs
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: >-
+          .github/scripts/Test-WizardCheck.ps1
+          -Msi (Get-Item "JenkinsAsService_$($env:VERSION)_x64.msi").FullName, (Get-Item "JenkinsAsService_$($env:VERSION)_x86.msi").FullName
 
       # Every signed file the release ships, checked once more as it will be published.
       - name: Check the Authenticode signatures

@@ -4,7 +4,9 @@
        SignBundleEngine, reattaches it and calls SignBundle. The WiX SDK defines these targets empty in its
        props; this file, imported by the project after them, replaces them. Off by default: only release.yml
        passes SignOutput (the build-msi and build-bundle actions' `sign` input), with a SimplySign session open.
-       The script signs with the certificate pinned in JAS_SIGNING_THUMBPRINT and checks each signature. -->
+       The script signs with the certificate pinned in JAS_SIGNING_THUMBPRINT and checks each signature. Its exit
+       code alone decides: it retries signtool, so a "SignTool Error:" line from a failed attempt must not fail the
+       Exec (IgnoreStandardErrorWarningFormat); a non-zero exit still does. -->
   <PropertyGroup>
     <!-- The cabinets are embedded (MediaTemplate EmbedCab="yes"): the MSI's own signature covers them. -->
     <SignOutputCabs>false</SignOutputCabs>
@@ -13,14 +15,14 @@
   </PropertyGroup>
 
   <Target Name="SignMsi">
-    <Exec Command="$(JasCodeSignCommand) &quot;%(SignMsi.FullPath)&quot;" />
+    <Exec Command="$(JasCodeSignCommand) &quot;%(SignMsi.FullPath)&quot;" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
   <Target Name="SignBundleEngine">
-    <Exec Command="$(JasCodeSignCommand) &quot;%(SignBundleEngine.FullPath)&quot;" />
+    <Exec Command="$(JasCodeSignCommand) &quot;%(SignBundleEngine.FullPath)&quot;" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
   <Target Name="SignBundle">
-    <Exec Command="$(JasCodeSignCommand) &quot;%(SignBundle.FullPath)&quot;" />
+    <Exec Command="$(JasCodeSignCommand) &quot;%(SignBundle.FullPath)&quot;" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 </Project>
