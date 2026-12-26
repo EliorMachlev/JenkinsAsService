@@ -81,11 +81,11 @@ if ([bool]$PreviewBundleExe -ne [bool]$NextStableBundleExe) {
 
 function Get-RegisteredBundle {
     # This product's bundles in Add/Remove Programs. Burn is x86, so its keys are normally in the 32-bit view.
-    foreach ($root in 'SOFTWARE\WOW6432Node', 'SOFTWARE') {
-        Get-ChildItem "HKLM:\$root\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
-            Where-Object { $_.GetValue('BundleUpgradeCode') -and $_.GetValue('Publisher') -eq 'EliorMachlev' } |
-            ForEach-Object { [pscustomobject]@{ Id = $_.PSChildName; Name = $_.GetValue('DisplayName') } }
-    }
+    Get-ChildItem -ErrorAction SilentlyContinue -Path @(
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall') |
+        Where-Object { $_.GetValue('BundleUpgradeCode') -and $_.GetValue('Publisher') -eq 'EliorMachlev' } |
+        ForEach-Object { [pscustomobject]@{ Id = $_.PSChildName; Name = $_.GetValue('DisplayName') } }
 }
 
 function Assert-OnlyBundle {
