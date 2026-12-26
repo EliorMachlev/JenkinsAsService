@@ -179,19 +179,14 @@ function Install-SimplySign {
     Write-Information "SimplySign Desktop $script:SimplySignVersion installed." -InformationAction Continue
 }
 
-function Find-SigningCertificate {
-    param([Parameter(Mandatory)][string]$Thumbprint)
-    Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue | Where-Object {
-        $_.Thumbprint -eq $Thumbprint -and $_.HasPrivateKey -and
-        ($_.EnhancedKeyUsageList.ObjectId -contains $script:CodeSigningEku)
-    } | Select-Object -First 1
-}
-
 function Wait-SigningCertificate {
     param([Parameter(Mandatory)][string]$Thumbprint, [int]$Seconds = 60)
     $deadline = (Get-Date).AddSeconds($Seconds)
     do {
-        $certificate = Find-SigningCertificate -Thumbprint $Thumbprint
+        $certificate = Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue | Where-Object {
+            $_.Thumbprint -eq $Thumbprint -and $_.HasPrivateKey -and
+            ($_.EnhancedKeyUsageList.ObjectId -contains $script:CodeSigningEku)
+        } | Select-Object -First 1
         if ($certificate) { return $certificate }
         Start-Sleep -Seconds 2
     } while ((Get-Date) -lt $deadline)
@@ -302,7 +297,7 @@ function Invoke-CodeSign {
     #>
     param([Parameter(Mandatory)][string[]]$Path)
     $thumbprint = Get-PinnedThumbprint
-    $signtool = if ($env:JAS_SIGNTOOL) { $env:JAS_SIGNTOOL } else { Get-SignTool }
+    $signtool = Get-SignTool
     foreach ($file in $Path) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Nothing to sign at $file." }
     }
@@ -314,7 +309,6 @@ function Invoke-CodeSign {
         Write-Information "signtool failed (exit code $LASTEXITCODE); retrying." -InformationAction Continue
         Start-Sleep -Seconds (15 * $attempt)
     }
-    $global:LASTEXITCODE = 0
     Test-CodeSignature -Path $Path
 }
 
@@ -357,5 +351,5 @@ function Disconnect-SimplySign {
     Write-Information 'SimplySign session ended.' -InformationAction Continue
 }
 
-Export-ModuleMember -Function ConvertFrom-Base32, ConvertFrom-OtpSecret, Get-TotpCode, Get-SignTool, Install-SimplySign,
+Export-ModuleMember -Function ConvertFrom-Base32, ConvertFrom-OtpSecret, Get-TotpCode, Install-SimplySign,
     Connect-SimplySign, Test-CodeSignature, Invoke-CodeSign, Get-PeImageHash, Disconnect-SimplySign

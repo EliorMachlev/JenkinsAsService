@@ -43,8 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      tag: ${{ steps.version.outputs.TAG }}
-      version: ${{ steps.version.outputs.VERSION }}
+      version: ${{ steps.version.outputs.VERSION }}  # also the tag
     steps:
       # Outbound traffic is blocked outside this list: the checkout and the latest-release lookup.
       - name: Harden the runner
@@ -87,9 +86,6 @@ jobs:
             }
             $parts = $latest.Split('.')
             $last = $parts[-1]
-            if ($last -notmatch '^\d+$') {
-              throw "Latest release tag '$latest' does not end in a numeric segment; provide an explicit 'version' input."
-            }
             # Increment the final segment, preserving zero-padding width (e.g. 1.03 -> 1.04).
             $parts[-1] = ([int]$last + 1).ToString().PadLeft($last.Length, '0')
             $version = $parts -join '.'
@@ -102,7 +98,6 @@ jobs:
             throw "Version '$version' is not a dotted numeric version (e.g. 1.15 or 1.0.5)."
           }
           echo "VERSION=$version" >> $env:GITHUB_OUTPUT
-          echo "TAG=$version" >> $env:GITHUB_OUTPUT
 
       # The hand-written notes (changed defaults, anything an upgrade must know), checked before anything is
       # built: the release fails while RELEASE-NOTES.md's Unreleased section still holds notes. The package job
@@ -325,7 +320,6 @@ jobs:
         run: |
           Import-Module ./.github/scripts/CodeSigning.psm1
           Connect-SimplySign
-          "JAS_SIGNTOOL=$(Get-SignTool)" >> $env:GITHUB_ENV
 
       # Signing must change nothing but the signature: the reproduce guide (docs/installation.html#reproduce)
       # compares a rebuilt, unsigned exe with the released one by Get-PeImageHash, so that is checked here.
@@ -537,7 +531,7 @@ jobs:
         uses: $/.github/actions/sboms
         with:
           version: ${{ needs.version.outputs.version }}
-          tag: ${{ needs.version.outputs.tag }}
+          tag: ${{ needs.version.outputs.version }}
           architectures: ${{ env.ARCHITECTURES }}
           cyclonedx: JenkinsAsService_${{ needs.version.outputs.version }}_sbom.json
 
@@ -558,9 +552,8 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:VERSION"
           foreach ($bundle in -split $env:BUNDLES) {
             .github/scripts/New-WingetManifest.ps1 -Version $env:VERSION -BundlePath "$bundle.exe" -InstallerUrl "$url/$bundle.exe" -OutputDirectory "winget/$bundle" -Preview:($bundle -like '*_preview')
             Compress-Archive -Path "winget/$bundle/*" -DestinationPath "${bundle}_winget-manifests.zip"
@@ -743,7 +736,7 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.version }}
           SHA: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
         shell: bash
@@ -794,7 +787,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ inputs.prerelease == true }}  # false on a pushed tag, which has no inputs
         run: |
           shopt -s failglob
