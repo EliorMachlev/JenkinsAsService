@@ -6,6 +6,9 @@
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <OutputType>Bundle</OutputType>
+    <!-- WiX excludes only this build's own obj folder from its **/*.wxl glob. The extension unpacks .wxl files into obj,
+         so a bundle built after others at another version or channel would take theirs in too (WIX0100). -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup>
