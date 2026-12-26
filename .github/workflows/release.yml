@@ -9,6 +9,11 @@ on:
         description: 'Optional explicit version (e.g. 1.05). Leave blank to auto-bump the latest published non-prerelease release by +1.'
         required: false
         type: string
+      prerelease:
+        description: 'Publish as a pre-release: not marked latest, and skipped by the auto-bump, so give the next run an explicit version.'
+        required: false
+        default: false
+        type: boolean
 
 # One release at a time, and never cancelled halfway: a cancelled run can leave a tag with no release.
 concurrency:
@@ -761,8 +766,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease == true }}  # false on a pushed tag, which has no inputs
         run: |
           shopt -s failglob
-          gh release create "$TAG" --verify-tag --generate-notes --notes-file assets/release-notes.md \
+          gh release create "$TAG" --verify-tag --prerelease="$PRERELEASE" --generate-notes --notes-file assets/release-notes.md \
             assets/JenkinsAsService_* assets/SHA256SUMS assets/FINGERPRINT.txt \
             assets/release-signing-key.pem assets/release-allowed-signers.txt

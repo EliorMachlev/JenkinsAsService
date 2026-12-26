@@ -132,6 +132,7 @@
             <ul>
               <li>If provided (e.g. <code>1.05</code>): used verbatim as the release version.</li>
               <li>If omitted: auto-bumps the latest published non-prerelease release by +1 on the final segment, preserving zero-padding (e.g. <code>1.03</code> &rarr; <code>1.04</code>).</li>
+              <li><code>prerelease</code> (off by default): publishes the release as a pre-release, not marked latest. The auto-bump skips pre-releases, so give the run after one an explicit version.</li>
             </ul>
           </li>
         </ul>
