@@ -1,10 +1,9 @@
 name: Release
 
-# The branch decides the kind of release: main publishes stable releases, Preview publishes pre-releases, and
-# nothing else publishes (the version job checks it, and both environments admit only these branches and tags).
+# Manual runs only, and the branch decides the kind of release: main publishes stable releases, Preview publishes
+# pre-releases, and nothing else publishes (the version job checks it, and both environments admit only these
+# two branches). There is no tag trigger: the Tag Creation ruleset lets only the publish job's key create a tag.
 on:
-  push:
-    tags: [ "[0-9]*" ]  # plain versions (1.16), no "v" prefix
   workflow_dispatch:
     inputs:
       version:
@@ -43,7 +42,7 @@ jobs:
       version: ${{ steps.version.outputs.VERSION }}  # also the tag
       prerelease: ${{ steps.channel.outputs.PRERELEASE }}  # 'true' or 'false'
     steps:
-      # Outbound traffic is blocked outside this list: the checkout, the tag's branch check and the latest-release lookup.
+      # Outbound traffic is blocked outside this list: the checkout and the latest-release lookup.
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -56,23 +55,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # Pre-releases come from the Preview branch only, stable releases from main only. A pushed tag is a stable
-      # release, so its commit must be on main.
+      # Pre-releases come from the Preview branch only, stable releases from main only.
       - name: Release channel
         id: channel
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          prerelease=false
           case "$GITHUB_REF" in
-            refs/heads/main) ;;
+            refs/heads/main) prerelease=false ;;
             refs/heads/Preview) prerelease=true ;;
-            refs/tags/*)
-              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
-              if [ "$status" != behind ] && [ "$status" != identical ]; then
-                echo "::error::tag $GITHUB_REF_NAME is not on main ($status); pre-releases are run from the Preview branch"; exit 1
-              fi ;;
             *) echo "::error::$GITHUB_REF cannot release: main publishes releases, Preview publishes pre-releases"; exit 1 ;;
           esac
           echo "PRERELEASE=$prerelease" >> "$GITHUB_OUTPUT"
@@ -81,21 +71,15 @@ jobs:
         id: version
         shell: pwsh
         env:
-          EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
-          REF_NAME: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ($env:EVENT_NAME -eq 'push') {
-            # Triggered by a pushed tag (e.g. 1.16) — the tag is the version.
-            $version = $env:REF_NAME
-          }
-          elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
-            # Manual run with an explicit version override.
+          if (-not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
+            # An explicit version.
             $version = $env:INPUT_VERSION.Trim()
           }
           else {
-            # Manual run, no version given — bump the highest published version by +1. Pre-releases count: a
+            # No version given — bump the highest published version by +1. Pre-releases count: a
             # pre-release and a release never share a number (1.16 pre-release, then 1.17 release).
             $tags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name'
             $listed = $LASTEXITCODE -eq 0
@@ -112,7 +96,7 @@ jobs:
           }
           # Every later step builds file names, MSBuild properties and a release URL from this value, so it
           # must be a plain dotted version (MSI ProductVersion is numeric anyway), which is also the tag: no "v"
-          # prefix, and a tag or input carrying anything else fails here, by name, instead of downstream.
+          # prefix, and an input carrying anything else fails here, by name, instead of downstream.
           if ($version -notmatch '^\d+(\.\d+){1,3}$') {
             throw "Version '$version' is not a dotted numeric version (e.g. 1.15 or 1.0.5)."
           }
@@ -262,8 +246,8 @@ jobs:
           }
           "EXES=$($hashes | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
 
-  # Authenticode, the only job with the code-signing environment (required reviewer; main, Preview and release
-  # tags only), whose secrets are the SimplySign login: CERTUM_USERNAME and CERTUM_OTP_URI (the otpauth:// URI of
+  # Authenticode, the only job with the code-signing environment (required reviewer; main and Preview
+  # only), whose secrets are the SimplySign login: CERTUM_USERNAME and CERTUM_OTP_URI (the otpauth:// URI of
   # the SimplySign activation QR code). It runs no tests, only what packaging needs: WiX (packages restored
   # against the lock files), the wizard check DLL's build, signtool and SimplySign Desktop (pinned, hash and
   # publisher checked). The secrets reach one step, which removes them from its environment before SimplySign
@@ -651,7 +635,7 @@ jobs:
 
   # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
   # the release. No checkout and no build step: it only handles the files the package job produced. The
-  # `release` environment gates it (required reviewer; main, Preview and release tags only). Users verify a download
+  # `release` environment gates it (required reviewer; main and Preview only). Users verify a download
   # with: gh attestation verify <file> --repo EliorMachlev/JenkinsAsService
   #   --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml
   publish:
@@ -661,19 +645,20 @@ jobs:
     timeout-minutes: 15
     environment: release
     permissions:
-      contents: write      # push the signed tag and create the release
+      contents: write      # create the release (the tag is pushed with RELEASE_TAG_KEY)
       id-token: write      # Sigstore signing identity for the attestations
       attestations: write  # store the attestations
     steps:
       # Outbound traffic is blocked outside this list: the artifact (results service, blob storage), the
       # OIDC token, Sigstore's public-good Fulcio and Rekor (the attestation), GitHub's API (attestation
-      # store, tag lookup, release), git over HTTPS (the tag) and the release-asset uploads.
+      # store, tag lookup, release), git over HTTPS (fetch) and SSH (the tag push) and the release-asset uploads.
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
             github.com:443
+            github.com:22
             api.github.com:443
             uploads.github.com:443
             *.actions.githubusercontent.com:443
@@ -743,34 +728,29 @@ jobs:
           if [ ! -s "$BUNDLE" ]; then echo "::error::the attestation bundle is missing"; exit 1; fi
           cp -- "$BUNDLE" "assets/JenkinsAsService_${VERSION}.intoto.jsonl"
 
-      # Signed release tags. A manual run creates an annotated tag on the commit it built (not on whatever
+      # Signed release tags. The run creates an annotated tag on the commit it built (not on whatever
       # main points at by now), signed (SSH signature format) with the same release key as the checksums,
       # whose fingerprint the step above checked; users verify it with docs/release-allowed-signers.txt. The
       # key goes into an ssh-agent through a pipe, never to disk, and the agent is killed on exit. A re-run
       # after a failed publish finds the tag already pushed (Tag Protection refuses to move it) and only
-      # checks it. A tag pushed by hand (the numeric-tag trigger, e.g. 1.16) must be an annotated tag GitHub verifies as
-      # signed by the maintainer's account. GitHub shows a workflow-signed tag as "Unverified" (the key is
+      # checks it. The push uses RELEASE_TAG_KEY, the write deploy key that alone bypasses the Tag Creation
+      # ruleset: it is a secret of this environment, so nobody can create a tag (or a release with a new one)
+      # outside this workflow, admins included. GitHub shows a workflow-signed tag as "Unverified" (the key is
       # on no account); the immutable release's attestation is what GitHub itself checks (gh release verify).
       - name: Create the signed tag
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          TAG_KEY: ${{ secrets.RELEASE_TAG_KEY }}
+          # GitHub's SSH host key (gh api meta --jq '.ssh_keys').
+          GITHUB_HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.version }}
           SHA: ${{ github.sha }}
-          EVENT: ${{ github.event_name }}
         shell: bash
         run: |
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           ref=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq "map(select(.ref == \"refs/tags/$TAG\")) | .[0].object | select(.) | \"\(.type) \(.sha)\"")
-          if [ "$EVENT" = push ]; then
-            read -r type obj <<<"$ref"
-            if [ "$type" != tag ]; then echo "::error::$TAG is not an annotated tag; push it with git tag -s"; exit 1; fi
-            verified=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$obj" --jq '.verification.verified')
-            if [ "$verified" != true ]; then echo "::error::GitHub does not verify the signature of tag $TAG"; exit 1; fi
-            echo "$TAG: annotated, signature verified by GitHub"
-            exit 0
-          fi
           git init -q "$RUNNER_TEMP/tag"
           cd "$RUNNER_TEMP/tag"
           printf 'release %s\n' "$(ssh-keygen -i -m PKCS8 -f "$RUNNER_TEMP/release-signing-key.pem")" > allowed_signers
@@ -794,8 +774,12 @@ jobs:
             -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             tag -s -m "JenkinsAsService $TAG" "$TAG" "$SHA"
           verify
-          # gh hands git the token from GH_TOKEN as a credential; no header is built, so nothing needs masking.
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' push -q "$repo" "refs/tags/$TAG"
+          # Only the deploy key stays in the agent for the push.
+          ssh-add -q -D
+          printf '%s\n' "$TAG_KEY" | ssh-add -q -
+          printf 'github.com %s\n' "$GITHUB_HOST_KEY" > known_hosts
+          GIT_SSH_COMMAND="ssh -F none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$PWD/known_hosts -o GlobalKnownHostsFile=/dev/null" \
+            git push -q "ssh://git@github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG"
           echo "pushed $TAG, signed with the release key"
 
       # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists

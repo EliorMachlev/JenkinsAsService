@@ -2,7 +2,7 @@ name: Dependency Review
 
 on:
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
 
 # A newer push to the same PR supersedes a run still going; runs on main always finish.
 concurrency:

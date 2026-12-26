@@ -2,9 +2,9 @@ name: Semgrep
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   schedule:
     - cron: '38 4 * * 0'
   workflow_dispatch:

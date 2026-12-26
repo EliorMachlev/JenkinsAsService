@@ -732,7 +732,7 @@ sc.exe delete Jenkins</code></pre>
     <h2 id="automated-release">Automated Release</h2>
     <p>The GitHub Actions release workflow (<code>.github/workflows/release.yml</code>):</p>
     <ol>
-      <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag named after the version, with no <code>v</code> (e.g., <code>1.0.4</code>). Run on <code>main</code> it publishes a stable release, on <code>Preview</code> a pre-release; no other branch can release</li>
+      <li>Starts from <em>Run workflow</em> on the Actions tab and creates the tag itself, named after the version, with no <code>v</code> (e.g., <code>1.0.4</code>). Run on <code>main</code> it publishes a stable release, on <code>Preview</code> a pre-release; no other branch can release</li>
       <li>Runs tests, publishes optimized self-contained executables for <strong>x64</strong>, <strong>x86</strong> and <strong>ARM64</strong> (all cross-compiled from the x64 runner)</li>
       <li>Publishes the executables again on a second runner, and Authenticode-signs them only if both builds are byte-identical</li>
       <li>Builds MSI installers for all three architectures via WiX v5, and verifies each really targets the architecture it claims</li>
@@ -742,7 +742,7 @@ sc.exe delete Jenkins</code></pre>
       <li>Generates <code>SHA256SUMS</code> and <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOMs and key files included)</li>
       <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build, signing and packaging jobs never hold a token that can change the repository</li>
       <li>Records signed build provenance for every artifact (GitHub artifact attestations, Sigstore)</li>
-      <li>Signs the checksums file and, for a run started by hand, creates an annotated tag signed with the same release key (a pushed tag must carry a signature GitHub verifies)</li>
+      <li>Signs the checksums file and creates an annotated tag signed with the same release key. Tags cannot be created any other way</li>
       <li>Creates the immutable GitHub Release on that tag, with auto-generated release notes</li>
     </ol>
 
@@ -897,7 +897,7 @@ if (-not $ok) { throw 'Bad signature: do not use these files' }
     <p>A release made by the workflow has an annotated tag signed (SSH signature format) with the same release key. <a href="release-allowed-signers.txt"><code>release-allowed-signers.txt</code></a> holds that key in OpenSSH form; in a clone of the repository:</p>
     <pre data-lang="powershell"><code>git fetch origin tag 1.0.4
 git -c gpg.ssh.allowedSignersFile=docs/release-allowed-signers.txt verify-tag 1.0.4</code></pre>
-    <p>It prints <code>Good "git" signature</code> and fails if the tag was altered or signed by any other key. GitHub shows these tags as <em>Unverified</em>, because the key belongs to no GitHub account; the check above, and <code>gh release verify</code>, are what count. A tag pushed by hand carries the maintainer's own signature, which GitHub shows as <em>Verified</em>. Releases published before signed tags were added have plain tags.</p>
+    <p>It prints <code>Good "git" signature</code> and fails if the tag was altered or signed by any other key. GitHub shows these tags as <em>Unverified</em>, because the key belongs to no GitHub account; the check above, and <code>gh release verify</code>, are what count. Releases published before signed tags were added have plain tags.</p>
 
     <h2 id="service-recovery">Service Recovery (Windows-Level)</h2>
     <p>The MSI installer configures Windows service recovery automatically, via the <code>ConfigureRecovery</code> custom action (re-runnable by hand as <code>JenkinsAsService.exe configure-recovery</code>):</p>
