@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Optional explicit version (e.g. 1.05). Leave blank to auto-bump the latest published non-prerelease release by +1.'
+        description: 'Optional explicit version (e.g. 1.05). Leave blank to auto-bump the highest published version, pre-releases included, by +1.'
         required: false
         type: string
       prerelease:
-        description: 'Publish as a pre-release: not marked latest, and skipped by the auto-bump, so give the next run an explicit version.'
+        description: 'Publish as a pre-release: not marked latest. Its number is used up; the release after it takes the next one.'
         required: false
         default: false
         type: boolean
@@ -77,9 +77,12 @@ jobs:
             $version = $env:INPUT_VERSION.Trim()
           }
           else {
-            # Manual run, no version given — bump the latest published non-prerelease release by +1.
-            $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
-            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($latest)) {
+            # Manual run, no version given — bump the highest published version by +1. Pre-releases count: a
+            # pre-release and a release never share a number (1.16 pre-release, then 1.17 release).
+            $tags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name'
+            $listed = $LASTEXITCODE -eq 0
+            $latest = $tags | Where-Object { $_ -match '^\d+(\.\d+){1,3}$' } | Sort-Object { [version]$_ } | Select-Object -Last 1
+            if (-not $listed -or [string]::IsNullOrWhiteSpace($latest)) {
               throw "Could not determine the latest published release. Provide an explicit 'version' input."
             }
             $parts = $latest.Split('.')
