@@ -15,52 +15,48 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
-# Read-only by default. Only the publish job can write, and it builds nothing: the build job, which runs
-# every build tool and test, never holds a token that can change the repository or sign provenance.
+# Read-only by default. Only the publish job can write, and it builds nothing. The Authenticode login (the
+# code-signing environment's secrets) reaches the sign job alone: no test, restore of the service's packages or
+# SBOM tool runs there, so none of that code shares a runner with the secrets or the signing session.
 permissions:
   contents: read
 
+# The architectures a release ships, in one place. The publish and build-msi steps below are still written out
+# per architecture - a `uses:` step cannot be looped - but everything that only manipulates the RESULTING FILES
+# is driven from this list, so an architecture cannot ship with no 7z archive or go missing from the checksum
+# file. Those are the omissions nothing downstream would notice.
+env:
+  ARCHITECTURES: x64 x86 arm64
+  # The Authenticode certificate (Certum Code Signing 2021 CA, "Open Source Developer Elior Machlev", until
+  # 2027-12-26), by SHA-1 thumbprint: signtool selects it by this, and every signed file must carry it.
+  JAS_SIGNING_THUMBPRINT: B9B889AFCF7E73115B6E29C0117A4AB731B48628
+
 jobs:
-  build:
-    name: Build
-    runs-on: windows-2025
-    timeout-minutes: 30
+  # The version every later job builds and names files with, and the release notes check, before any build.
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       tag: ${{ steps.version.outputs.TAG }}
       version: ${{ steps.version.outputs.VERSION }}
-    # The architectures a release ships, in one place. The publish and build-msi steps below are still
-    # written out per architecture - a `uses:` step cannot be looped - but everything that only manipulates
-    # the RESULTING FILES is driven from this list, so an architecture cannot ship with no 7z archive or go
-    # missing from the checksum file. Those are the omissions nothing downstream would notice.
-    env:
-      ARCHITECTURES: x64 x86 arm64
     steps:
-      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      # Outbound traffic is blocked outside this list: the checkout and the latest-release lookup.
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json  # exact SDK, which the lock files depend on; see build.yml
-
-      - name: Restore
-        run: dotnet restore -p:RestoreLockedMode=true
-
-      - name: Test
-        # Hosted Windows runners are elevated: the foreign-owner tests must really run there, not return early.
-        env:
-          JAS_REQUIRE_ELEVATION: '1'
-        run: dotnet test -c Release --verbosity normal
-
       - name: Set version
         id: version
+        shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
@@ -100,21 +96,54 @@ jobs:
           echo "VERSION=$version" >> $env:GITHUB_OUTPUT
           echo "TAG=$version" >> $env:GITHUB_OUTPUT
 
-      # The hand-written notes (changed defaults, anything an upgrade must know), checked before the packages are
-      # built: the release fails while RELEASE-NOTES.md's Unreleased section still holds notes.
+      # The hand-written notes (changed defaults, anything an upgrade must know), checked before anything is
+      # built: the release fails while RELEASE-NOTES.md's Unreleased section still holds notes. The package job
+      # writes the file again for the release.
       - name: Release notes
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
-        run: |
-          python -I .github/scripts/release_notes.py $env:VERSION release-notes.md
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: python3 -I .github/scripts/release_notes.py "$VERSION" "$RUNNER_TEMP/release-notes.md"
+
+  # Tests, then the three self-contained exes, unsigned. Their SHA-256s are job outputs: the sign job signs
+  # only files with these hashes, and only if the rebuild job got the same ones.
+  build:
+    name: Build & test
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      exes: ${{ steps.exes.outputs.EXES }}
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode is Linux-only.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json  # exact SDK, which the lock files depend on; see build.yml
+
+      - name: Restore
+        run: dotnet restore -p:RestoreLockedMode=true
+
+      - name: Test
+        # Hosted Windows runners are elevated: the foreign-owner tests must really run there, not return early.
+        env:
+          JAS_REQUIRE_ELEVATION: '1'
+        run: dotnet test -c Release --verbosity normal
 
       - name: Publish x64
         uses: $/.github/actions/publish
         with:
           runtime: win-x64
           output: publish/x64/
-          version: ${{ steps.version.outputs.VERSION }}
+          version: ${{ needs.version.outputs.version }}
           build-record: build-records/win-x64.json
 
       - name: Publish x86
@@ -122,7 +151,7 @@ jobs:
         with:
           runtime: win-x86
           output: publish/x86/
-          version: ${{ steps.version.outputs.VERSION }}
+          version: ${{ needs.version.outputs.version }}
           build-record: build-records/win-x86.json
 
       # Cross-compiled from the x64 runner - crossgen2 targets win-arm64 from an x64 host, so the native
@@ -132,32 +161,205 @@ jobs:
         with:
           runtime: win-arm64
           output: publish/arm64/
-          version: ${{ steps.version.outputs.VERSION }}
+          version: ${{ needs.version.outputs.version }}
           build-record: build-records/win-arm64.json
+
+      - name: Hash the executables
+        id: exes
+        shell: pwsh
+        run: |
+          $hashes = [ordered]@{}
+          foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
+            $hashes[$arch] = (Get-FileHash -Algorithm SHA256 -LiteralPath "publish/$arch/JenkinsAsService.exe").Hash
+          }
+          "EXES=$($hashes | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload the unsigned build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            publish/
+            build-records/
+
+  # The same three exes again, on a second runner, from the same commit and version. The builds are
+  # reproducible (docs/installation.html#reproduce), so the hashes must match the build job's; a runner or
+  # dependency tampered with on one side alone cannot get its exe signed.
+  rebuild:
+    name: Independent rebuild
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      exes: ${{ steps.exes.outputs.EXES }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Publish x64
+        uses: $/.github/actions/publish
+        with:
+          runtime: win-x64
+          output: publish/x64/
+          version: ${{ needs.version.outputs.version }}
+
+      - name: Publish x86
+        uses: $/.github/actions/publish
+        with:
+          runtime: win-x86
+          output: publish/x86/
+          version: ${{ needs.version.outputs.version }}
+
+      - name: Publish arm64
+        uses: $/.github/actions/publish
+        with:
+          runtime: win-arm64
+          output: publish/arm64/
+          version: ${{ needs.version.outputs.version }}
+
+      - name: Hash the executables
+        id: exes
+        shell: pwsh
+        run: |
+          $hashes = [ordered]@{}
+          foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
+            $hashes[$arch] = (Get-FileHash -Algorithm SHA256 -LiteralPath "publish/$arch/JenkinsAsService.exe").Hash
+          }
+          "EXES=$($hashes | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+
+  # Authenticode, the only job with the code-signing environment (required reviewer; main and release tags
+  # only), whose secrets are the SimplySign login: CERTUM_USERNAME and CERTUM_OTP_URI (the otpauth:// URI of
+  # the SimplySign activation QR code). It runs no tests, only what packaging needs: WiX (packages restored
+  # against the lock files), the wizard check DLL's build, signtool and SimplySign Desktop (pinned, hash and
+  # publisher checked). The secrets reach one step, which removes them from its environment before SimplySign
+  # starts; the session is opened after the exes are checked and closed once the bundle is signed.
+  sign:
+    name: Authenticode sign
+    needs: [version, build, rebuild]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: code-signing
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Download the unsigned build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: .
+
+      # Signed only if both builds produced the same exe, and the downloaded file is that exe.
+      - name: Check the executables against both builds
+        shell: pwsh
+        env:
+          BUILT: ${{ needs.build.outputs.exes }}
+          REBUILT: ${{ needs.rebuild.outputs.exes }}
+        run: |
+          $built = $env:BUILT | ConvertFrom-Json -AsHashtable
+          $rebuilt = $env:REBUILT | ConvertFrom-Json -AsHashtable
+          foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "publish/$arch/JenkinsAsService.exe").Hash
+            if (-not $built[$arch] -or $built[$arch] -ne $rebuilt[$arch]) {
+              throw "${arch}: the build ($($built[$arch])) and the independent rebuild ($($rebuilt[$arch])) differ; nothing is signed."
+            }
+            if ($hash -ne $built[$arch]) { throw "${arch}: the downloaded exe ($hash) is not the one the build job hashed." }
+            Write-Output "${arch}: $hash, identical in both builds"
+          }
+
+      - name: Restore the packaging projects
+        run: |
+          dotnet restore src/JenkinsAsService.Installer -p:RestoreLockedMode=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet restore src/JenkinsAsService.Bundle -p:RestoreLockedMode=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # SimplySign Desktop maps the cloud-held key into the certificate store while signed in. Every program
+      # the release ships is signed: the three exes (before the MSIs take them), the wizard check DLLs, the
+      # MSIs, and the bundle with its Burn engine. CodeSigning.psm1 checks each signature: valid, the pinned
+      # certificate, timestamped.
+      # Installed in a step of its own, so msiexec never inherits the login secrets.
+      - name: Install SimplySign Desktop
+        shell: pwsh
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Install-SimplySign
+
+      - name: Sign in to SimplySign
+        shell: pwsh
+        env:
+          CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Connect-SimplySign
+          "JAS_SIGNTOOL=$(Get-SignTool)" >> $env:GITHUB_ENV
+
+      # Signing must change nothing but the signature: the reproduce guide (docs/installation.html#reproduce)
+      # compares a rebuilt, unsigned exe with the released one by Get-PeImageHash, so that is checked here.
+      - name: Sign the executables
+        shell: pwsh
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          $exes = foreach ($arch in $env:ARCHITECTURES.Split(' ')) { "publish/$arch/JenkinsAsService.exe" }
+          $before = foreach ($exe in $exes) { Get-PeImageHash $exe }
+          .github/scripts/Invoke-CodeSign.ps1 -Path $exes
+          for ($i = 0; $i -lt $exes.Count; $i++) {
+            $after = Get-PeImageHash $exes[$i]
+            if ($after -ne $before[$i]) { throw "$($exes[$i]): the image hash changed from $($before[$i]) to $after in signing." }
+            Write-Output "$($exes[$i]): image SHA-256 $after, unchanged by signing"
+          }
 
       - name: Build MSI x64
         uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x64/
           platform: x64
-          version: ${{ steps.version.outputs.VERSION }}
+          version: ${{ needs.version.outputs.version }}
           output: msi/x64/
+          sign: 'true'
 
       - name: Build MSI x86
         uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/x86/
           platform: x86
-          version: ${{ steps.version.outputs.VERSION }}
+          version: ${{ needs.version.outputs.version }}
           output: msi/x86/
+          sign: 'true'
 
       - name: Build MSI arm64
         uses: $/.github/actions/build-msi
         with:
           publish-dir: ../../publish/arm64/
           platform: arm64
-          version: ${{ steps.version.outputs.VERSION }}
+          version: ${{ needs.version.outputs.version }}
           output: msi/arm64/
+          sign: 'true'
 
       # Every release to date shipped an x86 package that was really the x64 one, because nothing ever
       # checked. Verified before the packages are renamed and published.
@@ -169,28 +371,78 @@ jobs:
           -X86Msi (Get-Item msi/x86/*.msi).FullName
           -Arm64Msi (Get-Item msi/arm64/*.msi).FullName
 
-      # The wizard's check-before-Next DLL, run out of the packages this x64 host can execute (the arm64 one runs
-      # in msi-lifecycle-arm64). Nothing else exercises it: /quiet installs never press Next.
-      - name: Run the wizard check out of the x64 and x86 MSIs
-        shell: pwsh
-        run: >-
-          .github/scripts/Test-WizardCheck.ps1
-          -Msi (Get-Item msi/x64/*.msi).FullName, (Get-Item msi/x86/*.msi).FullName
-
-      # The single self-selecting installer, built from the three packages just verified above. Built BEFORE
-      # the rename, because the bundle project takes the paths the build-msi action produced.
+      # The single self-selecting installer, built from the three packages just verified above.
       - name: Build bundle
         uses: $/.github/actions/build-bundle
         with:
           x64-msi: ../../msi/x64/JenkinsAsService.Installer.msi
           x86-msi: ../../msi/x86/JenkinsAsService.Installer.msi
           arm64-msi: ../../msi/arm64/JenkinsAsService.Installer.msi
-          version: ${{ steps.version.outputs.VERSION }}
+          version: ${{ needs.version.outputs.version }}
           output: bundle/
+          sign: 'true'
+
+      # Ends the session as soon as nothing is left to sign, and on any failure before that.
+      - name: Sign out of SimplySign
+        if: always()
+        shell: pwsh
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Disconnect-SimplySign
+
+      - name: Upload the signed build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            publish/
+            build-records/
+            msi/
+            bundle/
+
+  # Everything that only describes, archives or checksums the signed files. No signing secret, no session.
+  package:
+    name: Package
+    needs: [version, sign]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # dotnet-CycloneDX reads the project's resolved packages.
+      - name: Restore
+        run: dotnet restore -p:RestoreLockedMode=true
+
+      - name: Download the signed build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: .
+
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python -I .github/scripts/release_notes.py $env:VERSION release-notes.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Rename installer files
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           $v = $env:VERSION
           Move-Item msi/x64/JenkinsAsService.Installer.msi "JenkinsAsService_${v}_x64.msi"
@@ -198,9 +450,35 @@ jobs:
           Move-Item msi/arm64/JenkinsAsService.Installer.msi "JenkinsAsService_${v}_arm64.msi"
           Move-Item bundle/JenkinsAsService.Bundle.exe "JenkinsAsService_${v}.exe"
 
+      # The wizard's check-before-Next DLL, run out of the signed packages this x64 host can execute (the arm64
+      # one runs in msi-lifecycle-arm64). Nothing else exercises it: /quiet installs never press Next. Here, not in
+      # the sign job, so the DLL never runs while a SimplySign session is open.
+      - name: Run the wizard check out of the x64 and x86 MSIs
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: >-
+          .github/scripts/Test-WizardCheck.ps1
+          -Msi (Get-Item "JenkinsAsService_$($env:VERSION)_x64.msi").FullName, (Get-Item "JenkinsAsService_$($env:VERSION)_x86.msi").FullName
+
+      # Every signed file the release ships, checked once more as it will be published.
+      - name: Check the Authenticode signatures
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $v = $env:VERSION
+          $files = @("JenkinsAsService_${v}.exe")
+          foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
+            $files += "JenkinsAsService_${v}_${arch}.msi", "publish/$arch/JenkinsAsService.exe"
+          }
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Test-CodeSignature -Path $files
+          Write-Output "Signed by $env:JAS_SIGNING_THUMBPRINT, timestamped: $($files -join ', ')"
+
       - name: Generate SBOM (CycloneDX)
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           $v = $env:VERSION
           dotnet tool restore  # CycloneDX version lives in .config/dotnet-tools.json
@@ -213,7 +491,7 @@ jobs:
       # the published SHA256 checksums already cover integrity, which is what that was standing in for.
       - name: Create 7z archives
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           $v = $env:VERSION
           foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
@@ -229,10 +507,10 @@ jobs:
       - name: Write the SBOMs
         uses: $/.github/actions/sboms
         with:
-          version: ${{ steps.version.outputs.VERSION }}
-          tag: ${{ steps.version.outputs.TAG }}
+          version: ${{ needs.version.outputs.version }}
+          tag: ${{ needs.version.outputs.tag }}
           architectures: ${{ env.ARCHITECTURES }}
-          cyclonedx: JenkinsAsService_${{ steps.version.outputs.VERSION }}_sbom.json
+          cyclonedx: JenkinsAsService_${{ needs.version.outputs.version }}_sbom.json
 
       # The release key files: the public key, its OpenSSH form for `git
       # verify-tag`, and its fingerprint (the SHA-256 of the DER key), written only once check_signing_key.py
@@ -248,8 +526,8 @@ jobs:
       - name: Generate winget manifests
         shell: pwsh
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
-          TAG: ${{ steps.version.outputs.TAG }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           $v = $env:VERSION
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/JenkinsAsService_${v}.exe"
@@ -261,7 +539,7 @@ jobs:
       # and the loose payload; the publish job signs it, so that one signature covers everything.
       - name: Generate checksums
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           $v = $env:VERSION
           # Every release asset, in one list. The per-architecture names are GENERATED from the architecture
@@ -296,7 +574,7 @@ jobs:
       - name: Check release assets
         shell: pwsh
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           $v = $env:VERSION
           # Every name the checksum file lists (SBOMs and key files included), plus the checksum file.
@@ -316,22 +594,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: |
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}.exe
-            JenkinsAsService_${{ steps.version.outputs.VERSION }}_*
+            JenkinsAsService_${{ needs.version.outputs.version }}.exe
+            JenkinsAsService_${{ needs.version.outputs.version }}_*
             SHA256SUMS
             FINGERPRINT.txt
             release-signing-key.pem
             release-allowed-signers.txt
             release-notes.md
 
+
   # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
-  # the release. No checkout and no build step: it only handles the files the build job produced. The
+  # the release. No checkout and no build step: it only handles the files the package job produced. The
   # `release` environment gates it (required reviewer, tag/main deployment rule). Users verify a download
   # with: gh attestation verify <file> --repo EliorMachlev/JenkinsAsService
   #   --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml
   publish:
     name: Attest & Publish
-    needs: build
+    needs: [version, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
@@ -412,7 +691,7 @@ jobs:
       - name: Provenance file
         env:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         shell: bash
         run: |
           if [ ! -s "$BUNDLE" ]; then echo "::error::the attestation bundle is missing"; exit 1; fi
@@ -430,7 +709,7 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.build.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
           SHA: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
         shell: bash
@@ -474,14 +753,14 @@ jobs:
           echo "pushed $TAG, signed with the release key"
 
       # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists
-      # by now (step above), so the release cannot create an unsigned one. Every asset the build job
+      # by now (step above), so the release cannot create an unsigned one. Every asset the package job
       # uploaded is published, with the signature and the provenance file, nothing else; release-notes.md
       # (not an asset) goes above the generated notes.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.build.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           shopt -s failglob
           gh release create "$TAG" --verify-tag --generate-notes --notes-file assets/release-notes.md \

@@ -21,6 +21,11 @@ inputs:
   output:
     description: Output directory for the built .exe.
     required: true
+  sign:
+    description: >-
+      'true' to Authenticode-sign the Burn engine and the bundle (release.yml, inside a SimplySign session; see src/Signing.targets).
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -37,6 +42,7 @@ runs:
         BUNDLE_ARM64_MSI: ${{ inputs.arm64-msi }}
         BUNDLE_VERSION_INPUT: ${{ inputs.version }}
         BUNDLE_OUTPUT: ${{ inputs.output }}
+        BUNDLE_SIGN: ${{ inputs.sign }}
       run: |
         $arguments = @(
           'build', 'src/JenkinsAsService.Bundle'
@@ -50,4 +56,5 @@ runs:
           "-p:BaseIntermediateOutputPath=obj/bundle-$env:BUNDLE_VERSION_INPUT/"
           '--output', $env:BUNDLE_OUTPUT
         )
+        if ($env:BUNDLE_SIGN -eq 'true') { $arguments += '-p:SignOutput=true' }
         dotnet @arguments

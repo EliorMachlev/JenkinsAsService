@@ -142,7 +142,7 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
     </ul>
 
     <h3 id="reproduce">Reproducing a release</h3>
-    <p>The same commit, SDK and flags give a byte-identical <code>JenkinsAsService.exe</code> for each architecture: <code>Deterministic</code>, <code>ContinuousIntegrationBuild</code> (source paths mapped to <code>/_/</code>, so the checkout folder does not matter), SourceLink (the commit is stamped, not the build time), embedded PDB and locked restore. This was checked by publishing all three architectures on two separate runners, one from a different folder with <code>GITHUB_ACTIONS</code> unset and the property passed by hand, as below: every hash matched. What does not reproduce is the packaging around the exe: an MSI carries a fresh package code and timestamps, and a 7z archive stores file times, so compare the exe, not the MSI or the archive.</p>
+    <p>The same commit, SDK and flags give a byte-identical <code>JenkinsAsService.exe</code> for each architecture: <code>Deterministic</code>, <code>ContinuousIntegrationBuild</code> (source paths mapped to <code>/_/</code>, so the checkout folder does not matter), SourceLink (the commit is stamped, not the build time), embedded PDB and locked restore. This was checked by publishing all three architectures on two separate runners, one from a different folder with <code>GITHUB_ACTIONS</code> unset and the property passed by hand, as below: every hash matched. What does not reproduce is the packaging around the exe: an MSI carries a fresh package code and timestamps, and a 7z archive stores file times, so compare the exe, not the MSI or the archive. Releases are Authenticode-signed, and signing appends the signature to the exe and records it in the header, so the comparison leaves those out: <code>Get-PeImageHash</code> below hashes the program without its signature, giving the same value for the rebuilt, unsigned exe and the released, signed one (and for an unsigned release). The release build checks that signing leaves this hash unchanged.</p>
     <p>To check a release (one that ships <code>JenkinsAsService_&lt;v&gt;_&lt;arch&gt;.build.spdx.json</code>, which names the SDK it was built with), on Windows with Git and 7-Zip:</p>
     <pre data-lang="powershell"><code>$v = '1.16'; $arch = 'x64'   # the release tag is the bare version
 gh release download $v --repo EliorMachlev/JenkinsAsService `
@@ -168,8 +168,24 @@ Push-Location src-$v
 Pop-Location
 
 7z e "JenkinsAsService_${v}_${arch}.7z" JenkinsAsService.exe "-oreleased-$arch" | Out-Null
-(Get-FileHash -ErrorAction Stop "released-$arch\JenkinsAsService.exe").Hash -eq (Get-FileHash -ErrorAction Stop "rebuilt-$arch\JenkinsAsService.exe").Hash</code></pre>
-    <p><code>True</code> means the published exe is exactly what that commit builds. <code>-p:ContinuousIntegrationBuild=true</code> stands in for CI, where the project sets it from <code>GITHUB_ACTIONS</code>; the other flags are the publish action&rsquo;s, listed above. <code>win-x86</code> and <code>win-arm64</code> build on an x64 machine too. The build view also lists the runtime and host packs, with versions, that the release&rsquo;s restore used; the lock file pins the rest.</p>
+# The exe without its Authenticode signature: signing changes only the header checksum and the
+# certificate-table entry, and appends the table after zero-padding the file to 8 bytes.
+function Get-PeImageHash([string]$Path) {
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550) { throw "$Path is not a PE file." }
+    $optional = $pe + 24
+    $security = $optional + $(if ([BitConverter]::ToUInt16($bytes, $optional) -eq 0x20B) { 144 } else { 128 })
+    $table = [BitConverter]::ToInt32($bytes, $security)
+    $length = if ($table -gt 0) { $table } else { $bytes.Length }
+    $image = New-Object byte[] ([Math]::Ceiling($length / 8) * 8)
+    [Array]::Copy($bytes, $image, $length)
+    [Array]::Clear($image, $optional + 64, 4)
+    [Array]::Clear($image, $security, 8)
+    [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($image)) -replace '-'
+}
+(Get-PeImageHash "released-$arch\JenkinsAsService.exe") -eq (Get-PeImageHash "rebuilt-$arch\JenkinsAsService.exe")</code></pre>
+    <p><code>True</code> means the published exe is exactly what that commit builds, signature aside. <code>Get-AuthenticodeSignature</code> on the released exe shows who signed it. <code>-p:ContinuousIntegrationBuild=true</code> stands in for CI, where the project sets it from <code>GITHUB_ACTIONS</code>; the other flags are the publish action&rsquo;s, listed above. <code>win-x86</code> and <code>win-arm64</code> build on an x64 machine too. The build view also lists the runtime and host packs, with versions, that the release&rsquo;s restore used; the lock file pins the rest.</p>
 
     <h2 id="nuget-dependencies">NuGet Dependencies</h2>
 
@@ -717,12 +733,13 @@ sc.exe delete Jenkins</code></pre>
     <ol>
       <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag named after the version, with no <code>v</code> (e.g., <code>1.0.4</code>)</li>
       <li>Runs tests, publishes optimized self-contained executables for <strong>x64</strong>, <strong>x86</strong> and <strong>ARM64</strong> (all cross-compiled from the x64 runner)</li>
+      <li>Publishes the executables again on a second runner, and Authenticode-signs them only if both builds are byte-identical</li>
       <li>Builds MSI installers for all three architectures via WiX v5, and verifies each really targets the architecture it claims</li>
       <li>Builds the self-selecting <code>.exe</code> installer, which embeds all three</li>
       <li>Creates <code>.7z</code> (LZMA2, max compression) archives</li>
       <li>Generates a CycloneDX SBOM for the service project, and per architecture four SBOMs of the release files: CycloneDX 1.6 and SPDX 3.0.1 from Syft, SPDX 3.0 from Microsoft&rsquo;s SBOM tool, and an SPDX 2.3 build view (the locked NuGet packages, the .NET packs and SDK, WiX and the commit the files were built from), each validated</li>
       <li>Generates <code>SHA256SUMS</code> and <code>checksums.json</code> with SHA256 hashes for all artifacts (SBOMs and key files included)</li>
-      <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build job never holds a token that can change the repository</li>
+      <li>Hands the files to a separate publish job, the only one with a write token, gated by the <code>release</code> environment. The build, signing and packaging jobs never hold a token that can change the repository</li>
       <li>Records signed build provenance for every artifact (GitHub artifact attestations, Sigstore)</li>
       <li>Signs the checksums file and, for a run started by hand, creates an annotated tag signed with the same release key (a pushed tag must carry a signature GitHub verifies)</li>
       <li>Creates the immutable GitHub Release on that tag, with auto-generated release notes</li>
@@ -843,6 +860,10 @@ gh attestation verify JenkinsAsService_1.0.4.exe `
     <pre data-lang="powershell"><code>gh release verify 1.0.4 --repo EliorMachlev/JenkinsAsService
 gh release verify-asset 1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>
     <p>The first prints the tag's commit and every asset's digest; the second fails unless the file is one of that release's assets, unchanged. A few of the earliest releases predate immutable releases and have no release attestation.</p>
+    <h4 id="verify-authenticode">The Authenticode signature</h4>
+    <p>The exes, MSIs and the bundle are Authenticode-signed with the project&rsquo;s Certum Open Source Developer certificate and timestamped, so Windows shows the publisher when you run them. Check one in PowerShell:</p>
+    <pre data-lang="powershell"><code>Get-AuthenticodeSignature JenkinsAsService_1.0.4.exe | Format-List Status, SignerCertificate, TimeStamperCertificate</code></pre>
+    <p><code>Status</code> must be <code>Valid</code> and the signer <code>CN=Open Source Developer Elior Machlev</code>, thumbprint <code>B9B889AFCF7E73115B6E29C0117A4AB731B48628</code>. Releases built before signing was added are unsigned; the attestation and checksums above cover them.</p>
     <h4 id="verify-signature">Without the GitHub CLI: the signed checksums</h4>
     <p>The checksums file lists the SHA-256 of every asset, and <code>JenkinsAsService_&lt;version&gt;_checksums.json.sig</code> is an ECDSA P-256 / SHA-256 signature over it, made by the release workflow with a key that never leaves the repository's <code>release</code> environment. The public key is <a href="release-signing-key.pem"><code>release-signing-key.pem</code></a> (also in the repository under <code>docs/</code>); its SHA-256 fingerprint (of the DER public key) is:</p>
     <pre><code>d43cf7b509316402ffb237ae755781af8af29c6dd9588196662728f28c61bbe1</code></pre>
