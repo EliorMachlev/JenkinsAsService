@@ -16,7 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 # Read-only by default. Only the publish job can write, and it builds nothing: the build job, which runs
-# every build tool and test, never holds a token that can change the repository or sign provenance.
+# every build tool and test, never holds a token that can change the repository or sign provenance. It does
+# Authenticode-sign what it builds (code-signing environment), which is a signature on the files, not a token.
 permissions:
   contents: read
 
@@ -24,7 +25,10 @@ jobs:
   build:
     name: Build
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
+    # The SimplySign login for Authenticode signing: secrets CERTUM_USERNAME and CERTUM_OTP_URI (the otpauth://
+    # URI of the SimplySign activation QR code). Its deployment rule admits main and release tags only.
+    environment: code-signing
     outputs:
       tag: ${{ steps.version.outputs.TAG }}
       version: ${{ steps.version.outputs.VERSION }}
@@ -34,6 +38,9 @@ jobs:
     # missing from the checksum file. Those are the omissions nothing downstream would notice.
     env:
       ARCHITECTURES: x64 x86 arm64
+      # The Authenticode certificate (Certum Code Signing 2021 CA, "Open Source Developer Elior Machlev", until
+      # 2027-12-26), by SHA-1 thumbprint: signtool selects it by this, and every signed file must carry it.
+      JAS_SIGNING_THUMBPRINT: B9B889AFCF7E73115B6E29C0117A4AB731B48628
     steps:
       # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
       - name: Harden the runner
@@ -135,6 +142,37 @@ jobs:
           version: ${{ steps.version.outputs.VERSION }}
           build-record: build-records/win-arm64.json
 
+      # Authenticode. SimplySign Desktop maps the cloud-held key into the certificate store while signed in;
+      # the session is opened only here, after tests and publishing, and closed once the bundle is signed.
+      # Every program the release ships is signed: the three exes (before the MSIs and 7z archives take them),
+      # the wizard check DLLs, the MSIs, and the bundle with its Burn engine. CodeSigning.psm1 checks each
+      # signature: valid, the pinned certificate, timestamped.
+      - name: Sign in to SimplySign
+        shell: pwsh
+        env:
+          CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Install-SimplySign
+          Connect-SimplySign
+          "JAS_SIGNTOOL=$(Get-SignTool)" >> $env:GITHUB_ENV
+
+      # Signing must change nothing but the signature: the reproduce guide (docs/installation.html#reproduce)
+      # compares a rebuilt, unsigned exe with the released one by Get-PeImageHash, so that is checked here.
+      - name: Sign the executables
+        shell: pwsh
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          $exes = foreach ($arch in $env:ARCHITECTURES.Split(' ')) { "publish/$arch/JenkinsAsService.exe" }
+          $before = foreach ($exe in $exes) { Get-PeImageHash $exe }
+          .github/scripts/Invoke-CodeSign.ps1 -Path $exes
+          for ($i = 0; $i -lt $exes.Count; $i++) {
+            $after = Get-PeImageHash $exes[$i]
+            if ($after -ne $before[$i]) { throw "$($exes[$i]): the image hash changed from $($before[$i]) to $after in signing." }
+            Write-Output "$($exes[$i]): image SHA-256 $after, unchanged by signing"
+          }
+
       - name: Build MSI x64
         uses: $/.github/actions/build-msi
         with:
@@ -142,6 +180,7 @@ jobs:
           platform: x64
           version: ${{ steps.version.outputs.VERSION }}
           output: msi/x64/
+          sign: 'true'
 
       - name: Build MSI x86
         uses: $/.github/actions/build-msi
@@ -150,6 +189,7 @@ jobs:
           platform: x86
           version: ${{ steps.version.outputs.VERSION }}
           output: msi/x86/
+          sign: 'true'
 
       - name: Build MSI arm64
         uses: $/.github/actions/build-msi
@@ -158,6 +198,7 @@ jobs:
           platform: arm64
           version: ${{ steps.version.outputs.VERSION }}
           output: msi/arm64/
+          sign: 'true'
 
       # Every release to date shipped an x86 package that was really the x64 one, because nothing ever
       # checked. Verified before the packages are renamed and published.
@@ -187,6 +228,15 @@ jobs:
           arm64-msi: ../../msi/arm64/JenkinsAsService.Installer.msi
           version: ${{ steps.version.outputs.VERSION }}
           output: bundle/
+          sign: 'true'
+
+      # Ends the session as soon as nothing is left to sign, and on any failure before that.
+      - name: Sign out of SimplySign
+        if: always()
+        shell: pwsh
+        run: |
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Disconnect-SimplySign
 
       - name: Rename installer files
         env:
@@ -197,6 +247,22 @@ jobs:
           Move-Item msi/x86/JenkinsAsService.Installer.msi "JenkinsAsService_${v}_x86.msi"
           Move-Item msi/arm64/JenkinsAsService.Installer.msi "JenkinsAsService_${v}_arm64.msi"
           Move-Item bundle/JenkinsAsService.Bundle.exe "JenkinsAsService_${v}.exe"
+
+      # Every signed file the release ships, checked once more as it will be published (the bundle after WiX
+      # reattached its engine).
+      - name: Check the Authenticode signatures
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          $v = $env:VERSION
+          $files = @("JenkinsAsService_${v}.exe")
+          foreach ($arch in $env:ARCHITECTURES.Split(' ')) {
+            $files += "JenkinsAsService_${v}_${arch}.msi", "publish/$arch/JenkinsAsService.exe"
+          }
+          Import-Module ./.github/scripts/CodeSigning.psm1
+          Test-CodeSignature -Path $files
+          Write-Output "Signed by $env:JAS_SIGNING_THUMBPRINT, timestamped: $($files -join ', ')"
 
       - name: Generate SBOM (CycloneDX)
         env:

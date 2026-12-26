@@ -23,4 +23,7 @@
     <PackageReference Include="WixToolset.BootstrapperApplications.wixext" Version="5.0.2" />
   </ItemGroup>
 
+  <!-- Authenticode signing hooks, used only when the release passes -p:SignOutput=true. -->
+  <Import Project="..\Signing.targets" />
+
 </Project>

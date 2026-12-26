@@ -20,6 +20,11 @@ inputs:
   output:
     description: Output directory for the built .msi.
     required: true
+  sign:
+    description: >-
+      'true' to Authenticode-sign the wizard check DLL and the MSI (release.yml, inside a SimplySign session; see src/Signing.targets).
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -46,6 +51,17 @@ runs:
           -p:Configuration=Release "-p:Platform=$platform"
         if ($LASTEXITCODE -ne 0) { throw "The wizard check DLL failed to build for $platform (exit $LASTEXITCODE)." }
 
+    # Signed before the MSI embeds it. A custom action DLL is extracted and loaded at install time, where an
+    # unsigned one is what application control policies and antivirus heuristics single out.
+    - name: Sign wizard check DLL ${{ inputs.platform }}
+      if: inputs.sign == 'true'
+      shell: pwsh
+      env:
+        MSI_PLATFORM: ${{ inputs.platform }}
+      run: |
+        $platform = @{ x64 = 'x64'; x86 = 'Win32'; arm64 = 'ARM64' }[$env:MSI_PLATFORM]
+        .github/scripts/Invoke-CodeSign.ps1 -Path "src/JenkinsAsService.WizardCheck/bin/$platform/Release/JasWizardCheck.dll"
+
     - name: Build MSI ${{ inputs.platform }} ${{ inputs.version }}
       shell: pwsh
       # Inputs reach the script through env, never as ${{ }} expressions inside run (see the publish action:
@@ -55,6 +71,7 @@ runs:
         MSI_PLATFORM: ${{ inputs.platform }}
         MSI_VERSION: ${{ inputs.version }}
         MSI_OUTPUT: ${{ inputs.output }}
+        MSI_SIGN: ${{ inputs.sign }}
       # The intermediate directory is derived, never passed in: unique per platform+version by construction.
       run: |
         $arguments = @(
@@ -68,4 +85,5 @@ runs:
           "-p:BaseIntermediateOutputPath=obj/msi-$env:MSI_PLATFORM-$env:MSI_VERSION/"
           '--output', $env:MSI_OUTPUT
         )
+        if ($env:MSI_SIGN -eq 'true') { $arguments += '-p:SignOutput=true' }
         dotnet @arguments

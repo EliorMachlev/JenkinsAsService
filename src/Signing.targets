@@ -1,0 +1,26 @@
+<Project>
+  <!-- Authenticode signing for the release build, through the WiX SDK's signing hooks: with -p:SignOutput=true
+       WiX calls SignMsi on a package after linking it, and for a bundle detaches the Burn engine, calls
+       SignBundleEngine, reattaches it and calls SignBundle. The WiX SDK defines these targets empty in its
+       props; this file, imported by the project after them, replaces them. Off by default: only release.yml
+       passes SignOutput (the build-msi and build-bundle actions' `sign` input), with a SimplySign session open.
+       The script signs with the certificate pinned in JAS_SIGNING_THUMBPRINT and checks each signature. -->
+  <PropertyGroup>
+    <!-- The cabinets are embedded (MediaTemplate EmbedCab="yes"): the MSI's own signature covers them. -->
+    <SignOutputCabs>false</SignOutputCabs>
+    <JasCodeSignScript>$(MSBuildThisFileDirectory)..\.github\scripts\Invoke-CodeSign.ps1</JasCodeSignScript>
+    <JasCodeSignCommand>pwsh -NoProfile -NonInteractive -File &quot;$(JasCodeSignScript)&quot; -Path</JasCodeSignCommand>
+  </PropertyGroup>
+
+  <Target Name="SignMsi">
+    <Exec Command="$(JasCodeSignCommand) &quot;%(SignMsi.FullPath)&quot;" />
+  </Target>
+
+  <Target Name="SignBundleEngine">
+    <Exec Command="$(JasCodeSignCommand) &quot;%(SignBundleEngine.FullPath)&quot;" />
+  </Target>
+
+  <Target Name="SignBundle">
+    <Exec Command="$(JasCodeSignCommand) &quot;%(SignBundle.FullPath)&quot;" />
+  </Target>
+</Project>
