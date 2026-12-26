@@ -1,5 +1,7 @@
 name: Release
 
+# The branch decides the kind of release: main publishes stable releases, Preview publishes pre-releases, and
+# nothing else publishes (the version job checks it, and both environments admit only these branches and tags).
 on:
   push:
     tags: [ "[0-9]*" ]  # plain versions (1.16), no "v" prefix
@@ -9,11 +11,6 @@ on:
         description: 'Optional explicit version (e.g. 1.05). Leave blank to auto-bump the highest published version, pre-releases included, by +1.'
         required: false
         type: string
-      prerelease:
-        description: 'Publish as a pre-release: not marked latest. Its number is used up; the release after it takes the next one.'
-        required: false
-        default: false
-        type: boolean
 
 # One release at a time, and never cancelled halfway: a cancelled run can leave a tag with no release.
 concurrency:
@@ -44,8 +41,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.VERSION }}  # also the tag
+      prerelease: ${{ steps.channel.outputs.PRERELEASE }}  # 'true' or 'false'
     steps:
-      # Outbound traffic is blocked outside this list: the checkout and the latest-release lookup.
+      # Outbound traffic is blocked outside this list: the checkout, the tag's branch check and the latest-release lookup.
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -57,6 +55,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Pre-releases come from the Preview branch only, stable releases from main only. A pushed tag is a stable
+      # release, so its commit must be on main.
+      - name: Release channel
+        id: channel
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=false
+          case "$GITHUB_REF" in
+            refs/heads/main) ;;
+            refs/heads/Preview) prerelease=true ;;
+            refs/tags/*)
+              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+              if [ "$status" != behind ] && [ "$status" != identical ]; then
+                echo "::error::tag $GITHUB_REF_NAME is not on main ($status); pre-releases are run from the Preview branch"; exit 1
+              fi ;;
+            *) echo "::error::$GITHUB_REF cannot release: main publishes releases, Preview publishes pre-releases"; exit 1 ;;
+          esac
+          echo "PRERELEASE=$prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Set version
         id: version
@@ -243,8 +262,8 @@ jobs:
           }
           "EXES=$($hashes | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
 
-  # Authenticode, the only job with the code-signing environment (required reviewer; main and release tags
-  # only), whose secrets are the SimplySign login: CERTUM_USERNAME and CERTUM_OTP_URI (the otpauth:// URI of
+  # Authenticode, the only job with the code-signing environment (required reviewer; main, Preview and release
+  # tags only), whose secrets are the SimplySign login: CERTUM_USERNAME and CERTUM_OTP_URI (the otpauth:// URI of
   # the SimplySign activation QR code). It runs no tests, only what packaging needs: WiX (packages restored
   # against the lock files), the wizard check DLL's build, signtool and SimplySign Desktop (pinned, hash and
   # publisher checked). The secrets reach one step, which removes them from its environment before SimplySign
@@ -387,7 +406,7 @@ jobs:
           sign: 'true'
 
       - name: Build bundle
-        if: ${{ !inputs.prerelease }}
+        if: needs.version.outputs.prerelease == 'false'
         uses: $/.github/actions/build-bundle
         with:
           x64-msi: ../../msi/x64/JenkinsAsService.Installer.msi
@@ -427,7 +446,7 @@ jobs:
       # The bundles this release ships, by file name without .exe. The preview channel gets every release.
       BUNDLES: >-
         JenkinsAsService_${{ needs.version.outputs.version }}_preview
-        ${{ !inputs.prerelease && format('JenkinsAsService_{0}', needs.version.outputs.version) || '' }}
+        ${{ needs.version.outputs.prerelease == 'false' && format('JenkinsAsService_{0}', needs.version.outputs.version) || '' }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -632,7 +651,7 @@ jobs:
 
   # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
   # the release. No checkout and no build step: it only handles the files the package job produced. The
-  # `release` environment gates it (required reviewer, tag/main deployment rule). Users verify a download
+  # `release` environment gates it (required reviewer; main, Preview and release tags only). Users verify a download
   # with: gh attestation verify <file> --repo EliorMachlev/JenkinsAsService
   #   --signer-workflow EliorMachlev/JenkinsAsService/.github/workflows/release.yml
   publish:
@@ -788,7 +807,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.version }}
-          PRERELEASE: ${{ inputs.prerelease == true }}  # false on a pushed tag, which has no inputs
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           shopt -s failglob
           gh release create "$TAG" --verify-tag --prerelease="$PRERELEASE" --generate-notes --notes-file assets/release-notes.md \

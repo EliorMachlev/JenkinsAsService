@@ -732,7 +732,7 @@ sc.exe delete Jenkins</code></pre>
     <h2 id="automated-release">Automated Release</h2>
     <p>The GitHub Actions release workflow (<code>.github/workflows/release.yml</code>):</p>
     <ol>
-      <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag named after the version, with no <code>v</code> (e.g., <code>1.0.4</code>)</li>
+      <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag named after the version, with no <code>v</code> (e.g., <code>1.0.4</code>). Run on <code>main</code> it publishes a stable release, on <code>Preview</code> a pre-release; no other branch can release</li>
       <li>Runs tests, publishes optimized self-contained executables for <strong>x64</strong>, <strong>x86</strong> and <strong>ARM64</strong> (all cross-compiled from the x64 runner)</li>
       <li>Publishes the executables again on a second runner, and Authenticode-signs them only if both builds are byte-identical</li>
       <li>Builds MSI installers for all three architectures via WiX v5, and verifies each really targets the architecture it claims</li>
@@ -791,7 +791,7 @@ sc.exe delete Jenkins</code></pre>
           </tr>
           <tr>
             <td><code>JenkinsAsService_1.0.4_winget-manifests.zip</code></td>
-            <td>Generated winget manifests for the stable package (not on a pre-release)</td>
+            <td>Generated winget manifests for the stable package. Not on a pre-release</td>
           </tr>
           <tr>
             <td><code>JenkinsAsService_1.0.4_preview_winget-manifests.zip</code></td>
