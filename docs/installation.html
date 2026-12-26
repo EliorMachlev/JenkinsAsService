@@ -50,7 +50,7 @@
     <h1>Installation</h1>
 
     <h2 id="build-toolchain">Build Toolchain</h2>
-    <p>The project uses the <strong>.NET 10 SDK</strong> with the <code>Microsoft.NET.Sdk.Worker</code> project type. Deterministic builds with locked NuGet restore (<code>packages.lock.json</code>).</p>
+    <p>The project uses the <strong>.NET 10 SDK</strong> with the <code>Microsoft.NET.Sdk.Worker</code> project type. Deterministic builds with locked NuGet restore (<code>packages.lock.json</code>): a release can be rebuilt byte for byte (<a href="#reproduce">Reproducing a release</a>).</p>
 
     <p><strong>Central Package Management (CPM)</strong> is enabled via <code>Directory.Packages.props</code> at the repo root. All NuGet version numbers are declared there &mdash; individual <code>.csproj</code> files reference packages without version attributes. Dependabot targets the CPM file directly, producing grouped PRs per package family.</p>
 
@@ -140,6 +140,36 @@ dotnet build src/JenkinsAsService.Installer -c Release -p:PublishDir=../../publi
       <li><code>JenkinsAsService.exe</code> &mdash; Self-contained executable (~42MB, no .NET runtime needed)</li>
       <li><code>appsettings.json</code> &mdash; Configuration template</li>
     </ul>
+
+    <h3 id="reproduce">Reproducing a release</h3>
+    <p>The same commit, SDK and flags give a byte-identical <code>JenkinsAsService.exe</code> for each architecture: <code>Deterministic</code>, <code>ContinuousIntegrationBuild</code> (source paths mapped to <code>/_/</code>, so the checkout folder does not matter), SourceLink (the commit is stamped, not the build time), embedded PDB and locked restore. This was checked by publishing all three architectures on two separate runners, one from a different folder with <code>GITHUB_ACTIONS</code> unset and the property passed by hand, as below: every hash matched. What does not reproduce is the packaging around the exe: an MSI carries a fresh package code and timestamps, and a 7z archive stores file times, so compare the exe, not the MSI or the archive.</p>
+    <p>To check a release (one that ships <code>JenkinsAsService_&lt;v&gt;_&lt;arch&gt;.build.spdx.json</code>, which names the SDK it was built with), on Windows with Git and 7-Zip:</p>
+    <pre data-lang="powershell"><code>$v = '1.16'; $arch = 'x64'   # the release tag is the bare version
+gh release download $v --repo EliorMachlev/JenkinsAsService `
+    --pattern "JenkinsAsService_${v}_${arch}.7z" --pattern "JenkinsAsService_${v}_${arch}.build.spdx.json"
+# Optional: check the downloads first (gh attestation verify, see Security.md)
+
+# The exact SDK the release used. global.json rolls forward to a newer patch if one is installed,
+# so install this one into its own folder and build with that dotnet.
+$view = Get-Content -Raw "JenkinsAsService_${v}_${arch}.build.spdx.json" | ConvertFrom-Json
+$sdk = ($view.packages | Where-Object name -eq '.NET SDK').versionInfo
+Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
+./dotnet-install.ps1 -Version $sdk -InstallDir "$PWD\sdk-$sdk"
+
+git clone --quiet https://github.com/EliorMachlev/JenkinsAsService src-$v
+git -C src-$v switch --detach $v
+Push-Location src-$v
+&amp; "..\sdk-$sdk\dotnet.exe" publish src/JenkinsAsService --nologo -c Release -p:RestoreLockedMode=true `
+    -r "win-$arch" --self-contained true -o "..\rebuilt-$arch" `
+    -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:PublishReadyToRun=true `
+    -p:OptimizationPreference=Speed -p:UseSharedCompilation=true -p:DebuggerSupport=false `
+    -p:MetadataUpdaterSupport=false -p:Deterministic=true -p:DebugType=Embedded -p:DebugSymbols=true `
+    -p:InformationalVersion=$v -p:ContinuousIntegrationBuild=true /v:q /clp:ErrorsOnly
+Pop-Location
+
+7z e "JenkinsAsService_${v}_${arch}.7z" JenkinsAsService.exe "-oreleased-$arch" | Out-Null
+(Get-FileHash -ErrorAction Stop "released-$arch\JenkinsAsService.exe").Hash -eq (Get-FileHash -ErrorAction Stop "rebuilt-$arch\JenkinsAsService.exe").Hash</code></pre>
+    <p><code>True</code> means the published exe is exactly what that commit builds. <code>-p:ContinuousIntegrationBuild=true</code> stands in for CI, where the project sets it from <code>GITHUB_ACTIONS</code>; the other flags are the publish action&rsquo;s, listed above. <code>win-x86</code> and <code>win-arm64</code> build on an x64 machine too. The build view also lists the runtime and host packs, with versions, that the release&rsquo;s restore used; the lock file pins the rest.</p>
 
     <h2 id="nuget-dependencies">NuGet Dependencies</h2>
 
@@ -685,7 +715,7 @@ sc.exe delete Jenkins</code></pre>
     <h2 id="automated-release">Automated Release</h2>
     <p>The GitHub Actions release workflow (<code>.github/workflows/release.yml</code>):</p>
     <ol>
-      <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag matching <code>v*</code> (e.g., <code>v1.0.4</code>)</li>
+      <li>Starts from <em>Run workflow</em> on the Actions tab (it then creates the tag itself), or from a pushed signed tag named after the version, with no <code>v</code> (e.g., <code>1.0.4</code>)</li>
       <li>Runs tests, publishes optimized self-contained executables for <strong>x64</strong>, <strong>x86</strong> and <strong>ARM64</strong> (all cross-compiled from the x64 runner)</li>
       <li>Builds MSI installers for all three architectures via WiX v5, and verifies each really targets the architecture it claims</li>
       <li>Builds the self-selecting <code>.exe</code> installer, which embeds all three</li>
@@ -699,7 +729,7 @@ sc.exe delete Jenkins</code></pre>
     </ol>
 
     <h3 id="release-artifacts">Release Artifacts</h3>
-    <p>For a tag <code>v1.0.4</code>:</p>
+    <p>For the tag <code>1.0.4</code>:</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -810,8 +840,8 @@ gh attestation verify JenkinsAsService_1.0.4.exe `
     --bundle JenkinsAsService_1.0.4.intoto.jsonl `
     --custom-trusted-root trusted_root.jsonl</code></pre>
     <p>Releases are also <strong>immutable</strong>: once published, a release's assets cannot be replaced or added to, its tag cannot be moved to another commit, and the tag name is never reused, even if the release is deleted. GitHub signs a release attestation binding the tag to its commit and to the SHA-256 of every asset, so these check that a tag still names the commit and the files it was published with:</p>
-    <pre data-lang="powershell"><code>gh release verify v1.0.4 --repo EliorMachlev/JenkinsAsService
-gh release verify-asset v1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>
+    <pre data-lang="powershell"><code>gh release verify 1.0.4 --repo EliorMachlev/JenkinsAsService
+gh release verify-asset 1.0.4 JenkinsAsService_1.0.4_x64.msi --repo EliorMachlev/JenkinsAsService</code></pre>
     <p>The first prints the tag's commit and every asset's digest; the second fails unless the file is one of that release's assets, unchanged. A few of the earliest releases predate immutable releases and have no release attestation.</p>
     <h4 id="verify-signature">Without the GitHub CLI: the signed checksums</h4>
     <p>The checksums file lists the SHA-256 of every asset, and <code>JenkinsAsService_&lt;version&gt;_checksums.json.sig</code> is an ECDSA P-256 / SHA-256 signature over it, made by the release workflow with a key that never leaves the repository's <code>release</code> environment. The public key is <a href="release-signing-key.pem"><code>release-signing-key.pem</code></a> (also in the repository under <code>docs/</code>); its SHA-256 fingerprint (of the DER public key) is:</p>
@@ -835,8 +865,8 @@ if (-not $ok) { throw 'Bad signature: do not use these files' }
 
     <h4 id="verify-tag">The signed release tag</h4>
     <p>A release made by the workflow has an annotated tag signed (SSH signature format) with the same release key. <a href="release-allowed-signers.txt"><code>release-allowed-signers.txt</code></a> holds that key in OpenSSH form; in a clone of the repository:</p>
-    <pre data-lang="powershell"><code>git fetch origin tag v1.0.4
-git -c gpg.ssh.allowedSignersFile=docs/release-allowed-signers.txt verify-tag v1.0.4</code></pre>
+    <pre data-lang="powershell"><code>git fetch origin tag 1.0.4
+git -c gpg.ssh.allowedSignersFile=docs/release-allowed-signers.txt verify-tag 1.0.4</code></pre>
     <p>It prints <code>Good "git" signature</code> and fails if the tag was altered or signed by any other key. GitHub shows these tags as <em>Unverified</em>, because the key belongs to no GitHub account; the check above, and <code>gh release verify</code>, are what count. A tag pushed by hand carries the maintainer's own signature, which GitHub shows as <em>Verified</em>. Releases published before signed tags were added have plain tags.</p>
 
     <h2 id="service-recovery">Service Recovery (Windows-Level)</h2>
