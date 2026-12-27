@@ -19,10 +19,10 @@ on:
 
 # Never cancelled. A push run gets a group of its own: in a shared group a newer pending run replaces an
 # older one, whose pushed range (and a rewrite of the branch in it) would then go unchecked. Push runs may thus
-# finish out of order, so `report` lets only the run of the branch's current tip close an issue or rewrite its
-# list (AUDITED_SHA); an older run can only open the issue or add a comment. A close is undone if the branch
-# moved meanwhile, and a run with findings reopens an issue closed under it. Scheduled and manual runs
-# audit the whole window and share a group.
+# finish out of order, so `report` lets only the run of the branch's current tip close an issue (AUDITED_SHA),
+# and every run adds its findings as a comment: none edits a list, so an older run cannot hide a newer one's
+# findings. A close is undone if the branch moved meanwhile, and a run with findings reopens an issue closed
+# under it. Scheduled and manual runs audit the whole window and share a group.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.ref }}
   cancel-in-progress: false

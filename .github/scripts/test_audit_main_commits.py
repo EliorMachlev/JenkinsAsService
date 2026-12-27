@@ -247,9 +247,10 @@ class Audit(GitRepo):
 class FakeGh:
     """Records gh issue commands; answers list and view from the given state."""
 
-    def __init__(self, issues=(), body="", tip=SHA1, state="OPEN"):
+    def __init__(self, issues=(), body="", tip=SHA1, state="OPEN", comments=()):
         self.issues, self.body, self.state, self.calls = list(issues), body, state, []
         self.closed = []
+        self.comments = [{"author": {"login": who}, "body": text} for who, text in comments]
         self.tips = list(tip) if isinstance(tip, list) else [tip]  # one answer per check; the last repeats
 
     def __call__(self, args, stdin=None):
@@ -261,7 +262,11 @@ class FakeGh:
         if args[2] == "list":
             return json.dumps(self.issues)
         if args[2] == "view":
-            return (self.state if ".state" in args else self.body) + "\n"
+            if ".state" in args:
+                return self.state + "\n"
+            return json.dumps({"body": self.body, "comments": self.comments})
+        if args[2] == "comment" and stdin is not None:
+            self.comments.append({"author": {"login": "github-actions"}, "body": stdin})
         return ""
 
     def verbs(self):
@@ -287,10 +292,40 @@ class Report(unittest.TestCase):
         self.assertEqual(self.report(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), [])
 
-    def test_changed_findings_update_the_issue(self):
+    def test_changed_findings_are_added_as_a_comment_once(self):
         gh = FakeGh([{"number": 7, "title": TITLE}], "old")
         self.assertEqual(self.report(gh, FINDING), 1)
-        self.assertEqual(gh.verbs(), ["edit", "comment"])
+        self.assertEqual(self.report(gh, FINDING), 1)
+        self.assertEqual(gh.verbs(), ["comment"])
+        self.assertEqual(gh.body, "old")
+
+    def test_a_list_that_comes_back_is_added_again(self):
+        other = a.issue_body([f"{'c' * 40}\tB\twhy"], "main")
+        gh = FakeGh([{"number": 7, "title": TITLE}], a.issue_body([FINDING], "main"),
+                    comments=[("github-actions", other), ("github-actions", "Reopened: no list here")])
+        self.assertEqual(self.report(gh, FINDING), 1)
+        self.assertEqual(gh.verbs(), ["comment"])
+
+    def test_someone_elses_comment_does_not_count_as_the_list(self):
+        gh = FakeGh([{"number": 7, "title": TITLE}], "old", comments=[("x", a.issue_body([FINDING], "main"))])
+        self.assertEqual(self.report(gh, FINDING), 1)
+        self.assertEqual(gh.verbs(), ["comment"])
+
+    def test_a_run_overtaken_after_its_tip_check_hides_nothing(self):
+        newer = f"{'c' * 40}\tB\tno verified signature"
+        gh = FakeGh([{"number": 7, "title": TITLE}], "old")
+
+        def overtaken(args, stdin=None):
+            # The branch moves and the newer run reports between this run's tip check and its write.
+            if args[2] == "comment" and not gh.comments:
+                gh(["gh", "issue", "comment", "7", "--body-file", "-"], a.issue_body([newer], "main"))
+            return gh(args, stdin)
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(a.report(FINDING, {**ENV, "AUDITED_SHA": SHA1}, overtaken), 1)
+        self.assertEqual(gh.verbs(), ["comment", "comment"])
+        self.assertIn("c" * 40, gh.comments[0]["body"])
+        self.assertIn(f"audit of commit `{SHA1}`", gh.comments[1]["body"])
 
     def test_no_findings_close_both_issues(self):
         gh = FakeGh([{"number": 7, "title": TITLE}, {"number": 8, "title": FAILED_TITLE}])
@@ -316,7 +351,7 @@ class Report(unittest.TestCase):
         self.assertEqual(self.stale(gh, ""), 0)
         self.assertEqual(gh.verbs(), [])
 
-    def test_an_older_run_with_findings_comments_rather_than_edits(self):
+    def test_an_older_run_with_findings_comments(self):
         gh = FakeGh([{"number": 7, "title": TITLE}], "old")
         self.assertEqual(self.stale(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), ["comment"])
@@ -340,7 +375,7 @@ class Report(unittest.TestCase):
     def test_findings_reopen_an_issue_closed_meanwhile(self):
         gh = FakeGh([{"number": 7, "title": TITLE}], "old", state="CLOSED")
         self.assertEqual(self.report(gh, FINDING), 1)
-        self.assertEqual(gh.verbs(), ["edit", "comment", "reopen"])
+        self.assertEqual(gh.verbs(), ["comment", "reopen"])
 
     def test_an_older_run_reopens_an_issue_closed_meanwhile(self):
         gh = FakeGh([{"number": 7, "title": TITLE}], "old", state="CLOSED")

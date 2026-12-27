@@ -37,8 +37,9 @@ audit:  run in a full clone with HEAD on the branch. Checks, newest first and on
         finding if AFTER does not contain BEFORE: a rewritten branch). Prints one finding per line,
         "<sha>\\t<author>\\t<reason>", on stdout; nothing when all is well.
 report: reads those lines on stdin and keeps one issue per branch in step, found by its exact title: opened when
-        there are findings, its body replaced (and a comment added) when they change, closed with a
-        comment when there are none. Exits 1 on findings. Also closes the issue `failed` opens.
+        there are findings, a comment with the new list added when they change (no list is ever edited, so runs
+        that finish out of order cannot hide each other's findings), closed with a comment when there are none.
+        Exits 1 on findings. Also closes the issue `failed` opens.
 failed: the audit itself failed (an API error, a missing baseline, a rewritten branch), so nothing
         was checked: opens the issue "The audit of <branch> failed", or comments on it if it is already open.
 Exit:   0 = clean, 1 = findings, 2 = the audit could not run.
@@ -232,6 +233,9 @@ def parse_findings(text):
     return lines
 
 
+LIST_HEADER = "| Commit | Author | Why |"
+
+
 def issue_body(findings, branch):
     rows = []
     for line in findings:
@@ -242,14 +246,15 @@ def issue_body(findings, branch):
          "and verified by the owner, nor signed and part of a merged pull request into `main` or `Preview`, or that "
          "`main` took other than by merging a pull request from `Preview`:"),
         "",
-        "| Commit | Author | Why |",
+        LIST_HEADER,
         "|---|---|---|",
         *rows,
         "",
         (f"**Someone may have pushed to `{branch}` past the \"{RULESETS[branch]}\" ruleset.** "
          "Check that the ruleset is still active with no bypass, look at what each commit changed, revert what is not yours, and review "
          "the audit log, deploy keys, tokens and workflow runs since. Then move `BASELINE_COMMIT` (and "
-         "`MAIN_SOURCE_BASELINE`, for how `main` took a commit) in the script past the reviewed commits; this issue closes on the next clean run."),
+         "`MAIN_SOURCE_BASELINE`, for how `main` took a commit) in the script past the reviewed commits; a changed list is added as a comment, and "
+         "this issue closes on the next clean run."),
     ])
 
 
@@ -264,8 +269,9 @@ def audited_tip_is_current(env, cmd=run):
 
     Push runs are never queued behind each other (a newer pending run would replace an older one and lose
     its pushed range), so they may finish out of order. Only the run that audited the current tip may
-    close an issue or rewrite its list; an older one can only add to it. As the branch can move while a run
-    reports, close_issue and keep_open below check again after they act and err towards an open issue.
+    close an issue; any run may add its findings to it, and none edits what another one wrote. As the branch
+    can move while a run reports, close_issue and keep_open below check again after they act and err towards
+    an open issue.
     """
     sha = env.get("AUDITED_SHA", "")
     if not sha:
@@ -296,13 +302,21 @@ def keep_open(number, cmd=run):
         log(f"reopened issue #{number}")
 
 
+def latest_list(number, cmd=run):
+    """The issue's newest list of findings: its body, or the last comment by the workflow that holds one."""
+    posts = json.loads(cmd(["gh", "issue", "view", number, "--json", "body,comments"]))
+    lists = [c["body"] for c in posts["comments"]
+             if (c.get("author") or {}).get("login") == "github-actions" and LIST_HEADER in c["body"]]
+    return lists[-1] if lists else posts["body"]
+
+
 def report(text, env, cmd=run):
     """Keep the issue in step with the findings; return the exit code."""
     findings = parse_findings(text)
     branch, run_url = branch_from_env(env), env.get("RUN_URL", "")
     current = audited_tip_is_current(env, cmd)
     if not current:
-        log(f"{branch} has moved on since this run's commit: a newer run closes or rewrites the issues")
+        log(f"{branch} has moved on since this run's commit: only a newer run may close the issues")
     failed_issue = open_issue_number(failed_issue_title(branch), cmd)
     if failed_issue and current:
         close_issue(failed_issue, f"The audit ran to the end again. {run_url}".strip(), env, cmd)
@@ -316,13 +330,12 @@ def report(text, env, cmd=run):
     body = issue_body(findings, branch)
     if not existing:
         cmd(["gh", "issue", "create", "--title", issue_title(branch), "--body-file", "-"], body)
-    elif not current:
-        note = f"An older run also found:\n\n{body}\n\n{run_url}"
+    elif body.strip() not in latest_list(existing, cmd).replace("\r\n", "\n"):
+        # Always a comment, never an edit of the list: the branch may have moved since `current` was read, and a
+        # newer run may already have written its findings.
+        audited = f"commit `{env['AUDITED_SHA']}`" if env.get("AUDITED_SHA") else f"`{branch}`"
+        note = f"The findings changed. The audit of {audited} found:\n\n{body}\n\n{run_url}".strip()
         cmd(["gh", "issue", "comment", existing, "--body-file", "-"], note)
-    elif cmd(["gh", "issue", "view", existing, "--json", "body", "--jq", ".body"]).strip() != body.strip():
-        cmd(["gh", "issue", "edit", existing, "--body-file", "-"], body)
-        cmd(["gh", "issue", "comment", existing, "--body",
-             f"The findings changed; the list above is updated. {run_url}".strip()])
     else:
         log(f"issue #{existing} already lists these findings")
     if existing:
