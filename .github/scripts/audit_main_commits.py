@@ -11,7 +11,9 @@ branch took a commit it should not have. So every commit on them after the basel
             commit brought in. A commit pushed or made on github.com straight onto either is still a
             finding. Both bases count on both branches: they are merged into each other, and GitHub names
             only the pull request that first brought a commit in. So a reviewed commit of one branch
-            pushed straight onto the other is not a finding.
+            pushed straight onto the other is not a finding. A pull request into main counts only if it
+            came from this repository's Preview branch (or was merged before SOURCE_RULE_SINCE): the
+            required check "Only Preview into main" refuses any other, and this shows if one got past it.
 
 Anything else is a finding. This is detection, not prevention: whoever can push to the branch can also
 change this script and its workflow.
@@ -56,6 +58,8 @@ BASELINE_COMMIT = "61d77d713b48bc72a283ab5e6834475da0fd54af"
 # The audited branches and the ruleset that protects each. A commit the owner did not commit must belong to
 # a pull request merged into one of them.
 RULESETS = {"main": "Main Security", "Preview": "Preview Branch"}
+# main takes pull requests from Preview only since this time; older ones came from any branch.
+SOURCE_RULE_SINCE = "2026-12-27T01:00:00Z"
 ZERO_SHA = "0" * 40
 PAGE_SIZE = 100
 
@@ -147,6 +151,13 @@ def api(path, cmd=run):
     return json.loads(cmd(["gh", "api", path]))
 
 
+def from_preview(repo, pull):
+    """True if a merged pull request into main came from this repository's Preview, or predates that rule."""
+    head = pull.get("head") or {}
+    source = (head.get("repo") or {}).get("full_name")
+    return pull["merged_at"] < SOURCE_RULE_SINCE or (source == repo and head.get("ref") == "Preview")
+
+
 def audit_commit(repo, owner, sha, get=api):
     """Return why a commit is a finding, or None if it is allowed."""
     commit = get(f"repos/{repo}/commits/{sha}")
@@ -159,8 +170,11 @@ def audit_commit(repo, owner, sha, get=api):
     pulls = get(f"repos/{repo}/commits/{sha}/pulls?per_page={PAGE_SIZE}")
     if len(pulls) >= PAGE_SIZE:
         raise AuditError(f"{sha} is in {PAGE_SIZE}+ pull requests; the audit reads one page")
-    if any(p.get("merged_at") and (p.get("base") or {}).get("ref") in RULESETS for p in pulls):
+    merged = [(p, (p.get("base") or {}).get("ref")) for p in pulls if p.get("merged_at")]
+    if any(base == "Preview" or (base == "main" and from_preview(repo, p)) for p, base in merged):
         return None
+    if any(base == "main" for _, base in merged):
+        return "part of a pull request merged into main that did not come from Preview"
     return (f"signed and verified, committed by {login or '(no GitHub account)'}, "
             f"but not part of a merged pull request into {' or '.join(RULESETS)}")
 
@@ -205,7 +219,7 @@ def issue_body(findings, branch):
         rows.append(f"| `{sha}` | {clean(author)} | {clean(reason)} |")
     return "\n".join([
         (f"The audit of `{branch}` (`.github/scripts/audit_main_commits.py`) found commits that are neither signed "
-         "and verified by the owner, nor signed and part of a merged pull request into `main` or `Preview`:"),
+         "and verified by the owner, nor signed and part of a merged pull request into `Preview`, or from `Preview` into `main`:"),
         "",
         "| Commit | Author | Why |",
         "|---|---|---|",

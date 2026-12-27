@@ -22,8 +22,9 @@ def commit(verified=True, login="owner", reason="valid"):
     return {"commit": {"verification": {"verified": verified, "reason": reason}}, "committer": {"login": login}}
 
 
-def pull(merged=True, base="main"):
-    return {"merged_at": "2026-12-01T00:00:00Z" if merged else None, "base": {"ref": base}}
+def pull(merged=True, base="main", head="Preview", source=REPO, at="2027-01-01T00:00:00Z"):
+    return {"merged_at": at if merged else None, "base": {"ref": base},
+            "head": {"ref": head, "repo": {"full_name": source} if source else None}}
 
 
 class FakeApi:
@@ -60,6 +61,18 @@ class AuditCommit(unittest.TestCase):
 
     def test_web_flow_in_a_merged_pull_request_into_preview_is_allowed(self):
         self.assertIsNone(self.check(commit(login="web-flow"), [pull(base="Preview")]))
+
+    def test_pull_request_into_main_from_another_branch_is_a_finding(self):
+        for other in (pull(head="fix"), pull(head="preview"), pull(source="fork/repo"), pull(source=None)):
+            with self.subTest(head=other["head"]):
+                self.assertIn("did not come from Preview", self.check(commit(login="web-flow"), [other]))
+
+    def test_pull_request_into_main_before_the_source_rule_is_allowed(self):
+        self.assertIsNone(self.check(commit(login="web-flow"), [pull(head="fix", at="2026-12-27T00:41:31Z")]))
+
+    def test_commit_also_merged_into_preview_is_allowed(self):
+        pulls = [pull(head="fix"), pull(base="Preview", head="fix")]
+        self.assertIsNone(self.check(commit(login="web-flow"), pulls))
 
     def test_web_flow_merged_into_another_branch_is_a_finding(self):
         self.assertIsNotNone(self.check(commit(login="web-flow"), [pull(base="release")]))
