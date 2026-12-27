@@ -338,6 +338,20 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
+    public void A_silent_ssh_write_with_a_secret_needs_no_url()
+    {
+        var code = UpdateSecretCommand.Run(
+            [UpdateSecretCommand.Name, "--silent", "--cm", "Ssh", "--secret", "s", "--mode", "Unprotected"], _tempDir,
+            TestVerifiers.AlwaysReachable());
+
+        code.Should().Be(0);
+        var settings = TestSettings.Bind(File.ReadAllText(SecretWriter.ConfigPath(_tempDir)));
+        settings.Mode.Should().Be(ConnectionMode.Ssh);
+        settings.Secret.Should().Be("s");
+        settings.Url.Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_merge_back_to_inbound_is_refused_when_the_stored_settings_conflict()
     {
         // Ssh mode ignored the tunnel/WebSocket pair; Inbound would refuse it at start.

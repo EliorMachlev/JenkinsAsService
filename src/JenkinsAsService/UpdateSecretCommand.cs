@@ -268,8 +268,10 @@ public static class UpdateSecretCommand
 
         try
         {
-            SecretWriter.WriteConfig(basePath, secret, args.Mode.Value, args.Url, args.AgentName, args.JavaPath,
-                args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields);
+            // Only an Ssh write gets here without a URL: it is written blank, as WriteSshConfig writes it.
+            SecretWriter.WriteConfig(basePath, secret, args.Mode.Value, args.Url ?? string.Empty,
+                args.AgentName, args.JavaPath, args.Fields.DpapiScope ?? DpapiScope.Machine,
+                args.Thumbprint, args.ServiceAccount, args.Fields);
         }
         catch (Exception ex) when (IsRefusedWrite(ex))
         {
@@ -330,8 +332,9 @@ public static class UpdateSecretCommand
         try
         {
             ImpersonationRunner.Run(args.Username!, password, asIdentity =>
-                SecretWriter.WriteConfig(basePath, secret, args.Mode!.Value, args.Url!, args.AgentName, args.JavaPath,
-                    args.Fields.DpapiScope ?? DpapiScope.Machine, args.Thumbprint, args.ServiceAccount, args.Fields,
+                SecretWriter.WriteConfig(basePath, secret, args.Mode!.Value, args.Url ?? string.Empty,
+                    args.AgentName, args.JavaPath, args.Fields.DpapiScope ?? DpapiScope.Machine,
+                    args.Thumbprint, args.ServiceAccount, args.Fields,
                     asIdentity));
         }
         catch (Exception ex) when (IsRefusedWrite(ex))
