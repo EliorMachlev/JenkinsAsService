@@ -47,7 +47,7 @@ def collect_ids(pages: dict[str, str]) -> tuple[dict[str, set[str]], list[str]]:
 
 def check_target(source: str, target: str, ids: dict[str, set[str]]) -> str | None:
     """Return a problem description for one link, or None when it resolves."""
-    if target.startswith(EXTERNAL) or target.startswith("#") and not target[1:]:
+    if target.startswith(EXTERNAL) or target == "#":
         return None
 
     page, _, anchor = target.partition("#")

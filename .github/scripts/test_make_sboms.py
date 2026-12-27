@@ -153,7 +153,7 @@ class SbomsForTests(Temp):
 
     def setUp(self):
         super().setUp()
-        self.cwd = os.getcwd()
+        self.cwd = Path.cwd()
         os.chdir(self.dir)
         self.addCleanup(os.chdir, self.cwd)
         (self.dir / "build-records").mkdir()
@@ -183,7 +183,7 @@ class SbomsForTests(Temp):
 
     def test_four_files_from_the_extracted_archive(self):
         with mock.patch.object(ms, "run", self.fake_run):
-            written = ms.sboms_for(self.tools, "1.16", "1.16", "x64", self.dir / "work", Path("."))
+            written = ms.sboms_for(self.tools, "1.16", "1.16", "x64", self.dir / "work", Path())
         self.assertEqual([p.name for p in written], [f"JenkinsAsService_1.16_x64{s}" for s in ms.SUFFIXES])
         root = str(self.dir / "work/sbom-root-x64")
         self.assertEqual(self.calls[0][:3], ["7z", "x", "-y"])
@@ -202,7 +202,7 @@ class SbomsForTests(Temp):
     def test_a_missing_input_is_an_error_before_any_tool_runs(self):
         (self.dir / "build-records/win-x64.json").unlink()
         with mock.patch.object(ms, "run", self.fake_run), self.assertRaisesRegex(ms.SbomError, "win-x64.json"):
-            ms.sboms_for(self.tools, "1.16", "1.16", "x64", self.dir / "work", Path("."))
+            ms.sboms_for(self.tools, "1.16", "1.16", "x64", self.dir / "work", Path())
         self.assertEqual(self.calls, [])
 
     def test_a_file_that_does_not_validate_is_an_error(self):
@@ -211,7 +211,7 @@ class SbomsForTests(Temp):
             return result._replace(stdout="invalid") if hasattr(result, "_replace") else \
                 ms.subprocess.CompletedProcess(result.args, 0, "" if str(args[0]) == "java" else result.stdout, "")
         with mock.patch.object(ms, "run", invalid), self.assertRaisesRegex(ms.SbomError, "did not validate"):
-            ms.sboms_for(self.tools, "1.16", "1.16", "x64", self.dir / "work", Path("."))
+            ms.sboms_for(self.tools, "1.16", "1.16", "x64", self.dir / "work", Path())
 
 
 class RunTests(unittest.TestCase):

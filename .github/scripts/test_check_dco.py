@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import check_dco as d
@@ -22,20 +23,26 @@ class DcoRepo(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        cwd = os.getcwd()
+        cwd = Path.cwd()
         os.chdir(self.dir.name)
         self.addCleanup(os.chdir, cwd)
-        subprocess.run(["git", "init", "-q", "-b", "main"], check=True)
+        subprocess.run([d.program("git"), "init", "-q", "-b", "main"], check=True)
         self.base = self.commit("base")
         self.log = []
 
     def commit(self, message, author=ADA):
         env = {**os.environ, "GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1]}
-        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", message], check=True, env=env)
+        subprocess.run([d.program("git"), "commit", "-q", "--allow-empty", "-m", message], check=True, env=env)
         return d.git("rev-parse", "HEAD").strip()
 
     def check(self, pr_author="ada"):
         return d.check(pr_author, "HEAD", [self.base], self.log.append)
+
+
+class Program(unittest.TestCase):
+    def test_a_missing_program_is_named(self):
+        with mock.patch.object(d.shutil, "which", return_value=None), self.assertRaisesRegex(d.DcoError, "git is not"):
+            d.git("status")
 
 
 class Check(DcoRepo):
@@ -70,12 +77,12 @@ class Check(DcoRepo):
         self.assertEqual(self.check(), [])
 
     def test_merge_commits_are_not_checked(self):
-        subprocess.run(["git", "checkout", "-q", "-b", "side"], check=True)
+        subprocess.run([d.program("git"), "checkout", "-q", "-b", "side"], check=True)
         self.commit("side\n\nSigned-off-by: Ada Lovelace <ada@example.org>")
-        subprocess.run(["git", "checkout", "-q", "main"], check=True)
+        subprocess.run([d.program("git"), "checkout", "-q", "main"], check=True)
         self.commit("main\n\nSigned-off-by: Ada Lovelace <ada@example.org>")
         env = {**os.environ, "GIT_AUTHOR_NAME": ADA[0], "GIT_AUTHOR_EMAIL": ADA[1]}
-        subprocess.run(["git", "merge", "-q", "--no-ff", "-m", "merge, unsigned", "side"], check=True, env=env)
+        subprocess.run([d.program("git"), "merge", "-q", "--no-ff", "-m", "merge, unsigned", "side"], check=True, env=env)
         self.assertEqual(self.check(), [])
 
     def test_dependabot_is_exempt_only_in_its_own_pull_request(self):

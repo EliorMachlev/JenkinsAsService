@@ -98,7 +98,7 @@ class RecordTests(unittest.TestCase):
 
 class DocumentTests(unittest.TestCase):
     def setUp(self):
-        self.cwd = os.getcwd()
+        self.cwd = Path.cwd()
         os.chdir(ROOT)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -203,7 +203,7 @@ class DocumentTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
     def setUp(self):
-        self.cwd = os.getcwd()
+        self.cwd = Path.cwd()
         os.chdir(ROOT)
         self.addCleanup(os.chdir, self.cwd)
         self.tmp = tempfile.TemporaryDirectory()

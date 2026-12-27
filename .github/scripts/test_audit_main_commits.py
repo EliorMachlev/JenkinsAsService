@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
@@ -108,6 +109,14 @@ class Clean(unittest.TestCase):
         self.assertEqual(len(a.clean("x" * 500)), 200)
 
 
+class Program(unittest.TestCase):
+    def test_a_missing_program_stops_the_audit(self):
+        with mock.patch.object(a.shutil, "which", return_value=None):
+            for call in (a.run, a.succeeds):
+                with self.assertRaisesRegex(a.AuditError, "gh is not"):
+                    call(["gh", "api"])
+
+
 class GitRepo(unittest.TestCase):
     """A real repository, with git isolated from the user's and system's config (signing, hooks)."""
 
@@ -120,15 +129,15 @@ class GitRepo(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.cwd = os.getcwd()
+        self.cwd = Path.cwd()
         os.chdir(self.dir.name)
         self.addCleanup(os.chdir, self.cwd)
-        subprocess.run(["git", "init", "-q", "-b", "main"], check=True)
+        subprocess.run([a.program("git"), "init", "-q", "-b", "main"], check=True)
 
     def commit(self, when):
         env = {**os.environ, "GIT_COMMITTER_DATE": f"@{when} +0000", "GIT_AUTHOR_DATE": f"@{when} +0000"}
-        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", str(when)], check=True, env=env)
-        return subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run([a.program("git"), "commit", "-q", "--allow-empty", "-m", str(when)], check=True, env=env)
+        return subprocess.run([a.program("git"), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
 
 class CommitsToAudit(GitRepo):
@@ -141,7 +150,7 @@ class CommitsToAudit(GitRepo):
         got, rewritten = a.commits_to_audit(base, now)
         self.assertIsNone(rewritten)
         self.assertNotIn(base, got)
-        self.assertEqual(got, [recent] + shas[::-1][: a.MIN_COMMITS - 1])
+        self.assertEqual(got, [recent, *shas[::-1][: a.MIN_COMMITS - 1]])
 
     def test_back_dated_commit_is_still_checked(self):
         base = self.commit(1)
@@ -191,7 +200,9 @@ class Audit(GitRepo):
         self.assertEqual(self.run_audit(api, env={"AUDITED_BRANCH": "Preview"}), [])
 
     def test_commits_a_merge_brought_in_are_not_steps_of_main(self):
-        git = lambda *args: subprocess.run(["git", *args], check=True, capture_output=True)
+        def git(*args):
+            subprocess.run([a.program("git"), *args], check=True, capture_output=True)
+
         git("checkout", "-q", "-b", "Preview")
         inner = self.commit(2)
         git("checkout", "-q", "main")
@@ -226,7 +237,7 @@ class Audit(GitRepo):
             self.run_audit(FakeApi({}), env={"AUDIT_BASELINE": "e" * 40})
 
     def test_baseline_not_an_ancestor_stops_the_audit(self):
-        subprocess.run(["git", "checkout", "-q", "--orphan", "other"], check=True)
+        subprocess.run([a.program("git"), "checkout", "-q", "--orphan", "other"], check=True)
         self.commit(3)
         with self.assertRaisesRegex(a.AuditError, "not an ancestor"):
             self.run_audit(FakeApi({}))

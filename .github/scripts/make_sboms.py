@@ -159,7 +159,10 @@ def run(args: list[str | Path], **kwargs) -> subprocess.CompletedProcess[str]:
     """Run a tool; its output is shown, and a non-zero exit is an error naming it."""
     # UTF-8 with replacement, not the locale's code page: on Windows that is cp1252, which sbom-tool's output
     # does not decode in, and a reader thread that fails leaves stdout None.
-    result = subprocess.run([str(a) for a in args], text=True, encoding="utf-8", errors="replace",
+    program = shutil.which(str(args[0]))  # java comes from PATH, the other tools are paths already
+    if program is None:
+        raise SbomError(f"{args[0]} is not installed or not executable")
+    result = subprocess.run([program, *map(str, args[1:])], text=True, encoding="utf-8", errors="replace",
                             capture_output=True, check=False, **kwargs)
     sys.stderr.write((result.stdout or "") + (result.stderr or ""))
     if result.returncode != 0:
@@ -271,7 +274,7 @@ def main(argv: list[str], environ: dict[str, str] | None = None) -> int:
         work = Path(environ.get("RUNNER_TEMP") or ".sbom-work")
         tools = install_tools(work / "sbom-tools", environ)
         for arch in archs:
-            sboms_for(tools, version, tag, arch, work, Path("."))
+            sboms_for(tools, version, tag, arch, work, Path())
         for extra in environ.get("SBOM_EXTRA_CYCLONEDX", "").split():
             validate_cyclonedx(tools, Path(extra))
     except SbomError as e:

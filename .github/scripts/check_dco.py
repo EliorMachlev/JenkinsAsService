@@ -21,6 +21,7 @@ Exit:  0 = every commit signed off, 1 = some are not, 2 = bad input (a revision 
 """
 
 import re
+import shutil
 import subprocess
 import sys
 
@@ -33,8 +34,20 @@ class DcoError(Exception):
     """The check could not run."""
 
 
+def program(name):
+    """The full path of a program on PATH, so what starts is never left to the system's own lookup."""
+    path = shutil.which(name)
+    if path is None:
+        raise DcoError(f"{name} is not installed or not on PATH")
+    return path
+
+
+def run_git(*args):
+    return subprocess.run([program("git"), *args], capture_output=True, text=True, check=False)
+
+
 def git(*args):
-    result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    result = run_git(*args)
     if result.returncode != 0:
         raise DcoError(f"git {args[0]} failed: {result.stderr.strip()[:300]}")
     return result.stdout
@@ -56,8 +69,7 @@ def signed_off_by_author(commit):
 def check(pr_author, head, bases, log=print):
     """Return the subjects of the commits without a matching sign-off."""
     for rev in (head, *bases):
-        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
-                          capture_output=True, check=False).returncode != 0:
+        if run_git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").returncode != 0:
             raise DcoError(f"not a commit in this repository: {rev!r} (is the history fetched? fetch-depth: 0)")
     missing, signed, exempt = [], 0, 0
     for commit in git("rev-list", "--no-merges", "--reverse", head, "--not", *bases).split():

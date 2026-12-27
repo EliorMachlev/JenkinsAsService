@@ -68,7 +68,7 @@ class Problems(unittest.TestCase):
     def test_expires_rules(self):
         cases = {
             "missing": (
-                "".join(l for l in GOOD.splitlines(True) if not l.startswith("Expires")),
+                "".join(line for line in GOOD.splitlines(True) if not line.startswith("Expires")),
                 "expected one Expires",
             ),
             "repeated": (GOOD + "Expires: 2027-10-01T00:00:00Z\n", "expected one Expires"),

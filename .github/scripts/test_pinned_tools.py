@@ -268,6 +268,36 @@ class Run(unittest.TestCase):
         self.assertIn("does not start with 'v'", err)
 
 
+class PythonVersion(unittest.TestCase):
+    TOOL = next(tool for tool in pt.TOOLS if tool.name == "python")
+
+    def update(self, text, *tags):
+        releases = [release(tag, tag_prefix="", published=when) for tag, when in tags]
+        with mock.patch.object(pt, "get", FakeGet({self.TOOL.repo: [releases]})):
+            return pt.update(text, self.TOOL, NOW)
+
+    def test_a_new_minor_version_is_offered(self):
+        new, line = self.update("3.15\n", ("3.16.0-222", OLD), ("3.15.3-111", OLD))
+        self.assertEqual(new, "3.16\n")
+        self.assertEqual(line, "python: 3.15 -> 3.16")
+
+    def test_patches_prereleases_cooldown_and_other_tags_change_nothing(self):
+        new, line = self.update(
+            "3.15\n",
+            ("3.15.9-333", OLD),
+            ("3.16.0-alpha.3-444", OLD),
+            ("3.16.0-rc.1-555", OLD),
+            ("3.16.0-666", NEW),
+            ("3.16-777", OLD),
+        )
+        self.assertIsNone(new)
+        self.assertEqual(line, "python: 3.15 is current")
+
+    def test_a_second_line_in_the_file_fails(self):
+        with self.assertRaises(pt.PinError):
+            pt.pinned("3.15\n3.14\n", pt.WHOLE_FILE)
+
+
 class RepositoryPins(unittest.TestCase):
     """The real workflows still carry every pin TOOLS names, exactly once."""
 
