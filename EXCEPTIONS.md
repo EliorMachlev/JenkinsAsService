@@ -135,8 +135,9 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 
 - **What the rule says:** `pull_request_target` is almost always used insecurely: it can give a job secrets and a write token on a fork's pull request, which is dangerous once the job runs that pull request's code.
 - **Why it's acceptable:** `Only Preview into main` decides whether a pull request may enter `main`, so the pull request must not supply the check. `pull_request` runs the pull request's own copy of the workflow, which could be edited to pass; `pull_request_target` runs the default branch's copy. The job has no token permissions (`permissions: {}`), uses no secrets, checks out nothing, and only compares the head repository and branch names, passed as environment variables. zizmor reports the trigger itself, so no change to the job would satisfy it.
+- **What GitHub needs:** GitHub blocks `pull_request_target` in public repositories by default. The repository's Actions policy "pull_request_target: main-source.yml only" (Settings > Actions > Policies) allows it for this one file, lets no other event start the file, and lets only repository admins start it. Without the policy the workflow fails to start and nothing can be merged into `main`.
 - **What exactly is excluded:** this one rule on the one trigger line. Every other zizmor rule still checks the file, and this rule still checks every other workflow.
-- **When it goes:** when a ruleset can restrict the branch a pull request comes from, or the workflow is removed. If the job ever needs a secret, a token permission or a checkout, this exception no longer holds.
+- **When it goes:** when a ruleset can restrict the branch a pull request comes from, or the workflow is removed. If the job ever needs a secret, a token permission or a checkout, this exception no longer holds. Delete the Actions policy in the same step.
 
 ### Decided
 
