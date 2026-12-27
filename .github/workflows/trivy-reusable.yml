@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # A PR's results go on its head commit, not GitHub's test merge, which GitHub rebuilds (see semgrep.yml).
+  SARIF_REF: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+  SARIF_SHA: ${{ github.event.pull_request.head.sha || '' }}
+
 jobs:
   trivy:
     name: trivy
@@ -47,6 +52,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Run Trivy
@@ -74,3 +80,5 @@ jobs:
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-results.sarif
+          ref: ${{ env.SARIF_REF }}
+          sha: ${{ env.SARIF_SHA }}
