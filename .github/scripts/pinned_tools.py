@@ -35,7 +35,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 COOLDOWN_DAYS = 7
-PAGE_SIZE = 30
+# The API's largest page. actions/python-versions had 545 releases in December 2026 and keeps them all.
+PAGE_SIZE = 100
 MAX_PAGES = 20
 
 
