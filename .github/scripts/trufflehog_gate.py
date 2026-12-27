@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import sys
+from pathlib import Path
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -47,8 +48,8 @@ def gate(stream, ignored, out):
     """Report unreviewed findings to out; return (unreviewed, skipped, hashes used)."""
     unreviewed = skipped = 0
     used = set()
-    for number, line in enumerate(stream, 1):
-        line = line.strip()
+    for number, raw in enumerate(stream, 1):
+        line = raw.strip()
         if not line:
             continue
         try:
@@ -82,7 +83,7 @@ def main(argv) -> int:
         sys.stderr.write("usage: trufflehog_gate.py IGNORE_FILE < trufflehog.jsonl\n")
         return 2
     try:
-        with open(argv[1], encoding="utf-8") as handle:
+        with Path(argv[1]).open(encoding="utf-8") as handle:
             ignored = load_ignored(handle)
         unreviewed, skipped, used = gate(sys.stdin, ignored, sys.stdout)
     except (OSError, ValueError) as error:

@@ -1,6 +1,6 @@
 name: Pinned tools
 # The tools pinned by hand (the gitleaks and trivy versions the actions download, the TruffleHog release
-# archive and the SBOM tools, with their SHA-256) have no Dependabot ecosystem. Every Monday this runs
+# archive and the SBOM tools, with their SHA-256) and .github/python-version have no Dependabot ecosystem. Every Monday this runs
 # .github/scripts/pinned_tools.py, which lists the releases past the 7-day cooldown dependabot.yml gives
 # every ecosystem, and opens the issue "Update pinned tools" (or comments on it if already open) with the
 # list and the command to apply it, and fails; once nothing is outdated it closes the issue. A tool the
@@ -53,6 +53,7 @@ jobs:
         .github/workflows/trivy-reusable.yml
         .github/workflows/trufflehog.yml
         .github/actions/sboms/action.yml
+        .github/python-version
         .github/workflows/changed-paths.yml
 
   test:
@@ -155,6 +156,8 @@ jobs:
             echo 'python3 -I .github/scripts/pinned_tools.py --apply'
             echo 'git commit -s -S -am "ci: bump the pinned scanners"'
             echo '```'
+            echo
+            echo "If \`python\` is listed, also recompile every \`.github/*/requirements.txt\` with that Python (the command is in each \`requirements.in\`), once Dependabot supports it: the tests fail until the versions match."
             echo
             echo "Read each release's notes first. A new scanner version can report findings the old one did not: the pull request's scans show them, and each one is fixed or listed in EXCEPTIONS.md. The next Monday's run closes this issue. This workflow cannot make the commit itself: the rulesets refuse any push made with \`GITHUB_TOKEN\`."
             echo

@@ -3,7 +3,7 @@ name: HTML & CSS Lint
 on:
   push:
     branches: [ "main", "Preview" ]
-    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py", ".github/html-lint/**", "RELEASE-NOTES.md", ".github/scripts/release_notes.py", ".github/scripts/test_release_notes.py" ]
+    paths: [ "docs/**", ".github/workflows/html-lint.yml", ".github/scripts/check_doc_links.py", ".github/scripts/security_txt.py", ".github/html-lint/**", ".github/python-version", "RELEASE-NOTES.md", ".github/scripts/release_notes.py", ".github/scripts/test_release_notes.py" ]
   pull_request:
     branches: [ "main", "Preview" ]
 
@@ -31,6 +31,7 @@ jobs:
         .github/scripts/check_doc_links.py
         .github/scripts/security_txt.py
         .github/html-lint/**
+        .github/python-version
         RELEASE-NOTES.md
         .github/scripts/release_notes.py
         .github/scripts/test_release_notes.py
@@ -65,7 +66,7 @@ jobs:
       # npm lock file), which Dependabot updates. Nothing is installed unpinned.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
+          python-version-file: .github/python-version
 
       - name: Validate HTML (W3C Nu Checker)
         run: |

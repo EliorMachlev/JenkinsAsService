@@ -28,6 +28,12 @@ DOWNLOAD = {"body": b""}
 pt.get = lambda url: DOWNLOAD["body"]
 
 
+def check(ok: object, detail: object = "") -> None:
+    """A failed check is the bug the fuzzer reports (an assert would vanish under python -O)."""
+    if not ok:
+        raise AssertionError(detail)
+
+
 def pin_of(text: str, key: str) -> str | None:
     try:
         return pt.pinned(text, key)
@@ -41,10 +47,10 @@ def pins(data: bytes) -> None:
         if pin_of(text, key) is None:
             continue
         new = pt.replace(text, key, "9.8.7")
-        assert pin_of(new, key) == "9.8.7"
+        check(pin_of(new, key) == "9.8.7")
         for other in KEYS:
             if other != key:
-                assert pin_of(new, other) == pin_of(text, other), (key, other)
+                check(pin_of(new, other) == pin_of(text, other), (key, other))
 
 
 def digest(data: bytes) -> None:
@@ -63,30 +69,30 @@ def digest(data: bytes) -> None:
         found = pt.asset_digest(TRUFFLEHOG, version, release)
     except pt.PinError:
         return
-    assert pt.SHA256.fullmatch(found), found
+    check(pt.SHA256.fullmatch(found), found)
 
 
 def version(data: bytes) -> None:
     text = data.decode("utf-8", "replace")
     if pt.STABLE.fullmatch(text):
-        assert len(pt.version_key(text)) == text.count(".") + 1
+        check(len(pt.version_key(text)) == text.count(".") + 1)
 
 
 def audit_cells(data: bytes) -> None:
     text = data.decode("utf-8", "replace")
     cell = audit.clean(text)
-    assert len(cell) <= 200 and all(" " <= c <= "~" and c not in "|`<>@" for c in cell), cell
+    check(len(cell) <= 200 and all(" " <= c <= "~" and c not in "|`<>@" for c in cell), cell)
     try:
         findings = audit.parse_findings(text)
     except audit.AuditError:
         return
     rows = [line for line in audit.issue_body(findings, "main").splitlines() if line.startswith("| `")]
-    assert len(rows) == len(findings) and all(row.count("|") == 4 for row in rows), rows
+    check(len(rows) == len(findings) and all(row.count("|") == 4 for row in rows), rows)
 
 
 def identity(data: bytes) -> None:
     once = dco.normalize(data.decode("utf-8", "replace"))
-    assert dco.normalize(once) == once, once
+    check(dco.normalize(once) == once, once)
 
 
 PARSERS = (pins, digest, version, audit_cells, identity)

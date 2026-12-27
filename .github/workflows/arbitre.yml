@@ -11,6 +11,7 @@ on:
       - '.github/workflows/**'
       - '.github/actions/**'
       - '.github/arbitre/**'
+      - '.github/python-version'
       - '.github/dependabot.yml'
       - '.github/dependabot.yaml'
       - 'action.yml'
@@ -43,6 +44,7 @@ jobs:
         .github/workflows/**
         .github/actions/**
         .github/arbitre/**
+        .github/python-version
         .github/dependabot.yml
         .github/dependabot.yaml
         action.yml
@@ -59,7 +61,7 @@ jobs:
     timeout-minutes: 10
     steps:
       # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
-      # list covers setup-python's cached 3.14 and the hash-pinned pip install. A blocked host fails the step and is named in the job summary.
+      # list covers setup-python's cached Python and the hash-pinned pip install. A blocked host fails the step and is named in the job summary.
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -79,7 +81,7 @@ jobs:
       # with the runner image.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
+          python-version-file: .github/python-version
 
       - name: Install arbitre
         run: python -m pip install --quiet --require-hashes -r .github/arbitre/requirements.txt

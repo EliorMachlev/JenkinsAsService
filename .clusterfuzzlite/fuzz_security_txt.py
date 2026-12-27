@@ -21,29 +21,35 @@ SITE = "jenkinsasservice.machlev.org"
 NOW = datetime.datetime(2026, 12, 22, tzinfo=datetime.UTC)
 
 
+def check(ok: object, detail: object = "") -> None:
+    """A failed check is the bug the fuzzer reports (an assert would vanish under python -O)."""
+    if not ok:
+        raise AssertionError(detail)
+
+
 def test_one_input(data: bytes) -> None:
     now = NOW + datetime.timedelta(days=int.from_bytes(data[:2], "little") - 0x8000)
     text = data[2:].decode("utf-8", "replace")
 
     for issue in st.problems(text, SITE, now):
-        assert "\n" not in issue and "\r" not in issue, issue
+        check("\n" not in issue and "\r" not in issue, issue)
 
     try:
-        assert st.expires(text).tzinfo is not None
+        check(st.expires(text).tzinfo is not None)
     except ValueError as error:
-        assert str(error).startswith(("expected one Expires, found", "Expires ")), error
+        check(str(error).startswith(("expected one Expires, found", "Expires ")), error)
 
     count = sum(name == "expires" for _, name, _ in st.entries(text)[0])
     try:
         new = st.renew(text, now)
     except ValueError as error:
-        assert count != 1 and str(error) == f"expected one Expires line, found {count}", error
+        check(count != 1 and str(error) == f"expected one Expires line, found {count}", error)
         return
-    assert count == 1
+    check(count == 1)
     before, after = st.lines(text), st.lines(new)
-    assert len(before) == len(after)
-    assert sum(old != line for old, line in zip(before, after, strict=True)) <= 1
-    assert st.expires(new) == datetime.datetime.fromisoformat(st.renewed(now))
+    check(len(before) == len(after))
+    check(sum(old != line for old, line in zip(before, after, strict=True)) <= 1)
+    check(st.expires(new) == datetime.datetime.fromisoformat(st.renewed(now)))
 
 
 if __name__ == "__main__":

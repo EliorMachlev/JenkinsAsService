@@ -48,6 +48,7 @@ Exit:   0 = clean, 1 = findings, 2 = the audit could not run.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -76,9 +77,17 @@ class AuditError(Exception):
     """The audit could not run to the end."""
 
 
+def program(name):
+    """The full path of a program on PATH, so what starts is never left to the system's own lookup."""
+    path = shutil.which(name)
+    if path is None:
+        raise AuditError(f"{name} is not installed or not on PATH")
+    return path
+
+
 def run(args, stdin=None):
     """Run a command and return its stdout; AuditError if it fails."""
-    result = subprocess.run(args, input=stdin, capture_output=True, text=True, check=False)
+    result = subprocess.run([program(args[0]), *args[1:]], input=stdin, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise AuditError(f"{' '.join(args[:3])} failed: {result.stderr.strip()[:300]}")
     return result.stdout
@@ -86,7 +95,7 @@ def run(args, stdin=None):
 
 def succeeds(args):
     """True if the command exits 0."""
-    return subprocess.run(args, capture_output=True, check=False).returncode == 0
+    return subprocess.run([program(args[0]), *args[1:]], capture_output=True, check=False).returncode == 0
 
 
 def log(message):

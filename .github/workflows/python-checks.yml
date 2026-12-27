@@ -1,0 +1,111 @@
+name: Python checks
+# The Python in .github/scripts and .clusterfuzzlite: ruff lints it (bugs, security, outdated syntax), and
+# every test_*.py runs. The workflows that use a script also run its own tests; this one runs them all, so
+# none is left out. CodeQL (codeql.yml) analyses the same files for vulnerabilities.
+
+on:
+  push:
+    branches: [ "main", "Preview" ]
+    paths:
+      - '**/*.py'
+      - '.github/ruff/**'
+      - '.github/*/requirements.txt'
+      - '.github/python-version'
+      - '.github/workflows/**'
+      - '.github/actions/**'
+  pull_request:
+    branches: [ "main", "Preview" ]
+  workflow_dispatch:
+
+# A newer push to the same PR supersedes a run still going; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Every pull request runs this workflow, so its checks can be required; the jobs below skip when
+  # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
+  # The workflows and actions are listed because test_pinned_tools.py reads the pins in them,
+  # and the lock files because it checks the Python version they were compiled with.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        *.py
+        .github/ruff/**
+        .github/*/requirements.txt
+        .github/python-version
+        .github/workflows/**
+        .github/actions/**
+
+  ruff:
+    name: ruff
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the hash-pinned pip install. A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            pypi.org:443
+            files.pythonhosted.org:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .github/python-version
+
+      # ruff pinned by hash (.github/ruff/requirements.txt). Dependabot updates it.
+      - name: Install ruff
+        run: python -m pip install --quiet --require-hashes -r .github/ruff/requirements.txt
+
+      # --isolated: no config file can change the rules unseen. --ignore-noqa: no comment can hide a finding.
+      # py311 is the oldest Python that runs these files (the fuzzers' base image), so newer syntax fails.
+      # S603 is EXCEPTIONS.md #14.
+      - name: Lint the Python
+        run: >
+          ruff check --isolated --no-cache --ignore-noqa --target-version py311 --output-format github
+          --select F,E4,E7,E9,W,B,S,UP,RUF,C4,ISC,BLE,PLE,PLW,SIM,PTH --ignore S603
+          .github/scripts .clusterfuzzlite
+
+  test:
+    name: Python tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner's own python3, which is what the workflows run the scripts with.
+      - name: Run every script's tests
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_*.py'

@@ -1,0 +1,6 @@
+# ruff for the Python lint (.github/workflows/python-checks.yml), installed with --require-hashes.
+# requirements.txt is compiled from this file with the Python in .github/python-version,
+# which the workflow also installs it on:
+#   pip-compile --allow-unsafe --generate-hashes --strip-extras requirements.in
+# ruff has no dependencies. Dependabot (pip ecosystem, this directory) recompiles it on a new release.
+ruff==0.17.8

@@ -14,7 +14,9 @@ one; a release without either fails that tool rather than trusting a hash of the
 that fails (a pin not found, or found twice, a missing asset, a network error) is reported on stderr
 and skipped, the others are still checked, and the exit status is 1.
 
-Each pin is a `NAME: value` line in a workflow; a line with "pinned-tools: skip" leaves it unread.
+Each pin is a `NAME: value` line in a workflow; a line with "pinned-tools: skip" leaves it unread. The
+exception is .github/python-version, the Python (X.Y) setup-python installs for the pip tools: the whole
+file is the version, and the releases are the builds setup-python and the runner images use.
 """
 
 from __future__ import annotations
@@ -33,18 +35,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 COOLDOWN_DAYS = 7
-PAGE_SIZE = 30
+# The API's largest page. actions/python-versions had 545 releases in December 2026 and keeps them all.
+PAGE_SIZE = 100
 MAX_PAGES = 20
+
+
+WHOLE_FILE = ""
 
 
 @dataclass(frozen=True)
 class Tool:
     name: str
     path: str  # workflow file, relative to the repository root
-    version_key: str  # the YAML key holding the version
+    version_key: str  # the YAML key holding the version (WHOLE_FILE: the file is nothing but the version)
     repo: str  # GitHub owner/name
     value_prefix: str = ""  # written before the version in the file ("v" for trivy's v0.77.0)
     tag_prefix: str = "v"  # release tag = tag_prefix + version
+    tag_pattern: str | None = None  # instead of tag_prefix: a regex for the whole tag, group 1 = version
     sha_key: str | None = None  # the YAML key holding the asset's SHA-256, if the workflow pins one
     asset: str | None = None  # the downloaded asset ({v} = version)
     checksums: str | None = None  # the project's checksums file ({v} = version)
@@ -95,6 +102,14 @@ TOOLS = [
         sha_key="CYCLONEDX_CLI_SHA256",
         asset="cyclonedx-win-x64.exe",
     ),
+    # Tags are like 3.15.3-48195386273; the pattern leaves out alphas, betas and release candidates.
+    Tool(
+        "python",
+        ".github/python-version",
+        WHOLE_FILE,
+        "actions/python-versions",
+        tag_pattern=r"([0-9]+\.[0-9]+)\.[0-9]+-[0-9]+",
+    ),
 ]
 
 # ASCII digits (\d also matches other scripts' digits), and short enough for int() and for a sane version.
@@ -120,9 +135,10 @@ for handler in (
 
 
 def get(url: str) -> bytes:
-    if not url.startswith("https://"):
+    scheme, _, rest = url.partition("://")
+    if scheme != "https":
         raise PinError(f"not an https URL: {url!r}")
-    request = urllib.request.Request(url, headers={"User-Agent": "jenkinsasservice-pinned-tools"})
+    request = urllib.request.Request(f"https://{rest}", headers={"User-Agent": "jenkinsasservice-pinned-tools"})
     token = os.environ.get("GITHUB_TOKEN")
     if token and url.startswith("https://api.github.com/"):
         # Unredirected: a redirect (a renamed repository) must not carry the token to another host.
@@ -140,6 +156,14 @@ def old_enough(published: str, now: datetime.datetime) -> bool:
     return now - when >= datetime.timedelta(days=COOLDOWN_DAYS)
 
 
+def version_in(tool: Tool, tag: str) -> str | None:
+    """The version a release tag names, or None for a tag of another kind."""
+    if tool.tag_pattern:
+        match = re.fullmatch(tool.tag_pattern, tag)
+        return match.group(1) if match else None
+    return tag[len(tool.tag_prefix) :] if tag.startswith(tool.tag_prefix) else None
+
+
 def latest_release(tool: Tool, now: datetime.datetime) -> tuple[str, dict] | None:
     """(version, release) of the newest stable release past the cooldown, or None."""
     best: tuple[tuple[int, ...], str, dict] | None = None
@@ -151,10 +175,10 @@ def latest_release(tool: Tool, now: datetime.datetime) -> tuple[str, dict] | Non
         )
         for release in releases:
             tag = release.get("tag_name") or ""
-            if release.get("draft") or release.get("prerelease") or not tag.startswith(tool.tag_prefix):
+            if release.get("draft") or release.get("prerelease"):
                 continue
-            version = tag[len(tool.tag_prefix) :]
-            if not STABLE.fullmatch(version) or not release.get("published_at"):
+            version = version_in(tool, tag)
+            if version is None or not STABLE.fullmatch(version) or not release.get("published_at"):
                 continue
             if old_enough(release["published_at"], now) and (best is None or version_key(version) > best[0]):
                 best = (version_key(version), version, release)
@@ -164,6 +188,8 @@ def latest_release(tool: Tool, now: datetime.datetime) -> tuple[str, dict] | Non
 
 
 def _pin_pattern(key: str) -> re.Pattern[str]:
+    if key == WHOLE_FILE:
+        return re.compile(r"^(?P<value>\S+)(?P<tail>.*)$", re.MULTILINE)
     return re.compile(
         rf"^(?P<lead>[ \t]*{re.escape(key)}:[ \t]*(?P<q>[\"']?))(?P<value>[^\s\"'#]+)(?P=q)(?P<tail>.*)$", re.MULTILINE
     )
@@ -199,7 +225,8 @@ def checksum_for(checksums: bytes, asset: str) -> str:
 
 def asset_digest(tool: Tool, version: str, release: dict) -> str:
     """The SHA-256 of the asset the workflow downloads, cross-checked with the checksums file."""
-    assert tool.asset is not None
+    if tool.asset is None:
+        raise PinError(f"{tool.name}: a SHA-256 is pinned but no asset is named")
     name = tool.asset.format(v=version)
     assets = {a.get("name"): a for a in release.get("assets") or []}
     if name not in assets:

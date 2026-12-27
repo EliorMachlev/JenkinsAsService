@@ -153,7 +153,7 @@ def main(argv: list[str], now: datetime.datetime | None = None) -> int:
     print(f"Expires {current}: {left} days left; " + (f"renew to {renewed(now)}" if due else "nothing to do"))
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        with open(output, "a", encoding="utf-8") as out:
+        with Path(output).open("a", encoding="utf-8") as out:
             out.write(f"due={'true' if due else 'false'}\ncurrent={current}\nnew={renewed(now)}\n")
     return 0
 
