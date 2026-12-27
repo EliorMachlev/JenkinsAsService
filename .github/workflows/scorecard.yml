@@ -1,15 +1,16 @@
 name: OpenSSF Scorecard
 # Scores the repository's supply-chain practices (https://scorecard.dev), publishes the result for the
-# README badge and uploads the findings to code scanning.
+# README badge and uploads the findings to code scanning. The action runs on the default branch only
+# (Preview); it reads the settings of the whole repository.
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "Preview" ]
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
-# Runs on main always finish; a newer pending run replaces an older pending one, as only the latest
+# Runs always finish; a newer pending run replaces an older pending one, as only the latest
 # result is published.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

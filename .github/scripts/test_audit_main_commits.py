@@ -12,7 +12,8 @@ from unittest import mock
 import audit_main_commits as a
 
 REPO = "owner/repo"
-ENV = {"GH_REPO": REPO, "RUN_URL": "https://run"}
+ENV = {"GH_REPO": REPO, "AUDITED_BRANCH": "main", "RUN_URL": "https://run"}
+TITLE, FAILED_TITLE = a.issue_title("main"), a.failed_issue_title("main")
 SHA1 = "1" * 40
 SHA2 = "2" * 40
 
@@ -56,6 +57,9 @@ class AuditCommit(unittest.TestCase):
 
     def test_web_flow_in_an_unmerged_pull_request_is_a_finding(self):
         self.assertIsNotNone(self.check(commit(login="web-flow"), [pull(merged=False)]))
+
+    def test_web_flow_in_a_merged_pull_request_into_preview_is_allowed(self):
+        self.assertIsNone(self.check(commit(login="web-flow"), [pull(base="Preview")]))
 
     def test_web_flow_merged_into_another_branch_is_a_finding(self):
         self.assertIsNotNone(self.check(commit(login="web-flow"), [pull(base="release")]))
@@ -191,12 +195,15 @@ class FakeGh:
 
     def __init__(self, issues=(), body="", tip=SHA1, state="OPEN"):
         self.issues, self.body, self.state, self.calls = list(issues), body, state, []
+        self.closed = []
         self.tips = list(tip) if isinstance(tip, list) else [tip]  # one answer per check; the last repeats
 
     def __call__(self, args, stdin=None):
         if args[1] == "api":
             return (self.tips.pop(0) if len(self.tips) > 1 else self.tips[0]) + "\n"
         self.calls.append((args[1:3], stdin))
+        if args[2] == "close":
+            self.closed.append(args[3])
         if args[2] == "list":
             return json.dumps(self.issues)
         if args[2] == "view":
@@ -222,22 +229,22 @@ class Report(unittest.TestCase):
         self.assertIn(f"`{SHA1}`", gh.calls[-1][1])
 
     def test_same_findings_leave_the_issue_alone(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], a.issue_body([FINDING]))
+        gh = FakeGh([{"number": 7, "title": TITLE}], a.issue_body([FINDING], "main"))
         self.assertEqual(self.report(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), [])
 
     def test_changed_findings_update_the_issue(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old")
+        gh = FakeGh([{"number": 7, "title": TITLE}], "old")
         self.assertEqual(self.report(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), ["edit", "comment"])
 
     def test_no_findings_close_both_issues(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}, {"number": 8, "title": a.FAILED_ISSUE_TITLE}])
+        gh = FakeGh([{"number": 7, "title": TITLE}, {"number": 8, "title": FAILED_TITLE}])
         self.assertEqual(self.report(gh, ""), 0)
         self.assertEqual(gh.verbs(), ["close", "close"])
 
     def test_no_findings_and_no_issue_do_nothing(self):
-        gh = FakeGh([{"number": 9, "title": a.ISSUE_TITLE + " (old)"}])
+        gh = FakeGh([{"number": 9, "title": TITLE + " (old)"}])
         self.assertEqual(self.report(gh, "\n"), 0)
         self.assertEqual(gh.verbs(), [])
 
@@ -246,17 +253,17 @@ class Report(unittest.TestCase):
             return a.report(text, {**ENV, "AUDITED_SHA": "b" * 40}, gh)
 
     def test_the_run_of_mains_tip_closes_issues(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], tip="b" * 40)
+        gh = FakeGh([{"number": 7, "title": TITLE}], tip="b" * 40)
         self.assertEqual(self.stale(gh, ""), 0)
         self.assertEqual(gh.verbs(), ["close"])
 
     def test_an_older_clean_run_closes_nothing(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}, {"number": 8, "title": a.FAILED_ISSUE_TITLE}])
+        gh = FakeGh([{"number": 7, "title": TITLE}, {"number": 8, "title": FAILED_TITLE}])
         self.assertEqual(self.stale(gh, ""), 0)
         self.assertEqual(gh.verbs(), [])
 
     def test_an_older_run_with_findings_comments_rather_than_edits(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old")
+        gh = FakeGh([{"number": 7, "title": TITLE}], "old")
         self.assertEqual(self.stale(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), ["comment"])
         self.assertIn(f"`{SHA1}`", next(stdin for verb, stdin in gh.calls if verb[1] == "comment"))
@@ -267,24 +274,46 @@ class Report(unittest.TestCase):
         self.assertEqual(gh.verbs(), ["create"])
 
     def test_a_close_while_main_moves_on_is_undone(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], tip=["b" * 40, SHA1])
+        gh = FakeGh([{"number": 7, "title": TITLE}], tip=["b" * 40, SHA1])
         self.assertEqual(self.stale(gh, ""), 0)
         self.assertEqual(gh.verbs(), ["close", "reopen"])
 
     def test_closing_the_failed_issue_while_main_moves_on_is_undone(self):
-        gh = FakeGh([{"number": 8, "title": a.FAILED_ISSUE_TITLE}], tip=["b" * 40, SHA1])
+        gh = FakeGh([{"number": 8, "title": FAILED_TITLE}], tip=["b" * 40, SHA1])
         self.assertEqual(self.stale(gh, ""), 0)
         self.assertEqual(gh.verbs(), ["close", "reopen"])
 
     def test_findings_reopen_an_issue_closed_meanwhile(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old", state="CLOSED")
+        gh = FakeGh([{"number": 7, "title": TITLE}], "old", state="CLOSED")
         self.assertEqual(self.report(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), ["edit", "comment", "reopen"])
 
     def test_an_older_run_reopens_an_issue_closed_meanwhile(self):
-        gh = FakeGh([{"number": 7, "title": a.ISSUE_TITLE}], "old", state="CLOSED")
+        gh = FakeGh([{"number": 7, "title": TITLE}], "old", state="CLOSED")
         self.assertEqual(self.stale(gh, FINDING), 1)
         self.assertEqual(gh.verbs(), ["comment", "reopen"])
+
+    def test_preview_has_its_own_issue_and_leaves_mains_alone(self):
+        gh = FakeGh([{"number": 7, "title": TITLE}, {"number": 8, "title": a.issue_title("Preview")}])
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(a.report("", {**ENV, "AUDITED_BRANCH": "Preview"}, gh), 0)
+        self.assertEqual(gh.verbs(), ["close"])
+        self.assertEqual(gh.closed, ["8"])
+
+    def test_the_tip_checked_is_the_audited_branchs(self):
+        paths = []
+        a.audited_tip_is_current({**ENV, "AUDITED_BRANCH": "Preview", "AUDITED_SHA": SHA1},
+                                 lambda args, stdin=None: paths.append(args[2]) or SHA1)
+        self.assertEqual(paths, [f"repos/{REPO}/commits/Preview"])
+
+    def test_the_issue_names_the_branch_and_its_ruleset(self):
+        body = a.issue_body([FINDING], "Preview")
+        self.assertIn("pushed to `Preview` past the \"Preview Branch\" ruleset", body)
+
+    def test_an_unknown_or_missing_branch_stops_the_report(self):
+        for branch in ("", "feature"):
+            with self.assertRaisesRegex(a.AuditError, "AUDITED_BRANCH"):
+                a.report("", {**ENV, "AUDITED_BRANCH": branch}, FakeGh())
 
     def test_a_bad_audited_sha_stops_the_report(self):
         with self.assertRaises(a.AuditError):
@@ -295,7 +324,7 @@ class Report(unittest.TestCase):
             self.report(FakeGh(), "not a finding")
 
     def test_the_issue_body_is_cleaned(self):
-        body = a.issue_body([f"{SHA1}\t@someone|x\twhy`"])
+        body = a.issue_body([f"{SHA1}\t@someone|x\twhy`"], "main")
         self.assertNotIn("@someone", body)
         self.assertNotIn("why`", body)
 
@@ -308,7 +337,7 @@ class Failed(unittest.TestCase):
         self.assertIn("https://run", gh.calls[-1][1])
 
     def test_comments_on_an_open_issue(self):
-        gh = FakeGh([{"number": 8, "title": a.FAILED_ISSUE_TITLE}])
+        gh = FakeGh([{"number": 8, "title": FAILED_TITLE}])
         a.failed(ENV, gh)
         self.assertEqual(gh.verbs(), ["comment"])
 

@@ -80,7 +80,7 @@ def audit_cells(data: bytes) -> None:
         findings = audit.parse_findings(text)
     except audit.AuditError:
         return
-    rows = [line for line in audit.issue_body(findings).splitlines() if line.startswith("| `")]
+    rows = [line for line in audit.issue_body(findings, "main").splitlines() if line.startswith("| `")]
     assert len(rows) == len(findings) and all(row.count("|") == 4 for row in rows), rows
 
 

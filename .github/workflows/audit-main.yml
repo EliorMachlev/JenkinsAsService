@@ -1,26 +1,27 @@
-name: Audit main
-# Detection behind the "Main Security" ruleset (signed commits, a pull request, no bypass): an admin can
-# still edit or turn off a ruleset, so every commit on main after the baseline is checked
-# (.github/scripts/audit_main_commits.py). It must be signed and verified by the owner, or signed by
-# GitHub (web-flow) and part of a merged pull request into main. Anything else opens (or updates) the
-# issue "Unexpected commit on main", which closes on the next clean run; the job then fails. If the audit
-# itself fails (an API error, a rewritten main), the `failed` job opens (or comments on) the issue "The
-# audit of main failed", which the next audit that finishes closes. On a push it also checks the pushed
-# range; daily and by hand, the last 90 days and the newest 50 commits. Not prevention: whoever can push
-# to main can change this file too.
+name: Audit main and Preview
+# Detection behind the "Main Security" and "Preview Branch" rulesets (signed commits, a pull request, no
+# bypass): an admin can still edit or turn off a ruleset, so every commit on the two branches after the
+# baseline is checked (.github/scripts/audit_main_commits.py). It must be signed and verified by the owner,
+# or signed and part of a merged pull request into main or Preview. Anything else opens (or updates) the
+# issue "Unexpected commit on <branch>", which closes on the next clean run; the job then fails. If the
+# audit itself fails (an API error, a rewritten branch), the `failed` job opens (or comments on) the issue
+# "The audit of <branch> failed", which the next audit that finishes closes. On a push it also checks the
+# pushed range; daily and by hand, the last 90 days and the newest 50 commits. The schedule runs on the
+# default branch (Preview) only; scan-main.yml starts main's daily run. Not prevention: whoever can push to
+# the branch can change this file too.
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   schedule:
     - cron: '53 6 * * *'
   workflow_dispatch:
 
 # Never cancelled. A push run gets a group of its own: in a shared group a newer pending run replaces an
-# older one, whose pushed range (and a rewrite of main in it) would then go unchecked. Push runs may thus
-# finish out of order, so `report` lets only the run of main's current tip close an issue or rewrite its
-# list (AUDITED_SHA); an older run can only open the issue or add a comment. A close is undone if main moved
-# meanwhile, and a run with findings reopens an issue closed under it. Scheduled and manual runs
+# older one, whose pushed range (and a rewrite of the branch in it) would then go unchecked. Push runs may thus
+# finish out of order, so `report` lets only the run of the branch's current tip close an issue or rewrite its
+# list (AUDITED_SHA); an older run can only open the issue or add a comment. A close is undone if the branch
+# moved meanwhile, and a run with findings reopens an issue closed under it. Scheduled and manual runs
 # audit the whole window and share a group.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || github.ref }}
@@ -37,7 +38,7 @@ defaults:
 
 jobs:
   audit:
-    name: Audit the commits on main
+    name: Audit the commits
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -66,7 +67,7 @@ jobs:
         run: python3 -I -m unittest discover -s .github/scripts -p 'test_audit_main_commits.py'
 
       # The findings go to the reporting job base64-encoded, as one line.
-      - name: Audit the commits on main
+      - name: Audit the commits
         id: audit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,8 +84,8 @@ jobs:
   report:
     name: Report the findings in an issue
     needs: audit
-    # Only main's own audit may open or close main's issues; a manual run on a branch just prints.
-    if: ${{ github.ref == 'refs/heads/main' }}
+    # Only main and Preview have issues; a manual run on another branch just prints.
+    if: ${{ contains(fromJSON('["refs/heads/main", "refs/heads/Preview"]'), github.ref) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -109,6 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FINDINGS: ${{ needs.audit.outputs.findings }}
+          AUDITED_BRANCH: ${{ github.ref_name }}
           AUDITED_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: printf '%s' "$FINDINGS" | base64 -d | python3 -I .github/scripts/audit_main_commits.py report
@@ -118,12 +120,12 @@ jobs:
   failed:
     name: Report a failed audit in an issue
     needs: audit
-    if: ${{ always() && needs.audit.result == 'failure' && github.ref == 'refs/heads/main' }}
+    if: ${{ always() && needs.audit.result == 'failure' && contains(fromJSON('["refs/heads/main", "refs/heads/Preview"]'), github.ref) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write            # open or comment on "The audit of main failed"
+      issues: write            # open or comment on "The audit of <branch> failed"
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -142,5 +144,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          AUDITED_BRANCH: ${{ github.ref_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -I .github/scripts/audit_main_commits.py failed
