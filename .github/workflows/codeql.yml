@@ -18,6 +18,7 @@ on:
     branches: [ "main", "Preview" ]
   schedule:
     - cron: '35 16 * * 2'
+  workflow_dispatch:
 
 # A newer push to the same PR supersedes a run still going; runs on main always finish.
 concurrency:
