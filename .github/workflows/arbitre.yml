@@ -6,7 +6,7 @@ name: Workflow lint
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
     paths:
       - '.github/workflows/**'
       - '.github/actions/**'
@@ -18,7 +18,7 @@ on:
       - '**/action.yml'
       - '**/action.yaml'
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   workflow_dispatch:
 
 # A newer push to the same PR supersedes a run still going; runs on main always finish.

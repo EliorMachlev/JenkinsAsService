@@ -6,13 +6,13 @@ name: Zizmor
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
     paths:
       - '.github/workflows/**'
       - '.github/actions/**'
       - '.github/zizmor/**'
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   schedule:
     - cron: '20 7 * * 1'
   workflow_dispatch:

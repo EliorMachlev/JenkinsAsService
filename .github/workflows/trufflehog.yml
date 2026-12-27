@@ -5,9 +5,9 @@ name: TruffleHog
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   schedule:
     - cron: '40 5 * * 0'
   workflow_dispatch:

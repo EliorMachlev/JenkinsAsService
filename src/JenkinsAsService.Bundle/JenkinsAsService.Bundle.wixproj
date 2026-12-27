@@ -6,21 +6,29 @@
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <OutputType>Bundle</OutputType>
+    <!-- WiX excludes only this build's own obj folder from its **/*.wxl glob. The extension unpacks .wxl files into obj,
+         so a bundle built after others at another version or channel would take theirs in too (WIX0100). -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup>
     <Version Condition="'$(Version)' == ''">1.0.0</Version>
+    <!-- true for the preview channel: its own bundle name and UpgradeCode (see Bundle.wxs). -->
+    <Preview Condition="'$(Preview)' == ''">false</Preview>
     <!-- The three MSIs to embed. All are REQUIRED and none is built by this project: a bundle that silently
          packaged a stale MSI would be indistinguishable from a good one, so the paths are passed in by the
          build step that just produced them. -->
     <X64Msi Condition="'$(X64Msi)' == ''">..\..\msi\x64\JenkinsAsService.Installer.msi</X64Msi>
     <X86Msi Condition="'$(X86Msi)' == ''">..\..\msi\x86\JenkinsAsService.Installer.msi</X86Msi>
     <Arm64Msi Condition="'$(Arm64Msi)' == ''">..\..\msi\arm64\JenkinsAsService.Installer.msi</Arm64Msi>
-    <DefineConstants>Version=$(Version);X64Msi=$(X64Msi);X86Msi=$(X86Msi);Arm64Msi=$(Arm64Msi)</DefineConstants>
+    <DefineConstants>Version=$(Version);X64Msi=$(X64Msi);X86Msi=$(X86Msi);Arm64Msi=$(Arm64Msi);Preview=$(Preview)</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="WixToolset.BootstrapperApplications.wixext" Version="5.0.2" />
   </ItemGroup>
+
+  <!-- Authenticode signing hooks, used only when the release passes -p:SignOutput=true. -->
+  <Import Project="..\Signing.targets" />
 
 </Project>

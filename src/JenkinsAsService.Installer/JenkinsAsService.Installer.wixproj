@@ -60,4 +60,7 @@
          it with WIX1149, the Windows Installer SDK documenting that table as not working as expected. -->
   </ItemGroup>
 
+  <!-- Authenticode signing hooks, used only when the release passes -p:SignOutput=true. -->
+  <Import Project="..\Signing.targets" />
+
 </Project>

@@ -10,6 +10,8 @@ left out.
 
 ## Unreleased
 
+## 1.16
+
 - **Configuration format version 2 (#190).** `appsettings.json` is now sparse root-level keys
   (`Url`, `Secret`, `Proxy:Url`, ...): a missing or `null` key takes the release default. A version 1
   file is upgraded in place on install. A file declaring a version this release does not read (a newer
@@ -55,3 +57,8 @@ left out.
   `JENKINS_TRUST_STORE_PATH` (`TrustStore:Path`), forwarded by the bundle.
 - **The MSI accepts `JENKINS_CA_CERTIFICATE` with `JENKINS_TRUST_STORE` unset**: with a CA certificate
   an unset trust store is `Off`. Only an explicit Windows type or `PKCS11` is refused before the install starts.
+- **A preview channel.** `JenkinsAsService_<version>_preview.exe` installs as "Jenkins Agent Service Preview",
+  winget package `EliorMachlev.JenkinsAsService.Preview`. It gets pre-releases and stable releases; the stable
+  package gets stable releases only. It is the same service: the preview and the stable version replace each
+  other and keep the configuration and secret. A pre-release has only the `_preview.exe`.
+- **winget manifests carry the installer's bundle id**, which winget matches an installed `.exe` by.

@@ -2,9 +2,9 @@ name: Trivy
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "Preview" ]
   schedule:
     - cron: '28 23 * * 6'
 

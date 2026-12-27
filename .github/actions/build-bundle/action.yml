@@ -21,14 +21,25 @@ inputs:
   output:
     description: Output directory for the built .exe.
     required: true
+  preview:
+    description: >-
+      'true' for the preview channel's bundle: the preview name and UpgradeCode (see Bundle.wxs).
+    required: false
+    default: 'false'
+  sign:
+    description: >-
+      'true' to Authenticode-sign the Burn engine and the bundle (release.yml, inside a SimplySign session; see src/Signing.targets).
+    required: false
+    default: 'false'
 
 runs:
   using: composite
   steps:
     - name: Build bundle ${{ inputs.version }}
       shell: pwsh
-      # Version-scoped intermediate directory, for the reason spelled out in build-msi: MSBuild's up-to-date
-      # check does not track property changes, so a shared obj/ turns a second build into a copy of the first.
+      # Version- and channel-scoped intermediate directory (a stable release builds both channels at one version),
+      # for the reason spelled out in build-msi: MSBuild's up-to-date check does not track property changes, so a
+      # shared obj/ turns a second build into a copy of the first.
       # Inputs reach the script through env, never as ${{ }} expressions inside run (see the publish action:
       # an expression is pasted into the script text, so a crafted version would run as code).
       env:
@@ -37,6 +48,8 @@ runs:
         BUNDLE_ARM64_MSI: ${{ inputs.arm64-msi }}
         BUNDLE_VERSION_INPUT: ${{ inputs.version }}
         BUNDLE_OUTPUT: ${{ inputs.output }}
+        BUNDLE_PREVIEW: ${{ inputs.preview }}
+        BUNDLE_SIGN: ${{ inputs.sign }}
       run: |
         $arguments = @(
           'build', 'src/JenkinsAsService.Bundle'
@@ -47,7 +60,9 @@ runs:
           "-p:X86Msi=$env:BUNDLE_X86_MSI"
           "-p:Arm64Msi=$env:BUNDLE_ARM64_MSI"
           "-p:Version=$env:BUNDLE_VERSION_INPUT"
-          "-p:BaseIntermediateOutputPath=obj/bundle-$env:BUNDLE_VERSION_INPUT/"
+          "-p:Preview=$env:BUNDLE_PREVIEW"
+          "-p:BaseIntermediateOutputPath=obj/bundle-$env:BUNDLE_VERSION_INPUT-preview-$env:BUNDLE_PREVIEW/"
           '--output', $env:BUNDLE_OUTPUT
         )
+        if ($env:BUNDLE_SIGN -eq 'true') { $arguments += '-p:SignOutput=true' }
         dotnet @arguments
