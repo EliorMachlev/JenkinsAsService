@@ -7,6 +7,8 @@ on:
   # pull_request_target runs the default branch's (Preview's) copy of this file. `pull_request` would run the
   # pull request's own copy, which could edit this check to pass. Safe here: the job has no token permissions
   # and no secrets, and never checks out or runs the pull request's code. Keep it that way (EXCEPTIONS.md #13).
+  # GitHub blocks this trigger in public repositories unless an Actions policy allows it: the repository's policy
+  # allows it for this file only, so renaming the file needs a policy change first.
   # `edited` too: changing a pull request's base branch to main sends no other event.
   pull_request_target: # zizmor: ignore[dangerous-triggers]
     branches: [ "main" ]
