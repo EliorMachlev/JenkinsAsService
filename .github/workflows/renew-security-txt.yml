@@ -129,7 +129,7 @@ jobs:
           {
             echo "\`docs/.well-known/security.txt\` expires on $CURRENT, less than four months away. RFC 9116 wants a date under a year ahead; Lint Docs fails every docs change once fewer than 30 days are left."
             echo
-            echo "Check that the file's Contact and Policy are still right, then, from a branch off \`main\`:"
+            echo "Check that the file's Contact and Policy are still right, then, from a branch off \`Preview\`:"
             echo
             echo '```bash'
             echo 'python3 -I .github/scripts/security_txt.py renew'
@@ -137,7 +137,7 @@ jobs:
             echo 'git commit -s -S -am "docs: renew security.txt"'
             echo '```'
             echo
-            echo "That writes \`Expires: $NEW\` if run today. Merging the pull request publishes the site, and next month's run closes this issue. This workflow cannot make the commit itself: the rulesets refuse any push made with \`GITHUB_TOKEN\`."
+            echo "That writes \`Expires: $NEW\` if run today. Open the pull request into \`Preview\`; merging \`Preview\` into \`main\` publishes the site, and next month's run closes this issue. This workflow cannot make the commit itself: the rulesets refuse any push made with \`GITHUB_TOKEN\`."
             echo
             echo "Run: $RUN_URL"
           } > "$RUNNER_TEMP/body.md"

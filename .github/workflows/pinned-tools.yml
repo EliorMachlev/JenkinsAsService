@@ -149,7 +149,7 @@ jobs:
             cat "$RUNNER_TEMP/list.txt" "$RUNNER_TEMP/list.err"
             echo '```'
             echo
-            echo "From a branch off \`main\`:"
+            echo "From a branch off \`Preview\` (the pull request goes into \`Preview\`):"
             echo
             echo '```bash'
             echo 'python3 -I .github/scripts/pinned_tools.py --apply'

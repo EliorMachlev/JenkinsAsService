@@ -134,7 +134,7 @@ Agent secrets are scrubbed from all log output (file and Event Log) before being
 
 ### Automated Security Scanning
 
-Eight security scans run on every push and pull request (Dependency Review is a pull-request gate only), each also on a weekly schedule:
+Eight security scans run on every push and pull request (Dependency Review is a pull-request gate only), each also on a schedule, weekly on `Preview` and daily on `main` (`scan-main.yml`):
 
 | Scanner | What it checks |
 |---|---|
@@ -147,7 +147,7 @@ Eight security scans run on every push and pull request (Dependency Review is a 
 | **Dependency Review** | CVE gate on pull requests (blocks known-vulnerable dependencies) |
 | **Trivy** | Software composition analysis (NVD, GHSA, OSV databases) |
 
-The workflows themselves are checked by **zizmor** (template injection, excessive permissions, persisted credentials, impostor or vulnerable actions; any finding fails, auditor persona) and **arbitre** (workflow lint, ShellCheck), on every change to them. **OpenSSF Scorecard** scores the repository weekly and on every push to `main`. An **audit of `main`** runs on every push to it and daily over recent commits (the last 90 days and the newest 50 after a baseline, plus the pushed range; [scope](https://jenkinsasservice.machlev.org/ci-cd.html#audit-main)): each must be signed by the maintainer, or signed by GitHub as part of a merged pull request; anything else opens an issue.
+The workflows themselves are checked by **zizmor** (template injection, excessive permissions, persisted credentials, impostor or vulnerable actions; any finding fails, auditor persona) and **arbitre** (workflow lint, ShellCheck), on every change to them. **OpenSSF Scorecard** scores the repository weekly and on every push to `Preview`, the default branch. An **audit of `main` and `Preview`** runs on every push to them and daily over recent commits (the last 90 days and the newest 50 after a baseline, plus the pushed range; [scope](https://jenkinsasservice.machlev.org/ci-cd.html#audit-main)): each must be signed by the maintainer, or signed and part of a merged pull request into either branch; anything else opens an issue.
 
 ## Dependencies
 

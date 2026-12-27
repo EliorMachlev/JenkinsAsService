@@ -1,0 +1,62 @@
+name: Scan main
+# GitHub runs a `schedule:` on the default branch only, which is Preview. main changes only when a release
+# is prepared, so without this a new rule or a newly published vulnerability would not be checked against
+# the stable code until the next push. Every day this starts each scan, and the commit audit, on main: they
+# run there as main's own runs, with main's copy of the workflow and their results filed under main.
+#
+# A scan whose copy on main has no `workflow_dispatch:` cannot be started: the others still are, and the job
+# fails. Only the start is checked here; each scan reports its own result.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  start:
+    name: Start the scans on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write           # start the workflows; no repository code runs in this job
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io): the job only talks to
+      # GitHub.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      # Not listed: scorecard.yml works on the default branch only; pinned-tools.yml, renew-security-txt.yml
+      # and key-review.yml keep one issue for the whole repository. A new scan workflow belongs in this list.
+      - name: Start each scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          failed=()
+          for workflow in audit-main betterleaks clusterfuzzlite codeql gitleaks osv-scanner powershell \
+            semgrep trufflehog zizmor; do
+            gh workflow run "$workflow.yml" --ref main || failed+=("$workflow")
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::not started on main: ${failed[*]}"
+            exit 1
+          fi
