@@ -272,7 +272,7 @@
     <ul>
       <li><strong>Purpose:</strong> security audit of the workflows and local actions: template injection, over-broad permissions, credentials a checkout leaves behind, cache poisoning, unpinned or impostor actions, actions with known vulnerabilities</li>
       <li><strong>Tool:</strong> <a href="https://github.com/zizmorcore/zizmor">zizmor</a>, installed with <code>pip install --require-hashes -r .github/zizmor/requirements.txt</code>; runs online with the job&rsquo;s read token, which the impostor-commit and known-vulnerable-actions audits need</li>
-      <li><strong>Trigger:</strong> Push to <code>main</code>, <code>Preview</code> or PR (every PR runs it; the job skips on others) touching <code>.github/workflows</code>, <code>.github/actions</code> or <code>.github/zizmor</code>; Mondays at 07:20 UTC; <code>workflow_dispatch</code></li>
+      <li><strong>Trigger:</strong> Every PR to <code>main</code> or <code>Preview</code>, whatever it changes (the branch rulesets wait for its code-scanning results); push to <code>main</code> or <code>Preview</code> touching <code>.github/workflows</code>, <code>.github/actions</code>, <code>.github/zizmor</code> or <code>.github/python-version</code>; Mondays at 07:20 UTC; <code>workflow_dispatch</code></li>
       <li><strong>Output:</strong> every finding goes to code scanning (category <code>zizmor</code>, on the PR&rsquo;s head commit); zizmor runs with <code>--persona=auditor</code>, and any finding, of any severity or confidence, fails the job unless <a href="https://github.com/EliorMachlev/JenkinsAsService/blob/main/EXCEPTIONS.md"><code>EXCEPTIONS.md</code></a> lists it</li>
     </ul>
 
