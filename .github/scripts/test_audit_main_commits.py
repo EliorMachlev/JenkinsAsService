@@ -22,8 +22,8 @@ def commit(verified=True, login="owner", reason="valid"):
     return {"commit": {"verification": {"verified": verified, "reason": reason}}, "committer": {"login": login}}
 
 
-def pull(merged=True, base="main", head="Preview", source=REPO, at="2027-01-01T00:00:00Z"):
-    return {"merged_at": at if merged else None, "base": {"ref": base},
+def pull(merged=True, base="main", head="Preview", source=REPO, merge=SHA1):
+    return {"merged_at": "2026-12-01T00:00:00Z" if merged else None, "base": {"ref": base}, "merge_commit_sha": merge,
             "head": {"ref": head, "repo": {"full_name": source} if source else None}}
 
 
@@ -62,18 +62,6 @@ class AuditCommit(unittest.TestCase):
     def test_web_flow_in_a_merged_pull_request_into_preview_is_allowed(self):
         self.assertIsNone(self.check(commit(login="web-flow"), [pull(base="Preview")]))
 
-    def test_pull_request_into_main_from_another_branch_is_a_finding(self):
-        for other in (pull(head="fix"), pull(head="preview"), pull(source="fork/repo"), pull(source=None)):
-            with self.subTest(head=other["head"]):
-                self.assertIn("did not come from Preview", self.check(commit(login="web-flow"), [other]))
-
-    def test_pull_request_into_main_before_the_source_rule_is_allowed(self):
-        self.assertIsNone(self.check(commit(login="web-flow"), [pull(head="fix", at="2026-12-27T00:41:31Z")]))
-
-    def test_commit_also_merged_into_preview_is_allowed(self):
-        pulls = [pull(head="fix"), pull(base="Preview", head="fix")]
-        self.assertIsNone(self.check(commit(login="web-flow"), pulls))
-
     def test_web_flow_merged_into_another_branch_is_a_finding(self):
         self.assertIsNotNone(self.check(commit(login="web-flow"), [pull(base="release")]))
 
@@ -92,6 +80,24 @@ class AuditCommit(unittest.TestCase):
     def test_a_full_page_of_pull_requests_stops_the_audit(self):
         with self.assertRaises(a.AuditError):
             self.check(commit(login="web-flow"), [pull(merged=False)] * a.PAGE_SIZE)
+
+
+class AuditSource(unittest.TestCase):
+    def check(self, *pulls):
+        return a.audit_source(REPO, SHA1, FakeApi({}, {SHA1: list(pulls)}))
+
+    def test_the_merge_of_preview_is_allowed(self):
+        self.assertIsNone(self.check(pull(merged=False), pull()))
+
+    def test_anything_else_is_a_finding(self):
+        cases = {"no pull request": [], "unmerged": [pull(merged=False)], "another branch": [pull(head="fix")],
+                 "another case": [pull(head="preview")], "a fork": [pull(source="fork/repo")],
+                 "a deleted fork": [pull(source=None)], "into Preview only": [pull(base="Preview")],
+                 "a commit inside the pull request": [pull(merge=SHA2)],
+                 "another branch, also in Preview": [pull(head="fix"), pull(base="Preview", head="fix")]}
+        for name, pulls in cases.items():
+            with self.subTest(name):
+                self.assertIn("other than by merging", self.check(*pulls))
 
 
 class Clean(unittest.TestCase):
@@ -166,7 +172,8 @@ class CommitsToAudit(GitRepo):
 class Audit(GitRepo):
     def run_audit(self, api, args=(), env=None):
         with redirect_stderr(io.StringIO()):
-            return a.audit(list(args), {**ENV, "AUDIT_BASELINE": self.base, **(env or {})}, get=api)
+            return a.audit(list(args), {**ENV, "AUDIT_BASELINE": self.base, "AUDIT_SOURCE_BASELINE": self.base,
+                                        **(env or {})}, get=api)
 
     def setUp(self):
         super().setUp()
@@ -174,11 +181,44 @@ class Audit(GitRepo):
 
     def test_clean_history_has_no_finding(self):
         tip = self.commit(2)
-        self.assertEqual(self.run_audit(FakeApi({tip: commit()})), [])
+        self.assertEqual(self.run_audit(FakeApi({tip: commit()}, {tip: [pull(merge=tip)]})), [])
+
+    def test_an_owner_commit_not_merged_from_preview_is_a_finding_on_main_only(self):
+        tip = self.commit(2)
+        api = FakeApi({tip: commit()}, {tip: [pull(head="fix", merge=tip), pull(base="Preview", head="fix")]})
+        [line] = self.run_audit(api)
+        self.assertIn("other than by merging", line)
+        self.assertEqual(self.run_audit(api, env={"AUDITED_BRANCH": "Preview"}), [])
+
+    def test_commits_a_merge_brought_in_are_not_steps_of_main(self):
+        git = lambda *args: subprocess.run(["git", *args], check=True, capture_output=True)
+        git("checkout", "-q", "-b", "Preview")
+        inner = self.commit(2)
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "merge", "Preview")
+        tip = a.run(["git", "rev-parse", "HEAD"]).strip()
+        api = FakeApi({inner: commit(), tip: commit(login="web-flow")}, {tip: [pull(merge=tip)]})
+        self.assertEqual(self.run_audit(api), [])
+
+    def test_a_source_finding_stays_until_the_baseline_moves(self):
+        old = self.commit(2)
+        shas = [self.commit(3 + i) for i in range(a.MIN_COMMITS + 1)]
+        api = FakeApi({sha: commit() for sha in shas}, {sha: [pull(merge=sha)] for sha in shas})
+        [line] = self.run_audit(api)
+        self.assertTrue(line.startswith(old))
+        self.assertEqual(self.run_audit(api, env={"AUDIT_SOURCE_BASELINE": old}), [])
+
+    def test_no_branch_stops_the_audit(self):
+        with self.assertRaisesRegex(a.AuditError, "AUDITED_BRANCH"):
+            self.run_audit(FakeApi({}), env={"AUDITED_BRANCH": ""})
+
+    def test_missing_source_baseline_stops_the_audit_of_main(self):
+        with self.assertRaisesRegex(a.AuditError, "not in this clone"):
+            self.run_audit(FakeApi({}), env={"AUDIT_SOURCE_BASELINE": "e" * 40})
 
     def test_finding_line_has_sha_author_and_reason(self):
         tip = self.commit(2)
-        [line] = self.run_audit(FakeApi({tip: commit(False, reason="unsigned")}))
+        [line] = self.run_audit(FakeApi({tip: commit(False, reason="unsigned")}, {tip: [pull(merge=tip)]}))
         self.assertEqual(line.split("\t")[:2], [tip, "A"])
 
     def test_missing_baseline_stops_the_audit(self):
@@ -199,8 +239,9 @@ class Audit(GitRepo):
         with self.assertRaises(a.AuditError):
             self.run_audit(FakeApi({}), env={"GH_REPO": "no slash"})
 
-    def test_the_shipped_baseline_is_a_full_sha(self):
-        self.assertRegex(a.BASELINE_COMMIT, r"^[0-9a-f]{40}$")
+    def test_the_shipped_baselines_are_full_shas(self):
+        for sha in (a.BASELINE_COMMIT, a.MAIN_SOURCE_BASELINE):
+            self.assertRegex(sha, r"^[0-9a-f]{40}$")
 
 
 class FakeGh:

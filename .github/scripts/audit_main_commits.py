@@ -11,9 +11,11 @@ branch took a commit it should not have. So every commit on them after the basel
             commit brought in. A commit pushed or made on github.com straight onto either is still a
             finding. Both bases count on both branches: they are merged into each other, and GitHub names
             only the pull request that first brought a commit in. So a reviewed commit of one branch
-            pushed straight onto the other is not a finding. A pull request into main counts only if it
-            came from this repository's Preview branch (or was merged before SOURCE_RULE_SINCE): the
-            required check "Only Preview into main" refuses any other, and this shows if one got past it.
+            pushed straight onto the other is not a finding by this rule; on main, the next one covers it.
+
+On main, every commit on its first-parent line after MAIN_SOURCE_BASELINE (each step main itself took) must
+also be the merge of a pull request from this repository's Preview, whoever signed or committed it. The
+required check "Only Preview into main" refuses any other pull request; this shows if one got past it.
 
 Anything else is a finding. This is detection, not prevention: whoever can push to the branch can also
 change this script and its workflow.
@@ -23,10 +25,11 @@ Usage: audit_main_commits.py audit [BEFORE AFTER]
        audit_main_commits.py failed
 Env:   GH_REPO         owner/repo (required)
        GH_TOKEN        contents, pull-requests: read for audit; issues: write for report and failed
-       AUDITED_BRANCH  main or Preview, whose issues to keep (required for report and failed)
+       AUDITED_BRANCH  the audited branch (required); report and failed keep the issues of main or Preview
        AUDITED_SHA     the audited commit, for report (optional; see audited_tip_is_current)
        RUN_URL         the run, linked from the issue (optional)
-       AUDIT_BASELINE  TESTS ONLY: replaces BASELINE_COMMIT
+       AUDIT_BASELINE, AUDIT_SOURCE_BASELINE
+                       TESTS ONLY: replace BASELINE_COMMIT and MAIN_SOURCE_BASELINE
 
 audit:  run in a full clone with HEAD on the branch. Checks, newest first and once each: every commit after the
         baseline committed in the last WINDOW_DAYS days, the newest MIN_COMMITS whatever their dates (a
@@ -58,8 +61,9 @@ BASELINE_COMMIT = "61d77d713b48bc72a283ab5e6834475da0fd54af"
 # The audited branches and the ruleset that protects each. A commit the owner did not commit must belong to
 # a pull request merged into one of them.
 RULESETS = {"main": "Main Security", "Preview": "Preview Branch"}
-# main takes pull requests from Preview only since this time; older ones came from any branch.
-SOURCE_RULE_SINCE = "2026-12-27T01:00:00Z"
+# The tip of main when it began to take pull requests from Preview only (2026-12-27); older ones came from any
+# branch. Move it, like BASELINE_COMMIT, past a finding that has been dealt with.
+MAIN_SOURCE_BASELINE = "b35b34c79d61a3cf5d3d47bc0f39ae28da8a258b"
 ZERO_SHA = "0" * 40
 PAGE_SIZE = 100
 
@@ -151,11 +155,22 @@ def api(path, cmd=run):
     return json.loads(cmd(["gh", "api", path]))
 
 
-def from_preview(repo, pull):
-    """True if a merged pull request into main came from this repository's Preview, or predates that rule."""
-    head = pull.get("head") or {}
-    source = (head.get("repo") or {}).get("full_name")
-    return pull["merged_at"] < SOURCE_RULE_SINCE or (source == repo and head.get("ref") == "Preview")
+def merged_pulls(repo, sha, get=api):
+    """Return the merged pull requests GitHub names for a commit."""
+    pulls = get(f"repos/{repo}/commits/{sha}/pulls?per_page={PAGE_SIZE}")
+    if len(pulls) >= PAGE_SIZE:
+        raise AuditError(f"{sha} is in {PAGE_SIZE}+ pull requests; the audit reads one page")
+    return [p for p in pulls if p.get("merged_at")]
+
+
+def audit_source(repo, sha, get=api):
+    """Return why a commit on main's first-parent line is a finding, or None if it merged Preview."""
+    for pull in merged_pulls(repo, sha, get):
+        head = pull.get("head") or {}
+        if (pull.get("merge_commit_sha") == sha and (pull.get("base") or {}).get("ref") == "main"
+                and head.get("ref") == "Preview" and (head.get("repo") or {}).get("full_name") == repo):
+            return None
+    return "main took it other than by merging a pull request from Preview"
 
 
 def audit_commit(repo, owner, sha, get=api):
@@ -167,14 +182,8 @@ def audit_commit(repo, owner, sha, get=api):
         return f"no verified signature (GitHub: {verification.get('reason') or 'unknown'})"
     if login == owner:
         return None
-    pulls = get(f"repos/{repo}/commits/{sha}/pulls?per_page={PAGE_SIZE}")
-    if len(pulls) >= PAGE_SIZE:
-        raise AuditError(f"{sha} is in {PAGE_SIZE}+ pull requests; the audit reads one page")
-    merged = [(p, (p.get("base") or {}).get("ref")) for p in pulls if p.get("merged_at")]
-    if any(base == "Preview" or (base == "main" and from_preview(repo, p)) for p, base in merged):
+    if any((p.get("base") or {}).get("ref") in RULESETS for p in merged_pulls(repo, sha, get)):
         return None
-    if any(base == "main" for _, base in merged):
-        return "part of a pull request merged into main that did not come from Preview"
     return (f"signed and verified, committed by {login or '(no GitHub account)'}, "
             f"but not part of a merged pull request into {' or '.join(RULESETS)}")
 
@@ -186,11 +195,16 @@ def audit(args, env, now=None, cmd=run, ok=succeeds, get=api):
         raise AuditError("usage: audit_main_commits.py audit [BEFORE AFTER]")
     if args and not all(_SHA.fullmatch(a) for a in args):
         raise AuditError("the pushed range must be two full SHAs")
+    branch = env.get("AUDITED_BRANCH")
+    if not branch:
+        raise AuditError("AUDITED_BRANCH is not set")
     baseline = env.get("AUDIT_BASELINE") or BASELINE_COMMIT
-    if not ok(["git", "cat-file", "-e", f"{baseline}^{{commit}}"]):
-        raise AuditError(f"the baseline {baseline} is not in this clone (a shallow checkout? fetch-depth: 0)")
-    if not ok(["git", "merge-base", "--is-ancestor", baseline, "HEAD"]):
-        raise AuditError(f"the baseline {baseline} is not an ancestor of HEAD: the branch was rewritten")
+    source_baseline = env.get("AUDIT_SOURCE_BASELINE") or MAIN_SOURCE_BASELINE
+    for base in [baseline, source_baseline] if branch == "main" else [baseline]:
+        if not ok(["git", "cat-file", "-e", f"{base}^{{commit}}"]):
+            raise AuditError(f"the baseline {base} is not in this clone (a shallow checkout? fetch-depth: 0)")
+        if not ok(["git", "merge-base", "--is-ancestor", base, "HEAD"]):
+            raise AuditError(f"the baseline {base} is not an ancestor of HEAD: the branch was rewritten")
     shas, rewritten = commits_to_audit(baseline, time.time() if now is None else now, args or None, cmd, ok)
     findings = []
     if rewritten:
@@ -199,6 +213,12 @@ def audit(args, env, now=None, cmd=run, ok=succeeds, get=api):
         reason = audit_commit(repo, owner, sha, get)
         if reason:
             findings.append(finding(sha, reason, cmd))
+    if branch == "main":
+        # No window: main takes few merges, and a finding must stay until the baseline is moved past it.
+        for sha in cmd(["git", "rev-list", "--first-parent", "HEAD", "--not", source_baseline]).split():
+            reason = audit_source(repo, sha, get)
+            if reason:
+                findings.append(finding(sha, reason, cmd))
     log(f"audited {len(shas)} commit(s) after {baseline[:12]}")
     return findings
 
@@ -219,7 +239,8 @@ def issue_body(findings, branch):
         rows.append(f"| `{sha}` | {clean(author)} | {clean(reason)} |")
     return "\n".join([
         (f"The audit of `{branch}` (`.github/scripts/audit_main_commits.py`) found commits that are neither signed "
-         "and verified by the owner, nor signed and part of a merged pull request into `Preview`, or from `Preview` into `main`:"),
+         "and verified by the owner, nor signed and part of a merged pull request into `main` or `Preview`, or that "
+         "`main` took other than by merging a pull request from `Preview`:"),
         "",
         "| Commit | Author | Why |",
         "|---|---|---|",
@@ -227,8 +248,8 @@ def issue_body(findings, branch):
         "",
         (f"**Someone may have pushed to `{branch}` past the \"{RULESETS[branch]}\" ruleset.** "
          "Check that the ruleset is still active with no bypass, look at what each commit changed, revert what is not yours, and review "
-         "the audit log, deploy keys, tokens and workflow runs since. Then move `BASELINE_COMMIT` in the "
-         "script past the reviewed commits; this issue closes on the next clean run."),
+         "the audit log, deploy keys, tokens and workflow runs since. Then move `BASELINE_COMMIT` (and "
+         "`MAIN_SOURCE_BASELINE`, for how `main` took a commit) in the script past the reviewed commits; this issue closes on the next clean run."),
     ])
 
 
