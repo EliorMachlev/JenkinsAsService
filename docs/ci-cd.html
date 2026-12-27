@@ -311,7 +311,7 @@
     <h3 id="main-source">Source of main (<code>.github/workflows/main-source.yml</code>)</h3>
     <ul>
       <li><strong>Purpose:</strong> <code>main</code> takes pull requests from this repository&rsquo;s <code>Preview</code> branch only; every other change goes into <code>Preview</code> first. A ruleset cannot restrict where a pull request comes from, so this check (<code>Only Preview into main</code>) is required by <a href="#repository-rulesets">Main Security</a></li>
-      <li><strong>Trigger:</strong> pull requests to <code>main</code>, changes of the base branch included</li>
+      <li><strong>Trigger:</strong> pull requests to <code>main</code>, changes of the base branch included. It uses <code>pull_request_target</code>, so the copy on the default branch (<code>Preview</code>) runs and a pull request cannot edit the check that judges it. The job has no token permissions and no secrets, and never checks out the pull request&rsquo;s code (<code>EXCEPTIONS.md</code> #13)</li>
       <li><strong>Fix a failure:</strong> change the pull request&rsquo;s base branch to <code>Preview</code></li>
     </ul>
 

@@ -4,8 +4,11 @@ name: Source of main
 # "Main Security" ruleset, which also refuses any push to main without a pull request.
 
 on:
+  # pull_request_target runs the default branch's (Preview's) copy of this file. `pull_request` would run the
+  # pull request's own copy, which could edit this check to pass. Safe here: the job has no token permissions
+  # and no secrets, and never checks out or runs the pull request's code. Keep it that way (EXCEPTIONS.md #13).
   # `edited` too: changing a pull request's base branch to main sends no other event.
-  pull_request:
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
     branches: [ "main" ]
     types: [ opened, reopened, synchronize, edited ]
 
@@ -28,6 +31,8 @@ jobs:
     name: Only Preview into main
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # Nothing here uses the token.
+    permissions: {}
     steps:
       # Blocks every outbound connection not listed (Insights on step-security.io): the job only talks to
       # GitHub.
