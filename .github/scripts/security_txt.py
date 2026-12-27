@@ -17,6 +17,7 @@ import datetime
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,9 +34,10 @@ RFC3339 = re.compile(
     r"[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])[Tt](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
     r"(?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
-# C0 and C1 controls but tab, and the Unicode line and paragraph separators: a viewer may break a line
-# on any of them, showing a field that check and renew read as part of the line before.
-CONTROL = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
+# The Unicode categories of the C0 and C1 controls and DEL (Cc), and of the line (Zl) and paragraph (Zp)
+# separators: a viewer may break a line on any of them, showing a field that check and renew read as part
+# of the line before.
+CONTROL_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
 
 
 def lines(text: str) -> list[str]:
@@ -45,13 +47,18 @@ def lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")]
 
 
+def has_control(line: str) -> bool:
+    """Whether the line has a control character or a Unicode line or paragraph separator. Tab is allowed."""
+    return any(char != "\t" and unicodedata.category(char) in CONTROL_CATEGORIES for char in line)
+
+
 def entries(text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
     """([(line index, lower-case name, value)], problems): a field for each 'Field: value' line, a problem
     for each line with a control character or that is not blank, a comment or a field. check and renew
     both read through this, so they agree on which line is the Expires."""
     found, problems = [], []
     for index, line in enumerate(lines(text)):
-        if CONTROL.search(line):
+        if has_control(line):
             problems.append(f"line {index + 1} has a control character")
         elif line.strip() and not line.startswith("#"):
             match = FIELD.fullmatch(line)

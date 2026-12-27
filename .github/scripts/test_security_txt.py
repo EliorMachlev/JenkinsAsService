@@ -128,6 +128,10 @@ class Renew(unittest.TestCase):
         self.assertTrue(st.renew(hidden, NOW).endswith("X: y\x0cExpires: 2027-01-01T00:00:00Z\n"))
         self.assertIn(f"line {GOOD.count(chr(10)) + 1} has a control character", st.problems(hidden, SITE, NOW))
 
+    def test_control_characters_are_c0_c1_del_and_the_separators_but_tab(self):
+        refused = {*range(0x20), *range(0x7F, 0xA0), 0x2028, 0x2029} - {0x09}
+        self.assertEqual({code for code in range(0x110000) if st.has_control(chr(code))}, refused)
+
     def test_renew_keeps_crlf(self):
         crlf = GOOD.replace("\n", "\r\n")
         new = st.renew(crlf, NOW)
