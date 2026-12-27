@@ -1,0 +1,54 @@
+name: Source of main
+# main takes pull requests from this repository's Preview branch only: every change is merged into Preview
+# first. A ruleset cannot restrict the branch a pull request comes from, so this is a required check of the
+# "Main Security" ruleset, which also refuses any push to main without a pull request.
+
+on:
+  # `edited` too: changing a pull request's base branch to main sends no other event.
+  pull_request:
+    branches: [ "main" ]
+    types: [ opened, reopened, synchronize, edited ]
+
+# A newer event of the same PR supersedes a run still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  source:
+    name: Only Preview into main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io): the job only talks to
+      # GitHub.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      # The repository too: a fork can have a branch called Preview. It is empty if the fork was deleted.
+      - name: The pull request comes from Preview
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" != "$THIS_REPO" ] || [ "$HEAD_REF" != Preview ]; then
+            echo "::error::main takes pull requests from Preview only. Change this pull request's base branch to Preview."
+            exit 1
+          fi
+          echo "from Preview"

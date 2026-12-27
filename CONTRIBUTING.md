@@ -107,14 +107,14 @@ By signing off a commit you certify the [Developer Certificate of Origin](https:
 Signed-off-by: Ada Lovelace <ada@example.org>
 ```
 
-The **DCO** check fails a pull request if any commit it adds has no `Signed-off-by:` trailer naming that commit's author (case and spaces ignored). Merge commits and Dependabot's own pull requests are exempt. To sign off commits you already made: `git rebase --signoff origin/main`, then `git push --force-with-lease`. A commit someone else wrote needs their own sign-off. Commits made on github.com get it automatically (the repository requires it).
+The **DCO** check fails a pull request if any commit it adds has no `Signed-off-by:` trailer naming that commit's author (case and spaces ignored). Merge commits and Dependabot's own pull requests are exempt. To sign off commits you already made: `git rebase --signoff origin/Preview`, then `git push --force-with-lease`. A commit someone else wrote needs their own sign-off. Commits made on github.com get it automatically (the repository requires it).
 
 ### What Happens After You Submit
 
 1. CI runs automatically — the build, tests, MSI install tests and security scans listed below must pass (the exact list: [Repository Rulesets](https://jenkinsasservice.machlev.org/ci-cd.html#repository-rulesets))
 2. The maintainer reviews the PR (usually within a few days)
 3. You may be asked for changes — this is normal, not a rejection
-4. Once approved, the PR is merged into `main` with a merge commit or **Rebase and merge** (squash merging is off for the repository). Every commit must carry a signature GitHub verifies (`main` requires it); the daily audit of `main` and `Preview` accepts a signed commit that is part of a merged pull request, whoever committed it
+4. Once approved, the PR is merged into `Preview` with a merge commit or **Rebase and merge** (squash merging is off for the repository). `main` takes pull requests from `Preview` only (the **Only Preview into main** check), so open yours against `Preview`. Every commit must carry a signature GitHub verifies (both branches require it); the daily audit of `main` and `Preview` accepts a signed commit that is part of a merged pull request, whoever committed it
 
 ## CI Pipeline
 
