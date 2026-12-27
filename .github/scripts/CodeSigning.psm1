@@ -248,6 +248,8 @@ function Connect-SimplySign {
                 while (-not $shell.AppActivate($process.Id) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
                 # The window took time to come up: a code about to expire is replaced by the next step's.
                 if ($code.Expires -lt [DateTimeOffset]::UtcNow.AddSeconds(10)) { $code = Get-FreshTotp -Otp $otp -Key $key -After $code }
+                # Checked last, right before typing: without it the credentials would go to whichever window has the focus.
+                if (-not $shell.AppActivate($process.Id)) { throw 'The SimplySign login dialog could not be brought to the front, so no credentials were typed.' }
                 # Typed through the clipboard: SendKeys gives + ^ % ~ ( ) { } meanings, and an account name may hold them.
                 Set-Clipboard -Value $user
                 $shell.SendKeys('^a'); $shell.SendKeys('^v'); Start-Sleep -Milliseconds 300

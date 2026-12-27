@@ -185,7 +185,7 @@ jobs:
         with:
           name: unsigned
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 31  # the sign job can wait 30 days for its approval
           path: |
             publish/
             build-records/
@@ -622,7 +622,7 @@ jobs:
         with:
           name: release-assets
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 31  # the publish job can wait 30 days for its approval
           path: |
             JenkinsAsService_${{ needs.version.outputs.version }}.exe
             JenkinsAsService_${{ needs.version.outputs.version }}_*
