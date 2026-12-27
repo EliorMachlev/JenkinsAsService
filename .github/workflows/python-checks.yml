@@ -9,6 +9,7 @@ on:
     paths:
       - '**/*.py'
       - '.github/ruff/**'
+      - '.github/*/requirements.txt'
       - '.github/python-version'
       - '.github/workflows/**'
       - '.github/actions/**'
@@ -27,7 +28,8 @@ permissions:
 jobs:
   # Every pull request runs this workflow, so its checks can be required; the jobs below skip when
   # none of these files changed (a skipped job passes a required check). See changed-paths.yml.
-  # The workflows and actions are listed because test_pinned_tools.py reads the pins in them.
+  # The workflows and actions are listed because test_pinned_tools.py reads the pins in them,
+  # and the lock files because it checks the Python version they were compiled with.
   changes:
     name: Changed paths
     uses: $/.github/workflows/changed-paths.yml
@@ -38,6 +40,7 @@ jobs:
       paths: |
         *.py
         .github/ruff/**
+        .github/*/requirements.txt
         .github/python-version
         .github/workflows/**
         .github/actions/**

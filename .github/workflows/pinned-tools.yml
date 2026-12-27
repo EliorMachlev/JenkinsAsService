@@ -157,6 +157,8 @@ jobs:
             echo 'git commit -s -S -am "ci: bump the pinned scanners"'
             echo '```'
             echo
+            echo "If \`python\` is listed, also recompile every \`.github/*/requirements.txt\` with that Python (the command is in each \`requirements.in\`), once Dependabot supports it: the tests fail until the versions match."
+            echo
             echo "Read each release's notes first. A new scanner version can report findings the old one did not: the pull request's scans show them, and each one is fixed or listed in EXCEPTIONS.md. The next Monday's run closes this issue. This workflow cannot make the commit itself: the rulesets refuse any push made with \`GITHUB_TOKEN\`."
             echo
             echo "Run: $RUN_URL"
