@@ -1,5 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
@@ -21,7 +22,7 @@ namespace JenkinsAsService;
 /// </para>
 /// <para>
 /// Enabled on an impersonation copy of the process token for the length of <paramref name="action"/> only, so the
-/// process token itself is never changed.
+/// process token itself is never changed. <see cref="KeepOnly"/> is the exception: it lowers the process token for good.
 /// </para>
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -39,6 +40,73 @@ internal static class SecurityPrivileges
         }
 
         WindowsIdentity.RunImpersonated(token, action);
+    }
+
+    /// <summary>
+    /// Removes every privilege but <paramref name="names"/> from this process's token, for good: neither it nor a process
+    /// it starts can enable them again. Throws when one is left.
+    /// </summary>
+    internal static void KeepOnly(IEnumerable<string> names)
+    {
+        var kept = new HashSet<long>();
+        foreach (var name in names)
+        {
+            if (!NativeMethods.LookupPrivilegeValue(null, name, out var luid))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            kept.Add(luid);
+        }
+
+        if (!NativeMethods.OpenProcessToken(NativeMethods.GetCurrentProcess(), NativeMethods.TokenQueryAndAdjust, out var token))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        using (token)
+        {
+            foreach (var luid in HeldPrivileges(token).Where(l => !kept.Contains(l)))
+            {
+                var privileges = new NativeMethods.TokenPrivileges
+                {
+                    PrivilegeCount = 1,
+                    Luid = luid,
+                    Attributes = NativeMethods.SePrivilegeRemoved,
+                };
+                if (!NativeMethods.AdjustTokenPrivileges(token, false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero))
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+            }
+
+            if (HeldPrivileges(token).Any(l => !kept.Contains(l)))
+            {
+                throw new InvalidOperationException("a privilege could not be removed from the process.");
+            }
+        }
+    }
+
+    private static List<long> HeldPrivileges(SafeAccessTokenHandle token)
+    {
+        // TOKEN_PRIVILEGES: a DWORD count, then 12-byte LUID_AND_ATTRIBUTES. The first call only asks for the size.
+        const int entrySize = 12;
+        _ = NativeMethods.GetTokenInformation(token, NativeMethods.TokenPrivilegesClass, IntPtr.Zero, 0, out var size);
+        var buffer = Marshal.AllocHGlobal(Math.Max(size, sizeof(int)));
+        try
+        {
+            if (!NativeMethods.GetTokenInformation(token, NativeMethods.TokenPrivilegesClass, buffer, size, out _))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            return [.. Enumerable.Range(0, Marshal.ReadInt32(buffer))
+                .Select(i => Marshal.ReadInt64(buffer, sizeof(int) + (i * entrySize)))];
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
     private static SafeAccessTokenHandle? EnabledToken()
@@ -92,9 +160,12 @@ internal static class SecurityPrivileges
     {
         internal const uint TokenDuplicate = 0x0002;
         internal const uint TokenAdjustAndImpersonate = 0x0004 | 0x0008 | 0x0020; // IMPERSONATE | QUERY | ADJUST_PRIVILEGES
+        internal const uint TokenQueryAndAdjust = 0x0008 | 0x0020;
+        internal const int TokenPrivilegesClass = 3;
         internal const int SecurityImpersonation = 2;
         internal const int TokenImpersonation = 2;
         internal const uint SePrivilegeEnabled = 0x0002;
+        internal const uint SePrivilegeRemoved = 0x0004;
         internal const int ErrorNotAllAssigned = 1300;
 
         // TOKEN_PRIVILEGES with one LUID_AND_ATTRIBUTES; a LUID is two DWORDs, so 4-byte packing, not a padded long.
@@ -115,6 +186,10 @@ internal static class SecurityPrivileges
         [DllImport("advapi32.dll", SetLastError = true)]
         internal static extern bool DuplicateTokenEx(SafeAccessTokenHandle existing, uint access, IntPtr attributes,
             int impersonationLevel, int tokenType, out SafeAccessTokenHandle duplicate);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        internal static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass, IntPtr information,
+            int length, out int returnLength);
 
         [DllImport("advapi32.dll", EntryPoint = "LookupPrivilegeValueW", SetLastError = true, CharSet = CharSet.Unicode)]
         internal static extern bool LookupPrivilegeValue(string? systemName, string name, out long luid);

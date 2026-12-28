@@ -1,5 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.ComponentModel;
+
 namespace JenkinsAsService;
 
 /// <summary>
@@ -36,7 +38,7 @@ internal static class SshdConfigReportCommand
             var configPath = Path.Join(host.ConfigDirectory, SshSetup.SshdConfigFileName);
             try
             {
-                SshdSystemCheck.Reply(parsed.Pipe, () => (host.EffectiveConfig(configPath, parsed.User, out var error), error));
+                SshdSystemCheck.Reply(parsed.Pipe, () => Read(host, configPath, parsed.User));
                 return 0;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.TimeoutException)
@@ -45,6 +47,20 @@ internal static class SshdConfigReportCommand
                 return 1;
             }
         });
+
+    private static (string? Effective, string? Error) Read(WindowsSshHost host, string configPath, string user)
+    {
+        try
+        {
+            SecurityPrivileges.KeepOnly(SshdSystemCheck.Privileges);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            return (null, $"the privileges sshd does not need could not be given up: {ex.Message}");
+        }
+
+        return (host.EffectiveConfig(configPath, user, out var error), error);
+    }
 
     internal static (string Pipe, string User, string? Error) ParseArguments(string[] args)
     {

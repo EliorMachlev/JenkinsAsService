@@ -21,9 +21,10 @@ namespace JenkinsAsService;
 /// only SYSTEM may connect. The client gives this side no right to impersonate it.</item>
 /// <item>SYSTEM runs nothing a non-administrator could have replaced: this executable and its folder are checked
 /// first, and no shell or script is involved.</item>
+/// <item>The verb gives up every privilege but <see cref="Privileges"/> before it starts sshd. The task cannot do that
+/// itself: Task Scheduler refuses RequiredPrivileges for SYSTEM.</item>
 /// <item>The task never overwrites one of the same name, can be read and changed by SYSTEM and Administrators only,
-/// holds only the privileges in <see cref="Privileges"/>, and is stopped and deleted whatever happens. If this process
-/// dies first, Windows ends the task at <see cref="TimeLimit"/> and deletes it after <see cref="Expiry"/>.</item>
+/// and is stopped and deleted whatever happens. If this process dies first, Windows ends the task at <see cref="TimeLimit"/> and deletes it after <see cref="Expiry"/>.</item>
 /// </list>
 /// </summary>
 internal static class SshdSystemCheck
@@ -51,7 +52,7 @@ internal static class SshdSystemCheck
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// What the task's token keeps: acting as part of the operating system and impersonation, for the S4U logon, and
+    /// What the verb's token keeps: acting as part of the operating system and impersonation, for the S4U logon, and
     /// folder traversal, which every account has.
     /// </summary>
     internal static readonly IReadOnlyList<string> Privileges =
@@ -78,7 +79,7 @@ internal static class SshdSystemCheck
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException
             or InvalidOperationException or Win32Exception)
         {
-            error = $"the scheduled task could not be used: {ex.Message}";
+            error = $"the scheduled task could not be used (0x{ex.HResult:X8}): {ex.Message}";
         }
 
         return null;
@@ -148,13 +149,11 @@ internal static class SshdSystemCheck
                     new XElement(ns + "Enabled", true),
                     new XElement(ns + "StartBoundary", Boundary(now.AddHours(-1))),
                     new XElement(ns + "EndBoundary", Boundary(now + Expiry)))),
-
-            // No RunLevel: SYSTEM has no lower one, and Task Scheduler refused it beside RequiredPrivileges.
             new XElement(ns + "Principals",
                 new XElement(ns + "Principal",
                     new XAttribute("id", "System"),
                     new XElement(ns + "UserId", LocalSystemSid),
-                    new XElement(ns + "RequiredPrivileges", Privileges.Select(p => new XElement(ns + "Privilege", p))))),
+                    new XElement(ns + "RunLevel", "HighestAvailable"))),
             new XElement(ns + "Settings",
                 new XElement(ns + "MultipleInstancesPolicy", "IgnoreNew"),
                 new XElement(ns + "DisallowStartIfOnBatteries", false),
