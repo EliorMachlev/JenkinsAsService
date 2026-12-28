@@ -93,6 +93,7 @@ jobs:
           mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
           language: python     # the runner defaults to c++, which gives reproduction a shorter deadline
           sanitizer: address
+          report-unreproducible-crashes: true # by default a crash that does not reproduce passes the job
 
       - name: Upload the crashing inputs
         if: failure() && steps.build.outcome == 'success'

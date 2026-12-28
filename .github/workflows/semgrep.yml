@@ -40,6 +40,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -78,10 +79,13 @@ jobs:
           semgrep scan \
             --config=p/default \
             --config=p/csharp \
+            --config=p/python \
             --config=p/secrets \
             --config=p/github-actions \
             --exclude-rule=yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag \
             --metrics=off \
+            --disable-version-check \
+            --strict \
             --error \
             --sarif-output=semgrep.sarif || code=$?
           echo "exit-code=$code" >> "$GITHUB_OUTPUT"

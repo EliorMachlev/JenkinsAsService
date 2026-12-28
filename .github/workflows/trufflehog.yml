@@ -46,6 +46,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -93,5 +94,5 @@ jobs:
       - name: Scan the git history
         run: >-
           "$RUNNER_TEMP/bin/trufflehog" git file://. --no-update --no-color --fail-on-scan-errors
-          --no-verification --results=verified,unknown,unverified --json
+          --no-verification --no-ignore-tag --results=verified,unknown,unverified --json
           | python3 -I .github/scripts/trufflehog_gate.py .github/trufflehog/ignore.txt

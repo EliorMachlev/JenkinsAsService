@@ -50,6 +50,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -76,7 +77,7 @@ jobs:
       - name: Audit the workflows
         env:
           GH_TOKEN: ${{ github.token }}
-        run: zizmor --persona=auditor --no-exit-codes --format sarif .github/workflows .github/actions > zizmor.sarif
+        run: zizmor --persona=auditor --strict-collection --no-config --no-progress --no-exit-codes --format sarif .github/workflows .github/actions > zizmor.sarif
 
       - name: Upload SARIF to code scanning
         if: always() && hashFiles('zizmor.sarif') != ''
@@ -92,4 +93,4 @@ jobs:
       - name: Fail on any finding
         env:
           GH_TOKEN: ${{ github.token }}
-        run: zizmor --persona=auditor .github/workflows .github/actions
+        run: zizmor --persona=auditor --strict-collection --no-config --no-progress .github/workflows .github/actions

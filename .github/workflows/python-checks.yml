@@ -59,6 +59,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -84,7 +85,8 @@ jobs:
       - name: Lint the Python
         run: >
           ruff check --isolated --no-cache --ignore-noqa --target-version py311 --output-format github
-          --select F,E4,E7,E9,W,B,S,UP,RUF,C4,ISC,BLE,PLE,PLW,SIM,PTH --ignore S603
+          --select F,E4,E7,E9,W,B,S,UP,RUF,C4,ISC,BLE,PLE,PLW,SIM,PTH,A,ASYNC,DTZ,ERA,EXE,FA,FIX,FLY,FURB,G,INT,LOG,PERF,PGH,PIE,PLC,PYI,RET,RSE,SLF,SLOT,T10,TC,TD,TID,YTT
+          --ignore S603
           .github/scripts .clusterfuzzlite
 
   test:
@@ -99,6 +101,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443

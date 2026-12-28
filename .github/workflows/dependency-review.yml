@@ -25,6 +25,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -39,6 +40,10 @@ jobs:
       - name: Dependency Review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
+          # The default checks runtime dependencies only, which skips npm dev dependencies.
+          fail-on-scopes: runtime, development, unknown
+          # Wait for the PR's NuGet snapshot instead of warning that it is missing.
+          retry-on-snapshot-warnings: true
           # Exceptions, each listed in EXCEPTIONS.md; one with no entry there is not allowed.
           # EXCEPTIONS.md #1 / issue #111 (review by 2027-02-09): mcp 1.29.0 (the five mcp GHSAs) and
           # wcmatch 8.5.2 (GHSA-53pm-wgxf-c6qf, GHSA-5fhc-4v76-7q52), pinned by Semgrep 1.188.0 in
