@@ -75,6 +75,7 @@ jobs:
           trivyignores: .trivyignore.yaml
           scan-type: ${{ inputs.scan-type }}
           scan-ref: ${{ inputs.scan-ref }}
+          scanners: vuln,secret,misconfig # misconfig checks the Dockerfile; it is off by default
           format: sarif
           output: trivy-results.sarif
 
