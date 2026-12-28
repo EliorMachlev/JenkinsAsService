@@ -464,18 +464,18 @@
 
     <h2 id="validation-flow">Validation Flow</h2>
     <pre class="mermaid">flowchart TD
-    A["Read appsettings.json"] --> B["Bind to ServiceSettings via IOptions"]
-    B --> C{Url filled?}
-    C -->|No| D[Log error &amp; stop]
-    C -->|Yes| E{Secret filled?}
-    E -->|No| D
-    E -->|Yes| F["Parse URL via System.Uri"]
-    F --> G{Port written explicitly?}
-    G -->|No port specified| D
-    G -->|Yes| H[Resolve Java path]
-    H -->|Not found| D
-    H -->|Found| J["Enter supervision loop: connect &rarr; download agent.jar (ETag) &rarr; start, retrying with backoff"]
-    J --> K[Supervise: restart on crash; give up only after MaxRetries consecutive crashes]</pre>
+    A["Read appsettings.json"] --&gt; B["Bind to ServiceSettings via IOptions"]
+    B --&gt; C{Url filled?}
+    C --&gt;|No| D[Log error &amp; stop]
+    C --&gt;|Yes| E{Secret filled?}
+    E --&gt;|No| D
+    E --&gt;|Yes| F["Parse URL via System.Uri"]
+    F --&gt; G{Port written explicitly?}
+    G --&gt;|No port specified| D
+    G --&gt;|Yes| H[Resolve Java path]
+    H --&gt;|Not found| D
+    H --&gt;|Found| J["Enter supervision loop: connect &rarr; download agent.jar (ETag) &rarr; start, retrying with backoff"]
+    J --&gt; K[Supervise: restart on crash; give up only after MaxRetries consecutive crashes]</pre>
 
     <h2 id="java-path-resolution">Java Path Resolution</h2>
     <p>The service resolves the Java executable in this order:</p>

@@ -68,7 +68,8 @@ internal sealed class PreshutdownServiceLifetime : WindowsServiceLifetime
     {
         try
         {
-            AcceptedCommands(service) |= AcceptPreshutdown;
+            ref var accepted = ref AcceptedCommands(service);
+            accepted |= AcceptPreshutdown;
             return true;
         }
         catch (MissingFieldException)

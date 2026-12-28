@@ -67,7 +67,7 @@ jobs:
         run: python -m pip install --quiet --disable-pip-version-check --only-binary=":all:" --require-hashes -r .github/semgrep/requirements.txt
 
       # Every finding is printed here and uploaded to code scanning below, and any blocking finding fails
-      # the job (--error). No path is left out. One rule is switched off (EXCEPTIONS.md #10): mutable-action-tag
+      # the job (--error). No path is left out (.semgrepignore). One rule is switched off (EXCEPTIONS.md #10): mutable-action-tag
       # reads GitHub's `$/` local-action prefix as a mutable tag; zizmor's unpinned-uses checks the same pins.
       # Exit 0 = clean, 1 = findings (--error); anything else means Semgrep itself failed. The code is kept
       # so the upload below can tell the two apart: a failed scan can write a SARIF with no results, and

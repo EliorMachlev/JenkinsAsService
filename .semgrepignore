@@ -1,0 +1,2 @@
+# Nothing is ignored. This file replaces Semgrep's built-in ignore list, which leaves out every tests/ folder
+# (and build/, dist/, vendor/, node_modules/ and minified files) without failing or naming what it skipped.
