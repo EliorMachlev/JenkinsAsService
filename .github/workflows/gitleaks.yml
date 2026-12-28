@@ -31,6 +31,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -49,4 +50,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The action's built-in default is gitleaks 8.24.3; pin the scanner to the latest release explicitly
           # (not "latest", which resolves at run time). Not tracked by Dependabot: pinned-tools.yml checks it weekly.
+          GITLEAKS_ENABLE_COMMENTS: "false" # the job token cannot comment; a leak still fails the job
           GITLEAKS_VERSION: 8.30.1

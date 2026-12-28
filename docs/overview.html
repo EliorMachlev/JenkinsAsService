@@ -93,21 +93,21 @@
     <h2 id="how-it-works">How It Works</h2>
     <pre class="mermaid">
 flowchart TD
-    A[Windows Service Manager] -->|Calls ExecuteAsync| B[Validate settings, resolve secret and Java]
-    B -->|Invalid config| D[Log error and StopApplication]
-    B -->|OK| E[Supervision loop]
-    E --> F{Agent running?}
-    F -->|No — bring-up| G["Backoff, then connect &rarr; download agent.jar (ETag) &rarr; start"]
-    G -->|Unreachable or start failed| H[Retry forever — does not count toward MaxRetries]
-    H --> E
-    G -->|Started| E
-    F -->|Yes| I[Await exit signal or 60s stability timer]
-    I -->|Stable 60s| J[Reset crash counter]
-    J --> E
-    I -->|Crash| K[Log SEVERE count, kill, auto-transport fallback]
-    K --> L{Crashes exceed MaxRetries?}
-    L -->|Yes| M[StopApplication so SCM can recover]
-    L -->|No| E
+    A[Windows Service Manager] --&gt;|Calls ExecuteAsync| B[Validate settings, resolve secret and Java]
+    B --&gt;|Invalid config| D[Log error and StopApplication]
+    B --&gt;|OK| E[Supervision loop]
+    E --&gt; F{Agent running?}
+    F --&gt;|No — bring-up| G["Backoff, then connect &rarr; download agent.jar (ETag) &rarr; start"]
+    G --&gt;|Unreachable or start failed| H[Retry forever — does not count toward MaxRetries]
+    H --&gt; E
+    G --&gt;|Started| E
+    F --&gt;|Yes| I[Await exit signal or 60s stability timer]
+    I --&gt;|Stable 60s| J[Reset crash counter]
+    J --&gt; E
+    I --&gt;|Crash| K[Log SEVERE count, kill, auto-transport fallback]
+    K --&gt; L{Crashes exceed MaxRetries?}
+    L --&gt;|Yes| M[StopApplication so SCM can recover]
+    L --&gt;|No| E
     </pre>
   </main>
 

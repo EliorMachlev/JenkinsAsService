@@ -43,6 +43,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443

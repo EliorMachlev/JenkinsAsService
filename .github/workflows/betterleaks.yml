@@ -34,6 +34,7 @@ jobs:
         with:
           egress-policy: block
           disable-telemetry: true
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -61,7 +62,7 @@ jobs:
       # both fail the job. --ignore-file skips reviewed non-secret values by hash (EXCEPTIONS.md #11).
       # --include merges: a merge's own patch (a conflict resolution) is skipped by default.
       - name: Scan the git history
-        run: betterleaks git . --include merges --redact --ignore-file .github/betterleaks/.betterleaksignore --output betterleaks.json
+        run: betterleaks git . --include merges --include commit-messages --include notes --include tag-messages --no-allow-signatures --redact --ignore-file .github/betterleaks/.betterleaksignore --output betterleaks.json
 
       - name: Upload the report
         if: failure() && hashFiles('betterleaks.json') != ''

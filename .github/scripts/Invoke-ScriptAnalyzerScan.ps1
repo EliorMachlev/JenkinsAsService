@@ -7,8 +7,8 @@
     it can be run and debugged locally, and it is itself subject to the scan it performs - which the YAML
     version never was, being the only PowerShell in the repository the analyzer could not see.
 
-    Findings never fail this job; they are uploaded as SARIF and surface in code scanning. The only failure
-    modes are the analyzer throwing after its retries, or a file filter that matches nothing.
+    The SARIF is written first and then any finding fails the job, so the workflow can still upload it. The
+    analyzer throwing after its retries, or a file filter that matches nothing, fails it too.
 #>
 [CmdletBinding()]
 # Write-Host is deliberate: this is a CI transcript. Write-Output would put the messages in the return
@@ -25,6 +25,20 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+# The default rules, plus the optional ones (off unless enabled) that catch mistakes rather than layout.
+$settings = @{
+    IncludeDefaultRules = $true
+    Rules               = @{
+        PSAvoidExclaimOperator             = @{ Enable = $true }
+        PSAvoidOverwritingBuiltInCmdlets   = @{ Enable = $true }
+        PSAvoidSemicolonsAsLineTerminators = @{ Enable = $true }
+        PSPlaceCloseBrace                  = @{ Enable = $true }
+        PSPlaceOpenBrace                   = @{ Enable = $true }
+        PSUseCompatibleSyntax              = @{ Enable = $true; TargetVersions = @('7.4') }
+        PSUseConsistentParameterSetName    = @{ Enable = $true }
+    }
+}
 
 $scriptExtensions = @('.ps1', '.psm1', '.psd1')
 
@@ -57,7 +71,7 @@ if ($files.Count -eq 0) { throw 'No PowerShell files found - the file filter is 
 $results = @(foreach ($file in $files) {
     foreach ($attempt in 1..$MaxAttempts) {
         try {
-            Invoke-ScriptAnalyzer -Path $file -ErrorAction Stop
+            Invoke-ScriptAnalyzer -Path $file -Settings $settings -ErrorAction Stop
             break
         }
         catch {
@@ -67,6 +81,7 @@ $results = @(foreach ($file in $files) {
     }
 })
 Write-Host "$($results.Count) finding(s)."
+$results | ForEach-Object { Write-Host "  $($_.ScriptPath):$($_.Line) $($_.RuleName): $($_.Message)" }
 
 $sarifResults = @($results | ForEach-Object {
     $relative = $_.ScriptPath.Replace($Root, '').TrimStart('/\').Replace('\', '/')
@@ -91,3 +106,5 @@ $sarifResults = @($results | ForEach-Object {
         results = $sarifResults
     })
 } | ConvertTo-Json -Depth 20 | Set-Content $SarifPath -Encoding utf8
+
+if ($results.Count -gt 0) { throw "$($results.Count) PSScriptAnalyzer finding(s)." }

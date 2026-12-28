@@ -39,3 +39,10 @@ vulnerabilities:
       - .github/semgrep/requirements.txt
     statement: "EXCEPTIONS.md #1, issue #111: Semgrep's own pin (wcmatch~=8.3, fix is 13.0.0); in CI it matches only this repository's own paths."
     expired_at: 2027-02-09
+misconfigurations:
+  # EXCEPTIONS.md #15: the ClusterFuzzLite build image has to run as root.
+  - id: DS-0002 # no non-root USER
+    paths:
+      - .clusterfuzzlite/Dockerfile
+    statement: "EXCEPTIONS.md #15: ClusterFuzzLite builds the fuzzers in this image as root; it runs only on a throwaway CI runner and is never published."
+    expired_at: 2027-12-28

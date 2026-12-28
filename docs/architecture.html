@@ -188,21 +188,21 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Folders:Data)
     <p>The key distinction is <strong>crash vs. unreachable</strong>: only real agent <em>crashes</em> count toward <code>MaxRetries</code>. A controller that is simply unreachable is retried in bring-up indefinitely and never trips give-up, so a maintenance window can't permanently stop the service. When consecutive crashes <em>do</em> exceed <code>MaxRetries</code>, the loop calls <code>IHostApplicationLifetime.StopApplication()</code> so the service actually stops (and Windows Service Recovery / SCM can act) instead of leaving a dead agent behind a still-<code>RUNNING</code> service.</p>
 
     <pre class="mermaid">flowchart TD
-    S[Supervision Loop] --> SG{Stopping or cancelled?}
-    SG -->|Yes| SX["Kill any live agent (reaps a late-started one), return"]
-    SG -->|No| Q{Agent running?}
-    Q -->|No — bring-up| BU["Backoff, then: TCP connectivity → ETag conditional GET agent.jar → start"]
-    BU -->|Unreachable or start failed| R1[Retry indefinitely — does NOT count toward MaxRetries]
-    R1 --> S
-    BU -->|Started| S
-    Q -->|Yes| W[Await exit signal OR 60s stability timer]
-    W -->|Shutting down _stopping| X[Return — StopAsync handles cleanup]
-    W -->|60s elapsed, still alive| D[Reset crash counter on stability]
-    D --> S
-    W -->|Process exited| E[Log SEVERE count, capture exit code, kill, Auto-transport fallback]
-    E --> F{Consecutive crashes exceed MaxRetries?}
-    F -->|Yes| G["StopApplication() — service stops so SCM can recover"]
-    F -->|No| S</pre>
+    S[Supervision Loop] --&gt; SG{Stopping or cancelled?}
+    SG --&gt;|Yes| SX["Kill any live agent (reaps a late-started one), return"]
+    SG --&gt;|No| Q{Agent running?}
+    Q --&gt;|No — bring-up| BU["Backoff, then: TCP connectivity → ETag conditional GET agent.jar → start"]
+    BU --&gt;|Unreachable or start failed| R1[Retry indefinitely — does NOT count toward MaxRetries]
+    R1 --&gt; S
+    BU --&gt;|Started| S
+    Q --&gt;|Yes| W[Await exit signal OR 60s stability timer]
+    W --&gt;|Shutting down _stopping| X[Return — StopAsync handles cleanup]
+    W --&gt;|60s elapsed, still alive| D[Reset crash counter on stability]
+    D --&gt; S
+    W --&gt;|Process exited| E[Log SEVERE count, capture exit code, kill, Auto-transport fallback]
+    E --&gt; F{Consecutive crashes exceed MaxRetries?}
+    F --&gt;|Yes| G["StopApplication() — service stops so SCM can recover"]
+    F --&gt;|No| S</pre>
 
     <ul>
       <li><strong>Bring-up vs. live:</strong> connectivity, download and start all happen in the loop's bring-up state, so both first launch and recovery share one code path (and one backoff).</li>
