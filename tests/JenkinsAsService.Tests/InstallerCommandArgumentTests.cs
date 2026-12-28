@@ -119,13 +119,15 @@ public class InstallerCommandArgumentTests
         account.Should().Be("svc");
     }
 
-    public static TheoryData<string[]> AccountlessArguments => new()
-    {
-        new[] { "grant-data-access" },
-        new[] { "--path", @"D:\Jenkins" },
-        new[] { "--account", "" },
-        new[] { "--account", "   " },
-    };
+    private static readonly string[][] AccountlessArgumentRows =
+    [
+        ["grant-data-access"],
+        ["--path", @"D:\Jenkins"],
+        ["--account", ""],
+        ["--account", "   "],
+    ];
+
+    public static TheoryData<string[]> AccountlessArguments => new(AccountlessArgumentRows);
 
     [Theory]
     [MemberData(nameof(AccountlessArguments))]

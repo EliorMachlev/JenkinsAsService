@@ -7,7 +7,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class ConfigFileWriterTests : IDisposable
+public sealed class ConfigFileWriterTests : IDisposable
 {
     private const int TempDirSuffixLength = 8;
     private readonly string _tempDir;

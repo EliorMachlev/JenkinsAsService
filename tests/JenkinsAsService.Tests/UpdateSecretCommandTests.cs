@@ -4,8 +4,8 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-[Collection(ConsoleCollection.Name)]
-public class UpdateSecretCommandTests : IDisposable
+[Collection(ConsoleCapture.Name)]
+public sealed class UpdateSecretCommandTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_CLI_Test_");
 

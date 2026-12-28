@@ -65,8 +65,7 @@ internal sealed class LogLevelController : IHostedService, IDisposable
         var reported = string.Join("\n", problems.Select(p => p.Message));
         if (!initial && problems.Count > 0 && reported != _reportedProblems)
         {
-            _logger.LogWarning("appsettings.json changed and has values the service refuses; the service will not start "
-                + "with them. {Problems}", reported);
+            _logger.ChangedSettingsRefused(reported);
         }
 
         _reportedProblems = reported;
@@ -92,9 +91,7 @@ internal sealed class LogLevelController : IHostedService, IDisposable
         {
             // Logged at Warning so it is visible in the Event Log too: a level change explains a sudden
             // change in log volume, and an operator reading the file later needs to know when it happened.
-            _logger.LogWarning(
-                $"{ConfigKeys.Logging.LevelPath} changed — log level is now {{Level}}. No restart required.",
-                level);
+            _logger.LogLevelChanged(level);
         }
     }
 

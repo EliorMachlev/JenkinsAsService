@@ -720,7 +720,7 @@ public sealed class SupervisionLoopTests : IDisposable
         var jar = args.IndexOf("-jar");
         var trustStore = args.IndexOf("-Djavax.net.ssl.trustStoreType=Windows-ROOT");
         var proxyHost = args.IndexOf("-Dhttps.proxyHost=proxy");
-        var argFile = args.FindIndex(a => a.StartsWith('@') && a.EndsWith(AgentSecretFile.ProxyCredentialsFileName));
+        var argFile = args.FindIndex(a => a.StartsWith('@') && a.EndsWith(AgentSecretFile.ProxyCredentialsFileName, StringComparison.Ordinal));
         var user = args.IndexOf("-Xmx256m");
 
         trustStore.Should().BeInRange(0, jar - 1);
@@ -1505,7 +1505,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
-        await WaitUntil(() => !Directory.GetDirectories(_dataDir, "temp.old-*").Any());
+        await WaitUntil(() => Directory.GetDirectories(_dataDir, "temp.old-*").Length == 0);
 
         Directory.GetFileSystemEntries(temp).Should().BeEmpty();
 

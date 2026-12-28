@@ -4,7 +4,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class SecretWriterNormalizeTests : IDisposable
+public sealed class SecretWriterNormalizeTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Norm_");
     private string ConfigPath => Path.Combine(_tempDir, "appsettings.json");

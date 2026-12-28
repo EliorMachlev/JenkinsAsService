@@ -9,7 +9,7 @@ namespace JenkinsAsService.Tests;
 /// before a rooted later segment; Join never does). These pin that the switch changed nothing for the
 /// inputs that actually occur: the base directory with or without a trailing separator, and empty.
 /// </summary>
-public class SecretWriterConfigPathTests : IDisposable
+public sealed class SecretWriterConfigPathTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_CfgPath_");
 

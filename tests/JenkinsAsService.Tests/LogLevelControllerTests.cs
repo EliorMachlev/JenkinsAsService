@@ -14,7 +14,7 @@ namespace JenkinsAsService.Tests;
 /// <see cref="LogLevelController"/> reads <c>Logging:Level</c> as the level name it is in version 2 (it was a
 /// <c>DebugMode</c> switch in version 1). Its switch is static, so these run one at a time.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class LogLevelControllerTests
 {
     [Theory]

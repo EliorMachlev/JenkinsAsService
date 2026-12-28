@@ -8,7 +8,7 @@ using NSubstitute;
 namespace JenkinsAsService.Tests;
 
 /// <summary><c>Mode = Ssh</c> (issue #113), phase 1: settings, validation, the health worker, update-secret.</summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class SshModeTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Ssh_");

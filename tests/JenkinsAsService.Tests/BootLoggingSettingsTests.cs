@@ -1,4 +1,5 @@
 // Copyright (c) 2024 All rights reserved
+using System.Globalization;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Serilog;
@@ -69,7 +70,8 @@ public class BootLoggingSettingsTests
         try
         {
             var act = () => new LoggerConfiguration()
-                .WriteTo.File(Path.Join(dir, "log.txt"), retainedFileCountLimit: boot.RetainedLogs)
+                .WriteTo.File(Path.Join(dir, "log.txt"), retainedFileCountLimit: boot.RetainedLogs,
+                    formatProvider: CultureInfo.InvariantCulture)
                 .CreateLogger()
                 .Dispose();
 

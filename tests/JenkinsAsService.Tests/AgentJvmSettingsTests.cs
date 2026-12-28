@@ -9,7 +9,7 @@ namespace JenkinsAsService.Tests;
 /// the startup validator, the config writer and the update-secret CLI. A key left out (or null) is the release
 /// default (#190).
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class AgentJvmSettingsTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Jvm_");

@@ -15,7 +15,7 @@ namespace JenkinsAsService.Tests;
 // To stop that being indistinguishable from real coverage, set JAS_REQUIRE_TPM=1 on a TPM-capable machine:
 // the bail-out then FAILS instead of passing quietly, so a job that is supposed to exercise the TPM cannot
 // silently stop doing so (a provider that disappears after an OS change would otherwise go unnoticed).
-public class TpmSecretProtectorTests : IDisposable
+public sealed class TpmSecretProtectorTests : IDisposable
 {
     /// <summary>Set to <c>1</c>/<c>true</c> on hardware where TPM coverage is mandatory.</summary>
     internal const string RequireTpmVariable = "JAS_REQUIRE_TPM";

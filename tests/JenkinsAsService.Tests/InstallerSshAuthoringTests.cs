@@ -9,7 +9,7 @@ namespace JenkinsAsService.Tests;
 /// sequence against one config with the properties expanded as an Ssh install leaves them, and SetupSsh's command line
 /// parses into the options the wizard collected.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class InstallerSshAuthoringTests : IDisposable
 {
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";

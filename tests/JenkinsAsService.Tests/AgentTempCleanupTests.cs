@@ -8,7 +8,7 @@ namespace JenkinsAsService.Tests;
 /// #166 C3: the temp folder is moved aside at start (fast, and the agent never sees the old tree) and the moved
 /// tree is deleted in the background once the agent is running, instead of the start waiting for a large delete.
 /// </summary>
-public class AgentTempCleanupTests : IDisposable
+public sealed class AgentTempCleanupTests : IDisposable
 {
     private readonly TempDirectory _data = new("JAS_TempClean_");
 

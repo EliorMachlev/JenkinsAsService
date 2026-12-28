@@ -11,7 +11,7 @@ namespace JenkinsAsService.Tests;
 /// binding, the startup validator, the upgrade reconcile, the config writer and the update-secret CLI. Every
 /// default is "as before": an upgraded config must launch the agent exactly as it did.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class AgentRemotingSettingsTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Rem_");

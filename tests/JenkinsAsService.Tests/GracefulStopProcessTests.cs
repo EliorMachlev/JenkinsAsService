@@ -241,7 +241,7 @@ public sealed class GracefulStopProcessTests
     public void Kill_does_not_hide_an_unrelated_failure()
     {
         var kill = () => AgentProcessLauncher.KillQuietly(() =>
-            throw new AggregateException(new OutOfMemoryException()));
+            throw new AggregateException(new TimeoutException()));
 
         kill.Should().Throw<AggregateException>();
     }

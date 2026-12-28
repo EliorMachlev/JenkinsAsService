@@ -7,7 +7,7 @@ namespace JenkinsAsService.Tests;
 /// <see cref="SecretWriter.PreviewSettings"/>: the settings a full write or a merge would leave, worked out in memory
 /// with the writer's own rules, which update-secret judges its cross-field rules against before writing.
 /// </summary>
-public class SecretWriterPreviewTests : IDisposable
+public sealed class SecretWriterPreviewTests : IDisposable
 {
     private const string Sentinel = "s3cr3t-SENTINEL";
     private readonly TempDirectory _tempDir = new("JAS_Preview_");

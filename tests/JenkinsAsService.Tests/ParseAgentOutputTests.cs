@@ -11,19 +11,19 @@ public class ParseAgentOutputTests
 {
     private const string RawJavaOutput = "some raw java output";
 
-    private readonly ILogger<JenkinsAgentWorker> _logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+    private readonly CapturingLogger<JenkinsAgentWorker> _logger = new();
     private readonly JenkinsAgentWorker _worker;
 
     public ParseAgentOutputTests() => _worker = CreateWorker(_logger, debugMode: true);
 
     /// <summary>
-    /// A worker wired entirely to substitutes: these tests only drive <c>ParseAgentOutput</c>, so nothing
+    /// A worker wired to substitutes and a capturing logger: these tests only drive <c>ParseAgentOutput</c>, so nothing
     /// beyond the logger and the settings participates.
     /// </summary>
-    private static JenkinsAgentWorker CreateWorker(ILogger<JenkinsAgentWorker> logger, bool debugMode)
+    private static JenkinsAgentWorker CreateWorker(CapturingLogger<JenkinsAgentWorker> logger, bool debugMode)
     {
         // The worker asks the logger, not the start-up settings, whether Debug is on (Logging:Level is live).
-        logger.IsEnabled(LogLevel.Debug).Returns(debugMode);
+        logger.MinimumLevel = debugMode ? LogLevel.Debug : LogLevel.Information;
         return new(logger,
             Options.Create(new ServiceSettings
             {
@@ -39,28 +39,21 @@ public class ParseAgentOutputTests
             new ServiceExitStatus());
     }
 
-    /// <summary>
-    /// Asserts one log call at <paramref name="level"/> whose rendered state contains <paramref name="expected"/>.
-    /// <para>
-    /// ILogger&lt;T&gt; has a single generic <c>Log</c> method, so every assertion needs the same five-argument
-    /// matcher; spelling it out per test buried the one line that differs. The null-guard on the state object
-    /// is what the matcher needs to be honest — a null state should fail to match, not throw.
-    /// </para>
-    /// </summary>
-    private static void AssertLogged(ILogger<JenkinsAgentWorker> logger, LogLevel level, string expected) =>
-        logger.Received().Log(
-            level,
-            Arg.Any<EventId>(),
-            Arg.Is<object>(state => state != null && state.ToString()!.Contains(expected, StringComparison.Ordinal)),
-            Arg.Any<Exception?>(),
-            Arg.Any<Func<object, Exception?, string>>());
+    /// <summary>Asserts one message at <paramref name="level"/> that contains <paramref name="expected"/>.</summary>
+    private static void AssertLogged(CapturingLogger<JenkinsAgentWorker> logger, LogLevel level, string expected) =>
+        logger.Entries.Should().ContainSingle(
+            e => e.Level == level && e.Message.Contains(expected, StringComparison.Ordinal));
+
+    /// <summary>Asserts that no message at any level that is on contains one of <paramref name="texts"/>.</summary>
+    private static void AssertNotLogged(CapturingLogger<JenkinsAgentWorker> logger, params string[] texts) =>
+        logger.Messages.Should().NotContain(m => texts.Any(t => m.Contains(t, StringComparison.Ordinal)));
 
     [Fact]
     public void Ignores_whitespace_lines()
     {
         _worker.ParseAgentOutput("   ");
 
-        _logger.ReceivedCalls().Should().BeEmpty();
+        _logger.Entries.Should().BeEmpty();
     }
 
     [Theory]
@@ -91,7 +84,7 @@ public class ParseAgentOutputTests
     [Fact]
     public void Unprefixed_line_without_debug_mode_logs_as_Information()
     {
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(RawJavaOutput);
@@ -105,28 +98,29 @@ public class ParseAgentOutputTests
     public void A_fine_level_line_after_debug_is_turned_off_stays_at_Debug(string line)
     {
         // The JVM keeps the FINE logging configuration it started with when Logging:Level is turned off live.
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(line);
 
-        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(), Arg.Any<object>(), Arg.Any<Exception?>(),
-            Arg.Any<Func<object, Exception?, string>>());
-        AssertLogged(logger, LogLevel.Debug, line[(line.IndexOf(": ", StringComparison.Ordinal) + 2)..]);
+        logger.Entries.Should().BeEmpty("Debug is off, and the line is not raised to a level that is on");
+
+        logger.MinimumLevel = LogLevel.Debug;
+        worker.ParseAgentOutput(line);
+        logger.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Debug);
     }
 
     [Fact]
     public void The_stack_trace_of_a_fine_record_stays_at_Debug_and_the_next_record_is_visible_again()
     {
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(Header);
         worker.ParseAgentOutput("FINE: probe failed");
         worker.ParseAgentOutput("java.io.IOException: refused");
         worker.ParseAgentOutput("\tat hudson.remoting.Engine.run(Engine.java:1)");
-        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(), Arg.Any<object>(), Arg.Any<Exception?>(),
-            Arg.Any<Func<object, Exception?, string>>());
+        logger.Entries.Should().BeEmpty();
 
         worker.ParseAgentOutput(Header);
         worker.ParseAgentOutput("INFO: Connected");
@@ -138,7 +132,7 @@ public class ParseAgentOutputTests
     public void A_plain_line_after_the_frames_ends_a_fine_records_stack_trace()
     {
         // A later printStackTrace outside java.util.logging must not be hidden under the last FINE record.
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(Header);
@@ -152,16 +146,14 @@ public class ParseAgentOutputTests
         AssertLogged(logger, LogLevel.Information, "Agent discovery done");
         AssertLogged(logger, LogLevel.Information, "after the record");
         AssertLogged(logger, LogLevel.Information, "hudson.remoting.Other.run");
-        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(),
-            Arg.Is<object>(state => state != null && state.ToString()!.Contains("Engine.run", StringComparison.Ordinal)),
-            Arg.Any<Exception?>(), Arg.Any<Func<object, Exception?, string>>());
+        AssertNotLogged(logger, "Engine.run");
     }
 
     [Fact]
     public void A_new_exception_right_after_the_frames_ends_a_fine_records_stack_trace()
     {
         // After a frame, only a frame, "Caused by:" or "Suppressed:" continues a trace; a bare throwable starts one.
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(Header);
@@ -175,17 +167,13 @@ public class ParseAgentOutputTests
 
         AssertLogged(logger, LogLevel.Information, "boom");
         AssertLogged(logger, LogLevel.Information, "hudson.remoting.Other.run");
-        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(),
-            Arg.Is<object>(state => state != null && (state.ToString()!.Contains("Engine.run", StringComparison.Ordinal)
-                || state.ToString()!.Contains("down", StringComparison.Ordinal)
-                || state.ToString()!.Contains("Socket.connect", StringComparison.Ordinal))),
-            Arg.Any<Exception?>(), Arg.Any<Func<object, Exception?, string>>());
+        AssertNotLogged(logger, "Engine.run", "down", "Socket.connect");
     }
 
     [Fact]
     public void A_line_on_stdout_does_not_end_a_fine_record_on_stderr()
     {
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(Header);
@@ -196,15 +184,13 @@ public class ParseAgentOutputTests
         worker.ParseAgentOutput("\tat hudson.remoting.Engine.loop(Engine.java:2)");
 
         AssertLogged(logger, LogLevel.Information, "printed by a plugin");
-        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(),
-            Arg.Is<object>(state => state != null && state.ToString()!.Contains("Engine.", StringComparison.Ordinal)),
-            Arg.Any<Exception?>(), Arg.Any<Func<object, Exception?, string>>());
+        AssertNotLogged(logger, "Engine.");
     }
 
     [Fact]
     public void A_multi_line_exception_message_keeps_its_fine_records_frames_at_Debug()
     {
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(Header);
@@ -214,10 +200,7 @@ public class ParseAgentOutputTests
         worker.ParseAgentOutput("\tat hudson.remoting.Engine.run(Engine.java:1)");
         worker.ParseAgentOutput("\t... 3 more");
 
-        logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(),
-            Arg.Is<object>(state => state != null && (state.ToString()!.Contains("Engine.run", StringComparison.Ordinal)
-                || state.ToString()!.Contains("3 more", StringComparison.Ordinal))),
-            Arg.Any<Exception?>(), Arg.Any<Func<object, Exception?, string>>());
+        AssertNotLogged(logger, "Engine.run", "3 more");
     }
 
     private const string Header = "Dec 09, 2026 10:00:00 AM hudson.remoting.jnlp.Main createEngine";
@@ -228,20 +211,19 @@ public class ParseAgentOutputTests
         _worker.ParseAgentOutput(Header);
 
         AssertLogged(_logger, LogLevel.Debug, "hudson.remoting.jnlp.Main");
-        _logger.DidNotReceive().Log(LogLevel.Information, Arg.Any<EventId>(), Arg.Any<object>(), Arg.Any<Exception?>(),
-            Arg.Any<Func<object, Exception?, string>>());
+        _logger.Entries.Should().NotContain(e => e.Level == LogLevel.Information);
     }
 
     [Fact]
     public void A_java_log_header_line_is_not_logged_at_all_without_debug()
     {
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput(Header);
         worker.ParseAgentOutput("INFO: Connected");
 
-        logger.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(ILogger.Log)).Should().Be(1,
+        logger.Entries.Should().ContainSingle(
             "the record's message line is the one that is logged");
         AssertLogged(logger, LogLevel.Information, "Connected");
     }
@@ -249,7 +231,7 @@ public class ParseAgentOutputTests
     [Fact]
     public void A_stack_trace_line_without_debug_stays_visible()
     {
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
 
         worker.ParseAgentOutput("\tat hudson.remoting.Engine.run(Engine.java:123)");
@@ -261,9 +243,9 @@ public class ParseAgentOutputTests
     public void Debug_turned_on_after_start_applies_to_raw_output()
     {
         // Started with Logging:Level off; LogLevelController has since lowered the level.
-        var logger = Substitute.For<ILogger<JenkinsAgentWorker>>();
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
-        logger.IsEnabled(LogLevel.Debug).Returns(true);
+        logger.MinimumLevel = LogLevel.Debug;
 
         worker.ParseAgentOutput(RawJavaOutput);
 

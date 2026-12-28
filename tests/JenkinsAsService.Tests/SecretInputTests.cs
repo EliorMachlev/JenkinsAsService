@@ -7,7 +7,7 @@ namespace JenkinsAsService.Tests;
 /// <see cref="SecretInput"/>: where a secret option's value comes from, and errors that name the option, never the
 /// variable or the file.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public class SecretInputTests
 {
     private const string Option = "--thing-env";

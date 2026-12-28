@@ -1,4 +1,5 @@
 // Copyright (c) 2024 All rights reserved
+using System.Globalization;
 using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
@@ -85,7 +86,8 @@ public class AgentResourceLimitRefusalTests
 
         AgentJobLimits.IsValidMemoryLimit(x86Max, x86Max).Should().BeTrue();
         AgentJobLimits.IsValidMemoryLimit(x86Max + 1, x86Max).Should().BeFalse();
-        AgentJobLimits.MemoryLimitRange(x86Max).Should().Contain("32-bit (x86)").And.Contain(x86Max.ToString());
+        AgentJobLimits.MemoryLimitRange(x86Max).Should().Contain("32-bit (x86)").And
+            .Contain(x86Max.ToString(CultureInfo.InvariantCulture));
         AgentJobLimits.MemoryLimitRange(AgentJobLimits.MaxMemoryLimitMb).Should().NotContain("x86");
     }
 }

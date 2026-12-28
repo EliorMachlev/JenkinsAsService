@@ -7,7 +7,7 @@ namespace JenkinsAsService.Tests;
 /// The argument walk and run prologue shared by <c>grant-data-access</c> and <c>configure-recovery</c>, and the two
 /// error messages every CLI parser reports.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public class CliOptionParserTests
 {
     private const string Verb = "verb";

@@ -7,7 +7,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class JarCacheValidatorTests : IDisposable
+public sealed class JarCacheValidatorTests : IDisposable
 {
     private const string ETagValue = "\"v1\"";
     private const string HttpDate = "Sat, 08 Aug 2026 07:59:27 GMT";

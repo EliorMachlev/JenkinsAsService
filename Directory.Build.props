@@ -7,6 +7,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
 
+    <!-- Every .NET analyzer rule Microsoft recommends, not just the few that are on by default. -->
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+
     <!-- Restore reports known vulnerabilities (NU1901-NU1904) of every severity, in transitive packages too. Set here so
          that an SDK default cannot loosen it. -->
     <NuGetAudit>true</NuGetAudit>

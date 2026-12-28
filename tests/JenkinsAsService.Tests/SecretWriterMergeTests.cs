@@ -4,7 +4,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class SecretWriterMergeTests : IDisposable
+public sealed class SecretWriterMergeTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Merge_");
 

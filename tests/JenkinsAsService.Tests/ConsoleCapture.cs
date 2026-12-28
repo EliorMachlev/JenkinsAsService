@@ -8,7 +8,7 @@ namespace JenkinsAsService.Tests;
 /// once would read each other's output and restore each other's writers. One collection runs them in turn.
 /// </summary>
 [CollectionDefinition(Name)]
-public sealed class ConsoleCollection
+public sealed class ConsoleCapture
 {
     public const string Name = "Console capture";
 }

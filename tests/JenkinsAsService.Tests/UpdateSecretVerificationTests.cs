@@ -14,7 +14,7 @@ namespace JenkinsAsService.Tests;
 /// real loopback sockets only - a listener for "reachable", a just-released port for "unreachable" - so these
 /// tests neither resolve a name nor leave the machine.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class UpdateSecretVerificationTests : IDisposable
 {
     private readonly string _tempDir;

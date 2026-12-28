@@ -7,7 +7,7 @@ namespace JenkinsAsService.Tests;
 /// #166 A4: the purge walk holds each folder open while it works in it, so a user who owns a subfolder cannot swap
 /// it for a junction between the link check and the descent.
 /// </summary>
-public class DirectoryGuardTests : IDisposable
+public sealed class DirectoryGuardTests : IDisposable
 {
     private readonly TempDirectory _temp = new("JAS_Guard_");
 

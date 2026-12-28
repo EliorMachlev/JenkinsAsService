@@ -11,7 +11,7 @@ using NSubstitute;
 
 namespace JenkinsAsService.Tests;
 
-public class HttpJarDownloaderTests : IDisposable
+public sealed class HttpJarDownloaderTests : IDisposable
 {
     private const string JenkinsUrl = "https://jenkins:8443"; // NOSONAR
     private const string JarFilename = "agent.jar";

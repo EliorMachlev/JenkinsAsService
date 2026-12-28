@@ -12,7 +12,7 @@ namespace JenkinsAsService.Tests;
 /// a typed path is either the last argument, where update-secret repairs the stray quote, or refused with either
 /// character by a launch condition before anything runs.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public class InstallerPathArgumentAuthoringTests
 {
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";

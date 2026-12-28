@@ -6,7 +6,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class ConfigAclHardenerTests : IDisposable
+public sealed class ConfigAclHardenerTests : IDisposable
 {
     private const int TempDirSuffixLength = 8;
     private readonly string _tempDir;

@@ -6,7 +6,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class AgentSecretFileTests : IDisposable
+public sealed class AgentSecretFileTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Secret_");
 

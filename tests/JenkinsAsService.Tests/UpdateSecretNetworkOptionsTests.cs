@@ -8,7 +8,7 @@ namespace JenkinsAsService.Tests;
 /// The <c>update-secret</c> options for the agent trust store and proxy (#128, #129) and the proxy credentials
 /// (#122): parsing, the unset rule, the cross-field credential rule before any write, and no echo of a credential.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class UpdateSecretNetworkOptionsTests : IDisposable
 {
     private const string Sentinel = "S3ntinel-Pr0xy-Pa55";

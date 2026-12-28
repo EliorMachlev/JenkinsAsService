@@ -180,12 +180,14 @@ public class InstallerVerificationAuthoringTests
         parsed.SkipVerification.Should().Be(skips);
     }
 
+    private static readonly string[] FreshInstallWriters = ["WriteConfig", "WriteAdvanced3"];
+
     [Fact]
     public void The_agent_name_still_reaches_the_config_on_a_fresh_install()
     {
         // It moved from WriteConfig to WriteAdvanced3 to make room under the 255-character limit; both run on
         // every fresh install, so it must be in exactly one of them.
-        var carriers = new[] { "WriteConfig", "WriteAdvanced3" }.Where(a => Command(a).Contains("[JENKINS_AGENT_NAME]")).ToList();
+        var carriers = FreshInstallWriters.Where(a => Command(a).Contains("[JENKINS_AGENT_NAME]")).ToList();
         carriers.Should().Equal("WriteAdvanced3");
 
         var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command("WriteAdvanced3"),

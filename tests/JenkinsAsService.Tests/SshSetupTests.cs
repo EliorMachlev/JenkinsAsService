@@ -5,7 +5,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary><c>Mode = Ssh</c> (issue #113), phase 2: the pieces of <c>setup-ssh</c> that run off Windows.</summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class SshSetupTests
 {
     private const string Machine = "BUILD01";

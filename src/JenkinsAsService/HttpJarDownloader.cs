@@ -69,7 +69,7 @@ public sealed class HttpJarDownloader : IJarDownloader
         // Deliberately not "Downloading …": this runs before the conditional GET, so at this point no
         // download is known to be needed. The old wording appeared on every start and made a working cache
         // look broken — and, once the cache really did break, hid it in a line that had cried wolf for months.
-        _logger.LogInformation("Checking {Jar} against {Uri}", JarFilename, jarUri);
+        _logger.CheckingJar(JarFilename, jarUri);
 
         // Freshness pass: GET checked against the stored validator. A 200 streams the new jar and records
         // its SHA-256, so the hash always matches by construction — no further check needed.
@@ -82,16 +82,13 @@ public sealed class HttpJarDownloader : IJarDownloader
         // downloaded it — a mismatch means it was altered or corrupted since, so it must not be launched.
         if (await LocalJarMatchesHash(paths, ct))
         {
-            _logger.LogInformation(
-                "{Jar} is up to date (unchanged on the server) and SHA-256 verified — skipping download",
-                JarFilename);
+            _logger.JarUpToDate(JarFilename);
             return;
         }
 
         // Local copy failed verification: force an unconditional re-fetch so the server's authoritative jar
         // replaces the bad one and a fresh hash is stored.
-        _logger.LogWarning("{Jar} failed SHA-256 verification (tampered or corrupt) — forcing a fresh download",
-            JarFilename);
+        _logger.JarFailedVerification(JarFilename);
         if (await Fetch(jarUri, paths, FetchMode.Forced, ct) != FetchOutcome.Downloaded)
         {
             // A proxy or controller that answers even an unconditional GET with 304 leaves only the jar that just
@@ -130,8 +127,7 @@ public sealed class HttpJarDownloader : IJarDownloader
             : ServerJarUnchanged(response, cached, paths);
         if (!unchanged)
         {
-            _logger.LogInformation("The controller serves a new {Jar} (cached {Header}: {Value})",
-                JarFilename, cached.Kind, cached.Value);
+            _logger.NewJarServed(JarFilename, cached.Kind, cached.Value);
         }
 
         return !unchanged;
@@ -149,8 +145,7 @@ public sealed class HttpJarDownloader : IJarDownloader
         if (cached is { Kind: ValidatorKind.ETag } etag)
         {
             request.Headers.TryAddWithoutValidation(etag.ConditionalHeader, etag.Value);
-            _logger.LogDebug("Conditional GET for {Jar} with {Header}: {Value}",
-                JarFilename, etag.ConditionalHeader, etag.Value);
+            _logger.ConditionalGet(JarFilename, etag.ConditionalHeader, etag.Value);
         }
 
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -165,8 +160,7 @@ public sealed class HttpJarDownloader : IJarDownloader
         // Disposing the response without reading the body abandons the transfer: only the headers were needed.
         if (cached is { Kind: ValidatorKind.LastModified } modified && ServerJarUnchanged(response, modified, paths))
         {
-            _logger.LogDebug("{Jar} on the server has the cached Last-Modified ({Value}) and size — not downloading",
-                JarFilename, modified.Value);
+            _logger.JarHasCachedLastModified(JarFilename, modified.Value);
             return FetchOutcome.NotModified;
         }
 
@@ -174,8 +168,7 @@ public sealed class HttpJarDownloader : IJarDownloader
         SaveValidator(response, paths);
         var hash = await SaveHash(paths, ct);
 
-        _logger.LogInformation("{Jar} downloaded successfully ({Bytes} bytes, sha256 {Hash})",
-            JarFilename, bytesWritten, Shorten(hash));
+        _logger.JarDownloaded(JarFilename, bytesWritten, Shorten(hash));
         return FetchOutcome.Downloaded;
     }
 
@@ -196,7 +189,7 @@ public sealed class HttpJarDownloader : IJarDownloader
         var validator = JarCacheValidator.Read(paths.Directory);
         if (validator is null)
         {
-            _logger.LogDebug("No usable cache validator for {Jar} — requesting the full jar", JarFilename);
+            _logger.NoCacheValidator(JarFilename);
         }
 
         return validator;
@@ -354,13 +347,11 @@ public sealed class HttpJarDownloader : IJarDownloader
 
         if (chosen is not { } validator)
         {
-            _logger.LogWarning(
-                "Controller sent neither ETag nor Last-Modified for {Jar} — it cannot be cached and will be " +
-                "re-downloaded on every start", JarFilename);
+            _logger.NoValidatorSent(JarFilename);
             return;
         }
 
-        _logger.LogDebug("Saving {Kind} validator {Value} for {Jar}", validator.Kind, validator.Value, JarFilename);
+        _logger.SavingValidator(validator.Kind, validator.Value, JarFilename);
         File.WriteAllText(paths.Sidecar(validator.Kind), validator.Value);
     }
 
@@ -390,7 +381,7 @@ public sealed class HttpJarDownloader : IJarDownloader
     {
         var hash = await ComputeSha256(paths.Jar, ct);
         await File.WriteAllTextAsync(paths.Hash, hash, ct);
-        _logger.LogDebug("Saved SHA-256 {Hash} for {Jar}", hash, JarFilename);
+        _logger.SavedJarHash(hash, JarFilename);
         return hash;
     }
 

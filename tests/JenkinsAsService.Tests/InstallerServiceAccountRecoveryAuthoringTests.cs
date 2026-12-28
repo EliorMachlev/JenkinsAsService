@@ -269,11 +269,14 @@ public class InstallerServiceAccountRecoveryAuthoringTests
             .Attribute("After")!.Value.Should().Be("RollbackGrantDataAccess", "in the rollback script before the grant runs");
     }
 
-    // FlagAccountNeedsPassword, FlagServiceKept, FlagMissingServicePassword: each After the one before.
+    private static readonly string[] PasswordFlags =
+        ["FlagAccountNeedsPassword", "FlagServiceKept", "FlagMissingServicePassword"];
+
+    // The password flags' rows: each After the one before.
     private static List<XElement> PasswordFlagChain()
     {
         var rows = RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty").ToList();
-        var chain = new[] { "FlagAccountNeedsPassword", "FlagServiceKept", "FlagMissingServicePassword" }
+        var chain = PasswordFlags
             .Select(a => rows.Single(s => (string?)s.Attribute("Action") == a))
             .ToList();
         for (var i = 1; i < chain.Count; i++)

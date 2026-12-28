@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace JenkinsAsService.Tests;
 
-public class SecretWriterTests : IDisposable
+public sealed class SecretWriterTests : IDisposable
 {
     private const int TempDirSuffixLength = 8;
     private readonly TempDirectory _tempDir = new("JAS_Test_");
