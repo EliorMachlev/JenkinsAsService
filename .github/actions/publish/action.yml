@@ -60,7 +60,7 @@ runs:
         if ($env:PUBLISH_VERSION) {
           $arguments += "-p:InformationalVersion=$env:PUBLISH_VERSION"
         }
-        $arguments += '/v:q', '/clp:ErrorsOnly'
+        $arguments += '/v:q'  # quiet still prints warnings, which are errors (Directory.Build.props)
         dotnet @arguments
 
     - name: Build record ${{ inputs.runtime }}

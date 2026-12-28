@@ -30,6 +30,9 @@ permissions:
   contents: read
 
 env:
+  # No usage data to Microsoft from the .NET CLI that the C# autobuild runs.
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
   # A PR's results go on its head commit, not GitHub's test merge, which GitHub rebuilds (see semgrep.yml).
   SARIF_REF: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
   SARIF_SHA: ${{ github.event.pull_request.head.sha || '' }}
@@ -73,6 +76,7 @@ jobs:
       uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
       with:
         egress-policy: block
+        disable-telemetry: true
         allowed-endpoints: >
           github.com:443
           api.github.com:443
@@ -114,6 +118,10 @@ jobs:
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
       uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      env:
+        # Overlay databases need build-mode none; without this the C# job warns that it cannot build one. The value
+        # for the other languages is empty, which the action ignores.
+        CODEQL_OVERLAY_DATABASE_MODE: ${{ matrix.build-mode == 'autobuild' && 'none' || '' }}
       with:
         languages: ${{ matrix.language }}
         build-mode: ${{ matrix.build-mode }}

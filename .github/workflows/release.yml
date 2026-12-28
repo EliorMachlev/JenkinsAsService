@@ -27,6 +27,13 @@ permissions:
 # is driven from this list, so an architecture cannot ship with no 7z archive or go missing from the checksum
 # file. Those are the omissions nothing downstream would notice.
 env:
+  # No usage data to Microsoft, and no banners or update checks, from the .NET CLI, the test platform and PowerShell.
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+  TESTINGPLATFORM_NOBANNER: "1"
+  POWERSHELL_TELEMETRY_OPTOUT: "1"
+  POWERSHELL_UPDATECHECK: "Off"
   ARCHITECTURES: x64 x86 arm64
   # The Authenticode certificate (Certum Code Signing 2021 CA, "Open Source Developer Elior Machlev", until
   # 2027-12-26), by SHA-1 thumbprint: signtool selects it by this, and every signed file must carry it.
@@ -47,6 +54,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -656,6 +664,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             github.com:22

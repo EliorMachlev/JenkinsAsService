@@ -50,6 +50,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -70,14 +71,14 @@ jobs:
 
       - name: Validate HTML (W3C Nu Checker)
         run: |
-          python -m pip install --quiet --require-hashes -r .github/html-lint/requirements.txt
-          html5validator --root docs/ --match "*.html" --log INFO
+          python -m pip install --quiet --disable-pip-version-check --only-binary=":all:" --no-binary=html5validator --require-hashes -r .github/html-lint/requirements.txt
+          html5validator --root docs/ --match "*.html" --show-warnings --log INFO
 
       # --config-basedir: stylelint-config-standard resolves from the lock file's node_modules, not the root.
       - name: Lint CSS (Stylelint)
         run: |
-          (cd .github/html-lint && npm ci --ignore-scripts --no-audit --no-fund)
-          .github/html-lint/node_modules/.bin/stylelint --config-basedir .github/html-lint "docs/*.css"
+          (cd .github/html-lint && npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier)
+          .github/html-lint/node_modules/.bin/stylelint --max-warnings 0 --report-needless-disables --report-invalid-scope-disables --report-descriptionless-disables --config-basedir .github/html-lint "docs/*.css"
 
       # Nu validates markup and Stylelint validates CSS; neither notices a link pointing at a section that
       # no longer exists. Uses only the standard library, so there is nothing to install and no new action pin.
@@ -93,4 +94,4 @@ jobs:
       # RELEASE-NOTES.md parses the way the release workflow reads it (no heading repeated), and the reader's
       # tests pass. Its Unreleased section holding notes is normal between releases.
       - name: Check release notes
-        run: python -I -m unittest discover -s .github/scripts -p 'test_release_notes.py'
+        run: python -I -W error -m unittest discover -s .github/scripts -p 'test_release_notes.py'

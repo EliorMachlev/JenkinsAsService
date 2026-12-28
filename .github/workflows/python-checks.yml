@@ -58,6 +58,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -75,7 +76,7 @@ jobs:
 
       # ruff pinned by hash (.github/ruff/requirements.txt). Dependabot updates it.
       - name: Install ruff
-        run: python -m pip install --quiet --require-hashes -r .github/ruff/requirements.txt
+        run: python -m pip install --quiet --disable-pip-version-check --only-binary=":all:" --require-hashes -r .github/ruff/requirements.txt
 
       # --isolated: no config file can change the rules unseen. --ignore-noqa: no comment can hide a finding.
       # py311 is the oldest Python that runs these files (the fuzzers' base image), so newer syntax fails.
@@ -97,6 +98,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -108,4 +110,4 @@ jobs:
 
       # The runner's own python3, which is what the workflows run the scripts with.
       - name: Run every script's tests
-        run: python3 -I -m unittest discover -s .github/scripts -p 'test_*.py'
+        run: python3 -I -W error -m unittest discover -s .github/scripts -p 'test_*.py'

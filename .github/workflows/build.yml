@@ -32,6 +32,13 @@ permissions:
 # package strictly above BASELINE, and BUNDLE already is one - building a third purely to sit in the middle
 # bought nothing but a per-run MSI build.
 env:
+  # No usage data to Microsoft, and no banners or update checks, from the .NET CLI, the test platform and PowerShell.
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+  TESTINGPLATFORM_NOBANNER: "1"
+  POWERSHELL_TELEMETRY_OPTOUT: "1"
+  POWERSHELL_UPDATECHECK: "Off"
   BASELINE_VERSION: 1.0.0
   X86_VERSION: 1.0.2
   BUNDLE_VERSION: 1.0.3
@@ -155,7 +162,7 @@ jobs:
       - name: Test the SBOM scripts
         run: |
           foreach ($pattern in 'test_make_sboms.py', 'test_spdx_build_view.py') {
-            python -I -m unittest discover -s .github/scripts -p $pattern
+            python -I -W error -m unittest discover -s .github/scripts -p $pattern
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 

@@ -53,6 +53,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -64,7 +65,7 @@ jobs:
           fetch-depth: 0       # the whole history: the baseline and the pushed range
 
       - name: Test the audit
-        run: python3 -I -m unittest discover -s .github/scripts -p 'test_audit_main_commits.py'
+        run: python3 -I -W error -m unittest discover -s .github/scripts -p 'test_audit_main_commits.py'
 
       # The findings go to the reporting job base64-encoded, as one line.
       - name: Audit the commits
@@ -97,6 +98,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -132,6 +134,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443

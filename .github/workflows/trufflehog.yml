@@ -45,6 +45,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -57,7 +58,7 @@ jobs:
           fetch-depth: 0
 
       - name: Test the gate
-        run: python3 -I -m unittest discover -s .github/scripts -p 'test_trufflehog_gate.py'
+        run: python3 -I -W error -m unittest discover -s .github/scripts -p 'test_trufflehog_gate.py'
 
       - name: Install TruffleHog
         run: |

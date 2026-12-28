@@ -1,0 +1,17 @@
+<Project>
+
+  <!-- For every project here: the service, the tests, the installer, the bundle and the wizard check DLL. A warning
+       fails the build. One that must stay is excluded by its own id, narrowly, and listed in EXCEPTIONS.md. -->
+  <PropertyGroup>
+    <!-- Compiler, analyzer, NuGet and WiX warnings, then MSBuild's own. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
+
+    <!-- Restore reports known vulnerabilities (NU1901-NU1904) of every severity, in transitive packages too. Set here so
+         that an SDK default cannot loosen it. -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+  </PropertyGroup>
+
+</Project>
