@@ -33,6 +33,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 | [13](#13-zizmor-dangerous-triggers-on-main-sourceyml) | zizmor `dangerous-triggers` | the `pull_request_target` trigger of `main-source.yml` | `zizmor: ignore` comment, [`.github/workflows/main-source.yml`](.github/workflows/main-source.yml) | when a ruleset can restrict the source branch | [#200](https://github.com/EliorMachlev/JenkinsAsService/pull/200) |
 | [14](#14-ruff-s603-on-the-ci-scripts) | ruff `S603` | `.github/scripts` and `.clusterfuzzlite` (rule switched off) | `--ignore` in [`.github/workflows/python-checks.yml`](.github/workflows/python-checks.yml) | when ruff can tell a fixed argument list from untrusted input | [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203) |
 | [15](#15-trivy-ds-0002-on-the-clusterfuzzlite-image) | Trivy `DS-0002` (no non-root `USER`) | `.clusterfuzzlite/Dockerfile` | [`.trivyignore.yaml`](.trivyignore.yaml) | 2027-12-28 (expires) | none |
+| [16](#16-semgrep-two-rules-without---strict) | Semgrep `--strict` | `yaml.github-actions.security.curl-eval.curl-eval` and `yaml.github-actions.security.gha-curl-pipe-shell.gha-curl-pipe-shell` (both still run, without `--strict`) | two `--exclude-rule` lines and a second scan step in [`.github/workflows/semgrep.yml`](.github/workflows/semgrep.yml) | when the rules skip steps that are not Bash | [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214) |
 
 ### 1. Semgrep's pinned `mcp` and `wcmatch` advisories
 
@@ -154,9 +155,16 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 - **What exactly is excluded:** this one rule on this one file. Trivy's other Dockerfile checks still apply to it, and this rule still checks any other Dockerfile.
 - **When it goes:** when ClusterFuzzLite supports building as another user, or the fuzzing job is removed. The entry expires on 2027-12-28, and Trivy then reports the finding again.
 
+### 16. Semgrep: two rules without `--strict`
+
+- **What the tool says:** with `--strict`, Semgrep fails the scan when it cannot parse a file, or a script inside one. These two rules look for the output of `curl` run through `eval` or piped into a shell. They read every `run:` step as Bash, whatever its `shell:` says, and report a parse error for a PowerShell step.
+- **Why it's acceptable:** the steps are valid PowerShell. When this was added, seven workflow and action files had steps that do not parse as Bash, and no change short of rewriting them in Bash would satisfy the rules.
+- **What exactly is excluded:** only `--strict`, only for these two rules. The main scan leaves them out and stays strict for every other rule; a second step runs them over the same files with `--error`, so a finding still fails the job. Its findings are printed in the job log, not uploaded to code scanning. What these rules cannot check, a PowerShell step that does not parse as Bash, they could not check before `--strict` either.
+- **When it goes:** when the rules skip steps that are not Bash; then remove the two `--exclude-rule` lines, the second step, and this row and section.
+
 ### Decided
 
-1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change. 10, 11 and 12 decided by the maintainer on 2026-12-22 (PR [#184](https://github.com/EliorMachlev/JenkinsAsService/pull/184), issue [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183)). 13 decided by the maintainer on 2026-12-27 (PR [#200](https://github.com/EliorMachlev/JenkinsAsService/pull/200)). 14 decided by the maintainer on 2026-12-27 (PR [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203)). 15 decided by the maintainer on 2026-12-28.
+1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change. 10, 11 and 12 decided by the maintainer on 2026-12-22 (PR [#184](https://github.com/EliorMachlev/JenkinsAsService/pull/184), issue [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183)). 13 decided by the maintainer on 2026-12-27 (PR [#200](https://github.com/EliorMachlev/JenkinsAsService/pull/200)). 14 decided by the maintainer on 2026-12-27 (PR [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203)). 15 and 16 decided by the maintainer on 2026-12-28 (PR [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214)).
 
 ## Not exceptions
 
