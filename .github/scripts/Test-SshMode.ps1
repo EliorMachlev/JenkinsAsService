@@ -490,8 +490,8 @@ Assert-That ($rerun.Output -notmatch '(?m)^Error:') 'no check failed'
 # it as SYSTEM through a task of its own, which must be gone afterwards.
 Assert-That ($rerun.Output -match 'running it through a one-time scheduled task') 'outside SYSTEM the effective-config check runs as SYSTEM'
 Assert-That ($rerun.Output -notmatch 'sshd -T could not') 'the effective-config check passed'
-$leftTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'JenkinsAsService sshd check*' })
-Assert-That ($leftTasks.Count -eq 0) "setup-ssh leaves no scheduled task behind ($($leftTasks.TaskName -join ', '))"
+$leftTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName } | Where-Object { $_ -like 'JenkinsAsService sshd check*' })
+Assert-That ($leftTasks.Count -eq 0) "setup-ssh leaves no scheduled task behind ($($leftTasks -join ', '))"
 $badPipe = Invoke-Tool -FilePath $exe -Arguments @('sshd-config-report', '--pipe', 'other', '--user', $account)
 Assert-That ($badPipe.ExitCode -eq 1) "sshd-config-report refuses a pipe that is not setup-ssh's (exit $($badPipe.ExitCode))"
 

@@ -70,6 +70,7 @@ public class SshdSystemCheckTests
         Value(task, "UserId").Should().Be("S-1-5-18");
         task.Descendants(Ns + "Privilege").Select(p => p.Value).Should()
             .BeEquivalentTo("SeTcbPrivilege", "SeImpersonatePrivilege", "SeChangeNotifyPrivilege");
+        task.Descendants(Ns + "RunLevel").Should().BeEmpty("Task Scheduler refuses it beside RequiredPrivileges");
         Value(task, "Command").Should().Be("\"C:\\Program Files\\R&D\\JenkinsAsService.exe\"");
         Value(task, "Arguments").Should().Be($"sshd-config-report --pipe {PipeName} --user \"corp\\jenkins\"");
     }

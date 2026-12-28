@@ -148,11 +148,12 @@ internal static class SshdSystemCheck
                     new XElement(ns + "Enabled", true),
                     new XElement(ns + "StartBoundary", Boundary(now.AddHours(-1))),
                     new XElement(ns + "EndBoundary", Boundary(now + Expiry)))),
+
+            // No RunLevel: SYSTEM has no lower one, and Task Scheduler refused it beside RequiredPrivileges.
             new XElement(ns + "Principals",
                 new XElement(ns + "Principal",
                     new XAttribute("id", "System"),
                     new XElement(ns + "UserId", LocalSystemSid),
-                    new XElement(ns + "RunLevel", "HighestAvailable"),
                     new XElement(ns + "RequiredPrivileges", Privileges.Select(p => new XElement(ns + "Privilege", p))))),
             new XElement(ns + "Settings",
                 new XElement(ns + "MultipleInstancesPolicy", "IgnoreNew"),

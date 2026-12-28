@@ -13,7 +13,8 @@ left out.
 - **`setup-ssh` run by hand checks `sshd`'s effective configuration (#212).** It used to skip that check with a
   warning outside SYSTEM. It now runs it as SYSTEM through a one-time scheduled task, deleted afterwards, and
   exits 1 when the check fails or cannot run: Task Scheduler is unavailable, or someone other than SYSTEM and
-  Administrators can change `JenkinsAsService.exe` or its folder. The keys are already written by then.
+  Administrators can change `JenkinsAsService.exe` or its folder. A failed run puts the previous
+  keys, `sshd_config` and firewall rules back.
 
 ## 1.16
 
