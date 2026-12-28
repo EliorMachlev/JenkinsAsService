@@ -120,14 +120,15 @@ internal static class InteractiveConfigPrompts
             : new HashSet<VerifiedValue>();
         while (true)
         {
-            var failure = verifier.Verify(url, javaPath,
+            var failures = verifier.Verify(url, javaPath,
                 skipReachability: skipped.Contains(VerifiedValue.Url),
-                skipJavaCheck: skipped.Contains(VerifiedValue.JavaPath), route).FirstOrDefault();
-            if (failure is null)
+                skipJavaCheck: skipped.Contains(VerifiedValue.JavaPath), route);
+            if (failures.Count == 0)
             {
                 return new VerifiedValues(true, url, javaPath);
             }
 
+            var failure = failures[0];
             error.WriteLine($"Error: {failure.Message}");
             switch (PromptVerificationChoice(input, output, failure.Skippable))
             {

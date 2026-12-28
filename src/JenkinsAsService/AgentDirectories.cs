@@ -1,5 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Buffers;
 using System.Security.Principal;
 
 namespace JenkinsAsService;
@@ -17,7 +18,7 @@ internal static class AgentDirectories
     private static readonly char[] SeparatorChars = ['\\', '/'];
 
     // Invalid in a Windows path whatever the host OS (the tests run on Linux too, where only NUL is invalid).
-    private static readonly char[] InvalidPathChars = ['"', '<', '>', '|', '*', '?'];
+    private static readonly SearchValues<char> InvalidPathChars = SearchValues.Create("\"<>|*?");
 
     /// <summary>What a folder setting accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string FolderFormat = "a folder under the data directory (e.g. temp) or a fully qualified path "
@@ -41,7 +42,7 @@ internal static class AgentDirectories
         }
 
         var path = Environment.ExpandEnvironmentVariables(value.Trim());
-        if (path.IndexOfAny(InvalidPathChars) >= 0 || path.Any(char.IsControl))
+        if (path.AsSpan().ContainsAny(InvalidPathChars) || path.Any(char.IsControl))
         {
             return false;
         }

@@ -1,5 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Globalization;
 using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
@@ -200,7 +201,8 @@ static Serilog.Core.Logger BuildLogger(bool debugMode, bool compactLog, int reta
             source: EventLogSource,
             logName: EventLogName,
             restrictedToMinimumLevel: LogEventLevel.Warning,
-            manageEventSource: false);
+            manageEventSource: false,
+            formatProvider: CultureInfo.InvariantCulture);
     }
 
     return logConfig.CreateLogger();
@@ -230,7 +232,8 @@ static void ConfigureFileSink(LoggerConfiguration logConfig, bool compactLog, in
             retainedFileCountLimit: retainedLogs,
             buffered: true,
             flushToDiskInterval: TimeSpan.FromSeconds(LogFlushIntervalSeconds),
-            outputTemplate: LogOutputTemplate);
+            outputTemplate: LogOutputTemplate,
+            formatProvider: CultureInfo.InvariantCulture);
     }
 }
 

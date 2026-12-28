@@ -171,7 +171,7 @@ internal static class ConfigValueTypes
             trimmed = trimmed[1..];
         }
 
-        return trimmed.Length > 0 && !trimmed.ContainsAnyExcept("0123456789");
+        return trimmed.Length > 0 && !trimmed.ContainsAnyExceptInRange('0', '9');
     }
 
     // Settings are named relative to the Jenkins section everywhere else (ConfigKeys.*Path); Telemetry keeps its own.

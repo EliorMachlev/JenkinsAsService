@@ -1,5 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Buffers;
+
 namespace JenkinsAsService;
 
 /// <summary>
@@ -16,10 +18,12 @@ internal sealed record SshAgentAccount(string? Domain, string User)
     // Local user names: at most 20 characters, none of these (NetUserAdd's own rule), and not only dots or spaces.
     private const int MaxLocalUserLength = 20;
     private const string ForbiddenUserCharacters = "\"/\\[]:;|=,+*?<>@";
+    private static readonly SearchValues<char> ForbiddenUserChars = SearchValues.Create(ForbiddenUserCharacters);
 
     // sshd_config patterns: a wildcard, a negation or a list separator would widen the Match block to other users,
     // and whitespace would end the pattern.
     private const string PatternCharacters = "*?!,";
+    private static readonly SearchValues<char> PatternChars = SearchValues.Create(PatternCharacters);
 
     /// <summary>True for a local account: no domain, <c>.</c>, or this machine's name.</summary>
     internal bool IsLocal { get; init; }
@@ -88,7 +92,7 @@ internal sealed record SshAgentAccount(string? Domain, string User)
         }
 
         if (user.Any(char.IsWhiteSpace) || domain?.Any(char.IsWhiteSpace) == true
-            || value.IndexOfAny(PatternCharacters.ToCharArray()) >= 0)
+            || value.AsSpan().ContainsAny(PatternChars))
         {
             error = $"--account '{value}': spaces and the characters {PatternCharacters} cannot be used, "
                 + "because sshd_config's Match User would read them as a pattern.";
@@ -96,7 +100,7 @@ internal sealed record SshAgentAccount(string? Domain, string User)
         }
 
         var isLocal = domain is null || domain == "." || string.Equals(domain, machineName, StringComparison.OrdinalIgnoreCase);
-        if (isLocal && (user.Length > MaxLocalUserLength || user.IndexOfAny(ForbiddenUserCharacters.ToCharArray()) >= 0))
+        if (isLocal && (user.Length > MaxLocalUserLength || user.AsSpan().ContainsAny(ForbiddenUserChars)))
         {
             error = $"--account '{value}': a local user name has at most {MaxLocalUserLength} characters and none of {ForbiddenUserCharacters}";
             return null;

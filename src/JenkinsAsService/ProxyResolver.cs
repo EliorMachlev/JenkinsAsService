@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace JenkinsAsService;
@@ -48,13 +49,15 @@ internal static class ProxyResolver
     /// Wraps a host pattern in the URI shape <see cref="WebProxy.BypassList"/> actually matches against,
     /// with an optional port and path, anchored at both ends. <c>{0}</c> is the escaped host.
     /// </summary>
-    private const string BypassUriPattern = "^[^:]+://{0}(:[0-9]+)?(/.*)?$";
+    private static readonly CompositeFormat BypassUriPattern =
+        CompositeFormat.Parse("^[^:]+://{0}(:[0-9]+)?(/.*)?$");
 
     /// <summary>
     /// <see cref="BypassUriPattern"/> for an entry naming its scheme's default port: <c>{0}</c> the escaped entry,
     /// <c>{1}</c> the schemes that port is the default of, <c>{2}</c> the escaped host without the port.
     /// </summary>
-    private const string DefaultPortBypassUriPattern = "^(?:[^:]+://{0}(:[0-9]+)?|(?:{1})://{2})(/.*)?$";
+    private static readonly CompositeFormat DefaultPortBypassUriPattern =
+        CompositeFormat.Parse("^(?:[^:]+://{0}(:[0-9]+)?|(?:{1})://{2})(/.*)?$");
 
     /// <summary>A bypass entry ending in a port: a host name or IPv4 address, or a bracketed IPv6 address.</summary>
     private static readonly Regex HostWithPort = new(@"^(?<host>\[[^\]]+\]|[^:\[\]]+):(?<port>[0-9]+)$",
