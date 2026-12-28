@@ -19,6 +19,9 @@ permissions:
   contents: read
 
 env:
+  # No usage data to Microsoft, and no update check, from PowerShell.
+  POWERSHELL_TELEMETRY_OPTOUT: "1"
+  POWERSHELL_UPDATECHECK: "Off"
   # A PR's results go on its head commit, not GitHub's test merge, which GitHub rebuilds (see semgrep.yml).
   SARIF_REF: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
   SARIF_SHA: ${{ github.event.pull_request.head.sha || '' }}
@@ -39,6 +42,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443

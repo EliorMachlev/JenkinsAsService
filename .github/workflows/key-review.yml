@@ -65,6 +65,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -75,7 +76,7 @@ jobs:
           persist-credentials: false
 
       - name: Test the checker
-        run: python3 -I -m unittest discover -s .github/scripts -p 'test_security_txt.py'
+        run: python3 -I -W error -m unittest discover -s .github/scripts -p 'test_security_txt.py'
 
       - name: Check the fingerprints
         run: python3 -I .github/scripts/check_signing_key.py
@@ -94,6 +95,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          disable-telemetry: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
