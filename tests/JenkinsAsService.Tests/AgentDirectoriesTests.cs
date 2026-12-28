@@ -36,7 +36,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     [InlineData("cache.")]
     [InlineData(@"C:\agent\temp")]
     [InlineData(@"\\server\share\cache")]
-    public void Valid_folders(string? value) => AgentDirectories.IsValid(value).Should().BeTrue();
+    public void ValidFolders(string? value) => AgentDirectories.IsValid(value).Should().BeTrue();
 
     [Theory]
     [InlineData("..", "the data directory's parent")]
@@ -54,18 +54,18 @@ public sealed class AgentDirectoriesTests : IDisposable
     [InlineData("a\"b", "invalid character")]
     [InlineData("a*", "wildcard")]
     [InlineData("a\tb", "control character")]
-    public void Invalid_folders(string value, string because) =>
+    public void InvalidFolders(string value, string because) =>
         AgentDirectories.IsValid(value).Should().BeFalse(because);
 
     [Fact]
-    public void Empty_resolves_to_the_agents_default()
+    public void EmptyResolvesToTheAgentsDefault()
     {
         AgentDirectories.Resolve(_data, "").Should().BeNull();
         AgentDirectories.Resolve(_data, "  ").Should().BeNull();
     }
 
     [Fact]
-    public void A_relative_folder_resolves_under_the_data_directory_without_a_trailing_separator()
+    public void ARelativeFolderResolvesUnderTheDataDirectoryWithoutATrailingSeparator()
     {
         var expected = Path.GetFullPath(Path.Join(_data, "temp"));
 
@@ -75,7 +75,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void The_temp_folder_may_be_emptied_only_when_it_is_its_own_folder_inside_the_data_directory()
+    public void TheTempFolderMayBeEmptiedOnlyWhenItIsItsOwnFolderInsideTheDataDirectory()
     {
         var work = Path.Join(_data, "work");
         var agent = Path.Join(_data, "agent");
@@ -94,7 +94,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void A_temp_folder_inside_an_owned_folder_is_never_emptied()
+    public void ATempFolderInsideAnOwnedFolderIsNeverEmptied()
     {
         var work = Path.Join(_data, "work");
         var meta = Path.Join(work, "remoting");
@@ -109,7 +109,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void A_temp_folder_reached_through_a_link_is_never_emptied()
+    public void ATempFolderReachedThroughALinkIsNeverEmptied()
     {
         var shared = Path.Join(_root, "shared");
         Directory.CreateDirectory(shared);
@@ -137,7 +137,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     [InlineData(typeof(IOException))]
     [InlineData(typeof(UnauthorizedAccessException))]
     [InlineData(typeof(System.Security.SecurityException))]
-    public void A_folder_that_cannot_be_examined_for_links_counts_as_linked(Type failure)
+    public void AFolderThatCannotBeExaminedForLinksCountsAsLinked(Type failure)
     {
         // Access denied on a folder's attributes or link target must skip the optional cleanup, not stop the start.
         var temp = Path.Join(_data, "agent", "temp");
@@ -147,7 +147,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void Folders_that_examine_as_plain_are_not_linked()
+    public void FoldersThatExamineAsPlainAreNotLinked()
     {
         var examined = new List<string>();
 
@@ -157,7 +157,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void A_temp_folder_an_in_use_folder_reaches_through_a_link_is_never_emptied()
+    public void ATempFolderAnInUseFolderReachesThroughALinkIsNeverEmptied()
     {
         var temp = Path.Join(_data, "temp");
         var linkedHome = Path.Join(_data, "home");
@@ -181,7 +181,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void FinalPath_resolves_links_at_every_level_and_keeps_missing_tails()
+    public void FinalPathResolvesLinksAtEveryLevelAndKeepsMissingTails()
     {
         var target = Path.Join(_root, "target");
         Directory.CreateDirectory(Path.Join(target, "sub"));
@@ -202,7 +202,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void FinalPath_gives_up_on_a_link_loop()
+    public void FinalPathGivesUpOnALinkLoop()
     {
         var loop = Path.Join(_data, "loop");
         try
@@ -218,7 +218,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void Cleaning_a_folder_that_cannot_be_listed_warns_and_does_not_throw()
+    public void CleaningAFolderThatCannotBeListedWarnsAndDoesNotThrow()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -262,7 +262,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void Cleaning_empties_the_folder_and_keeps_it()
+    public void CleaningEmptiesTheFolderAndKeepsIt()
     {
         var temp = Path.Join(_data, "temp");
         Directory.CreateDirectory(Path.Join(temp, "sub", "deeper"));
@@ -276,11 +276,11 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void Cleaning_a_missing_folder_is_a_no_op() =>
+    public void CleaningAMissingFolderIsANoOp() =>
         AgentDirectories.Clean(Path.Join(_data, "absent"), cancellationToken: TestContext.Current.CancellationToken).Should().Be(0);
 
     [Fact]
-    public void Cleaning_removes_a_link_without_following_it()
+    public void CleaningRemovesALinkWithoutFollowingIt()
     {
         var temp = Path.Join(_data, "temp");
         var outside = Path.Join(_root, "outside");
@@ -303,7 +303,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void Cleaning_deletes_read_only_files_and_folders()
+    public void CleaningDeletesReadOnlyFilesAndFolders()
     {
         var temp = Path.Join(_data, "temp");
         var sub = Directory.CreateDirectory(Path.Join(temp, "sub"));
@@ -318,7 +318,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void Cleaning_stops_when_cancelled()
+    public void CleaningStopsWhenCancelled()
     {
         var temp = Path.Join(_data, "temp");
         Directory.CreateDirectory(temp);
@@ -333,7 +333,7 @@ public sealed class AgentDirectoriesTests : IDisposable
     }
 
     [Fact]
-    public void File_identity_matches_a_folder_and_its_subfolders_only()
+    public void FileIdentityMatchesAFolderAndItsSubfoldersOnly()
     {
         var folder = Directory.CreateDirectory(Path.Join(_data, "same")).FullName;
         var below = Directory.CreateDirectory(Path.Join(folder, "below")).FullName;

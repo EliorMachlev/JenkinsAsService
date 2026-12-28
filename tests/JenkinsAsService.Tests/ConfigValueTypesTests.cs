@@ -37,7 +37,7 @@ public class ConfigValueTypesTests
     [InlineData("Jenkins:Proxy", "off", "'Proxy' must be a section of settings, not a single value.")]
     [InlineData("Jenkins:Telemetry", "off", "'Telemetry' must be a section of settings, not a single value.")]
     [InlineData("Jenkins:Proxy:Bypass", "*.corp", "'Proxy:Bypass' must be a list of values, like [\"a\", \"b\"].")]
-    public void A_value_not_of_its_type_is_refused_by_name_without_echoing_it(string key, string value, string message)
+    public void AValueNotOfItsTypeIsRefusedByNameWithoutEchoingIt(string key, string value, string message)
     {
         var problems = ConfigValueTypes.Check(Config((key, value)));
 
@@ -50,7 +50,7 @@ public class ConfigValueTypesTests
     [InlineData("Jenkins:Logging:Retained", " 12 ")]
     [InlineData("Jenkins:Recovery:MaxRetries", "-1")]
     [InlineData("Jenkins:Recovery:MaxRetries", "+3")]
-    public void A_decimal_whole_number_is_accepted(string key, string value) =>
+    public void ADecimalWholeNumberIsAccepted(string key, string value) =>
         ConfigValueTypes.Check(Config((key, value))).Should().BeEmpty();
 
     [Theory]
@@ -59,17 +59,17 @@ public class ConfigValueTypesTests
     [InlineData("\uFF15h")]          // fullwidth five
     [InlineData("1\u017F")]          // long s: matches "s" case-insensitively, then read as days
     [InlineData("PT90\u017F")]
-    public void A_duration_in_non_ASCII_digits_is_refused_without_throwing(string value) =>
+    public void ADurationInNonASCIIDigitsIsRefusedWithoutThrowing(string value) =>
         AgentRemotingOptions.IsValidNoReconnectAfter(value).Should().BeFalse();
 
     [Theory]
     [InlineData("""{ "Proxy": {}, "Telemetry": {}, "Jvm": { "Arguments": [] } }""")]
     [InlineData("""{ "Proxy": null, "Telemetry": null, "Jvm": { "Arguments": null } }""")]
-    public void An_empty_or_null_section_is_accepted(string json) =>
+    public void AnEmptyOrNullSectionIsAccepted(string json) =>
         ConfigValueTypes.Check(Json(json)).Should().BeEmpty();
 
     [Fact]
-    public void A_list_where_a_section_belongs_is_refused_by_name() =>
+    public void AListWhereASectionBelongsIsRefusedByName() =>
         ConfigValueTypes.Check(Json("""{ "Recovery": [5] }""")).Should().ContainSingle()
             .Which.Should().Match<ConfigValueTypes.Problem>(p =>
                 p.Key == "Jenkins:Recovery" && p.Message == "'Recovery' must be a section of settings, not a list.");
@@ -80,7 +80,7 @@ public class ConfigValueTypesTests
     [InlineData("""{ "ControllerCertThumbprint": ["AAAA"] }""", "Jenkins:ControllerCertThumbprint")]
     [InlineData("""{ "Jvm": { "Path": { "a": "b" } } }""", "Jenkins:Jvm:Path")]
     [InlineData("""{ "Service": { "StopTimeout": ["30s"] } }""", "Jenkins:Service:StopTimeout")]
-    public void A_list_or_object_where_a_single_value_belongs_is_refused_by_name(string json, string key)
+    public void AListOrObjectWhereASingleValueBelongsIsRefusedByName(string json, string key)
     {
         // The binder would leave the default in its place without a word.
         ConfigValueTypes.Check(Json(json)).Should().ContainSingle().Which.Should().Match<ConfigValueTypes.Problem>(p =>
@@ -93,7 +93,7 @@ public class ConfigValueTypesTests
     [InlineData("All, SENTINEL-mit")]
     [InlineData("SENTINEL-mit,")]
     [InlineData("None")]
-    public void A_mitigation_value_that_is_not_the_named_form_fails_the_start(string value)
+    public void AMitigationValueThatIsNotTheNamedFormFailsTheStart(string value)
     {
         var problems = ConfigValueTypes.Check(Config(("Jenkins:ExternalDllExeProtection", value)));
 
@@ -109,11 +109,11 @@ public class ConfigValueTypesTests
     [InlineData("")]
     [InlineData("011")]                  // an earlier build's format: honoured with a warning, rewritten on upgrade
     [InlineData("AllowNetworkImages")]
-    public void A_usable_mitigation_value_is_not_a_problem(string value) =>
+    public void AUsableMitigationValueIsNotAProblem(string value) =>
         ConfigValueTypes.Check(Config(("Jenkins:ExternalDllExeProtection", value))).Should().BeEmpty();
 
     [Fact]
-    public void The_settings_earlier_name_is_carried_over_from_a_version_1_file()
+    public void TheSettingsEarlierNameIsCarriedOverFromAVersion1File()
     {
         var config = Json("""{ "Jenkins": { "Hardening": { "ProcessMitigations": "SENTINEL-mit" } } }""");
 
@@ -123,14 +123,14 @@ public class ConfigValueTypesTests
     }
 
     [Fact]
-    public void A_mitigation_list_in_JSON_array_form_is_refused()
+    public void AMitigationListInJSONArrayFormIsRefused()
     {
         ConfigValueTypes.Check(Json("""{ "ExternalDllExeProtection": ["BlockRemoteDlls"] }"""))
             .Should().ContainSingle().Which.Message.Should().EndWith("not a list or object.");
     }
 
     [Fact]
-    public void Every_refused_value_is_reported_not_only_the_first()
+    public void EveryRefusedValueIsReportedNotOnlyTheFirst()
     {
         var problems = ConfigValueTypes.Check(Config(
             ("Jenkins:Logging:Retained", "three"),
@@ -142,7 +142,7 @@ public class ConfigValueTypesTests
     }
 
     [Fact]
-    public void A_valid_config_has_no_problems()
+    public void AValidConfigHasNoProblems()
     {
         var problems = ConfigValueTypes.Check(Json("""
             { "Version": 2, "Url": "https://jenkins:8443",
@@ -160,7 +160,7 @@ public class ConfigValueTypesTests
     }
 
     [Fact]
-    public void An_out_of_range_number_is_left_to_the_validator()
+    public void AnOutOfRangeNumberIsLeftToTheValidator()
     {
         // A number is of its type; whether it is allowed is the validator's rule, which names its range.
         ConfigValueTypes.Check(Config(("Jenkins:Logging:Retained", "0"))).Should().BeEmpty();
@@ -195,7 +195,7 @@ public class ConfigValueTypesTests
 
     [Theory]
     [MemberData(nameof(Samples))]
-    public void Refuses_exactly_what_binding_refuses_and_the_overrides_make_binding_succeed(string key, string value)
+    public void RefusesExactlyWhatBindingRefusesAndTheOverridesMakeBindingSucceed(string key, string value)
     {
         var config = Config((key, value));
         var bindingThrows = () => config.GetSection(ConfigKeys.Section).Get<ServiceSettings>();
@@ -229,7 +229,7 @@ public class ConfigValueTypesTests
     }
 
     [Fact]
-    public void A_json_null_is_judged_as_binding_judges_it()
+    public void AJsonNullIsJudgedAsBindingJudgesIt()
     {
         var config = Json("""{ "Logging": { "Retained": null, "Compact": null }, "Service": { "StopTimeout": null } }""");
         var bindingThrows = () => config.GetSection(ConfigKeys.Section).Get<ServiceSettings>();
@@ -245,7 +245,7 @@ public class ConfigValueTypesTests
     }
 
     [Fact]
-    public void The_override_is_the_settings_default()
+    public void TheOverrideIsTheSettingsDefault()
     {
         var problem = ConfigValueTypes.Check(Config(("Jenkins:Inbound:Method", "x"), ("Jenkins:Environment:Sanitize", "x"),
             ("Jenkins:JarUpdate:IdleFor", "x")));

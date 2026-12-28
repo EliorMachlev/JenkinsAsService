@@ -23,7 +23,7 @@ public sealed class LogLevelControllerTests
     [InlineData("""{"Version":2,"Logging":{"Level":"Information"}}""", LogEventLevel.Information)]
     [InlineData("""{"Version":2,"Logging":{"Level":null}}""", LogEventLevel.Information)]
     [InlineData("""{"Version":2}""", LogEventLevel.Information)]
-    public async Task The_level_follows_Logging_Level(string json, LogEventLevel expected)
+    public async Task TheLevelFollowsLoggingLevel(string json, LogEventLevel expected)
     {
         var before = LogLevelController.Switch.MinimumLevel;
         try
@@ -46,7 +46,7 @@ public sealed class LogLevelControllerTests
     }
 
     [Fact]
-    public async Task A_refused_level_leaves_the_level_as_it_is()
+    public async Task ARefusedLevelLeavesTheLevelAsItIs()
     {
         var before = LogLevelController.Switch.MinimumLevel;
         try

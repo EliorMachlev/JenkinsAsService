@@ -19,7 +19,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     // ─── Binding and defaults ────────────────────────────────────────────────
 
     [Fact]
-    public void The_settings_bind_from_the_jvm_group()
+    public void TheSettingsBindFromTheJvmGroup()
     {
         const string json = """
         { "Version": 2, "Jvm": { "MaxHeap": "1g", "OnOutOfMemory": "Both", "Encoding": "windows-1252" } }
@@ -34,7 +34,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_version_1_agent_section_binds_through_the_upgrade()
+    public void AVersion1AgentSectionBindsThroughTheUpgrade()
     {
         const string json = """
         { "Jenkins": { "Agent": { "MaxHeap": "1g", "ExitOnOutOfMemory": true, "HeapDumpOnOutOfMemory": false, "Encoding": "" } } }
@@ -48,7 +48,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_release_defaults()
+    public void TheReleaseDefaults()
     {
         var jvm = new JvmSettings();
 
@@ -58,7 +58,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Null_is_the_release_default()
+    public void NullIsTheReleaseDefault()
     {
         const string json = """{ "Version": 2, "Jvm": { "MaxHeap": null, "OnOutOfMemory": null, "Encoding": null } }""";
 
@@ -70,7 +70,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_shipped_appsettings_json_sets_no_jvm_setting()
+    public void TheShippedAppsettingsJsonSetsNoJvmSetting()
     {
         var jvm = TestSettings.Bind(File.ReadAllText(RepoFiles.ShippedAppSettings)).Jvm;
 
@@ -86,7 +86,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [InlineData("lots", "UTF-8", "Jvm:MaxHeap")]
     [InlineData("", "UTF 8", "Jvm:Encoding")]
     [InlineData("", "-Xmx9t", "Jvm:Encoding")]
-    public void A_malformed_value_fails_startup_naming_the_setting_not_the_value(string maxHeap, string encoding, string setting)
+    public void AMalformedValueFailsStartupNamingTheSettingNotTheValue(string maxHeap, string encoding, string setting)
     {
         var settings = TestSettings.Valid();
         settings.Jvm.MaxHeap = maxHeap;
@@ -101,7 +101,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Valid_and_empty_values_pass_startup_validation()
+    public void ValidAndEmptyValuesPassStartupValidation()
     {
         var settings = TestSettings.Valid();
         settings.Jvm.MaxHeap = "512m";
@@ -114,7 +114,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     // ─── Config writer ───────────────────────────────────────────────────────
 
     [Fact]
-    public void A_first_write_leaves_the_jvm_settings_out()
+    public void AFirstWriteLeavesTheJvmSettingsOut()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
@@ -125,7 +125,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_full_write_preserves_existing_values()
+    public void AFullWritePreservesExistingValues()
     {
         WriteJson("""{"Version":2,"Jvm":{"MaxHeap":"2g","OnOutOfMemory":"Both","Encoding":"windows-1252"}}""");
 
@@ -138,7 +138,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_applies_supplied_fields_and_leaves_the_rest()
+    public void AMergeAppliesSuppliedFieldsAndLeavesTheRest()
     {
         WriteJson("""{"Version":2,"Jvm":{"MaxHeap":"2g","OnOutOfMemory":"HeapDump","Encoding":"windows-1252"}}""");
 
@@ -154,7 +154,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     // ─── update-secret ───────────────────────────────────────────────────────
 
     [Fact]
-    public void The_options_parse_into_their_fields()
+    public void TheOptionsParseIntoTheirFields()
     {
         var parsed = Parse("--max-heap", "1g", "--exit-on-oom", "true", "--heap-dump-on-oom", "true", "--encoding", "UTF-8");
 
@@ -166,7 +166,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_short_aliases_are_stable()
+    public void TheShortAliasesAreStable()
     {
         UpdateSecretOptions.Aliases["--max-heap"].Should().Be("--max");
         UpdateSecretOptions.Aliases["--exit-on-oom"].Should().Be("--e");
@@ -182,7 +182,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Empty_is_unset_and_default_clears()
+    public void EmptyIsUnsetAndDefaultClears()
     {
         // Empty is what an untouched installer field sends: not applied. "default" removes the key (the release
         // default); Off is the JVM's own encoding.
@@ -203,13 +203,13 @@ public sealed class AgentJvmSettingsTests : IDisposable
     [InlineData("--encoding", "UTF 8")]
     [InlineData("--exit-on-oom", "maybe")]
     [InlineData("--heap-dump-on-oom", "maybe")]
-    public void A_malformed_value_is_a_hard_error(string option, string value)
+    public void AMalformedValueIsAHardError(string option, string value)
     {
         Parse(option, value).Should().BeNull();
     }
 
     [Fact]
-    public void The_help_text_documents_every_option()
+    public void TheHelpTextDocumentsEveryOption()
     {
         UpdateSecretOptions.UsageText.Should().Contain("--max, --max-heap")
             .And.Contain("--e, --exit-on-oom")
@@ -218,7 +218,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_run_writes_the_settings()
+    public void AMergeRunWritesTheSettings()
     {
         WriteJson("""{"Version":2,"Jvm":{"Encoding":"windows-1252"}}""");
 
@@ -235,7 +235,7 @@ public sealed class AgentJvmSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_full_silent_write_applies_the_settings_too()
+    public void AFullSilentWriteAppliesTheSettingsToo()
     {
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected",

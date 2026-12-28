@@ -19,7 +19,7 @@ public class ServiceSettingsNormalizerTests
     // ─── Version 2 files ────────────────────────────────────────────────────
 
     [Fact]
-    public void Nothing_is_added_so_an_absent_setting_keeps_taking_its_release_default()
+    public void NothingIsAddedSoAnAbsentSettingKeepsTakingItsReleaseDefault()
     {
         var (root, removed, _, upgraded) = Normalize("""{"Url":"https://j:8443"}""");
 
@@ -31,7 +31,7 @@ public class ServiceSettingsNormalizerTests
     [Theory]
     [InlineData("""{"Version":3,"Url":"https://j:8443","Future":{"Key":1}}""")]
     [InlineData("""{"Version":1,"Jenkins":{"Connection":{"Url":"https://j:8443"}}}""")]
-    public void A_file_declaring_a_format_this_release_does_not_read_is_left_as_written(string existing)
+    public void AFileDeclaringAFormatThisReleaseDoesNotReadIsLeftAsWritten(string existing)
     {
         // Pruned as version 2, the newer file would lose its unknown keys and the version 1 one its whole group.
         var (json, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(existing, out var upgraded);
@@ -43,7 +43,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void Schema_and_version_are_stamped_first()
+    public void SchemaAndVersionAreStampedFirst()
     {
         var (root, _, changed, _) = Normalize("""{"Url":"https://j:8443","Version":2}""");
 
@@ -55,7 +55,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void A_stamped_file_is_unchanged()
+    public void AStampedFileIsUnchanged()
     {
         var first = ServiceSettingsNormalizer.NormalizeJson("""{"Url":"https://j:8443"}""", out _).Json;
 
@@ -68,7 +68,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void Every_value_set_is_kept_as_written_a_mistyped_one_too()
+    public void EveryValueSetIsKeptAsWrittenAMistypedOneToo()
     {
         var (root, removed, _, _) = Normalize(
             """{"Url":"https://j:8443","Secret":"tpm:x","Remoting":{"SocketTimeout":"soon"},"Jvm":{"Encoding":"Off"}}""");
@@ -80,7 +80,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void A_key_in_another_case_is_a_known_setting_and_kept()
+    public void AKeyInAnotherCaseIsAKnownSettingAndKept()
     {
         // The configuration binder is case-insensitive, so this is the setting the service runs with.
         var (root, removed, _, _) = Normalize("""{"url":"https://j:8443","PROXY":{"url":"http://p:3128"}}""");
@@ -91,7 +91,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void An_unknown_key_is_pruned_at_any_depth()
+    public void AnUnknownKeyIsPrunedAtAnyDepth()
     {
         var (root, removed, changed, _) = Normalize(
             """{"Version":2,"Url":"https://j:8443","Serilog":{"MinimumLevel":"Debug"},"Proxy":{"Url":"","LegacyFlag":true}}""");
@@ -103,7 +103,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void Null_values_are_kept_since_they_read_as_the_default()
+    public void NullValuesAreKeptSinceTheyReadAsTheDefault()
     {
         var (root, removed, _, _) = Normalize("""{"Url":"https://j:8443","Jvm":{"MaxHeap":null}}""");
 
@@ -113,7 +113,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void Empty_text_becomes_a_stamped_empty_file()
+    public void EmptyTextBecomesAStampedEmptyFile()
     {
         var (root, removed, changed, _) = Normalize("");
 
@@ -127,7 +127,7 @@ public class ServiceSettingsNormalizerTests
     [InlineData("[]")]
     [InlineData("""{"Url":"a","Url":"b"}""")]
     [InlineData("""{"Jenkins":{"Secret":{"Value":"a","Mode":"Bogus"}}}""")]
-    public void Text_that_does_not_parse_is_left_as_written_for_the_start_to_refuse(string existing)
+    public void TextThatDoesNotParseIsLeftAsWrittenForTheStartToRefuse(string existing)
     {
         var (json, removed, changed) = ServiceSettingsNormalizer.NormalizeJson(existing, out var upgraded);
 
@@ -138,7 +138,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void The_shipped_appsettings_is_already_normalized()
+    public void TheShippedAppsettingsIsAlreadyNormalized()
     {
         var shipped = File.ReadAllText(RepoFiles.ShippedAppSettings);
 
@@ -150,7 +150,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void The_shipped_appsettings_sets_no_default_so_every_default_follows_the_release()
+    public void TheShippedAppsettingsSetsNoDefaultSoEveryDefaultFollowsTheRelease()
     {
         var shipped = JsonNode.Parse(File.ReadAllText(RepoFiles.ShippedAppSettings))!.AsObject();
 
@@ -162,7 +162,7 @@ public class ServiceSettingsNormalizerTests
     // ─── Version 1 files ────────────────────────────────────────────────────
 
     [Fact]
-    public void A_version_1_file_is_upgraded_and_sparse()
+    public void AVersion1FileIsUpgradedAndSparse()
     {
         const string existing = """
             {"Jenkins":{
@@ -205,7 +205,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void A_version_1_file_binds_to_the_same_settings_as_its_upgrade()
+    public void AVersion1FileBindsToTheSameSettingsAsItsUpgrade()
     {
         const string existing = """{"Jenkins":{"Connection":{"Url":"https://j:8443","Proxy":"http://p:3128"},"Agent":{"MaxHeap":"1g"}}}""";
 
@@ -217,7 +217,7 @@ public class ServiceSettingsNormalizerTests
     [Theory]
     [InlineData("true", "Windows-ROOT")]
     [InlineData("false", "Off")]
-    public void The_trust_store_switch_becomes_a_type_keeping_what_the_agent_ran_with(string stored, string expected)
+    public void TheTrustStoreSwitchBecomesATypeKeepingWhatTheAgentRanWith(string stored, string expected)
     {
         var (root, _, _, _) = Normalize("""{"Jenkins":{"Agent":{"UseWindowsTrustStore":""" + stored + "}}}");
 
@@ -225,7 +225,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void An_empty_encoding_becomes_Off_so_the_agent_keeps_the_JVM_default()
+    public void AnEmptyEncodingBecomesOffSoTheAgentKeepsTheJVMDefault()
     {
         var (root, _, _, _) = Normalize("""{"Jenkins":{"Agent":{"Encoding":""}}}""");
 
@@ -237,7 +237,7 @@ public class ServiceSettingsNormalizerTests
     [InlineData("000", "Off")]
     [InlineData("AllowNetworkImages", "BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("garbage", "garbage")]   // not migrated, and not reset: it fails the start instead
-    public void An_earlier_protection_format_is_rewritten_in_the_named_form(string stored, string expected)
+    public void AnEarlierProtectionFormatIsRewrittenInTheNamedForm(string stored, string expected)
     {
         var (root, _, _, _) = Normalize($$"""{ "Jenkins": { "Hardening": { "ExternalDllExeProtection": "{{stored}}" } } }""");
 
@@ -245,7 +245,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void The_protection_at_its_default_is_not_carried()
+    public void TheProtectionAtItsDefaultIsNotCarried()
     {
         var (root, _, _, _) = Normalize("""{ "Jenkins": { "Hardening": { "ExternalDllExeProtection": "111" } } }""");
 
@@ -256,7 +256,7 @@ public class ServiceSettingsNormalizerTests
     [InlineData("""{ "Jenkins": { "Hardening": { "ProcessMitigations": "Off" } } }""", "Off")]
     [InlineData("""{ "Jenkins": { "Hardening": { "ProcessMitigations": "Off", "ExternalDllExeProtection": "BlockRemoteDlls" } } }""", "BlockRemoteDlls")]
     [InlineData("""{ "jenkins": { "hardening": { "processMitigations": "Off" } } }""", "Off")]
-    public void The_protections_earlier_name_moves_and_the_newer_name_wins(string existing, string expected)
+    public void TheProtectionsEarlierNameMovesAndTheNewerNameWins(string existing, string expected)
     {
         var (root, _, _, _) = Normalize(existing);
 
@@ -264,7 +264,7 @@ public class ServiceSettingsNormalizerTests
     }
 
     [Fact]
-    public void A_version_1_key_that_no_longer_exists_is_dropped()
+    public void AVersion1KeyThatNoLongerExistsIsDropped()
     {
         var (root, _, _, _) = Normalize("""{"Jenkins":{"Connection":{"Url":"https://j:8443"},"Bogus":{"X":1}},"Serilog":{}}""");
 

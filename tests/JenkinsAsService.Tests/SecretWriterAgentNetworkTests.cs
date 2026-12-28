@@ -32,7 +32,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     // ─── Defaults ───────────────────────────────────────────────────────
 
     [Fact]
-    public void A_fresh_config_leaves_the_agent_network_keys_out_so_they_read_as_the_release_defaults()
+    public void AFreshConfigLeavesTheAgentNetworkKeysOutSoTheyReadAsTheReleaseDefaults()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, Url, null, null);
 
@@ -45,7 +45,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void A_full_write_keeps_an_operators_credentials_opt_in()
+    public void AFullWriteKeepsAnOperatorsCredentialsOptIn()
     {
         Seed(V2("\"Secret\":\"x\",\"Proxy\":{\"PassCredentials\":true}"));
 
@@ -55,7 +55,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void Explicit_values_override_the_defaults()
+    public void ExplicitValuesOverrideTheDefaults()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, Url, null, null,
             optionalFields: new ConfigMergeFields { TrustStoreType = SettingValues.Off, UseConnectionProxy = false });
@@ -67,7 +67,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     [Theory]
     [InlineData("true", "Windows-ROOT")]
     [InlineData("false", "Off")]
-    public void Normalizing_a_version_1_config_maps_the_trust_store_switch_to_a_type(string value, string type)
+    public void NormalizingAVersion1ConfigMapsTheTrustStoreSwitchToAType(string value, string type)
     {
         Seed("{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"},\"Agent\":{\"UseWindowsTrustStore\":" + value
              + ",\"UseConnectionProxy\":false},\"Secret\":{\"Value\":\"x\",\"Mode\":\"Dpapi\"}}}");
@@ -82,7 +82,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     // ─── Preservation ───────────────────────────────────────────────────
 
     [Fact]
-    public void A_full_write_preserves_the_proxy_settings()
+    public void AFullWritePreservesTheProxySettings()
     {
         Seed(V2("\"Url\":\"https://old:8443\",\"Secret\":\"x\",\"Proxy\":{\"Url\":\"proxy:3128\",\"Bypass\":[\"*.corp\"],"
              + "\"Username\":\"svc\",\"Password\":\"stored\"}"));
@@ -99,7 +99,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     // ─── Protection at rest ─────────────────────────────────────────────
 
     [Fact]
-    public void A_merged_password_is_protected_like_the_agent_secret()
+    public void AMergedPasswordIsProtectedLikeTheAgentSecret()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Dpapi, Url, null, null);
 
@@ -115,7 +115,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void A_merged_password_follows_the_protection_of_an_unprotected_agent_secret()
+    public void AMergedPasswordFollowsTheProtectionOfAnUnprotectedAgentSecret()
     {
         Seed(V2("\"Url\":\"https://old:8443\",\"Secret\":\"x\""));
 
@@ -129,7 +129,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     [InlineData("direct")]
     [InlineData("none")]
     [InlineData("")] // the CLI turns "system" into this before it reaches the writer
-    public void Moving_to_no_explicit_proxy_clears_the_stored_credentials(string proxy)
+    public void MovingToNoExplicitProxyClearsTheStoredCredentials(string proxy)
     {
         Seed(V2("\"Secret\":\"x\",\"Proxy\":{\"Url\":\"http://p:3128\",\"Username\":\"u\",\"Password\":\"x\",\"PassCredentials\":true}"));
 
@@ -142,7 +142,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void A_cleared_password_is_removed_rather_than_protected()
+    public void AClearedPasswordIsRemovedRatherThanProtected()
     {
         // As for the other protected settings: nothing is left to resolve. Protected, the empty value was a pointer
         // in this mode, to a variable that setting it empty had removed, so the service could not start.
@@ -154,7 +154,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void A_full_write_with_a_password_protects_it_with_the_new_mode()
+    public void AFullWriteWithAPasswordProtectsItWithTheNewMode()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Dpapi, Url, null, null,
             optionalFields: new ConfigMergeFields { Proxy = "proxy:3128", ProxyUsername = "svc", ProxyPassword = Sentinel });
@@ -166,7 +166,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void A_move_to_direct_does_not_need_the_stored_password_to_be_readable()
+    public void AMoveToDirectDoesNotNeedTheStoredPasswordToBeReadable()
     {
         // Unreadable under the old mode, but this write discards it: nothing is left to reprotect.
         Seed(V2("\"Url\":\"https://old:8443\",\"Secret\":\"dpapi:x\",\"Proxy\":{\"Url\":\"proxy:3128\",\"Username\":\"svc\","
@@ -181,7 +181,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void A_plaintext_password_is_protected_on_a_mode_change()
+    public void APlaintextPasswordIsProtectedOnAModeChange()
     {
         // No scheme reads as plaintext, so the stored value must be protected - not relabelled as ciphertext the
         // service cannot decrypt.
@@ -202,13 +202,13 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     [InlineData(SecretMode.Tpm, DpapiScope.Machine, false)]
     [InlineData(SecretMode.EnvironmentVariable, DpapiScope.Machine, false)]
     [InlineData(SecretMode.Unprotected, DpapiScope.Machine, false)]
-    public void Only_per_identity_stores_are_identity_bound(SecretMode mode, DpapiScope scope, bool bound)
+    public void OnlyPerIdentityStoresAreIdentityBound(SecretMode mode, DpapiScope scope, bool bound)
     {
         SecretWriter.IsIdentityBound(mode, scope).Should().Be(bound);
     }
 
     [Fact]
-    public void An_identity_bound_password_the_writer_cannot_read_is_refused_even_under_the_same_mode()
+    public void AnIdentityBoundPasswordTheWriterCannotReadIsRefusedEvenUnderTheSameMode()
     {
         // Same mode and scope, but user DPAPI is bound to whoever wrote it; this write may run as another account.
         Seed(V2("\"Url\":\"https://old:8443\",\"Secret\":\"dpapi-user:x\",\"Proxy\":{\"Url\":\"proxy:3128\",\"Username\":\"svc\","
@@ -222,7 +222,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("direct")]
-    public void A_move_to_system_or_direct_clears_the_opt_in_even_when_the_same_write_sets_it(string proxy)
+    public void AMoveToSystemOrDirectClearsTheOptInEvenWhenTheSameWriteSetsIt(string proxy)
     {
         Seed(V2("\"Url\":\"https://old:8443\",\"Secret\":\"x\",\"Proxy\":{\"Url\":\"proxy:3128\"}"));
 
@@ -232,7 +232,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void Changing_the_secret_mode_reprotects_the_stored_password()
+    public void ChangingTheSecretModeReprotectsTheStoredPassword()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, Url, null, null,
             optionalFields: new ConfigMergeFields { Proxy = "proxy:3128", ProxyUsername = "svc", ProxyPassword = Sentinel });
@@ -246,7 +246,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void A_stored_password_that_cannot_be_read_fails_a_mode_change_instead_of_going_stale()
+    public void AStoredPasswordThatCannotBeReadFailsAModeChangeInsteadOfGoingStale()
     {
         Seed(V2("\"Url\":\"https://old:8443\",\"Secret\":\"dpapi:x\",\"Proxy\":{\"Username\":\"svc\",\"Password\":\"dpapi:not-base64!!\"}"));
 
@@ -256,7 +256,7 @@ public sealed class SecretWriterAgentNetworkTests : IDisposable
     }
 
     [Fact]
-    public void The_merge_record_never_prints_the_password()
+    public void TheMergeRecordNeverPrintsThePassword()
     {
         new ConfigMergeFields { ProxyPassword = Sentinel }.ToString().Should().NotContain(Sentinel);
     }

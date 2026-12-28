@@ -27,7 +27,7 @@ public sealed class SecretWriterKeyCaseTests : IDisposable
         JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject().Select(p => p.Key).ToArray();
 
     [Fact]
-    public void Set_data_directory_updates_a_lowercase_group_in_place()
+    public void SetDataDirectoryUpdatesALowercaseGroupInPlace()
     {
         File.WriteAllText(ConfigPath, """
             { "Version": 2, "folders": { "data": "C:\\Old" }, "jvm": { "Path": "C:\\jdk\\bin" }, "Telemetry": { "Enabled": false } }
@@ -42,7 +42,7 @@ public sealed class SecretWriterKeyCaseTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_sets_a_value_whose_key_is_spelt_in_another_case()
+    public void AMergeSetsAValueWhoseKeyIsSpeltInAnotherCase()
     {
         File.WriteAllText(ConfigPath, """
             { "Version": 2, "LOGGING": { "level": "Information", "COMPACT": true } }
@@ -57,7 +57,7 @@ public sealed class SecretWriterKeyCaseTests : IDisposable
     }
 
     [Fact]
-    public void A_full_write_keeps_the_settings_of_a_lowercase_group()
+    public void AFullWriteKeepsTheSettingsOfALowercaseGroup()
     {
         File.WriteAllText(ConfigPath, """
             { "Version": 2, "logging": { "level": "Debug" }, "jvm": { "path": "C:\\jdk\\bin" } }
@@ -75,7 +75,7 @@ public sealed class SecretWriterKeyCaseTests : IDisposable
     [Theory]
     [InlineData("""{ "Version": 2, "Jvm": { "Path": "SENTINEL_ONE", "path": "SENTINEL_TWO" } }""", "Jvm:path")]
     [InlineData("""{ "Jenkins": { "Agent": { "JavaPath": "SENTINEL_ONE", "javaPath": "SENTINEL_TWO" } } }""", "Jenkins:Agent:javaPath")]
-    public void A_key_repeated_in_another_case_is_refused_by_path_and_the_file_left_alone(string original, string path)
+    public void AKeyRepeatedInAnotherCaseIsRefusedByPathAndTheFileLeftAlone(string original, string path)
     {
         File.WriteAllText(ConfigPath, original);
 
@@ -88,7 +88,7 @@ public sealed class SecretWriterKeyCaseTests : IDisposable
     }
 
     [Fact]
-    public void A_case_variant_inside_an_array_is_found()
+    public void ACaseVariantInsideAnArrayIsFound()
     {
         File.WriteAllText(ConfigPath, """
             { "Other": [ { "a": 1, "A": 2 } ] }

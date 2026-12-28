@@ -21,7 +21,7 @@ public sealed class PreshutdownServiceLifetimeTests
     private const int AcceptShutdown = 0x4;
 
     [Fact]
-    public void The_accept_flag_can_be_set_on_a_ServiceBase()
+    public void TheAcceptFlagCanBeSetOnAServiceBase()
     {
         using var service = new ServiceBase();
 
@@ -34,7 +34,7 @@ public sealed class PreshutdownServiceLifetimeTests
     }
 
     [Fact]
-    public void A_failed_service_reports_a_failure_exit_code_and_any_other_keeps_zero()
+    public void AFailedServiceReportsAFailureExitCodeAndAnyOtherKeepsZero()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -53,7 +53,7 @@ public sealed class PreshutdownServiceLifetimeTests
     }
 
     [Fact]
-    public void The_lifetime_accepts_preshutdown_and_still_accepts_shutdown_and_stop()
+    public void TheLifetimeAcceptsPreshutdownAndStillAcceptsShutdownAndStop()
     {
         using var lifetime = new PreshutdownServiceLifetime(
             Substitute.For<IHostEnvironment>(),

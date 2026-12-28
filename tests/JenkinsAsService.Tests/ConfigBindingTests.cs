@@ -24,7 +24,7 @@ public class ConfigBindingTests
     }
 
     [Fact]
-    public void Full_nested_section_binds_every_sub_section_and_enum()
+    public void FullNestedSectionBindsEverySubSectionAndEnum()
     {
         const string json = """
         {
@@ -73,7 +73,7 @@ public class ConfigBindingTests
     }
 
     [Fact]
-    public void Blank_enum_and_bool_values_keep_the_poco_defaults()
+    public void BlankEnumAndBoolValuesKeepThePocoDefaults()
     {
         // Mirrors the shipped appsettings.json, which leaves every optional key out.
         const string json = """
@@ -97,7 +97,7 @@ public class ConfigBindingTests
     }
 
     [Fact]
-    public void Shipped_appsettings_json_binds_without_error()
+    public void ShippedAppsettingsJsonBindsWithoutError()
     {
         var shippedPath = RepoFiles.ShippedAppSettings;
 
@@ -114,7 +114,7 @@ public class ConfigBindingTests
     }
 
     [Fact]
-    public void Generated_full_config_binds_to_ServiceSettings_with_all_enums()
+    public void GeneratedFullConfigBindsToServiceSettingsWithAllEnums()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "JAS_Bind_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempDir);

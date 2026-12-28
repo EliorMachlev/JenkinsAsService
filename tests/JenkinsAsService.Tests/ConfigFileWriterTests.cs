@@ -29,7 +29,7 @@ public sealed class ConfigFileWriterTests : IDisposable
     }
 
     [Fact]
-    public void Writes_a_new_file_with_the_bytes_WriteAllText_writes_and_leaves_no_temp_file()
+    public void WritesANewFileWithTheBytesWriteAllTextWritesAndLeavesNoTempFile()
     {
         var expected = Path.Join(_tempDir, "expected.json");
         File.WriteAllText(expected, "{ \"a\": \"é\" }", Encoding.UTF8);
@@ -41,7 +41,7 @@ public sealed class ConfigFileWriterTests : IDisposable
     }
 
     [Fact]
-    public void Replaces_an_existing_file_whole_and_leaves_no_temp_file()
+    public void ReplacesAnExistingFileWholeAndLeavesNoTempFile()
     {
         File.WriteAllText(_file, new string('x', 4096));
 
@@ -52,7 +52,7 @@ public sealed class ConfigFileWriterTests : IDisposable
     }
 
     [Fact]
-    public void A_failed_write_leaves_no_temp_file_behind()
+    public void AFailedWriteLeavesNoTempFileBehind()
     {
         // A folder where the file should be: the rename onto it fails after the temp file was written.
         Directory.CreateDirectory(_file);
@@ -64,7 +64,7 @@ public sealed class ConfigFileWriterTests : IDisposable
     }
 
     [Fact]
-    public void With_a_security_descriptor_a_new_file_is_created_under_it()
+    public void WithASecurityDescriptorANewFileIsCreatedUnderIt()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -79,7 +79,7 @@ public sealed class ConfigFileWriterTests : IDisposable
     }
 
     [Fact]
-    public void With_a_security_descriptor_an_existing_file_loses_its_inherited_access()
+    public void WithASecurityDescriptorAnExistingFileLosesItsInheritedAccess()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -101,7 +101,7 @@ public sealed class ConfigFileWriterTests : IDisposable
     }
 
     [Fact]
-    public void Without_a_security_descriptor_an_existing_file_keeps_its_DACL()
+    public void WithoutASecurityDescriptorAnExistingFileKeepsItsDACL()
     {
         if (!OperatingSystem.IsWindows())
         {

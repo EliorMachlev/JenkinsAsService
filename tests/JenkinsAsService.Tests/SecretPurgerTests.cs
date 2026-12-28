@@ -24,7 +24,7 @@ public class SecretPurgerTests
 
     [Theory]
     [MemberData(nameof(InConfigModes))]
-    public void In_config_modes_report_that_the_config_carries_the_secret(SecretMode mode)
+    public void InConfigModesReportThatTheConfigCarriesTheSecret(SecretMode mode)
     {
         var outcome = SecretPurger.Purge(mode, "whatever", _report.Add);
 
@@ -34,7 +34,7 @@ public class SecretPurgerTests
 
     [Theory]
     [MemberData(nameof(PointerModes))]
-    public void Pointer_modes_never_claim_the_config_carries_the_secret(SecretMode mode)
+    public void PointerModesNeverClaimTheConfigCarriesTheSecret(SecretMode mode)
     {
         // The mode routing is the part that goes wrong silently: a pointer mode falling into the in-config
         // branch would report success while leaving the real secret on the machine. A throwaway target keeps
@@ -48,7 +48,7 @@ public class SecretPurgerTests
 
     [Theory]
     [MemberData(nameof(PointerModes))]
-    public void A_name_the_writer_never_uses_is_not_echoed(SecretMode mode)
+    public void ANameTheWriterNeverUsesIsNotEchoed(SecretMode mode)
     {
         // A hand-switched mode can leave the secret itself where the name belongs.
         const string sentinel = "SENTINEL-left-in-Secret-Value-7f3a";
@@ -59,7 +59,7 @@ public class SecretPurgerTests
     }
 
     [Fact]
-    public void Removes_the_TPM_key()
+    public void RemovesTheTPMKey()
     {
         // Opt-in, like TpmSecretProtectorTests: the TPM key name is fixed and machine-scoped, so this
         // deletes the key a real installation on this machine would be using. Set JAS_PURGE_TPM=1 only on a
@@ -77,7 +77,7 @@ public class SecretPurgerTests
     }
 
     [Fact]
-    public void Removes_the_configured_machine_environment_variable()
+    public void RemovesTheConfiguredMachineEnvironmentVariable()
     {
         // A name unique to this test: the purge writes to the real machine environment block.
         var name = "JAS_TEST_SECRET_" + Guid.NewGuid().ToString("N")[..8];
@@ -97,7 +97,7 @@ public class SecretPurgerTests
     }
 
     [Fact]
-    public void Uses_the_configured_target_not_the_default()
+    public void UsesTheConfiguredTargetNotTheDefault()
     {
         // Secret IS the target name for the pointer modes, and an operator may have changed it. Reading
         // the default instead would leave the real secret in place while reporting success.
@@ -113,7 +113,7 @@ public class SecretPurgerTests
     }
 
     [Fact]
-    public void Falls_back_to_the_default_target_when_the_config_names_none()
+    public void FallsBackToTheDefaultTargetWhenTheConfigNamesNone()
     {
         // A corrupt or already-deleted config leaves no target name. The default is still worth attempting:
         // it is where an unmodified install put it.
@@ -124,7 +124,7 @@ public class SecretPurgerTests
     }
 
     [Fact]
-    public void An_absent_environment_variable_is_reported_not_failed()
+    public void AnAbsentEnvironmentVariableIsReportedNotFailed()
     {
         var outcome = SecretPurger.Purge(
             SecretMode.EnvironmentVariable, "JAS_TEST_NEVER_SET_" + Guid.NewGuid().ToString("N"), _report.Add);
@@ -133,13 +133,13 @@ public class SecretPurgerTests
     }
 
     [Fact]
-    public void Never_throws_so_an_uninstall_always_completes()
+    public void NeverThrowsSoAnUninstallAlwaysCompletes()
     {
         // Every mode except Tpm, each pointed at a name nothing owns, so the no-throw guarantee is checked
         // without deleting anything real. Tpm is excluded because its key name is fixed: there is no
         // harmless target to aim it at, and this suite is routinely run elevated, where it would delete the
         // key of a real installation on the developer's machine. Its no-throw path is covered by
-        // Removes_the_TPM_key under JAS_PURGE_TPM=1.
+        // RemovesTheTPMKey under JAS_PURGE_TPM=1.
         foreach (var mode in Enum.GetValues<SecretMode>().Where(m => m != SecretMode.Tpm))
         {
             var act = () => SecretPurger.Purge(mode, "JAS_TEST_ABSENT_" + Guid.NewGuid().ToString("N"), _report.Add);
@@ -148,7 +148,7 @@ public class SecretPurgerTests
     }
 
     [Fact]
-    public void The_store_names_are_shared_with_the_writer_not_copied()
+    public void TheStoreNamesAreSharedWithTheWriterNotCopied()
     {
         // SecretWriter writes to these and SecretPurger deletes them. Two copies could drift, and the failure
         // is silent in the worst direction: uninstall reports success while the credential stays usable.

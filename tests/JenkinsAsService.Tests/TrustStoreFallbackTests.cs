@@ -15,7 +15,7 @@ public sealed class TrustStoreFallbackTests
     [InlineData("javax.net.ssl.SSLHandshakeException: No trusted certificate found")]
     [InlineData("java.security.InvalidAlgorithmParameterException: the trustAnchors parameter must be non-empty")]
     [InlineData("java.security.KeyStoreException: Windows-ROOT-LOCALMACHINE not found")]
-    public void Trust_failures_are_recognised(string line) =>
+    public void TrustFailuresAreRecognised(string line) =>
         TrustStoreFallback.IsTrustFailure(line).Should().BeTrue();
 
     [Theory]
@@ -23,11 +23,11 @@ public sealed class TrustStoreFallbackTests
     [InlineData("javax.net.ssl.SSLPeerUnverifiedException: Hostname jenkins not verified")]
     [InlineData("java.security.cert.CertificateException: No subject alternative names matching IP address 10.0.0.1 found")]
     [InlineData("INFO: Connected")]
-    public void Other_failures_are_not(string line) =>
+    public void OtherFailuresAreNot(string line) =>
         TrustStoreFallback.IsTrustFailure(line).Should().BeFalse("another store would not fix it");
 
     [Fact]
-    public void Auto_on_a_java_that_reads_the_machine_store_falls_back_once_on_a_trust_failure_before_stability()
+    public void AutoOnAJavaThatReadsTheMachineStoreFallsBackOnceOnATrustFailureBeforeStability()
     {
         var auto = new TrustStoreSettings();
         TrustStoreFallback.ShouldFallback(auto, Fixed, alreadyFellBack: false, reachedStability: false, sawTrustFailure: true)
@@ -41,7 +41,7 @@ public sealed class TrustStoreFallbackTests
     }
 
     [Fact]
-    public void Nothing_falls_back_without_a_machine_store_to_leave()
+    public void NothingFallsBackWithoutAMachineStoreToLeave()
     {
         TrustStoreFallback.ShouldFallback(new TrustStoreSettings(), Unfixed, false, false, true)
             .Should().BeFalse("on this Java Auto already takes the account's store");
@@ -52,7 +52,7 @@ public sealed class TrustStoreFallbackTests
     }
 
     [Fact]
-    public void JvmType_takes_the_account_store_once_Auto_has_fallen_back()
+    public void JvmTypeTakesTheAccountStoreOnceAutoHasFallenBack()
     {
         var auto = new TrustStoreSettings();
         auto.JvmType(Fixed).Should().Be(TrustStoreSettings.MachineRoot);
@@ -61,7 +61,7 @@ public sealed class TrustStoreFallbackTests
     }
 
     [Fact]
-    public void The_plan_says_whether_the_machine_store_reaches_the_agent()
+    public void ThePlanSaysWhetherTheMachineStoreReachesTheAgent()
     {
         ServiceSettings With(string jvmArgs, string? type = null) => new()
         {
@@ -79,7 +79,7 @@ public sealed class TrustStoreFallbackTests
     }
 
     [Fact]
-    public void The_plan_carries_the_fallback()
+    public void ThePlanCarriesTheFallback()
     {
         var settings = new ServiceSettings { Url = "https://ci:8443", Proxy = { ForAgent = false } };
         AgentProxyJvmOptions.Build(settings, false, java: Fixed, trustStoreFellBack: true).Arguments

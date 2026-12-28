@@ -16,7 +16,7 @@ public class SanitizeEnvironmentTests
     };
 
     [Fact]
-    public void Strips_variables_not_on_the_allow_list()
+    public void StripsVariablesNotOnTheAllowList()
     {
         var env = SampleEnv();
 
@@ -27,7 +27,7 @@ public class SanitizeEnvironmentTests
     }
 
     [Fact]
-    public void Keeps_curated_runtime_variables()
+    public void KeepsCuratedRuntimeVariables()
     {
         var env = SampleEnv();
 
@@ -39,7 +39,7 @@ public class SanitizeEnvironmentTests
     }
 
     [Fact]
-    public void Keeps_caller_supplied_extra_variables()
+    public void KeepsCallerSuppliedExtraVariables()
     {
         var env = SampleEnv();
 
@@ -53,7 +53,7 @@ public class SanitizeEnvironmentTests
     [InlineData("gradle_user_home")]
     [InlineData("GRADLE_USER_HOME")]
     [InlineData("  GRADLE_USER_HOME  ")]
-    public void Extra_allow_list_is_case_insensitive_and_trimmed(string allowed)
+    public void ExtraAllowListIsCaseInsensitiveAndTrimmed(string allowed)
     {
         var env = SampleEnv();
 
@@ -63,7 +63,7 @@ public class SanitizeEnvironmentTests
     }
 
     [Fact]
-    public void Empty_environment_stays_empty()
+    public void EmptyEnvironmentStaysEmpty()
     {
         var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 

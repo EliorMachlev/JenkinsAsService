@@ -28,7 +28,7 @@ public class InstallerSwitchValuesAuthoringTests
 
     [Theory]
     [MemberData(nameof(ConfigSwitches))]
-    public void A_config_switch_takes_true_false_or_default_only(string name)
+    public void AConfigSwitchTakesTrueFalseOrDefaultOnly(string name)
     {
         var guard = Guard(name);
 
@@ -41,7 +41,7 @@ public class InstallerSwitchValuesAuthoringTests
 
     [Theory]
     [MemberData(nameof(ActionSwitches))]
-    public void An_install_time_action_takes_true_or_false_only(string name)
+    public void AnInstallTimeActionTakesTrueOrFalseOnly(string name)
     {
         var guard = Guard(name);
 

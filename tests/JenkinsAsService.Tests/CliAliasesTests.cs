@@ -6,9 +6,9 @@ namespace JenkinsAsService.Tests;
 public class CliAliasesTests
 {
     // Asserts the allocator itself, with the secret names standing in as ordinary options. update-secret
-    // passes its --secret* family as unaliased; see Update_secret_secret_options_have_no_short_alias.
+    // passes its --secret* family as unaliased; see UpdateSecretSecretOptionsHaveNoShortAlias.
     [Fact]
-    public void Uses_first_letter_then_two_then_three()
+    public void UsesFirstLetterThenTwoThenThree()
     {
         var aliases = new CliAliases(["--secret", "--secret-file", "--secret-env", "--set-data-dir"]);
 
@@ -19,14 +19,14 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Ignores_hyphens_when_taking_a_prefix()
+    public void IgnoresHyphensWhenTakingAPrefix()
     {
         // The alias is typed, so it is letters only: "compact-log" -> --co, never "--c-".
         new CliAliases(["--custom-args", "--compact-log"])["--compact-log"].Should().Be("--co");
     }
 
     [Fact]
-    public void Never_shadows_a_long_option()
+    public void NeverShadowsALongOption()
     {
         // "--u" is free, but "--url" is a real option, so nothing may be aliased to it.
         var aliases = new CliAliases(["--url", "--urgent"]);
@@ -36,14 +36,14 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Throws_when_no_alias_of_three_letters_is_free()
+    public void ThrowsWhenNoAliasOfThreeLettersIsFree()
     {
         var act = () => new CliAliases(["--abc1", "--abc2", "--abc3", "--abc4"]);
         act.Should().Throw<InvalidOperationException>();
     }
 
     [Fact]
-    public void Resolve_maps_an_alias_to_its_long_form_and_leaves_everything_else()
+    public void ResolveMapsAnAliasToItsLongFormAndLeavesEverythingElse()
     {
         var aliases = new CliAliases(["--mitigations", "--mode"]);
 
@@ -54,7 +54,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void External_dll_exe_protection_is_edep_and_the_retired_dash_dash_m_stays_unallocated()
+    public void ExternalDllExeProtectionIsEdepAndTheRetiredDashDashMStaysUnallocated()
     {
         UpdateSecretOptions.Aliases["--external-dll-exe-protection"].Should().Be("--edep");
         UpdateSecretOptions.Aliases.All.Values.Should().NotContain("--m", "an old script's --m must not reach another option");
@@ -64,7 +64,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Service_lifecycle_options_get_their_aliases_without_moving_any_other()
+    public void ServiceLifecycleOptionsGetTheirAliasesWithoutMovingAnyOther()
     {
         // Appended to the table, so every earlier alias is where it was; these are the ones they take.
         UpdateSecretOptions.Aliases["--stop-timeout"].Should().Be("--st");
@@ -76,7 +76,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Every_alias_is_unique_and_never_shadows_a_long_option()
+    public void EveryAliasIsUniqueAndNeverShadowsALongOption()
     {
         foreach (var aliases in new[] { UpdateSecretOptions.Aliases, GrantDataAccessCommand.Aliases, ConfigureRecoveryCommand.Aliases })
         {
@@ -86,7 +86,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Update_secret_usage_text_lists_every_alias()
+    public void UpdateSecretUsageTextListsEveryAlias()
     {
         // The usage text spells aliases out by hand; this is what stops it drifting from the table.
         foreach (var (option, alias) in UpdateSecretOptions.Aliases.All)
@@ -96,7 +96,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Update_secret_resolves_aliases_without_rewriting_the_callers_arguments()
+    public void UpdateSecretResolvesAliasesWithoutRewritingTheCallersArguments()
     {
         var args = new[] { UpdateSecretCommand.Name, "--edep", "BlockLowLabelDlls,PreferSystem32Dlls", "--si" };
         var original = args.ToArray();
@@ -110,7 +110,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Unaliased_options_get_no_alias_and_reserve_every_prefix()
+    public void UnaliasedOptionsGetNoAliasAndReserveEveryPrefix()
     {
         var aliases = new CliAliases(["--set-data-dir", "--silent"], unaliased: ["--secret", "--secret-env"]);
 
@@ -122,7 +122,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Update_secret_secret_options_have_no_short_alias()
+    public void UpdateSecretSecretOptionsHaveNoShortAlias()
     {
         foreach (var option in new[] { "--secret", "--secret-file", "--secret-env" })
         {
@@ -138,13 +138,13 @@ public class CliAliasesTests
     [InlineData("--s")]
     [InlineData("--se")]
     [InlineData("--sec")]
-    public void Update_secret_rejects_the_former_secret_aliases_as_unknown(string alias)
+    public void UpdateSecretRejectsTheFormerSecretAliasesAsUnknown(string alias)
     {
         UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, alias, "value"]).Should().BeNull();
     }
 
     [Fact]
-    public void Other_commands_accept_aliases()
+    public void OtherCommandsAcceptAliases()
     {
         ConfigureRecoveryCommand.ParseArguments([ConfigureRecoveryCommand.Name, "--s", "Foo"]).ServiceName.Should().Be("Foo");
 
@@ -158,7 +158,7 @@ public class CliAliasesTests
     // ─── Explicit aliases: --svs for --skip-verification-steps ────────────────
 
     [Fact]
-    public void Skip_verification_has_the_chosen_alias_not_the_allocated_one()
+    public void SkipVerificationHasTheChosenAliasNotTheAllocatedOne()
     {
         // The allocator would have given --sk, one keystroke from the reserved --s of the --secret* family.
         UpdateSecretOptions.Aliases["--skip-verification-steps"].Should().Be("--svs");
@@ -168,13 +168,13 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Skip_verification_is_listed_in_the_usage_text()
+    public void SkipVerificationIsListedInTheUsageText()
     {
         UpdateSecretOptions.UsageText.Should().Contain("--svs, --skip-verification-steps");
     }
 
     [Fact]
-    public void Adding_the_explicit_alias_moved_no_other_alias()
+    public void AddingTheExplicitAliasMovedNoOtherAlias()
     {
         // Every pre-existing alias, as documented in configuration.html. An explicit alias takes no prefix in
         // the allocation, so the option could be added without renaming anything anyone has typed.
@@ -196,7 +196,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void An_explicit_alias_must_be_free()
+    public void AnExplicitAliasMustBeFree()
     {
         // Taken by a long option, by a reserved prefix, and by another explicit alias.
         var shadowsOption = () => new CliAliases(["--url", "--skip"], explicitAliases: new Dictionary<string, string> { ["--skip"] = "--url" });
@@ -210,7 +210,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void An_explicit_alias_must_name_a_real_option_and_look_like_one()
+    public void AnExplicitAliasMustNameARealOptionAndLookLikeOne()
     {
         var unknown = () => new CliAliases(["--url"], explicitAliases: new Dictionary<string, string> { ["--nope"] = "--n" });
         var malformed = () => new CliAliases(["--url"], explicitAliases: new Dictionary<string, string> { ["--url"] = "-u" });
@@ -220,7 +220,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void An_explicit_alias_is_reserved_before_allocation()
+    public void AnExplicitAliasIsReservedBeforeAllocation()
     {
         // --svs-something's prefixes are --s, --sv, --svs; the first two go to earlier options, and the third is
         // the chosen alias of an option listed AFTER it. Reserved first, so it is not handed out twice: the
@@ -232,7 +232,7 @@ public class CliAliasesTests
     }
 
     [Fact]
-    public void Help_is_reachable_as_dash_dash_h()
+    public void HelpIsReachableAsDashDashH()
     {
         CliCommands.WantsHelp(["--h"]).Should().BeTrue();
     }
@@ -241,7 +241,7 @@ public class CliAliasesTests
     [InlineData("--help")]
     [InlineData("--h")]
     [InlineData("-h")]
-    public void A_help_flag_at_an_option_position_is_help(string flag)
+    public void AHelpFlagAtAnOptionPositionIsHelp(string flag)
     {
         CliCommands.WantsHelp(["update-secret", "--silent", flag], a => a == "--url").Should().BeTrue();
     }
@@ -250,14 +250,14 @@ public class CliAliasesTests
     [InlineData("--help")]
     [InlineData("--h")]
     [InlineData("-h")]
-    public void A_help_flag_in_a_value_position_is_a_value_not_help(string flag)
+    public void AHelpFlagInAValuePositionIsAValueNotHelp(string flag)
     {
         CliCommands.WantsHelp(["update-secret", "--silent", "--custom-args", flag], a => a == "--custom-args")
             .Should().BeFalse();
     }
 
     [Fact]
-    public void A_help_flag_after_a_value_that_follows_a_value_option_is_still_help()
+    public void AHelpFlagAfterAValueThatFollowsAValueOptionIsStillHelp()
     {
         // --url consumes "x"; the next token is back at an option position.
         CliCommands.WantsHelp(["update-secret", "--url", "x", "--h"], a => a == "--url").Should().BeTrue();

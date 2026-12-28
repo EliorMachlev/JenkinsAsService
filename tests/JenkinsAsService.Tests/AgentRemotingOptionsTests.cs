@@ -17,7 +17,7 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("remoting")]
     [InlineData("agent-meta_1.0")]
     [InlineData(" remoting ")]
-    public void Valid_internal_dirs(string? value) =>
+    public void ValidInternalDirs(string? value) =>
         AgentRemotingOptions.IsValidInternalDir(value).Should().BeTrue();
 
     [Theory]
@@ -29,11 +29,11 @@ public sealed class AgentRemotingOptionsTests
     [InlineData(@"C:\meta")]
     [InlineData("has space")]
     [InlineData("ümlaut")]
-    public void Invalid_internal_dirs(string value) =>
+    public void InvalidInternalDirs(string value) =>
         AgentRemotingOptions.IsValidInternalDir(value).Should().BeFalse();
 
     [Fact]
-    public void An_internal_dir_is_at_most_64_characters()
+    public void AnInternalDirIsAtMost64Characters()
     {
         AgentRemotingOptions.IsValidInternalDir(new string('a', 64)).Should().BeTrue();
         AgentRemotingOptions.IsValidInternalDir(new string('a', 65)).Should().BeFalse();
@@ -60,7 +60,7 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("P1DT2H")]
     [InlineData("PT0H1M")]
     [InlineData("999999999999999999d")]
-    public void Valid_durations(string? value) =>
+    public void ValidDurations(string? value) =>
         AgentRemotingOptions.IsValidNoReconnectAfter(value).Should().BeTrue();
 
     [Theory]
@@ -83,7 +83,7 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("PT59S", "under a minute")]
     [InlineData("-PT10M", "negative")]
     [InlineData("soon", "not a duration")]
-    public void Invalid_durations(string value, string because) =>
+    public void InvalidDurations(string value, string because) =>
         AgentRemotingOptions.IsValidNoReconnectAfter(value).Should().BeFalse(because);
 
     [Theory]
@@ -96,7 +96,7 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("[::1]:50000")]
     [InlineData(" host:1 ")]
     [InlineData("host:65535")]
-    public void Valid_tunnels(string? value) =>
+    public void ValidTunnels(string? value) =>
         AgentRemotingOptions.IsValidTunnel(value).Should().BeTrue();
 
     [Theory]
@@ -111,7 +111,7 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("[nope]:1", "not an IPv6 address")]
     [InlineData("::1:50000", "unbracketed IPv6")]
     [InlineData("bad host:1", "space in host")]
-    public void Invalid_tunnels(string value, string because) =>
+    public void InvalidTunnels(string value, string because) =>
         AgentRemotingOptions.IsValidTunnel(value).Should().BeFalse(because);
 
     [Theory]
@@ -120,22 +120,22 @@ public sealed class AgentRemotingOptionsTests
     [InlineData(":50000", "", 50000)]
     [InlineData("10.0.0.5:1", "10.0.0.5", 1)]
     [InlineData("[2001:db8::1]:65535", "2001:db8::1", 65535)]
-    public void A_host_and_port_split_as_remoting_reads_them(string value, string host, int? port) =>
+    public void AHostAndPortSplitAsRemotingReadsThem(string value, string host, int? port) =>
         AgentRemotingOptions.ParseHostPort(value).Should().Be(new AgentRemotingOptions.HostPort(host, port));
 
     [Theory]
     [InlineData("jenkins:50000", "jenkins", 50000)]
     [InlineData(" [::1]:50000 ", "::1", 50000)]
-    public void The_direct_endpoint_probed_is_the_one_validated(string direct, string host, int port) =>
+    public void TheDirectEndpointProbedIsTheOneValidated(string direct, string host, int port) =>
         JenkinsAgentWorker.DirectTarget(direct).Should().Be((host, port));
 
     [Fact]
-    public void A_direct_endpoint_without_a_port_is_not_probed() =>
+    public void ADirectEndpointWithoutAPortIsNotProbed() =>
         FluentActions.Invoking(() => JenkinsAgentWorker.DirectTarget("jenkins:"))
             .Should().Throw<ArgumentException>().WithMessage($"*{ConfigKeys.Inbound.DirectPath}*");
 
     [Fact]
-    public void Custom_arguments_override_the_work_directory_options_last_one_winning()
+    public void CustomArgumentsOverrideTheWorkDirectoryOptionsLastOneWinning()
     {
         var overrides = AgentRemotingOptions.OverridesIn(
         [
@@ -151,7 +151,7 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("D:/agent/work", "meta", "../cache")]
     [InlineData("work", ".", null)]
     [InlineData(null, "a-very-long-internal-folder-name-that-remoting-accepts-though-the-service-setting-does-not", null)]
-    public void Usable_custom_work_directory_options_pass(string? workDir, string? internalDir, string? jarCache) =>
+    public void UsableCustomWorkDirectoryOptionsPass(string? workDir, string? internalDir, string? jarCache) =>
         AgentRemotingOptions.OverridesProblem(new AgentRemotingOptions.CustomOverrides(workDir, internalDir, jarCache, false))
             .Should().BeNull("remoting accepts them, so the service must too");
 
@@ -162,7 +162,7 @@ public sealed class AgentRemotingOptionsTests
     [InlineData("wo\0rk", null, null, "-workDir")]
     [InlineData("wo\trk", null, null, "-workDir")]
     [InlineData(null, null, "ca\0che", "-jar-cache")]
-    public void A_malformed_custom_work_directory_option_is_refused_naming_the_setting_and_option(
+    public void AMalformedCustomWorkDirectoryOptionIsRefusedNamingTheSettingAndOption(
         string? workDir, string? internalDir, string? jarCache, string option)
     {
         var problem = AgentRemotingOptions.OverridesProblem(
@@ -173,7 +173,7 @@ public sealed class AgentRemotingOptionsTests
     }
 
     [Fact]
-    public void Custom_arguments_without_the_options_override_nothing()
+    public void CustomArgumentsWithoutTheOptionsOverrideNothing()
     {
         AgentRemotingOptions.OverridesIn(["-disableHttpsCertValidation", "-workDir"])
             .Should().Be(new AgentRemotingOptions.CustomOverrides(null, null, null, false),

@@ -28,7 +28,7 @@ public class AgentProxyJvmOptionsTests
     // ─── Defaults ───────────────────────────────────────────────────────
 
     [Fact]
-    public void A_fresh_config_uses_the_auto_root_store_and_hands_the_proxy_to_the_agent()
+    public void AFreshConfigUsesTheAutoRootStoreAndHandsTheProxyToTheAgent()
     {
         var defaults = new ServiceSettings();
         defaults.TrustStore.EffectiveType.Should().Be(TrustStoreSettings.Auto);
@@ -61,7 +61,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData(23, 1, "Windows-ROOT")]
     [InlineData(24, 0, "Windows-ROOT-LOCALMACHINE")]
     [InlineData(25, 1, "Windows-ROOT-LOCALMACHINE")]
-    public void Auto_reads_the_machine_store_only_on_a_Java_that_opens_it_unelevated(int? feature, int? update, string expected)
+    public void AutoReadsTheMachineStoreOnlyOnAJavaThatOpensItUnelevated(int? feature, int? update, string expected)
     {
         JavaVersion? java = feature is { } f ? new JavaVersion(f, update!.Value) : null;
         foreach (var type in new string?[] { null, "", "windows-root-auto", TrustStoreSettings.Auto })
@@ -84,7 +84,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("Windows-ROOT-LOCALMACHINE", 24, 0, false)]
     [InlineData("Windows-ROOT", 8, 0, false)]
     [InlineData("Windows-ROOT-Auto", 8, 0, false)]
-    public void An_explicit_machine_store_on_an_older_Java_is_kept_with_a_warning(string type, int feature, int update,
+    public void AnExplicitMachineStoreOnAnOlderJavaIsKeptWithAWarning(string type, int feature, int update,
         bool warned)
     {
         var settings = new ServiceSettings { TrustStore = { Type = type } };
@@ -105,7 +105,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void An_explicit_machine_store_with_an_undetected_Java_is_not_warned_about()
+    public void AnExplicitMachineStoreWithAnUndetectedJavaIsNotWarnedAbout()
     {
         var settings = new ServiceSettings { TrustStore = { Type = TrustStoreSettings.MachineRoot } };
 
@@ -113,7 +113,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void Auto_is_a_Windows_system_store_for_the_CA_certificate_rule()
+    public void AutoIsAWindowsSystemStoreForTheCACertificateRule()
     {
         var auto = new TrustStoreSettings { Type = TrustStoreSettings.Auto };
 
@@ -125,7 +125,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void Everything_off_launches_the_agent_unchanged()
+    public void EverythingOffLaunchesTheAgentUnchanged()
     {
         var plan = AgentProxyJvmOptions.Build(Settings(), hasProxyCredentials: false);
         plan.Arguments.Should().BeEmpty();
@@ -135,7 +135,7 @@ public class AgentProxyJvmOptionsTests
     // ─── Trust store (#129) ─────────────────────────────────────────────
 
     [Fact]
-    public void Windows_trust_store_emits_type_and_NONE_file()
+    public void WindowsTrustStoreEmitsTypeAndNONEFile()
     {
         var plan = AgentProxyJvmOptions.Build(Settings(trustStore: true), hasProxyCredentials: false);
 
@@ -149,7 +149,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("-Djavax.net.ssl.trustStore=C:\\certs\\store.jks")]
     [InlineData("-Djavax.net.ssl.trustStoreType=PKCS12")]
     [InlineData("-Djavax.net.ssl.trustStorePassword=x")]
-    public void A_hand_set_trust_store_property_drops_the_whole_group_with_a_warning(string userFlag)
+    public void AHandSetTrustStorePropertyDropsTheWholeGroupWithAWarning(string userFlag)
     {
         var plan = AgentProxyJvmOptions.Build(Settings(trustStore: true, jvmArgs: userFlag + " -Xmx256m"), false);
 
@@ -160,13 +160,13 @@ public class AgentProxyJvmOptionsTests
     // ─── Proxy (#128) ───────────────────────────────────────────────────
 
     [Fact]
-    public void Proxy_flag_off_derives_nothing_even_with_a_proxy_configured()
+    public void ProxyFlagOffDerivesNothingEvenWithAProxyConfigured()
     {
         AgentProxyJvmOptions.Build(Settings(proxy: "proxy:3128"), false).Arguments.Should().BeEmpty();
     }
 
     [Fact]
-    public void System_proxy_uses_java_system_proxies()
+    public void SystemProxyUsesJavaSystemProxies()
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: true), false).Arguments
             .Should().Equal("-Djava.net.useSystemProxies=true");
@@ -175,7 +175,7 @@ public class AgentProxyJvmOptionsTests
     [Theory]
     [InlineData("direct")]
     [InlineData("NONE")]
-    public void Direct_derives_nothing(string proxy)
+    public void DirectDerivesNothing(string proxy)
     {
         var plan = AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: proxy), false);
         plan.Arguments.Should().BeEmpty();
@@ -183,7 +183,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void Http_proxy_sets_http_and_https_host_and_port()
+    public void HttpProxySetsHttpAndHttpsHostAndPort()
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy.corp:3128"), false).Arguments
             .Should().Equal(
@@ -192,14 +192,14 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void Http_proxy_without_a_port_defaults_to_80()
+    public void HttpProxyWithoutAPortDefaultsTo80()
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "http://proxy.corp"), false).Arguments
             .Should().Contain("-Dhttp.proxyPort=80");
     }
 
     [Fact]
-    public void Bypass_list_becomes_nonProxyHosts_with_loopback_kept()
+    public void BypassListBecomesNonProxyHostsWithLoopbackKept()
     {
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: "proxy:3128", bypass: "*.corp.local; build-01 ,10.*"), false);
@@ -213,7 +213,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("**")]
     [InlineData("https://ci.corp")]
     [InlineData("user@ci.corp")]
-    public void Bypass_entries_the_JVM_cannot_express_are_skipped_with_a_warning(string entry)
+    public void BypassEntriesTheJVMCannotExpressAreSkippedWithAWarning(string entry)
     {
         var warnings = new List<string>();
         AgentProxyJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings).Should().Be("ok.corp|localhost|127.*|[::1]");
@@ -228,7 +228,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("jenkins.corp:8443", "jenkins.corp")]
     [InlineData("*.corp.local:443", "*.corp.local")]
     [InlineData("[fe80::1]:8443", "[fe80::1]")]
-    public void A_bypass_entry_with_a_port_reaches_the_JVM_as_its_host_with_a_warning(string entry, string host)
+    public void ABypassEntryWithAPortReachesTheJVMAsItsHostWithAWarning(string entry, string host)
     {
         var warnings = new List<string>();
         AgentProxyJvmOptions.NonProxyHosts([entry, "ok.corp"], warnings)
@@ -243,20 +243,20 @@ public class AgentProxyJvmOptionsTests
     [InlineData("jenkins.corp:")]
     [InlineData("jenkins.corp:https")]
     [InlineData(":8443")]
-    public void JvmEntry_keeps_an_entry_without_a_numeric_port(string entry)
+    public void JvmEntryKeepsAnEntryWithoutANumericPort(string entry)
     {
         AgentProxyJvmOptions.JvmEntry(entry).Should().BeSameAs(entry);
     }
 
     [Fact]
-    public void A_bypass_entry_with_a_port_counts_for_the_controller_host()
+    public void ABypassEntryWithAPortCountsForTheControllerHost()
     {
         AgentProxyJvmOptions.ControllerBypassesProxy("https://jenkins.corp:8443", List("jenkins.corp:8443")).Should().BeTrue(
             "the agent JVM now bypasses that host, so credentials must be withheld and NO_PROXY set as for any bypass");
     }
 
     [Fact]
-    public void A_lone_wildcard_bypasses_every_host_as_the_JDK_does()
+    public void ALoneWildcardBypassesEveryHostAsTheJDKDoes()
     {
         // OpenJDK's DefaultProxySelector maps a lone '*' to ".*".
         var warnings = new List<string>();
@@ -265,7 +265,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void A_bypass_warning_never_shows_user_info()
+    public void ABypassWarningNeverShowsUserInfo()
     {
         const string sentinel = "S3ntinel-pw";
         var warnings = new List<string>();
@@ -276,7 +276,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void A_bypass_entry_with_user_info_never_reaches_the_command_line()
+    public void ABypassEntryWithUserInfoNeverReachesTheCommandLine()
     {
         const string sentinel = "S3ntinel-pw";
         var plan = AgentProxyJvmOptions.Build(
@@ -287,7 +287,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void Socks_proxy_sets_socks_host_and_default_port()
+    public void SocksProxySetsSocksHostAndDefaultPort()
     {
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: "socks5://gw.corp", bypass: "*.local"), false);
@@ -302,7 +302,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("socks4a://gw.corp:1080", "4")]
     [InlineData("socks5://gw.corp:1080", "5")]
     [InlineData("socks://gw.corp:1080", "5")]
-    public void Socks_proxy_version_follows_the_scheme(string proxy, string version)
+    public void SocksProxyVersionFollowsTheScheme(string proxy, string version)
     {
         // The JDK speaks SOCKS5 unless told otherwise, and a SOCKS4-only proxy refuses that handshake.
         AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: proxy), false).Arguments
@@ -310,7 +310,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void An_https_proxy_scheme_derives_nothing_and_says_why()
+    public void AnHttpsProxySchemeDerivesNothingAndSaysWhy()
     {
         var plan = AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "https://proxy:443"), false);
 
@@ -319,7 +319,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void A_hand_set_proxy_property_drops_the_proxy_group_but_keeps_the_trust_store()
+    public void AHandSetProxyPropertyDropsTheProxyGroupButKeepsTheTrustStore()
     {
         var plan = AgentProxyJvmOptions.Build(
             Settings(trustStore: true, connectionProxy: true, proxy: "proxy:3128", jvmArgs: "-Dhttps.proxyHost=other"), false);
@@ -332,14 +332,14 @@ public class AgentProxyJvmOptionsTests
     // ─── Proxy credentials (#122) ───────────────────────────────────────
 
     [Fact]
-    public void Credentials_are_passed_for_an_http_proxy()
+    public void CredentialsArePassedForAnHttpProxy()
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy:3128"), hasProxyCredentials: true)
             .PassProxyCredentials.Should().BeTrue();
     }
 
     [Fact]
-    public void Credentials_are_not_passed_when_the_agent_proxy_flag_is_off()
+    public void CredentialsAreNotPassedWhenTheAgentProxyFlagIsOff()
     {
         var plan = AgentProxyJvmOptions.Build(Settings(proxy: "proxy:3128"), hasProxyCredentials: true);
         plan.PassProxyCredentials.Should().BeFalse();
@@ -347,7 +347,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void Credentials_are_withheld_from_a_socks_proxy()
+    public void CredentialsAreWithheldFromASocksProxy()
     {
         var plan = AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "socks5://gw:1080"), true);
         plan.PassProxyCredentials.Should().BeFalse();
@@ -355,7 +355,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void Credentials_are_withheld_when_the_operator_routes_the_agent_through_their_own_proxy()
+    public void CredentialsAreWithheldWhenTheOperatorRoutesTheAgentThroughTheirOwnProxy()
     {
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: "proxy:3128", jvmArgs: "-Dhttp.proxyHost=elsewhere"), true);
@@ -368,7 +368,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("-DproxyCredentials=me:mine", "")]
     [InlineData("", "-proxyCredentials me:mine")]
     [InlineData("", "-proxyCredentials=me:mine")]
-    public void The_operators_own_credentials_win(string jvmArgs, string customArgs)
+    public void TheOperatorsOwnCredentialsWin(string jvmArgs, string customArgs)
     {
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: "proxy:3128", jvmArgs: jvmArgs, customArgs: customArgs), true);
@@ -380,7 +380,7 @@ public class AgentProxyJvmOptionsTests
     // ─── Security review: opt-in, and never to a controller reached without the proxy ───
 
     [Fact]
-    public void Passing_credentials_to_the_agent_is_opt_in_and_off_by_default()
+    public void PassingCredentialsToTheAgentIsOptInAndOffByDefault()
     {
         new ServiceSettings().Proxy.PassCredentials.Should().BeFalse();
 
@@ -400,7 +400,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("https://jenkins.corp.example:8443", "JENKINS.CORP.EXAMPLE")]
     [InlineData("https://jenkins.corp.example:8443", "jenkins.*")]
     [InlineData("https://jenkins.corp.example:8443", "*corp*")]
-    public void Credentials_are_withheld_when_the_controller_is_loopback_or_bypassed(string url, string bypass)
+    public void CredentialsAreWithheldWhenTheControllerIsLoopbackOrBypassed(string url, string bypass)
     {
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass, url: url), hasProxyCredentials: true);
@@ -413,7 +413,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("other.corp.example")]
     [InlineData("*.internal")]
     [InlineData("je*ns.corp.example")] // not expressible in nonProxyHosts: the JVM proxies the controller
-    public void Credentials_are_passed_when_no_honoured_bypass_entry_matches_the_controller(string bypass)
+    public void CredentialsArePassedWhenNoHonouredBypassEntryMatchesTheController(string bypass)
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: "proxy:3128", bypass: bypass), hasProxyCredentials: true)
             .PassProxyCredentials.Should().BeTrue();
@@ -426,13 +426,13 @@ public class AgentProxyJvmOptionsTests
     [InlineData("https://build.corp.example:8443", "*.example;x", true)]
     [InlineData("https://build.corp.example:8443", "*", true)]
     [InlineData("not a url", "", true)]
-    public void ControllerBypassesProxy_follows_the_JVM_rules(string url, string bypass, bool expected)
+    public void ControllerBypassesProxyFollowsTheJVMRules(string url, string bypass, bool expected)
     {
         AgentProxyJvmOptions.ControllerBypassesProxy(url, List(bypass)).Should().Be(expected);
     }
 
     [Fact]
-    public void Argument_file_is_one_quoted_argument_with_backslash_and_quote_escaped()
+    public void ArgumentFileIsOneQuotedArgumentWithBackslashAndQuoteEscaped()
     {
         AgentProxyJvmOptions.ProxyCredentialsArgumentFile(@"DOMAIN\svc", "p\"a ss")
             .Should().Be("\"-DproxyCredentials=DOMAIN\\\\svc:p\\\"a ss\"");
@@ -444,7 +444,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("-D=bar", null)]
     [InlineData("-Xmx1g", null)]
     [InlineData("-D", null)]
-    public void PropertyName_reads_the_name_of_a_D_flag(string argument, string? expected)
+    public void PropertyNameReadsTheNameOfADFlag(string argument, string? expected)
     {
         AgentProxyJvmOptions.PropertyName(argument).Should().Be(expected);
     }
@@ -461,7 +461,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("http://H:8080", "h", "H")]
     [InlineData("http://Http.Corp:8080/jenkins/", "*.corp", "Http.Corp")]
     [InlineData("HTTP://user@TPS.example:8080", "*.example", "TPS.example")]
-    public void A_controller_the_jvm_bypasses_is_named_for_NO_PROXY_as_written(string url, string bypass, string expected)
+    public void AControllerTheJvmBypassesIsNamedForNOPROXYAsWritten(string url, string bypass, string expected)
     {
         var plan = AgentProxyJvmOptions.Build(
             Settings(connectionProxy: true, proxy: HttpProxy, bypass: bypass, url: url), false);
@@ -471,7 +471,7 @@ public class AgentProxyJvmOptionsTests
     }
 
     [Fact]
-    public void A_proxied_controller_gets_no_NO_PROXY()
+    public void AProxiedControllerGetsNoNOPROXY()
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: true, proxy: HttpProxy,
             bypass: "*.other.example", url: HttpController), false).NoProxyHost.Should().BeNull();
@@ -483,7 +483,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData(true, "direct", "")]
     [InlineData(true, "socks5://proxy.corp:1080", "")]
     [InlineData(true, HttpProxy, "-Dhttp.proxyHost=mine")]
-    public void No_NO_PROXY_unless_the_derived_http_proxy_flags_reach_the_agent(bool connectionProxy, string proxy, string jvmArgs)
+    public void NoNOPROXYUnlessTheDerivedHttpProxyFlagsReachTheAgent(bool connectionProxy, string proxy, string jvmArgs)
     {
         AgentProxyJvmOptions.Build(Settings(connectionProxy: connectionProxy, proxy: proxy, bypass: "*",
             jvmArgs: jvmArgs, url: HttpController), false).NoProxyHost.Should().BeNull();
@@ -497,7 +497,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("a.corp|b.corp", "jenkins", "a.corp|b.corp|jenkins")]
     [InlineData("a.corp, jenkins", "jenkins", "a.corp, jenkins")]
     [InlineData("Jenkins", "jenkins", "Jenkins,jenkins")]
-    public void MergeNoProxy_keeps_the_existing_separator_and_entries(string? existing, string host, string expected)
+    public void MergeNoProxyKeepsTheExistingSeparatorAndEntries(string? existing, string host, string expected)
     {
         AgentProxyJvmOptions.MergeNoProxy(existing, host).Should().Be(expected);
     }
@@ -508,7 +508,7 @@ public class AgentProxyJvmOptionsTests
     [InlineData("Off", "ca.pem", false)]
     [InlineData("PKCS12", "ca.pem", false)]
     [InlineData(null, null, false)]
-    public void An_unset_trust_store_beside_a_ca_certificate_is_warned_about(string? type, string? ca, bool warned)
+    public void AnUnsetTrustStoreBesideACaCertificateIsWarnedAbout(string? type, string? ca, bool warned)
     {
         var settings = new ServiceSettings { CaCertificate = ca ?? "", TrustStore = new() { Type = type, Path = type == "PKCS12" ? "ts.p12" : "" } };
 

@@ -49,7 +49,7 @@ public class ParseAgentOutputTests
         logger.Messages.Should().NotContain(m => texts.Any(t => m.Contains(t, StringComparison.Ordinal)));
 
     [Fact]
-    public void Ignores_whitespace_lines()
+    public void IgnoresWhitespaceLines()
     {
         _worker.ParseAgentOutput("   ");
 
@@ -66,7 +66,7 @@ public class ParseAgentOutputTests
     [InlineData("重大: Fatal error", LogLevel.Error, "Fatal error")]
     [InlineData("严重: Fatal error", LogLevel.Error, "Fatal error")]
     [InlineData("警告: Connection lost", LogLevel.Warning, "Connection lost")]
-    public void The_java_log_prefix_selects_the_level(string line, LogLevel expectedLevel, string expectedText)
+    public void TheJavaLogPrefixSelectsTheLevel(string line, LogLevel expectedLevel, string expectedText)
     {
         _worker.ParseAgentOutput(line);
 
@@ -74,7 +74,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void Unprefixed_line_in_debug_mode_logs_as_Debug()
+    public void UnprefixedLineInDebugModeLogsAsDebug()
     {
         _worker.ParseAgentOutput(RawJavaOutput);
 
@@ -82,7 +82,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void Unprefixed_line_without_debug_mode_logs_as_Information()
+    public void UnprefixedLineWithoutDebugModeLogsAsInformation()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
@@ -95,7 +95,7 @@ public class ParseAgentOutputTests
     [Theory]
     [InlineData("FINE: hudson.remoting frame sent")]
     [InlineData("CONFIG: logging configured")]
-    public void A_fine_level_line_after_debug_is_turned_off_stays_at_Debug(string line)
+    public void AFineLevelLineAfterDebugIsTurnedOffStaysAtDebug(string line)
     {
         // The JVM keeps the FINE logging configuration it started with when Logging:Level is turned off live.
         var logger = new CapturingLogger<JenkinsAgentWorker>();
@@ -111,7 +111,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void The_stack_trace_of_a_fine_record_stays_at_Debug_and_the_next_record_is_visible_again()
+    public void TheStackTraceOfAFineRecordStaysAtDebugAndTheNextRecordIsVisibleAgain()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
@@ -129,7 +129,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void A_plain_line_after_the_frames_ends_a_fine_records_stack_trace()
+    public void APlainLineAfterTheFramesEndsAFineRecordsStackTrace()
     {
         // A later printStackTrace outside java.util.logging must not be hidden under the last FINE record.
         var logger = new CapturingLogger<JenkinsAgentWorker>();
@@ -150,7 +150,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void A_new_exception_right_after_the_frames_ends_a_fine_records_stack_trace()
+    public void ANewExceptionRightAfterTheFramesEndsAFineRecordsStackTrace()
     {
         // After a frame, only a frame, "Caused by:" or "Suppressed:" continues a trace; a bare throwable starts one.
         var logger = new CapturingLogger<JenkinsAgentWorker>();
@@ -171,7 +171,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void A_line_on_stdout_does_not_end_a_fine_record_on_stderr()
+    public void ALineOnStdoutDoesNotEndAFineRecordOnStderr()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
@@ -188,7 +188,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void A_multi_line_exception_message_keeps_its_fine_records_frames_at_Debug()
+    public void AMultiLineExceptionMessageKeepsItsFineRecordsFramesAtDebug()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
@@ -206,7 +206,7 @@ public class ParseAgentOutputTests
     private const string Header = "Dec 09, 2026 10:00:00 AM hudson.remoting.jnlp.Main createEngine";
 
     [Fact]
-    public void A_java_log_header_line_goes_to_Debug()
+    public void AJavaLogHeaderLineGoesToDebug()
     {
         _worker.ParseAgentOutput(Header);
 
@@ -215,7 +215,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void A_java_log_header_line_is_not_logged_at_all_without_debug()
+    public void AJavaLogHeaderLineIsNotLoggedAtAllWithoutDebug()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
@@ -229,7 +229,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void A_stack_trace_line_without_debug_stays_visible()
+    public void AStackTraceLineWithoutDebugStaysVisible()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(logger, debugMode: false);
@@ -240,7 +240,7 @@ public class ParseAgentOutputTests
     }
 
     [Fact]
-    public void Debug_turned_on_after_start_applies_to_raw_output()
+    public void DebugTurnedOnAfterStartAppliesToRawOutput()
     {
         // Started with Logging:Level off; LogLevelController has since lowered the level.
         var logger = new CapturingLogger<JenkinsAgentWorker>();

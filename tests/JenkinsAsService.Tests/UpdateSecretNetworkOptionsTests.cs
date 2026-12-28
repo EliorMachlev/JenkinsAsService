@@ -58,7 +58,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("--proxy-bypass", "--pb")]
     [InlineData("--proxy-username", "--pu")]
     [InlineData("--pass-proxy-credentials", "--ppc")]
-    public void Each_option_has_its_alias(string option, string alias)
+    public void EachOptionHasItsAlias(string option, string alias)
     {
         UpdateSecretOptions.Aliases.Resolve(alias).Should().Be(option);
     }
@@ -67,7 +67,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("--p")]
     [InlineData("--pr")]
     [InlineData("--pro")]
-    public void The_proxy_password_prefixes_are_not_aliases(string prefix)
+    public void TheProxyPasswordPrefixesAreNotAliases(string prefix)
     {
         UpdateSecretOptions.Aliases.Resolve(prefix).Should().Be(prefix);
     }
@@ -79,7 +79,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("true", true)]
     [InlineData("false", false)]
     [InlineData("0", null)]
-    public void Optional_bool_treats_empty_as_unset(string? raw, bool? expected)
+    public void OptionalBoolTreatsEmptyAsUnset(string? raw, bool? expected)
     {
         UpdateSecretOptions.ParseOptionalBool(raw).Should().Be(expected);
     }
@@ -91,7 +91,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [InlineData("direct", "direct")]
     [InlineData("proxy:3128", "proxy:3128")]
     [InlineData(" http://proxy:3128 ", "http://proxy:3128")]
-    public void Proxy_option_maps_keywords_and_addresses(string raw, string? expected)
+    public void ProxyOptionMapsKeywordsAndAddresses(string raw, string? expected)
     {
         var state = new UpdateSecretOptions.ParseState();
         UpdateSecretOptions.ParseProxyOption(state, "--proxy", raw).Should().Be(expected);
@@ -101,7 +101,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [Theory]
     [InlineData(" ")]
     [InlineData("\t")]
-    public void A_blank_proxy_is_refused_rather_than_read_as_unset(string raw)
+    public void ABlankProxyIsRefusedRatherThanReadAsUnset(string raw)
     {
         var state = new UpdateSecretOptions.ParseState();
         UpdateSecretOptions.ParseProxyOption(state, "--proxy", raw).Should().BeNull();
@@ -109,7 +109,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void A_proxy_with_credentials_in_it_is_refused_without_echoing_them()
+    public void AProxyWithCredentialsInItIsRefusedWithoutEchoingThem()
     {
         var (code, output) = Capture(() => Run("--silent", "--merge", "--proxy", $"http://svc:{Sentinel}@proxy:3128"));
 
@@ -120,7 +120,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [Theory]
     [InlineData("--proxy-password", "badä" + Sentinel)]
     [InlineData("--proxy-username", "us:er" + Sentinel)]
-    public void A_rejected_credential_is_never_echoed(string option, string value)
+    public void ARejectedCredentialIsNeverEchoed(string option, string value)
     {
         SeedDpapiConfig();
 
@@ -135,7 +135,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [Theory]
     [InlineData("none")]
     [InlineData("NONE")]
-    public void The_bypass_list_is_emptied_by_none(string clear)
+    public void TheBypassListIsEmptiedByNone(string clear)
     {
         SeedDpapiConfig("\"Url\":\"proxy:3128\",\"Bypass\":[\"*.corp\"]");
 
@@ -146,7 +146,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void An_empty_bypass_value_leaves_the_list_unchanged()
+    public void AnEmptyBypassValueLeavesTheListUnchanged()
     {
         // The installer passes [JENKINS_PROXY_BYPASS] even when the property is unset.
         SeedDpapiConfig("\"Url\":\"proxy:3128\",\"Bypass\":[\"*.corp\"]");
@@ -157,7 +157,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void Merge_writes_the_agent_settings_and_proxy()
+    public void MergeWritesTheAgentSettingsAndProxy()
     {
         SeedDpapiConfig();
 
@@ -172,7 +172,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void Empty_quoted_values_change_nothing()
+    public void EmptyQuotedValuesChangeNothing()
     {
         // What WriteNetwork1/2 pass when every network property is unset.
         File.WriteAllText(ConfigPath,
@@ -190,7 +190,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void Merge_protects_the_proxy_password_with_the_configs_mode()
+    public void MergeProtectsTheProxyPasswordWithTheConfigsMode()
     {
         SeedDpapiConfig("\"Url\":\"proxy:3128\"");
 
@@ -202,7 +202,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void Password_from_an_environment_variable()
+    public void PasswordFromAnEnvironmentVariable()
     {
         SeedDpapiConfig("\"Url\":\"proxy:3128\"");
         var name = "JAS_TEST_PROXY_PW_" + Guid.NewGuid().ToString("N")[..8];
@@ -221,7 +221,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void An_empty_password_variable_fails_without_naming_it()
+    public void AnEmptyPasswordVariableFailsWithoutNamingIt()
     {
         SeedDpapiConfig("\"Url\":\"proxy:3128\"");
         var name = "JAS_TEST_UNSET_" + Guid.NewGuid().ToString("N")[..8];
@@ -233,7 +233,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void Password_and_password_env_together_are_refused()
+    public void PasswordAndPasswordEnvTogetherAreRefused()
     {
         // Everything else valid (proxy, user name, a set variable), so only the conflict can fail the run.
         SeedDpapiConfig("\"Url\":\"proxy:3128\"");
@@ -257,7 +257,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void Credentials_without_an_explicit_proxy_are_refused_and_nothing_is_written()
+    public void CredentialsWithoutAnExplicitProxyAreRefusedAndNothingIsWritten()
     {
         SeedDpapiConfig();
         var before = File.ReadAllText(ConfigPath);
@@ -270,7 +270,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void A_user_name_without_a_password_is_refused()
+    public void AUserNameWithoutAPasswordIsRefused()
     {
         SeedDpapiConfig("\"Url\":\"proxy:3128\"");
 
@@ -281,7 +281,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     }
 
     [Fact]
-    public void The_proxy_and_credentials_can_arrive_in_the_same_merge()
+    public void TheProxyAndCredentialsCanArriveInTheSameMerge()
     {
         SeedDpapiConfig();
 
@@ -294,7 +294,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     [Theory]
     [InlineData("true", true)]
     [InlineData("", false)] // an unticked MSI checkbox: off, which is also the default
-    public void Merge_writes_the_credentials_opt_in(string raw, bool expected)
+    public void MergeWritesTheCredentialsOptIn(string raw, bool expected)
     {
         SeedDpapiConfig();
 
@@ -307,7 +307,7 @@ public sealed class UpdateSecretNetworkOptionsTests : IDisposable
     // ─── Full silent write ──────────────────────────────────────────────
 
     [Fact]
-    public void A_silent_full_write_applies_the_network_options()
+    public void ASilentFullWriteAppliesTheNetworkOptions()
     {
         Run("--silent", "--secret", "agent-secret", "--mode", "Dpapi", "--url", "https://jenkins:8443",
             "--proxy", "proxy:3128", "--proxy-username", "svc", "--proxy-password", Sentinel,

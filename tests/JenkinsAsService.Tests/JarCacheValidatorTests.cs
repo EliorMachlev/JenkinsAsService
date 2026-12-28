@@ -20,7 +20,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     private string ModifiedPath => Path.Combine(_tempDir, AgentJar.ModifiedSidecarFileName);
 
     [Fact]
-    public void From_prefers_the_etag_when_both_headers_are_present()
+    public void FromPrefersTheEtagWhenBothHeadersArePresent()
     {
         var validator = JarCacheValidator.From(ResponseWith(etag: ETagValue, lastModified: HttpDate));
 
@@ -30,7 +30,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void From_falls_back_to_last_modified_when_no_etag_is_offered()
+    public void FromFallsBackToLastModifiedWhenNoEtagIsOffered()
     {
         // The real Jenkins /jnlpJars/agent.jar response shape.
         var validator = JarCacheValidator.From(ResponseWith(etag: null, lastModified: HttpDate));
@@ -41,13 +41,13 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void From_returns_null_when_the_response_offers_no_validator()
+    public void FromReturnsNullWhenTheResponseOffersNoValidator()
     {
         JarCacheValidator.From(ResponseWith(etag: null, lastModified: null)).Should().BeNull();
     }
 
     [Fact]
-    public void Last_modified_is_normalised_to_a_utc_http_date()
+    public void LastModifiedIsNormalisedToAUtcHttpDate()
     {
         // A controller in another zone must not produce a value the server would reject or misread.
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) };
@@ -58,7 +58,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Each_kind_maps_to_its_own_sidecar_and_conditional_header()
+    public void EachKindMapsToItsOwnSidecarAndConditionalHeader()
     {
         var etag = new JarCacheValidator(ValidatorKind.ETag, ETagValue);
         var modified = new JarCacheValidator(ValidatorKind.LastModified, HttpDate);
@@ -70,7 +70,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Read_returns_the_etag_sidecar_when_present()
+    public void ReadReturnsTheEtagSidecarWhenPresent()
     {
         File.WriteAllText(ETagPath, ETagValue);
 
@@ -78,7 +78,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Read_returns_the_modified_sidecar_when_present()
+    public void ReadReturnsTheModifiedSidecarWhenPresent()
     {
         File.WriteAllText(ModifiedPath, HttpDate);
 
@@ -86,7 +86,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Read_prefers_the_etag_sidecar_if_both_somehow_exist()
+    public void ReadPrefersTheEtagSidecarIfBothSomehowExist()
     {
         // Writing either sidecar deletes the other, so this state should be unreachable — but an interrupted
         // write or a hand-edited cache directory could produce it, and the stronger validator must win.
@@ -97,7 +97,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Read_returns_null_when_no_sidecar_exists()
+    public void ReadReturnsNullWhenNoSidecarExists()
     {
         JarCacheValidator.Read(_tempDir).Should().BeNull();
     }
@@ -106,7 +106,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("\r\n")]
-    public void Read_treats_an_empty_sidecar_as_absent(string contents)
+    public void ReadTreatsAnEmptySidecarAsAbsent(string contents)
     {
         // An empty file must produce an unconditional GET, never a blank conditional header for the
         // controller to make sense of.
@@ -116,7 +116,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Read_trims_surrounding_whitespace_from_a_stored_value()
+    public void ReadTrimsSurroundingWhitespaceFromAStoredValue()
     {
         File.WriteAllText(ETagPath, ETagValue + Environment.NewLine);
 
@@ -130,7 +130,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     [InlineData("\"v1\"\u007f")]
     [InlineData("\"v1\u00e9\"")] // the HTTP handler refuses non-ASCII header values: every request would fail
     [InlineData("\"v1\ufffd\"")]
-    public void Read_rejects_a_value_containing_control_characters(string malicious)
+    public void ReadRejectsAValueContainingControlCharacters(string malicious)
     {
         // The value is replayed through TryAddWithoutValidation, which checks nothing by design — an embedded
         // newline would let whatever wrote this file append headers to our request. The cache directory sits
@@ -142,7 +142,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Read_rejects_an_oversized_sidecar_without_reading_it()
+    public void ReadRejectsAnOversizedSidecarWithoutReadingIt()
     {
         // Real validators are tens of characters. The cap is enforced against the file's length, so a huge
         // file is refused rather than pulled into memory to be rejected afterwards.
@@ -152,7 +152,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void Read_falls_through_to_the_modified_sidecar_when_the_etag_sidecar_is_unusable()
+    public void ReadFallsThroughToTheModifiedSidecarWhenTheEtagSidecarIsUnusable()
     {
         // A corrupt ETag-sidecar must not mask a perfectly good Last-Modified one.
         File.WriteAllText(ETagPath, "\"v1\"\r\nX-Injected: evil");
@@ -162,7 +162,7 @@ public sealed class JarCacheValidatorTests : IDisposable
     }
 
     [Fact]
-    public void AllKinds_covers_every_declared_kind()
+    public void AllKindsCoversEveryDeclaredKind()
     {
         // AllKinds is hand-written to avoid Enum.GetValues allocating per download; if a kind is ever added
         // and not listed here, SaveValidator would silently stop clearing its sidecar.

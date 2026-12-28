@@ -10,7 +10,7 @@ public class AccountSidTests
     private const string JenkinsServiceSid = "S-1-5-80-1814819820-3735751029-1300315571-615649680-2171313575";
 
     [Fact]
-    public void A_virtual_service_account_is_computed_without_the_service_existing()
+    public void AVirtualServiceAccountIsComputedWithoutTheServiceExisting()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -30,7 +30,7 @@ public class AccountSidTests
     [InlineData(@"nt authority\local service", "S-1-5-19")]
     [InlineData(@"NT AUTHORITY\NetworkService", "S-1-5-20")]
     [InlineData(@"NT AUTHORITY\Network Service", "S-1-5-20")]
-    public void The_service_managers_built_in_names_resolve(string account, string sid)
+    public void TheServiceManagersBuiltInNamesResolve(string account, string sid)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -41,7 +41,7 @@ public class AccountSidTests
     }
 
     [Fact]
-    public void A_dot_prefixed_local_account_resolves_like_the_machine_name_form()
+    public void ADotPrefixedLocalAccountResolvesLikeTheMachineNameForm()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -59,7 +59,7 @@ public class AccountSidTests
     }
 
     [Fact]
-    public void Other_accounts_are_translated()
+    public void OtherAccountsAreTranslated()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -74,7 +74,7 @@ public class AccountSidTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData(@"NT SERVICE\")]
-    public void A_blank_account_or_service_name_is_refused(string account)
+    public void ABlankAccountOrServiceNameIsRefused(string account)
     {
         var act = () => AccountSid.Resolve(account);
 

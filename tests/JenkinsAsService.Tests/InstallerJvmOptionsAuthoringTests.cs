@@ -18,7 +18,7 @@ public class InstallerJvmOptionsAuthoringTests
     private const string Action = "WriteAdvanced4";
 
     [Fact]
-    public void The_properties_are_secure_and_only_the_switches_have_a_default()
+    public void ThePropertiesAreSecureAndOnlyTheSwitchesHaveADefault()
     {
         var package = RepoFiles.Installer("Package.wxs");
 
@@ -38,7 +38,7 @@ public class InstallerJvmOptionsAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced4_runs_on_a_fresh_install_in_the_merge_chain()
+    public void WriteAdvanced4RunsOnAFreshInstallInTheMergeChain()
     {
         var rows = RepoFiles.Installer("Package.wxs").Descendants(Wix + "Custom").ToList();
         var row = rows.Single(c => (string?)c.Attribute("Action") == Action);
@@ -51,7 +51,7 @@ public class InstallerJvmOptionsAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced4_carries_every_property_quoted_and_maps_them_to_the_settings()
+    public void WriteAdvanced4CarriesEveryPropertyQuotedAndMapsThemToTheSettings()
     {
         var command = Command(Action);
         foreach (var name in Properties)
@@ -73,7 +73,7 @@ public class InstallerJvmOptionsAuthoringTests
     }
 
     [Fact]
-    public void An_untouched_wizard_leaves_the_heap_unset_and_both_switches_off()
+    public void AnUntouchedWizardLeavesTheHeapUnsetAndBothSwitchesOff()
     {
         var parsed = UpdateSecretOptions.ParseArgs(Split(Format(Command(Action), _ => "")));
 
@@ -84,7 +84,7 @@ public class InstallerJvmOptionsAuthoringTests
     }
 
     [Fact]
-    public void The_wizard_collects_them_on_Advanced_Options_inside_the_page()
+    public void TheWizardCollectsThemOnAdvancedOptionsInsideThePage()
     {
         var controls = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg")
             .Elements(Wix + "Control").ToList();
@@ -111,7 +111,7 @@ public class InstallerJvmOptionsAuthoringTests
     }
 
     [Fact]
-    public void The_bundle_forwards_all_three()
+    public void TheBundleForwardsAllThree()
     {
         var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs")).DescendantNodes()
             .OfType<XProcessingInstruction>()

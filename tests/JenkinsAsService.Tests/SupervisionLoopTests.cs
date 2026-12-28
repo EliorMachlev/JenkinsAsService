@@ -41,7 +41,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Agent_that_crashes_is_restarted()
+    public async Task AgentThatCrashesIsRestarted()
     {
         var first = new FakeAgentProcess();
         var second = new FakeAgentProcess();
@@ -65,7 +65,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Agent_that_crashes_before_stability_is_restarted_only_after_a_backoff()
+    public async Task AgentThatCrashesBeforeStabilityIsRestartedOnlyAfterABackoff()
     {
         var first = new FakeAgentProcess();
         var second = new FakeAgentProcess();
@@ -90,7 +90,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Agent_that_crashes_after_stability_is_restarted_at_once()
+    public async Task AgentThatCrashesAfterStabilityIsRestartedAtOnce()
     {
         var first = new FakeAgentProcess();
         var second = new FakeAgentProcess();
@@ -114,7 +114,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Service_stops_after_consecutive_crashes_exceed_max_retries()
+    public async Task ServiceStopsAfterConsecutiveCrashesExceedMaxRetries()
     {
         // Pre-exited processes: each "start" immediately observes a dead agent → a counted crash.
         _launcher.Enqueue(ExitedProcess(), ExitedProcess(), ExitedProcess());
@@ -133,7 +133,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Unreachable_controller_is_retried_forever_and_never_trips_give_up()
+    public async Task UnreachableControllerIsRetriedForeverAndNeverTripsGiveUp()
     {
         var attempts = 0;
         _connectivity
@@ -159,7 +159,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Stop_during_bring_up_kills_an_agent_started_after_the_stop_request()
+    public async Task StopDuringBringUpKillsAnAgentStartedAfterTheStopRequest()
     {
         // Connectivity blocks (ignoring the token) so we can stop the service mid-bring-up.
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -187,7 +187,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Secret_files_written_by_a_bring_up_after_the_stop_request_are_deleted()
+    public async Task SecretFilesWrittenByABringUpAfterTheStopRequestAreDeleted()
     {
         // StopAsync's own delete runs while the late bring-up has not written the files yet; the worker's exit
         // path is the last point anything can write them, so that is where they must go.
@@ -224,7 +224,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [InlineData("proxy.corp:3128", "", "proxy.corp", 3128)]
     [InlineData("direct", "", "jenkins.corp", 8443)]
     [InlineData("proxy.corp:3128", "*.corp", "jenkins.corp", 8443)]
-    public async Task The_connectivity_probe_goes_where_the_download_goes(string proxy, string bypass, string host, int port)
+    public async Task TheConnectivityProbeGoesWhereTheDownloadGoes(string proxy, string bypass, string host, int port)
     {
         // A proxy-only network has no direct route to the controller; probing it directly would keep a working
         // configuration in bring-up forever. (A dotted host: the download bypasses the proxy for a dotless one.)
@@ -245,7 +245,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Concurrent_stops_reap_the_agent_exactly_once()
+    public async Task ConcurrentStopsReapTheAgentExactlyOnce()
     {
         // KillAgent runs on both the host thread (StopAsync) and the worker thread (supervision loop). It has
         // to take the agent atomically: reading the field more than once lets one caller null it between
@@ -270,7 +270,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Auto_mode_launches_the_agent_with_noReconnect_so_the_watchdog_owns_reconnection()
+    public async Task AutoModeLaunchesTheAgentWithNoReconnectSoTheWatchdogOwnsReconnection()
     {
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Auto);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -285,7 +285,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Fixed_transport_keeps_the_agents_own_internal_reconnect()
+    public async Task FixedTransportKeepsTheAgentsOwnInternalReconnect()
     {
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.WebSocket);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -300,7 +300,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task JvmArguments_precede_jar_and_CustomArguments_follow_it()
+    public async Task JvmArgumentsPrecedeJarAndCustomArgumentsFollowIt()
     {
         var worker = CreateWorker(maxRetries: 0, jvmArgs: "-Dhttps.proxyHost=proxy -Xmx256m", customArgs: "-noKeepAlive");
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -320,7 +320,7 @@ public sealed class SupervisionLoopTests : IDisposable
     // ─── Graceful stop (Service:StopTimeout) ─────────────────────────────
 
     [Fact]
-    public async Task Stop_signals_the_agent_and_cuts_nothing_off_when_it_exits_in_time()
+    public async Task StopSignalsTheAgentAndCutsNothingOffWhenItExitsInTime()
     {
         var agent = new FakeAgentProcess(); // exits on the signal
         _launcher.Enqueue(agent);
@@ -347,7 +347,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Stop_kills_what_is_still_running_when_the_stop_timeout_runs_out_and_names_it()
+    public async Task StopKillsWhatIsStillRunningWhenTheStopTimeoutRunsOutAndNamesIt()
     {
         var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores, Survivors = ["java (41)", "msbuild (42)"] };
         _launcher.Enqueue(agent);
@@ -374,7 +374,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Stop_timeout_of_zero_kills_at_once_without_a_signal()
+    public async Task StopTimeoutOfZeroKillsAtOnceWithoutASignal()
     {
         var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
         _launcher.Enqueue(agent);
@@ -391,7 +391,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Stop_kills_at_once_when_the_signal_cannot_be_delivered()
+    public async Task StopKillsAtOnceWhenTheSignalCannotBeDelivered()
     {
         var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.CannotSignal };
         _launcher.Enqueue(agent);
@@ -414,7 +414,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Host_deadline_during_the_stop_wait_kills_at_once()
+    public async Task HostDeadlineDuringTheStopWaitKillsAtOnce()
     {
         var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores };
         _launcher.Enqueue(agent);
@@ -441,7 +441,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Concurrent_stops_signal_the_agent_once()
+    public async Task ConcurrentStopsSignalTheAgentOnce()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var agent = new FakeAgentProcess { OnGracefulExit = GracefulExit.Ignores, HoldWaitUntil = gate.Task };
@@ -471,7 +471,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task The_shutdown_gate_leaves_the_agent_a_graceful_stop_is_waiting_on()
+    public async Task TheShutdownGateLeavesTheAgentAGracefulStopIsWaitingOn()
     {
         // The loop can reach its top gate after _stopping is set (a stop arriving just after a bring-up or a
         // stability check). Run the gate directly while the graceful wait is held open: timing cannot reach it.
@@ -501,7 +501,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task The_shutdown_gate_cannot_see_stopping_before_the_graceful_stop_owns_the_agent()
+    public async Task TheShutdownGateCannotSeeStoppingBeforeTheGracefulStopOwnsTheAgent()
     {
         // The interval CodeRabbit flagged: _stopping visible, owner not yet published. Run the gate on another
         // thread the instant _stopping is set; it must not take the agent the stop is about to wait on.
@@ -532,7 +532,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_second_stop_cannot_expose_stopping_before_the_first_stop_owns_the_agent()
+    public async Task ASecondStopCannotExposeStoppingBeforeTheFirstStopOwnsTheAgent()
     {
         // Two stops: the first claims the graceful stop and pauses before publishing its owner; the second
         // arrives in that pause. The gate must not be able to see _stopping yet, or it would kill the agent
@@ -573,7 +573,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_cancelled_second_stop_still_reaps_the_whole_tree_before_stopping_is_published()
+    public async Task ACancelledSecondStopStillReapsTheWholeTreeBeforeStoppingIsPublished()
     {
         // The second stop's token is already cancelled, so it kills at once, while the first stop is paused
         // before publishing _stopping. That kill is still a deliberate stop: KillAll, not the crash path's Kill.
@@ -607,7 +607,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_cancelled_second_stop_kill_is_not_treated_as_a_crash()
+    public async Task ACancelledSecondStopKillIsNotTreatedAsACrash()
     {
         // The first stop is held before it publishes _stopping; a second, already-cancelled stop kills the agent
         // in that interval. The loop sees the exit and must classify it as the stop, not recover from a crash.
@@ -652,7 +652,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_stop_that_disposes_the_agent_while_its_exit_is_read_is_not_a_failure()
+    public async Task AStopThatDisposesTheAgentWhileItsExitIsReadIsNotAFailure()
     {
         // The agent exits on its own; the loop passes its _stopping check, and while it reads the exit code a stop
         // begins and kills and disposes the agent. The read must not throw (which logged "Service failed") and the
@@ -688,7 +688,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public void An_exit_code_that_cannot_be_read_is_reported_as_unknown()
+    public void AnExitCodeThatCannotBeReadIsReportedAsUnknown()
     {
         var agent = new FakeAgentProcess();
         agent.SignalExit(exitCode: 3);
@@ -698,7 +698,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Derived_agent_flags_and_the_proxy_argument_file_precede_the_operators_JvmArguments()
+    public async Task DerivedAgentFlagsAndTheProxyArgumentFilePrecedeTheOperatorsJvmArguments()
     {
         const string sentinel = "S3ntinel-Pr0xy-Pa55";
         _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns(sentinel);
@@ -737,7 +737,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Without_the_opt_in_no_proxy_credentials_reach_the_agent_command_line()
+    public async Task WithoutTheOptInNoProxyCredentialsReachTheAgentCommandLine()
     {
         _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("S3ntinel-Pr0xy-Pa55");
         var worker = CreateWorker(maxRetries: 0, configure: s =>
@@ -762,7 +762,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Native_jvm_settings_precede_JvmArguments_which_win_a_shared_key()
+    public async Task NativeJvmSettingsPrecedeJvmArgumentsWhichWinASharedKey()
     {
         // java.exe sits in <temp>\bin with a JDK 17 release file one level up, as in a real JDK.
         File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
@@ -800,7 +800,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_native_jvm_setting_overridden_by_JvmArguments_is_logged_once_and_renders()
+    public async Task ANativeJvmSettingOverriddenByJvmArgumentsIsLoggedOnceAndRenders()
     {
         // A substitute logger never formats, which hid a template with more placeholders than arguments:
         // rendering it threw FormatException. Capture the formatted text instead.
@@ -819,7 +819,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Default_settings_launch_with_the_release_default_jvm_flags()
+    public async Task DefaultSettingsLaunchWithTheReleaseDefaultJvmFlags()
     {
         var worker = CreateWorker(maxRetries: 0);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
@@ -845,7 +845,7 @@ public sealed class SupervisionLoopTests : IDisposable
     // ─── Native remoting settings (#116/#117/#118/#123/#124/#132) ─────────────
 
     [Fact]
-    public async Task Remoting_settings_reach_the_agent_command_line_and_environment()
+    public async Task RemotingSettingsReachTheAgentCommandLineAndEnvironment()
     {
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Https, configure: s =>
         {
@@ -886,7 +886,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Auto_mode_keeps_the_tunnel_off_websocket_attempts_and_ignores_no_reconnect_after()
+    public async Task AutoModeKeepsTheTunnelOffWebsocketAttemptsAndIgnoresNoReconnectAfter()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Auto, logger: logger, configure: s =>
@@ -909,7 +909,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Auto_mode_passes_the_tunnel_on_a_direct_tcp_attempt()
+    public async Task AutoModePassesTheTunnelOnADirectTcpAttempt()
     {
         _launcher.Enqueue(ExitedProcess()); // A fast WebSocket crash: Auto falls back to direct TCP.
         var worker = CreateWorker(maxRetries: 0, method: ConnectionMethod.Auto,
@@ -927,7 +927,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_missing_work_directory_with_FailIfWorkDirIsMissing_stops_the_service_without_starting_the_agent()
+    public async Task AMissingWorkDirectoryWithFailIfWorkDirIsMissingStopsTheServiceWithoutStartingTheAgent()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Remoting.FailIfWorkDirIsMissing = true);
@@ -945,7 +945,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_temp_folder_inside_a_missing_work_directory_does_not_re_create_it()
+    public async Task ATempFolderInsideAMissingWorkDirectoryDoesNotReCreateIt()
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
@@ -967,7 +967,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_lost_internal_folder_with_FailIfWorkDirIsMissing_stops_the_service_naming_it()
+    public async Task ALostInternalFolderWithFailIfWorkDirIsMissingStopsTheServiceNamingIt()
     {
         Directory.CreateDirectory(Path.Combine(_dataDir, DataPaths.WorkFolderName));
         var logger = new CapturingLogger<JenkinsAgentWorker>();
@@ -989,7 +989,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_work_directory_lost_while_the_controller_is_unreachable_still_stops_the_service()
+    public async Task AWorkDirectoryLostWhileTheControllerIsUnreachableStillStopsTheService()
     {
         var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);
         Directory.CreateDirectory(Path.Join(work, AgentRemotingOptions.DefaultInternalDir));
@@ -1022,7 +1022,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("meta")]
-    public async Task A_temp_folder_set_to_the_remoting_internal_folder_is_never_emptied(string internalDir)
+    public async Task ATempFolderSetToTheRemotingInternalFolderIsNeverEmptied(string internalDir)
     {
         var effective = internalDir.Length == 0 ? AgentRemotingOptions.DefaultInternalDir : internalDir;
         var remoting = Path.Combine(_dataDir, DataPaths.WorkFolderName, effective);
@@ -1044,7 +1044,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task The_temp_folder_is_emptied_at_service_start()
+    public async Task TheTempFolderIsEmptiedAtServiceStart()
     {
         var temp = Path.Combine(_dataDir, "temp");
         Directory.CreateDirectory(Path.Combine(temp, "old-build"));
@@ -1062,7 +1062,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_temp_folder_holding_the_remoting_log_is_never_emptied()
+    public async Task ATempFolderHoldingTheRemotingLogIsNeverEmptied()
     {
         var temp = Path.Combine(_dataDir, "temp");
         Directory.CreateDirectory(temp);
@@ -1084,7 +1084,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_run_the_pre_flight_already_failed_starts_nothing_and_stops_the_host()
+    public async Task ARunThePreFlightAlreadyFailedStartsNothingAndStopsTheHost()
     {
         // Program marks the failure and still runs the host under SCM (a process that exits before connecting is a
         // start failure, which SCM never recovers from); the worker must then only stop, and log nothing more.
@@ -1106,7 +1106,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Theory]
     [InlineData(ConfigKeys.Remoting.LoggingConfigPath, AgentSecretFile.WebSocketHeadersFileName)]
     [InlineData(ConfigKeys.CaCertificate, AgentSecretFile.CertificateArgsFileName)]
-    public async Task An_input_naming_a_launch_file_stops_the_service_before_it_is_deleted(string setting, string launchFile)
+    public async Task AnInputNamingALaunchFileStopsTheServiceBeforeItIsDeleted(string setting, string launchFile)
     {
         var path = Path.Combine(_dataDir, launchFile);
         TestCertificates.WritePem(path);
@@ -1137,7 +1137,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Theory]
     [InlineData(ConfigKeys.Remoting.LoggingConfigPath, AgentPidFile.FileName)]
     [InlineData(ConfigKeys.CaCertificate, "ca.pem")]
-    public async Task An_input_inside_the_service_only_folder_stops_the_service(string setting, string name)
+    public async Task AnInputInsideTheServiceOnlyFolderStopsTheService(string setting, string name)
     {
         // agent.pid lives there and start-up deletes it; nothing an operator configures belongs among it.
         var relative = Path.Join(DataPaths.ServiceFolderName, name);
@@ -1170,7 +1170,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Debug_mode_never_overwrites_a_ca_certificate_at_the_generated_config_path()
+    public async Task DebugModeNeverOverwritesACaCertificateAtTheGeneratedConfigPath()
     {
         var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
         TestCertificates.WritePem(path);
@@ -1195,7 +1195,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Theory]
     [InlineData("direct", "agents.corp", 50000)]
     [InlineData("jnlp", "legacy.corp", 9443)]
-    public async Task Bring_up_also_probes_the_agents_own_endpoint(string endpoint, string host, int port)
+    public async Task BringUpAlsoProbesTheAgentsOwnEndpoint(string endpoint, string host, int port)
     {
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
@@ -1223,7 +1223,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Theory]
     [InlineData(true, "proxy.corp", 3128)]
     [InlineData(false, "agents.corp", 50000)]
-    public async Task A_direct_endpoint_is_probed_through_the_proxy_the_agent_is_given(bool forAgent, string host, int port)
+    public async Task ADirectEndpointIsProbedThroughTheProxyTheAgentIsGiven(bool forAgent, string host, int port)
     {
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
@@ -1247,7 +1247,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task The_agents_endpoint_is_probed_while_the_controller_probe_is_still_running()
+    public async Task TheAgentsEndpointIsProbedWhileTheControllerProbeIsStillRunning()
     {
         // The controller's probe answers only once the endpoint's has started: run one after the other, the
         // endpoint would never be probed and the agent never started.
@@ -1275,7 +1275,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task When_both_probes_fail_the_controllers_failure_is_reported()
+    public async Task WhenBothProbesFailTheControllersFailureIsReported()
     {
         // The endpoint fails first in time; the controller's failure is still the one named.
         _connectivity.Check("jenkins", 8443, Arg.Any<int>(), Arg.Any<CancellationToken>())
@@ -1311,7 +1311,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [InlineData("heapdumps/remoting.log", "heap-dump folder")]
     [InlineData("service/remoting.log", "service's own folder")]
     [InlineData("work/remoting/jarCache/remoting.log", "remoting's jar cache")]
-    public async Task A_remoting_log_among_files_the_service_manages_is_refused(string log, string named)
+    public async Task ARemotingLogAmongFilesTheServiceManagesIsRefused(string log, string named)
     {
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Remoting.LogFile = log);
@@ -1329,7 +1329,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Debug_mode_never_overwrites_a_remoting_log_at_the_generated_config_path()
+    public async Task DebugModeNeverOverwritesARemotingLogAtTheGeneratedConfigPath()
     {
         var path = Path.Combine(_dataDir, RemotingLog.DebugConfigFileName);
         File.WriteAllText(path, "previous run's log");
@@ -1351,7 +1351,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Debug_mode_creates_its_logging_config_afresh_rather_than_writing_into_a_planted_one()
+    public async Task DebugModeCreatesItsLoggingConfigAfreshRatherThanWritingIntoAPlantedOne()
     {
         // A file someone else left at the name keeps their ownership and DACL when written in place, and they could
         // then point a java.util.logging FileHandler anywhere the service account can write.
@@ -1374,7 +1374,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Debug_mode_replaces_a_link_at_the_generated_config_path_without_writing_through_it()
+    public async Task DebugModeReplacesALinkAtTheGeneratedConfigPathWithoutWritingThroughIt()
     {
         var target = Path.Combine(_dataDir, "elsewhere.properties");
         File.WriteAllText(target, "untouched");
@@ -1402,7 +1402,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_logging_config_another_user_owns_stops_the_service_before_the_agent_starts()
+    public async Task ALoggingConfigAnotherUserOwnsStopsTheServiceBeforeTheAgentStarts()
     {
         // A java.util.logging configuration picks the handlers and the files they write, as the service account.
         var path = Path.Combine(_dataDir, "logging.properties");
@@ -1428,7 +1428,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_logging_config_the_service_identity_owns_is_accepted()
+    public async Task ALoggingConfigTheServiceIdentityOwnsIsAccepted()
     {
         // The refusal side is the test above (it needs an elevated run to hand the file to another owner); this
         // pins that the operator's own file is not caught by ServiceFolderAcl.UntrustedOwnerProblem.
@@ -1449,7 +1449,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [InlineData("caf\u00e9.pem", "Off", false)]
     [InlineData("caf\u00e9.pem", "UTF-8", true)]
     [InlineData("ca.pem", "Off", true)]
-    public async Task A_ca_certificate_path_goes_through_the_argument_file_charset_check(string name, string encoding, bool starts)
+    public async Task ACaCertificatePathGoesThroughTheArgumentFileCharsetCheck(string name, string encoding, bool starts)
     {
         File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
         TestCertificates.WritePem(Path.Combine(_dataDir, name));
@@ -1478,7 +1478,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
     /// <summary>C9: Program already read and validated the file for the jar download; the worker must not read it again.</summary>
     [Fact]
-    public async Task A_ca_certificate_already_loaded_at_host_build_is_not_read_again()
+    public async Task ACaCertificateAlreadyLoadedAtHostBuildIsNotReadAgain()
     {
         File.WriteAllText(Path.Combine(_javaDir, "release"), "JAVA_VERSION=\"17.0.9\"\n");
         var path = Path.Combine(_dataDir, "ca.pem"); // deliberately never written: a second Load would throw
@@ -1495,7 +1495,7 @@ public sealed class SupervisionLoopTests : IDisposable
 
     /// <summary>C3: the old temp tree is moved aside before the agent starts and deleted once it is running.</summary>
     [Fact]
-    public async Task The_old_temp_tree_is_deleted_in_the_background_after_the_agent_starts()
+    public async Task TheOldTempTreeIsDeletedInTheBackgroundAfterTheAgentStarts()
     {
         var temp = Path.Combine(_dataDir, "temp");
         Directory.CreateDirectory(Path.Combine(temp, "left-by-an-earlier-run"));
@@ -1513,7 +1513,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_temp_folder_shared_with_the_work_directory_is_never_emptied()
+    public async Task ATempFolderSharedWithTheWorkDirectoryIsNeverEmptied()
     {
         var work = Path.Combine(_dataDir, DataPaths.WorkFolderName);
         Directory.CreateDirectory(work);
@@ -1536,7 +1536,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task An_idle_agent_is_restarted_onto_a_new_jar_without_counting_a_crash()
+    public async Task AnIdleAgentIsRestartedOntoANewJarWithoutCountingACrash()
     {
         var idle = new AgentTreeActivity(ProcessesStarted: 2, BuildProcessesRunning: 0);
         var first = new FakeAgentProcess { Activity = idle };
@@ -1567,7 +1567,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task An_agent_that_survives_the_jar_update_stop_is_not_relaunched_beside()
+    public async Task AnAgentThatSurvivesTheJarUpdateStopIsNotRelaunchedBeside()
     {
         var stuck = new FakeAgentProcess
         {
@@ -1605,7 +1605,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [InlineData(true, false, false)]  // a build process is running
     [InlineData(false, true, false)]  // JarUpdate:Enabled off
     [InlineData(false, false, true)]  // plain http controller (JENKINS-39237)
-    public async Task A_busy_agent_or_a_disabled_update_is_left_running(bool busy, bool disabled, bool http)
+    public async Task ABusyAgentOrADisabledUpdateIsLeftRunning(bool busy, bool disabled, bool http)
     {
         var first = new FakeAgentProcess
         {
@@ -1660,7 +1660,7 @@ public sealed class SupervisionLoopTests : IDisposable
         "sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target";
 
     [Fact]
-    public async Task Auto_trust_store_falls_back_to_the_account_store_when_the_machine_store_fails_trust()
+    public async Task AutoTrustStoreFallsBackToTheAccountStoreWhenTheMachineStoreFailsTrust()
     {
         var jdk = NewJdk("21.0.9");
         try
@@ -1704,7 +1704,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Auto_trust_store_does_not_fall_back_on_a_crash_without_a_trust_failure()
+    public async Task AutoTrustStoreDoesNotFallBackOnACrashWithoutATrustFailure()
     {
         var jdk = NewJdk("21.0.9");
         try
@@ -1732,7 +1732,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Auto_trust_store_restarts_a_fixed_transport_agent_that_retries_an_untrusted_handshake()
+    public async Task AutoTrustStoreRestartsAFixedTransportAgentThatRetriesAnUntrustedHandshake()
     {
         var jdk = NewJdk("17.0.17");
         try
@@ -1765,7 +1765,7 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Auto_trust_store_does_not_fall_back_when_Jvm_Arguments_set_the_trust_store()
+    public async Task AutoTrustStoreDoesNotFallBackWhenJvmArgumentsSetTheTrustStore()
     {
         var jdk = NewJdk("21.0.9");
         try

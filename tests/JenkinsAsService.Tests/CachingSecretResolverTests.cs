@@ -16,7 +16,7 @@ public class CachingSecretResolverTests
     };
 
     [Fact]
-    public void The_jar_client_and_the_worker_unprotect_a_password_once_between_them()
+    public void TheJarClientAndTheWorkerUnprotectAPasswordOnceBetweenThem()
     {
         _inner.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.HttpPassword).Returns("plain-http");
         var sut = new CachingSecretResolver(_inner);
@@ -29,7 +29,7 @@ public class CachingSecretResolverTests
     }
 
     [Fact]
-    public void A_failure_is_not_kept_so_every_caller_sees_it()
+    public void AFailureIsNotKeptSoEveryCallerSeesIt()
     {
         _inner.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword)
             .Throws(new InvalidOperationException("Proxy:Password could not be resolved"));
@@ -43,7 +43,7 @@ public class CachingSecretResolverTests
     }
 
     [Fact]
-    public void A_different_stored_value_or_scheme_is_resolved_on_its_own()
+    public void ADifferentStoredValueOrSchemeIsResolvedOnItsOwn()
     {
         _inner.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.HttpPassword)
             .Returns(call => "plain-" + call.Arg<ServiceSettings>().HttpAuth.Password);
@@ -58,7 +58,7 @@ public class CachingSecretResolverTests
     }
 
     [Fact]
-    public void Settings_that_share_a_stored_value_do_not_share_a_plaintext()
+    public void SettingsThatShareAStoredValueDoNotShareAPlaintext()
     {
         _inner.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.HttpPassword).Returns("plain-http");
         _inner.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("plain-proxy");

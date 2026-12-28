@@ -14,7 +14,7 @@ public class CliCommandsTests
     /// exactly that way for one commit.
     /// </summary>
     [Fact]
-    public void Every_command_type_is_dispatchable()
+    public void EveryCommandTypeIsDispatchable()
     {
         var declared = typeof(CliCommands).Assembly.GetTypes()
             .Where(t => t.IsClass && t.IsAbstract && t.IsSealed && t.Name.EndsWith("Command", StringComparison.Ordinal))
@@ -37,7 +37,7 @@ public class CliCommandsTests
     }
 
     [Fact]
-    public void The_msi_invoked_verbs_are_registered()
+    public void TheMsiInvokedVerbsAreRegistered()
     {
         // Named literally rather than through the constants: these strings are also authored in
         // Package.wxs, where a rename on this side alone would go unnoticed until an install failed.
@@ -47,19 +47,19 @@ public class CliCommandsTests
     }
 
     [Fact]
-    public void No_arguments_falls_through_to_service_mode()
+    public void NoArgumentsFallsThroughToServiceMode()
     {
         CliCommands.TryResolve([], out _).Should().BeFalse();
     }
 
     [Fact]
-    public void An_unknown_first_argument_falls_through_to_service_mode()
+    public void AnUnknownFirstArgumentFallsThroughToServiceMode()
     {
         CliCommands.TryResolve(["--not-a-verb"], out _).Should().BeFalse();
     }
 
     [Fact]
-    public void Verb_matching_is_case_sensitive()
+    public void VerbMatchingIsCaseSensitive()
     {
         // Ordinal by design: these are argv tokens from a custom-action command line, not user-facing text.
         CliCommands.TryResolve(["Purge"], out _).Should().BeFalse();

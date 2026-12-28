@@ -21,7 +21,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Prepare_creates_the_folder_under_the_data_directory()
+    public void PrepareCreatesTheFolderUnderTheDataDirectory()
     {
         var dir = HeapDumpDirectory.Prepare(_dataDir)!;
 
@@ -30,7 +30,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Prepare_refuses_a_linked_folder_and_leaves_its_target_alone()
+    public void PrepareRefusesALinkedFolderAndLeavesItsTargetAlone()
     {
         var target = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(_dataDir)!, "elsewhere")).FullName;
         var dump = Path.Combine(target, "java_pid1.hprof");
@@ -55,7 +55,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Prepare_turns_dumps_off_for_a_folder_another_user_owns()
+    public void PrepareTurnsDumpsOffForAFolderAnotherUserOwns()
     {
         // A local user who created the folder before the service first ran can re-grant itself access to whatever
         // lands there, whatever DACL the service sets: no dump (it holds the secret) may be written into it.
@@ -76,7 +76,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Prune_keeps_only_the_newest_dumps_and_leaves_other_files_alone()
+    public void PruneKeepsOnlyTheNewestDumpsAndLeavesOtherFilesAlone()
     {
         var dir = DataPaths.ResolveHeapDumpDirectory(_dataDir);
         var now = DateTime.UtcNow;
@@ -98,7 +98,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Clear_removes_every_dump_and_does_not_create_a_missing_folder()
+    public void ClearRemovesEveryDumpAndDoesNotCreateAMissingFolder()
     {
         var dir = DataPaths.ResolveHeapDumpDirectory(_dataDir);
         File.WriteAllText(Path.Combine(dir, "java_pid1.hprof"), "dump");
@@ -113,7 +113,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Prepare_applies_the_retention_cap()
+    public void PrepareAppliesTheRetentionCap()
     {
         var dir = DataPaths.ResolveHeapDumpDirectory(_dataDir);
         for (var i = 0; i < HeapDumpDirectory.RetainedDumps + 3; i++)
@@ -129,7 +129,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Prune_of_a_missing_folder_warns_instead_of_throwing()
+    public void PruneOfAMissingFolderWarnsInsteadOfThrowing()
     {
         var warnings = new List<string>();
 
@@ -141,7 +141,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
 
     [Fact]
     [SupportedOSPlatform("windows")]
-    public void Prepare_restricts_the_folder_like_the_secret_file()
+    public void PrepareRestrictsTheFolderLikeTheSecretFile()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -180,7 +180,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Uninstall_purge_removes_the_heap_dump_folder_with_its_dumps()
+    public void UninstallPurgeRemovesTheHeapDumpFolderWithItsDumps()
     {
         // The folder is inside the data directory, so the recursive purge is what removes it - including when it
         // carries its own protected DACL. This pins that it is not placed anywhere purge would miss.
@@ -197,7 +197,7 @@ public sealed class HeapDumpDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void A_file_with_the_folder_name_turns_dumps_off_instead_of_being_the_dump_path()
+    public void AFileWithTheFolderNameTurnsDumpsOffInsteadOfBeingTheDumpPath()
     {
         Directory.CreateDirectory(_dataDir);
         var file = DataPaths.HeapDumpFolderPath(_dataDir);

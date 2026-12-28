@@ -35,7 +35,6 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 | [15](#15-trivy-ds-0002-on-the-clusterfuzzlite-image) | Trivy `DS-0002` (no non-root `USER`) | `.clusterfuzzlite/Dockerfile` | [`.trivyignore.yaml`](.trivyignore.yaml) | 2027-12-28 (expires) | none |
 | [16](#16-semgrep-two-rules-without---strict) | Semgrep `--strict` | `yaml.github-actions.security.curl-eval.curl-eval` and `yaml.github-actions.security.gha-curl-pipe-shell.gha-curl-pipe-shell` (both still run, without `--strict`) | two `--exclude-rule` lines and a second scan step in [`.github/workflows/semgrep.yml`](.github/workflows/semgrep.yml) | when the rules skip steps that are not Bash | [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214) |
 | [17](#17-net-analyzers-ca5350-on-the-service-sid-derivation) | .NET analyzers `CA5350` (weak algorithm) | `SHA1.HashData` in `AccountSid.ComputeServiceSid` | `#pragma warning disable`/`restore` around that line, [`src/JenkinsAsService/AccountSid.cs`](src/JenkinsAsService/AccountSid.cs) | permanent (OS-defined algorithm) | [#210](https://github.com/EliorMachlev/JenkinsAsService/issues/210) |
-| [18](#18-net-analyzers-ca1707-on-the-test-names) | .NET analyzers `CA1707` (no underscores in names) | `tests/` | `dotnet_diagnostic.CA1707.severity = none` in [`.editorconfig`](.editorconfig) | permanent (naming convention) | [#211](https://github.com/EliorMachlev/JenkinsAsService/issues/211) |
 
 ### 1. Semgrep's pinned `mcp` and `wcmatch` advisories
 
@@ -171,16 +170,9 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 - **What exactly is excluded:** that one line, with a `#pragma` that is restored right after it. `Directory.Build.props` turns the rule on for every project, so any other SHA-1 use fails the build. A `#pragma` has no expiry.
 - **When it goes:** with #2: never, unless the SID is obtained from the OS instead of computed.
 
-### 18. .NET analyzers: CA1707 on the test names
-
-- **What the rule says:** names should not contain underscores.
-- **Why it's acceptable:** a test's name is a sentence, such as `A_rejected_value_is_never_echoed`, and the underscores keep it readable in the test report. Nothing calls a test by name. Microsoft's page for the rule says it is safe to suppress for test code.
-- **What exactly is excluded:** this one rule, for the C# files under `tests/`. That is wider than one finding: the rule had 1,451 when this was added, and every new test would add another. It stays on for the service. `.editorconfig` has no expiry.
-- **When it goes:** if the tests are ever renamed without underscores.
-
 ### Decided
 
-1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change. 10, 11 and 12 decided by the maintainer on 2026-12-22 (PR [#184](https://github.com/EliorMachlev/JenkinsAsService/pull/184), issue [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183)). 13 decided by the maintainer on 2026-12-27 (PR [#200](https://github.com/EliorMachlev/JenkinsAsService/pull/200)). 14 decided by the maintainer on 2026-12-27 (PR [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203)). 15 and 16 decided by the maintainer on 2026-12-28 (PR [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214)). 17 decided by the maintainer on 2026-12-28 (issue [#210](https://github.com/EliorMachlev/JenkinsAsService/issues/210)). 18 decided by the maintainer on 2026-12-28 (issue [#211](https://github.com/EliorMachlev/JenkinsAsService/issues/211)).
+1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change. 10, 11 and 12 decided by the maintainer on 2026-12-22 (PR [#184](https://github.com/EliorMachlev/JenkinsAsService/pull/184), issue [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183)). 13 decided by the maintainer on 2026-12-27 (PR [#200](https://github.com/EliorMachlev/JenkinsAsService/pull/200)). 14 decided by the maintainer on 2026-12-27 (PR [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203)). 15 and 16 decided by the maintainer on 2026-12-28 (PR [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214)). 17 decided by the maintainer on 2026-12-28 (issue [#210](https://github.com/EliorMachlev/JenkinsAsService/issues/210)).
 
 ## Not exceptions
 

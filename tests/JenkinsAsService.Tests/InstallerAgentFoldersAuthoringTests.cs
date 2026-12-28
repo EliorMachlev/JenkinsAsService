@@ -35,7 +35,7 @@ public class InstallerAgentFoldersAuthoringTests
         Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == Page).Elements(Wix + "Control").ToList();
 
     [Fact]
-    public void The_properties_are_secure_and_only_the_switch_has_a_default()
+    public void ThePropertiesAreSecureAndOnlyTheSwitchHasADefault()
     {
         var package = Package();
         foreach (var name in Properties)
@@ -54,7 +54,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced6_and_7_run_on_a_fresh_install_in_the_merge_chain()
+    public void WriteAdvanced6And7RunOnAFreshInstallInTheMergeChain()
     {
         var rows = Package().Descendants(Wix + "Custom").ToList();
         string? After(string action) => (string?)rows.Single(c => (string?)c.Attribute("Action") == action).Attribute("After");
@@ -70,7 +70,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void Every_property_is_quoted_on_its_command_line()
+    public void EveryPropertyIsQuotedOnItsCommandLine()
     {
         var commands = InstallerVerificationAuthoringTests.Command("WriteAdvanced6") + " " +
                        InstallerVerificationAuthoringTests.Command("WriteAdvanced7");
@@ -81,7 +81,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void The_command_lines_map_the_properties_to_the_settings()
+    public void TheCommandLinesMapThePropertiesToTheSettings()
     {
         var values = new Dictionary<string, string>
         {
@@ -109,7 +109,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void An_untouched_wizard_applies_nothing_and_leaves_the_box_off()
+    public void AnUntouchedWizardAppliesNothingAndLeavesTheBoxOff()
     {
         var six = Parse("WriteAdvanced6", new Dictionary<string, string>());
         six.Should().NotBeNull();
@@ -129,7 +129,7 @@ public class InstallerAgentFoldersAuthoringTests
     [InlineData("JENKINS_JAR_CACHE")]
     [InlineData("JENKINS_TEMP_DIR")]
     [InlineData("JENKINS_HOME_DIR")]
-    public void A_folder_with_a_quote_or_a_trailing_backslash_is_refused_at_launch(string property)
+    public void AFolderWithAQuoteOrATrailingBackslashIsRefusedAtLaunch(string property)
     {
         Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
             .Should().Contain(c => c.StartsWith("Installed OR NOT (", StringComparison.Ordinal)
@@ -138,7 +138,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void The_page_collects_every_property_inside_its_bounds()
+    public void ThePageCollectsEveryPropertyInsideItsBounds()
     {
         var controls = PageControls();
         foreach (var name in Properties.Where(n => n != "JENKINS_FAIL_IF_WORKDIR_MISSING"))
@@ -163,7 +163,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void The_tunnel_greys_out_and_is_cleared_for_the_WebSocket_method()
+    public void TheTunnelGreysOutAndIsClearedForTheWebSocketMethod()
     {
         const string webSocket = "JENKINS_METHOD = \"WebSocket\"";
         var tunnel = PageControls().Single(c => Id(c) == "TunnelEdit");
@@ -179,7 +179,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void The_page_sits_between_Agent_Network_and_the_confirm_page_on_a_fresh_install_only()
+    public void ThePageSitsBetweenAgentNetworkAndTheConfirmPageOnAFreshInstallOnly()
     {
         var ui = Dialogs();
         string?[] NextTargets(string dialog) => ui.Descendants(Wix + "Dialog").Single(d => Id(d) == dialog)
@@ -201,7 +201,7 @@ public class InstallerAgentFoldersAuthoringTests
     }
 
     [Fact]
-    public void The_bundle_forwards_all_seven()
+    public void TheBundleForwardsAllSeven()
     {
         var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
             .DescendantNodes().OfType<XProcessingInstruction>()

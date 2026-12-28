@@ -12,7 +12,7 @@ public class SecretResolverTests
     // ─── Unprotected ────────────────────────────────────────────────────
 
     [Fact]
-    public void Unprotected_returns_plaintext()
+    public void UnprotectedReturnsPlaintext()
     {
         var settings = new ServiceSettings
         {
@@ -25,7 +25,7 @@ public class SecretResolverTests
     // ─── DPAPI ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void Dpapi_decrypts_machine_scoped_secret()
+    public void DpapiDecryptsMachineScopedSecret()
     {
         const string plaintext = "dpapi-test-secret";
         var encrypted = ProtectedData.Protect(
@@ -41,7 +41,7 @@ public class SecretResolverTests
     }
 
     [Fact]
-    public void Dpapi_decrypts_user_scoped_secret()
+    public void DpapiDecryptsUserScopedSecret()
     {
         const string plaintext = "dpapi-user-secret";
         var encrypted = ProtectedData.Protect(
@@ -56,7 +56,7 @@ public class SecretResolverTests
     }
 
     [Fact]
-    public void Dpapi_throws_on_invalid_base64()
+    public void DpapiThrowsOnInvalidBase64()
     {
         var settings = new ServiceSettings
         {
@@ -72,7 +72,7 @@ public class SecretResolverTests
     // ─── Environment Variable ───────────────────────────────────────────
 
     [Fact]
-    public void EnvironmentVariable_throws_when_variable_missing()
+    public void EnvironmentVariableThrowsWhenVariableMissing()
     {
         var settings = new ServiceSettings
         {
@@ -90,7 +90,7 @@ public class SecretResolverTests
     // ─── Credential Manager ─────────────────────────────────────────────
 
     [Fact]
-    public void CredentialManager_throws_when_credential_missing()
+    public void CredentialManagerThrowsWhenCredentialMissing()
     {
         var settings = new ServiceSettings
         {
@@ -106,7 +106,7 @@ public class SecretResolverTests
     // ─── Empty secret ───────────────────────────────────────────────────
 
     [Fact]
-    public void Throws_when_AgentSecret_is_empty()
+    public void ThrowsWhenAgentSecretIsEmpty()
     {
         var settings = new ServiceSettings
         {

@@ -102,7 +102,7 @@ public class JarDownloadTrustHandshakeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task An_intermediate_ca_is_enough_of_an_anchor_for_a_real_handshake(bool serverSendsTheIntermediate)
+    public async Task AnIntermediateCaIsEnoughOfAnAnchorForARealHandshake(bool serverSendsTheIntermediate)
     {
         using var pki = CreatePki();
         using var anchor = X509CertificateLoader.LoadCertificate(pki.Intermediate.RawData);
@@ -125,7 +125,7 @@ public class JarDownloadTrustHandshakeTests
     }
 
     [Fact]
-    public async Task The_root_above_the_intermediate_works_as_the_anchor_too()
+    public async Task TheRootAboveTheIntermediateWorksAsTheAnchorToo()
     {
         using var pki = CreatePki();
         using var anchor = X509CertificateLoader.LoadCertificate(pki.Root.RawData);
@@ -144,7 +144,7 @@ public class JarDownloadTrustHandshakeTests
     }
 
     [Fact]
-    public async Task An_unrelated_ca_as_the_anchor_is_refused_by_the_real_handshake()
+    public async Task AnUnrelatedCaAsTheAnchorIsRefusedByTheRealHandshake()
     {
         using var pki = CreatePki();
         using var stranger = TestCertificates.SelfSignedCa("Some Other CA");

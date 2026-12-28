@@ -44,7 +44,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_gets_file_on_200_and_saves_etag()
+    public async Task DownloadGetsFileOn200AndSavesEtag()
     {
         var handler = new FakeHandler(_ =>
         {
@@ -67,7 +67,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_skips_write_on_304_when_hash_matches()
+    public async Task DownloadSkipsWriteOn304WhenHashMatches()
     {
         File.WriteAllText(ETagPath, ETagV1);
         File.WriteAllText(JarPath, "OLDJAR");
@@ -82,7 +82,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_redownloads_on_304_when_local_hash_mismatches()
+    public async Task DownloadRedownloadsOn304WhenLocalHashMismatches()
     {
         // Cached jar was tampered/corrupted after we recorded its hash: on-disk bytes no longer match.
         File.WriteAllText(ETagPath, ETagV1);
@@ -113,7 +113,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_redownloads_on_304_when_hash_file_is_missing()
+    public async Task DownloadRedownloadsOn304WhenHashFileIsMissing()
     {
         // Legacy/first-run state: a cached jar+validator with no recorded hash can't be verified, so re-fetch.
         File.WriteAllText(ETagPath, ETagV1);
@@ -134,7 +134,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_sends_if_none_match_when_etag_exists()
+    public async Task DownloadSendsIfNoneMatchWhenEtagExists()
     {
         // Both jar and validator must exist — a validator alone is treated as an orphaned state and ignored.
         File.WriteAllText(JarPath, "EXISTINGJAR");
@@ -158,7 +158,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_does_not_send_if_none_match_when_etag_exists_but_jar_is_missing()
+    public async Task DownloadDoesNotSendIfNoneMatchWhenEtagExistsButJarIsMissing()
     {
         // Orphan state: stale validator left on disk but the jar was deleted.
         // Without this guard, an If-None-Match would be sent → server returns 304 → no jar downloaded → agent can't start.
@@ -185,7 +185,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_deletes_both_sidecars_on_200_with_neither_etag_nor_last_modified()
+    public async Task DownloadDeletesBothSidecarsOn200WithNeitherEtagNorLastModified()
     {
         File.WriteAllText(ETagPath, "\"stale\"");
         File.WriteAllText(ModifiedPath, LastModified);
@@ -207,7 +207,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     // — observed on a live one — the ETag-only cache never populated: every start re-downloaded the full
     // jar, and the missing-validator branch deleted the sidecar, making the miss permanent.
     [Fact]
-    public async Task Download_stores_last_modified_when_the_server_sends_no_etag()
+    public async Task DownloadStoresLastModifiedWhenTheServerSendsNoEtag()
     {
         var handler = new FakeHandler(_ => JarResponseWithLastModified("JARBYTES"));
 
@@ -219,7 +219,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_reuses_the_cached_jar_when_last_modified_and_size_are_unchanged()
+    public async Task DownloadReusesTheCachedJarWhenLastModifiedAndSizeAreUnchanged()
     {
         File.WriteAllText(ModifiedPath, LastModified);
         File.WriteAllText(JarPath, "CACHEDJAR");
@@ -250,7 +250,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     [InlineData("Fri, 01 Aug 2025 00:00:00 GMT", "NEWJAR")]  // older date
     [InlineData("Sun, 09 Aug 2026 00:00:00 GMT", "NEWJAR")]  // newer date
     [InlineData(LastModified, "NEWJAR-BIGGER")]              // same date, different size
-    public async Task Download_replaces_the_cached_jar_when_the_server_jar_differs_in_either_direction(
+    public async Task DownloadReplacesTheCachedJarWhenTheServerJarDiffersInEitherDirection(
         string serverLastModified, string serverJar)
     {
         File.WriteAllText(ModifiedPath, LastModified);
@@ -284,7 +284,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     [InlineData(LastModified, "OLDJAR", false)]
     [InlineData("Fri, 01 Aug 2025 00:00:00 GMT", "OLDJAR", true)]
     [InlineData(LastModified, "NEWJAR-BIGGER", true)]
-    public async Task IsUpdateAvailable_compares_last_modified_and_size_without_downloading(
+    public async Task IsUpdateAvailableComparesLastModifiedAndSizeWithoutDownloading(
         string serverLastModified, string serverJar, bool expected)
     {
         File.WriteAllText(ModifiedPath, LastModified);
@@ -311,7 +311,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task IsUpdateAvailable_replays_the_etag(bool serverHasSameJar, bool expected)
+    public async Task IsUpdateAvailableReplaysTheEtag(bool serverHasSameJar, bool expected)
     {
         File.WriteAllText(ETagPath, ETagV1);
         File.WriteAllText(JarPath, "OLDJAR");
@@ -338,7 +338,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task IsUpdateAvailable_is_false_without_a_cached_jar_and_sends_nothing()
+    public async Task IsUpdateAvailableIsFalseWithoutACachedJarAndSendsNothing()
     {
         File.WriteAllText(ModifiedPath, LastModified);
         var requests = 0;
@@ -355,7 +355,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_redownloads_when_last_modified_matches_but_the_cached_jar_fails_its_hash()
+    public async Task DownloadRedownloadsWhenLastModifiedMatchesButTheCachedJarFailsItsHash()
     {
         File.WriteAllText(ModifiedPath, LastModified);
         File.WriteAllText(JarPath, "TAMPERED");
@@ -375,7 +375,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_prefers_etag_when_the_server_sends_both_validators()
+    public async Task DownloadPrefersEtagWhenTheServerSendsBothValidators()
     {
         var handler = new FakeHandler(_ =>
         {
@@ -391,7 +391,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_reuses_an_etag_sidecar_written_by_an_earlier_version()
+    public async Task DownloadReusesAnEtagSidecarWrittenByAnEarlierVersion()
     {
         // The ETag-sidecar predates the Modified-sidecar and its contents are unchanged, so an in-place
         // upgrade must keep using it rather than discarding a still-valid cache and re-downloading.
@@ -415,7 +415,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_removes_the_etag_sidecar_when_it_switches_to_last_modified()
+    public async Task DownloadRemovesTheEtagSidecarWhenItSwitchesToLastModified()
     {
         // A controller that stops sending ETags (upgrade, reverse proxy change) must not leave its old ETag
         // on disk: two tokens for one jar is a disagreement waiting to be resolved the wrong way.
@@ -430,7 +430,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_removes_the_modified_sidecar_when_it_switches_to_an_etag()
+    public async Task DownloadRemovesTheModifiedSidecarWhenItSwitchesToAnEtag()
     {
         // The mirror image: a controller that starts offering ETags. Without this the stale Modified-sidecar
         // would still be there, and the ETag-first read order is the only thing keeping it from being used.
@@ -463,7 +463,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_throws_on_500_and_leaves_previous_jar_and_etag_intact()
+    public async Task DownloadThrowsOn500AndLeavesPreviousJarAndEtagIntact()
     {
         File.WriteAllText(JarPath, "GOODJAR");
         File.WriteAllText(ETagPath, ETagV1);
@@ -479,7 +479,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_mid_stream_failure_does_not_corrupt_the_existing_jar()
+    public async Task DownloadMidStreamFailureDoesNotCorruptTheExistingJar()
     {
         // A jar the JVM has been launching happily is already on disk.
         File.WriteAllText(JarPath, "GOODJAR");
@@ -502,7 +502,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_is_not_blocked_by_a_folder_at_the_old_temp_name_and_removes_stale_partials()
+    public async Task DownloadIsNotBlockedByAFolderAtTheOldTempNameAndRemovesStalePartials()
     {
         // Earlier versions streamed into a fixed agent.jar.tmp: a folder planted at that name failed every start.
         Directory.CreateDirectory(JarPath + ".tmp");
@@ -523,7 +523,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_that_stalls_mid_body_fails_as_a_timeout_and_leaves_no_partial_jar()
+    public async Task DownloadThatStallsMidBodyFailsAsATimeoutAndLeavesNoPartialJar()
     {
         var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -540,7 +540,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_that_trickles_past_the_overall_limit_fails_as_a_timeout()
+    public async Task DownloadThatTricklesPastTheOverallLimitFailsAsATimeout()
     {
         // Every chunk arrives well inside the idle limit, so only the overall limit can end it.
         var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
@@ -560,7 +560,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_stalled_mid_body_still_ends_as_a_cancellation_when_the_service_stops()
+    public async Task DownloadStalledMidBodyStillEndsAsACancellationWhenTheServiceStops()
     {
         var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -672,7 +672,7 @@ public sealed class HttpJarDownloaderTests : IDisposable
     [InlineData("https://ci.example.com/jenkins", "https://ci.example.com/jenkins/jnlpJars/agent.jar")]
     [InlineData("https://ci.example.com/jenkins/", "https://ci.example.com/jenkins/jnlpJars/agent.jar")]
     [InlineData("https://ci.example.com/a/b", "https://ci.example.com/a/b/jnlpJars/agent.jar")]
-    public void The_jar_is_downloaded_under_the_controller_context_path(string url, string expected)
+    public void TheJarIsDownloadedUnderTheControllerContextPath(string url, string expected)
     {
         HttpJarDownloader.BuildJarUri(new Uri(url)).AbsoluteUri.Should().Be(expected);
     }

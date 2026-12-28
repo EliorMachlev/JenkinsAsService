@@ -12,7 +12,7 @@ public sealed class AgentJarUpdateTests
     private static AgentJarUpdate Schedule() => new(TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(30), T0);
 
     [Fact]
-    public void Checks_once_per_interval_from_the_agent_start()
+    public void ChecksOncePerIntervalFromTheAgentStart()
     {
         var update = Schedule();
 
@@ -25,7 +25,7 @@ public sealed class AgentJarUpdateTests
     }
 
     [Fact]
-    public void Stops_checking_once_a_new_jar_is_waiting()
+    public void StopsCheckingOnceANewJarIsWaiting()
     {
         var update = Schedule();
         update.CheckCompleted(T0.AddMinutes(15), newJarAvailable: true);
@@ -35,7 +35,7 @@ public sealed class AgentJarUpdateTests
     }
 
     [Fact]
-    public void Applies_only_after_the_whole_idle_window()
+    public void AppliesOnlyAfterTheWholeIdleWindow()
     {
         var update = Schedule();
         update.Observe(Idle, T0);
@@ -49,7 +49,7 @@ public sealed class AgentJarUpdateTests
     }
 
     [Fact]
-    public void Never_applies_without_a_new_jar()
+    public void NeverAppliesWithoutANewJar()
     {
         var update = Schedule();
         update.Observe(Idle, T0);
@@ -59,7 +59,7 @@ public sealed class AgentJarUpdateTests
     }
 
     [Fact]
-    public void A_running_build_process_restarts_the_idle_window()
+    public void ARunningBuildProcessRestartsTheIdleWindow()
     {
         var update = Schedule();
         update.CheckCompleted(T0, newJarAvailable: true);
@@ -73,7 +73,7 @@ public sealed class AgentJarUpdateTests
     }
 
     [Fact]
-    public void A_build_process_that_started_and_ended_between_samples_restarts_the_idle_window()
+    public void ABuildProcessThatStartedAndEndedBetweenSamplesRestartsTheIdleWindow()
     {
         var update = Schedule();
         update.CheckCompleted(T0, newJarAvailable: true);
@@ -87,7 +87,7 @@ public sealed class AgentJarUpdateTests
     }
 
     [Fact]
-    public void An_unobservable_tree_counts_as_busy()
+    public void AnUnobservableTreeCountsAsBusy()
     {
         var update = Schedule();
         update.CheckCompleted(T0, newJarAvailable: true);
@@ -103,7 +103,7 @@ public sealed class AgentJarUpdateTests
     [InlineData("1m", true, true)]
     [InlineData("7d", true, true)]
     [InlineData("10081m", false, false)]
-    public void Validates_the_durations(string text, bool validInterval, bool validIdle)
+    public void ValidatesTheDurations(string text, bool validInterval, bool validIdle)
     {
         Duration.TryParse(text, out var value).Should().BeTrue();
         AgentJarUpdate.IsValidCheckInterval(value).Should().Be(validInterval);
@@ -111,6 +111,6 @@ public sealed class AgentJarUpdateTests
     }
 
     [Fact]
-    public void A_negative_idle_is_refused() =>
+    public void ANegativeIdleIsRefused() =>
         AgentJarUpdate.IsValidIdle(Duration.FromMinutes(-1)).Should().BeFalse();
 }

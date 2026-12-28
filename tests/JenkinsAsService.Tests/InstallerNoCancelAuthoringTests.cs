@@ -23,7 +23,7 @@ public class InstallerNoCancelAuthoringTests
         dialog.Elements(Wix + "Control").Single(c => Attr(c, "Id") == id);
 
     [Fact]
-    public void The_stock_progress_page_is_replaced_in_the_same_slot()
+    public void TheStockProgressPageIsReplacedInTheSameSlot()
     {
         var shows = Dialogs().Descendants(Wix + "InstallUISequence").Elements(Wix + "Show").ToList();
 
@@ -40,7 +40,7 @@ public class InstallerNoCancelAuthoringTests
     }
 
     [Fact]
-    public void The_progress_page_cannot_reach_the_cancel_dialog()
+    public void TheProgressPageCannotReachTheCancelDialog()
     {
         var page = Dialog(Dialogs(), "InstallProgressDlg");
         Attr(page, "Modeless").Should().Be("yes");
@@ -64,7 +64,7 @@ public class InstallerNoCancelAuthoringTests
     }
 
     [Fact]
-    public void The_no_cancel_dialog_only_returns()
+    public void TheNoCancelDialogOnlyReturns()
     {
         var dialog = Dialog(Dialogs(), "NoCancelDlg");
         var publishes = dialog.Descendants(Wix + "Publish").ToList();
@@ -77,7 +77,7 @@ public class InstallerNoCancelAuthoringTests
     }
 
     [Fact]
-    public void The_warning_page_says_setup_cannot_be_cancelled_and_may_leave_files_behind()
+    public void TheWarningPageSaysSetupCannotBeCancelledAndMayLeaveFilesBehind()
     {
         var text = string.Join(" ", Dialog(Dialogs(), "BeforeStartDlg").Elements(Wix + "Control")
             .Where(c => Attr(c, "Type") == "Text").Select(c => Attr(c, "Text")));
@@ -87,7 +87,7 @@ public class InstallerNoCancelAuthoringTests
     }
 
     [Fact]
-    public void Every_wizard_path_to_the_confirm_page_goes_through_the_warning_page()
+    public void EveryWizardPathToTheConfirmPageGoesThroughTheWarningPage()
     {
         var ui = Dialogs();
 
@@ -113,7 +113,7 @@ public class InstallerNoCancelAuthoringTests
     }
 
     [Fact]
-    public void The_bundle_progress_page_has_no_cancel_button()
+    public void TheBundleProgressPageHasNoCancelButton()
     {
         XNamespace bal = "http://wixtoolset.org/schemas/v4/wxs/bal";
         XNamespace thm = "http://wixtoolset.org/schemas/v4/thmutil";
@@ -132,7 +132,7 @@ public class InstallerNoCancelAuthoringTests
     }
 
     [Fact]
-    public void The_warning_page_goes_back_to_the_page_each_path_came_from()
+    public void TheWarningPageGoesBackToThePageEachPathCameFrom()
     {
         var back = Control(Dialog(Dialogs(), "BeforeStartDlg"), "Back").Elements(Wix + "Publish")
             .ToDictionary(p => Attr(p, "Value")!, p => Attr(p, "Condition"));

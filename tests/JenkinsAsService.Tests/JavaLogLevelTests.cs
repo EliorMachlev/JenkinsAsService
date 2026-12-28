@@ -30,7 +30,7 @@ public class JavaLogLevelTests
     [InlineData("FINE: Frame sent", "Debug", "Frame sent")]
     [InlineData("FINER: Detail", "Debug", "Detail")]
     [InlineData("FINEST: More detail", "Debug", "More detail")]
-    public void A_level_prefix_in_any_translated_locale_is_recognised(string line, string severity, string message)
+    public void ALevelPrefixInAnyTranslatedLocaleIsRecognised(string line, string severity, string message)
     {
         JavaLogLevel.TryParse(line, out var parsed, out var text).Should().BeTrue();
 
@@ -44,7 +44,7 @@ public class JavaLogLevelTests
     [InlineData("SEVERE:no space after the colon")]
     [InlineData("  SEVERE: indented")]
     [InlineData("\tat hudson.remoting.Engine.run(Engine.java:1)")]
-    public void Anything_else_has_no_level(string line)
+    public void AnythingElseHasNoLevel(string line)
     {
         JavaLogLevel.TryParse(line, out _, out _).Should().BeFalse();
     }

@@ -20,7 +20,7 @@ public class DataFolderOverInstallFolderTests
     [InlineData("/srv/jas/data", "/srv/jas", false)]   // inside the install folder: Modify reaches only the data
     [InlineData("/srv/jasdata", "/srv/jas", false)]    // a sibling sharing a prefix
     [InlineData("/data", "/srv/jas", false)]
-    public void A_data_folder_at_or_above_the_install_folder_is_refused(string data, string install, bool refused)
+    public void ADataFolderAtOrAboveTheInstallFolderIsRefused(string data, string install, bool refused)
     {
         (DataPaths.InstallFolderOverlap(data, install) is not null).Should().Be(refused);
     }
@@ -33,7 +33,7 @@ public class DataFolderOverInstallFolderTests
     [InlineData(@"D:\Jenkins\data\", @"D:\Jenkins\", "", false)]
     [InlineData(@"D:\Jen\", @"D:\Jenkins\", "", false)]
     [InlineData(@"C:\Program Files\Jenkins\", @"C:\Program Files\Jenkins\", "ALL", false)] // uninstall
-    public void The_installer_gate_fires_in_both_sequences_after_the_folders_resolve(
+    public void TheInstallerGateFiresInBothSequencesAfterTheFoldersResolve(
         string dataFolder, string installFolder, string remove, bool fires)
     {
         var location = RepoFiles.Installer("InstallLocation.wxs");

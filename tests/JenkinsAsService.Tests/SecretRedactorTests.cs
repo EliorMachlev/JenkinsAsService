@@ -13,7 +13,7 @@ public class SecretRedactorTests
     private const string Secret = "s3cr3t/value+with=specials";
 
     [Fact]
-    public void No_patterns_for_an_absent_secret()
+    public void NoPatternsForAnAbsentSecret()
     {
         // Callers pass the resolved secret straight in; an empty one must not produce a pattern that
         // matches everything.
@@ -22,13 +22,13 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void Redact_is_a_no_op_without_patterns()
+    public void RedactIsANoOpWithoutPatterns()
     {
         SecretRedactor.Redact("nothing to hide", []).Should().Be("nothing to hide");
     }
 
     [Fact]
-    public void The_plain_secret_is_redacted()
+    public void ThePlainSecretIsRedacted()
     {
         var line = SecretRedactor.Redact($"SEVERE: bad secret {Secret} rejected", SecretRedactor.BuildPatterns(Secret));
 
@@ -36,7 +36,7 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void The_url_encoded_secret_is_redacted()
+    public void TheUrlEncodedSecretIsRedacted()
     {
         // The secret travels in a URL/form body, so the controller can echo it percent-encoded.
         var encoded = Uri.EscapeDataString(Secret);
@@ -48,7 +48,7 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void The_xml_escaped_secret_is_redacted()
+    public void TheXmlEscapedSecretIsRedacted()
     {
         const string xmlish = "a&b<c>d";
         var escaped = "a&amp;b&lt;c&gt;d";
@@ -59,7 +59,7 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void The_base64_secret_is_redacted()
+    public void TheBase64SecretIsRedacted()
     {
         var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Secret));
 
@@ -69,7 +69,7 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void Every_occurrence_on_a_line_is_replaced()
+    public void EveryOccurrenceOnALineIsReplaced()
     {
         var line = SecretRedactor.Redact($"{Secret} then {Secret}", SecretRedactor.BuildPatterns(Secret));
 
@@ -78,7 +78,7 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void Longest_patterns_are_applied_first()
+    public void LongestPatternsAreAppliedFirst()
     {
         // A secret with no special characters URL-encodes to itself, so the pattern set collapses to the
         // distinct forms only — and the longer Base64 form must not be left half-scrubbed by the shorter one.
@@ -89,7 +89,7 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void Redaction_is_case_sensitive()
+    public void RedactionIsCaseSensitive()
     {
         // A secret is case-sensitive; scrubbing case-insensitively would mangle unrelated text.
         var line = SecretRedactor.Redact("PLAINSECRET is a different value", SecretRedactor.BuildPatterns("plainsecret"));

@@ -36,7 +36,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void A_recorded_agent_still_running_is_killed_through_the_handle_it_was_checked_on()
+    public void ARecordedAgentStillRunningIsKilledThroughTheHandleItWasCheckedOn()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -59,7 +59,7 @@ public sealed class AgentPidFileTests
     [Theory]
     [InlineData("other", 0)] // PID reused by another image
     [InlineData("java", 1)]  // PID reused by a later java
-    public void A_reused_pid_is_never_killed(string name, int laterTicks)
+    public void AReusedPidIsNeverKilled(string name, int laterTicks)
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -72,7 +72,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void A_gone_process_or_no_record_kills_nothing()
+    public void AGoneProcessOrNoRecordKillsNothing()
     {
         using var dir = new TempDirectory();
         var process = new FakeLeftover(Agent);
@@ -92,7 +92,7 @@ public sealed class AgentPidFileTests
     [InlineData("-1\njava\n5")]
     [InlineData("4242\n\n5")]
     [InlineData("4242\njava\n99999999999999999999")]
-    public void A_corrupt_record_is_dropped_without_killing(string text)
+    public void ACorruptRecordIsDroppedWithoutKilling(string text)
     {
         using var dir = new TempDirectory();
         Directory.CreateDirectory(DataPaths.ServiceFolderPath(dir));
@@ -106,7 +106,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void A_failed_kill_keeps_the_record_and_refuses_the_start()
+    public void AFailedKillKeepsTheRecordAndRefusesTheStart()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -119,7 +119,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void An_agent_still_running_after_the_kill_refuses_the_start()
+    public void AnAgentStillRunningAfterTheKillRefusesTheStart()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -131,7 +131,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void A_running_agent_this_account_cannot_open_keeps_the_record_and_refuses_the_start()
+    public void ARunningAgentThisAccountCannotOpenKeepsTheRecordAndRefusesTheStart()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -146,7 +146,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void The_agent_confirmed_by_identity_but_not_held_open_is_not_killed_and_refuses_the_start()
+    public void TheAgentConfirmedByIdentityButNotHeldOpenIsNotKilledAndRefusesTheStart()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -160,7 +160,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void A_java_process_not_held_open_whose_start_time_differs_drops_the_record()
+    public void AJavaProcessNotHeldOpenWhoseStartTimeDiffersDropsTheRecord()
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -175,7 +175,7 @@ public sealed class AgentPidFileTests
     [Theory]
     [InlineData("svchost")] // the PID now belongs to another image
     [InlineData(null)] // exited while being looked at
-    public void An_unreadable_process_that_is_not_the_agent_drops_the_record(string? name)
+    public void AnUnreadableProcessThatIsNotTheAgentDropsTheRecord(string? name)
     {
         using var dir = new TempDirectory();
         AgentPidFile.Write(dir, Agent, _ => { });
@@ -189,13 +189,13 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void The_record_round_trips()
+    public void TheRecordRoundTrips()
     {
         AgentPidFile.Parse(AgentPidFile.Format(Agent)).Should().Be(Agent);
     }
 
     [Fact]
-    public void The_identity_of_this_process_matches_a_fresh_lookup()
+    public void TheIdentityOfThisProcessMatchesAFreshLookup()
     {
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         var identity = AgentPidFile.IdentityOf(self);
@@ -205,7 +205,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void The_record_is_written_whole_into_the_service_only_folder()
+    public void TheRecordIsWrittenWholeIntoTheServiceOnlyFolder()
     {
         using var dir = new TempDirectory();
         var later = Agent with { Id = 5151 };
@@ -222,7 +222,7 @@ public sealed class AgentPidFileTests
     }
 
     [Fact]
-    public void A_service_folder_that_is_a_link_is_neither_written_nor_read()
+    public void AServiceFolderThatIsALinkIsNeitherWrittenNorRead()
     {
         using var dir = new TempDirectory();
         using var elsewhere = new TempDirectory();

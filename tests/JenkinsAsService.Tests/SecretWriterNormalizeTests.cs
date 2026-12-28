@@ -14,7 +14,7 @@ public sealed class SecretWriterNormalizeTests : IDisposable
     private JsonElement Root() => JsonDocument.Parse(File.ReadAllText(ConfigPath)).RootElement;
 
     [Fact]
-    public void A_version_1_file_is_rewritten_as_version_2_keeping_the_secret()
+    public void AVersion1FileIsRewrittenAsVersion2KeepingTheSecret()
     {
         File.WriteAllText(ConfigPath, """{"Jenkins":{"Secret":{"Value":"keep","Mode":"Tpm"}}}""");
 
@@ -29,7 +29,7 @@ public sealed class SecretWriterNormalizeTests : IDisposable
     }
 
     [Fact]
-    public void Prunes_unknown_keys()
+    public void PrunesUnknownKeys()
     {
         File.WriteAllText(ConfigPath, """{"Version":2,"Secret":"s","Proxy":{"LegacyFlag":true},"Serilog":{"X":1}}""");
 
@@ -41,7 +41,7 @@ public sealed class SecretWriterNormalizeTests : IDisposable
     }
 
     [Fact]
-    public void No_change_leaves_file_untouched()
+    public void NoChangeLeavesFileUntouched()
     {
         File.WriteAllText(ConfigPath, """{"Secret":"s"}""");
         SecretWriter.NormalizeConfig(_tempDir);
@@ -57,7 +57,7 @@ public sealed class SecretWriterNormalizeTests : IDisposable
     }
 
     [Fact]
-    public void A_missing_file_is_left_missing()
+    public void AMissingFileIsLeftMissing()
     {
         SecretWriter.NormalizeConfig(_tempDir).Should().Be((false, (IReadOnlyList<string>)[]));
         File.Exists(ConfigPath).Should().BeFalse();
@@ -65,7 +65,7 @@ public sealed class SecretWriterNormalizeTests : IDisposable
 
     /// <summary>A fresh write is sparse: every setting it does not set takes its release default (#190).</summary>
     [Fact]
-    public void A_fresh_write_holds_only_what_it_sets()
+    public void AFreshWriteHoldsOnlyWhatItSets()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
@@ -75,7 +75,7 @@ public sealed class SecretWriterNormalizeTests : IDisposable
     }
 
     [Fact]
-    public void A_mistyped_value_is_kept_as_written_not_replaced_by_its_default()
+    public void AMistypedValueIsKeptAsWrittenNotReplacedByItsDefault()
     {
         File.WriteAllText(ConfigPath, """{"Version":2,"Remoting":{"SocketTimeout":"soon","FailOnSocketTimeout":"true"}}""");
 

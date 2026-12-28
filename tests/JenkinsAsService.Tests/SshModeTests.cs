@@ -18,19 +18,19 @@ public sealed class SshModeTests : IDisposable
     // ─── Setting ─────────────────────────────────────────────────────────────
 
     [Fact]
-    public void Inbound_is_the_default_mode()
+    public void InboundIsTheDefaultMode()
     {
         new ServiceSettings().Mode.Should().Be(ConnectionMode.Inbound);
     }
 
     [Fact]
-    public void The_mode_binds_by_name()
+    public void TheModeBindsByName()
     {
         TestSettings.Bind("""{"Version":2,"Mode":"ssh"}""").Mode.Should().Be(ConnectionMode.Ssh);
     }
 
     [Fact]
-    public void The_shipped_config_names_the_default_mode()
+    public void TheShippedConfigNamesTheDefaultMode()
     {
         var shipped = Path.Join(AppContext.BaseDirectory, ConfigKeys.FileName);
 
@@ -41,7 +41,7 @@ public sealed class SshModeTests : IDisposable
     // ─── Validation ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void Ssh_mode_needs_no_url_or_secret()
+    public void SshModeNeedsNoUrlOrSecret()
     {
         var settings = new ServiceSettings { Mode = ConnectionMode.Ssh };
 
@@ -51,7 +51,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void Ssh_mode_ignores_stale_inbound_settings()
+    public void SshModeIgnoresStaleInboundSettings()
     {
         // Left over from an Inbound install: a URL without a port, a bad thumbprint and a bad heap size.
         var settings = new ServiceSettings
@@ -66,7 +66,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void Ssh_mode_still_checks_what_the_service_reads()
+    public void SshModeStillChecksWhatTheServiceReads()
     {
         var relativeDataDir = new ServiceSettings
         {
@@ -85,7 +85,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void Inbound_mode_still_needs_the_url()
+    public void InboundModeStillNeedsTheUrl()
     {
         var act = () => ServiceSettingsValidator.Validate(new ServiceSettings());
 
@@ -95,7 +95,7 @@ public sealed class SshModeTests : IDisposable
     // ─── Health worker ───────────────────────────────────────────────────────
 
     [Fact]
-    public void A_healthy_machine_is_logged_once()
+    public void AHealthyMachineIsLoggedOnce()
     {
         var java = JavaFolder();
         var (worker, logger, _) = Worker(new FakeProbe(SshServerState.Running), java);
@@ -108,7 +108,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void Each_sshd_change_is_logged_when_it_happens()
+    public void EachSshdChangeIsLoggedWhenItHappens()
     {
         var probe = new FakeProbe(SshServerState.Running);
         var (worker, logger, _) = Worker(probe, JavaFolder());
@@ -126,7 +126,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void Missing_java_is_reported_and_its_return_too()
+    public void MissingJavaIsReportedAndItsReturnToo()
     {
         var java = Path.Join(_tempDir, "jdk", "bin");
         Directory.CreateDirectory(java);
@@ -142,7 +142,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_check_that_throws_is_logged_and_the_worker_keeps_checking()
+    public void ACheckThatThrowsIsLoggedAndTheWorkerKeepsChecking()
     {
         // An access or I/O error in either check must not escape: an unhandled exception stops the service with no
         // SCM recovery.
@@ -165,7 +165,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void Java_found_only_through_JAVA_HOME_is_a_problem()
+    public void JavaFoundOnlyThroughJAVAHOMEIsAProblem()
     {
         var configured = Path.Join(_tempDir, "empty");
         Directory.CreateDirectory(configured);
@@ -177,7 +177,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void With_no_java_path_configured_java_through_JAVA_HOME_is_fine()
+    public void WithNoJavaPathConfiguredJavaThroughJAVAHOMEIsFine()
     {
         // With no JDK named, the controller's SSH session finds Java through the machine JAVA_HOME it also sees.
         var (worker, logger, _) = Worker(new FakeProbe(SshServerState.Running), "", javaHome: JavaFolder());
@@ -189,7 +189,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_refused_configuration_only_stops()
+    public async Task ARefusedConfigurationOnlyStops()
     {
         var status = new ServiceExitStatus();
         status.MarkFailed();
@@ -203,7 +203,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public async Task The_loop_checks_until_stopped()
+    public async Task TheLoopChecksUntilStopped()
     {
         var probe = new FakeProbe(SshServerState.Running);
         var (worker, _, lifetime) = Worker(probe, JavaFolder(), interval: TimeSpan.FromMilliseconds(10));
@@ -226,7 +226,7 @@ public sealed class SshModeTests : IDisposable
     [Theory]
     [InlineData("--connection-mode")]
     [InlineData("--cm")]
-    public void The_option_parses_into_the_merge_fields(string option)
+    public void TheOptionParsesIntoTheMergeFields(string option)
     {
         var state = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", option, "Ssh"]);
 
@@ -236,20 +236,20 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void An_unknown_mode_is_refused()
+    public void AnUnknownModeIsRefused()
     {
         UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--connection-mode", "Telnet"])
             .Should().BeNull();
     }
 
     [Fact]
-    public void The_option_is_in_the_usage_text()
+    public void TheOptionIsInTheUsageText()
     {
         UpdateSecretOptions.UsageText.Should().Contain("--cm, --connection-mode");
     }
 
     [Fact]
-    public void A_merge_switches_an_install_to_ssh_mode()
+    public void AMergeSwitchesAnInstallToSshMode()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
             """{"Version":2,"Mode":"Inbound","Url":"https://jenkins:8443","Secret":"s"}""");
@@ -265,7 +265,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_silent_ssh_write_needs_no_url_or_secret()
+    public void ASilentSshWriteNeedsNoUrlOrSecret()
     {
         // The installer's WriteConfig in Ssh mode: blank URL, secret and mode, as the MSI expands them.
         var code = UpdateSecretCommand.Run(
@@ -283,7 +283,7 @@ public sealed class SshModeTests : IDisposable
     [Theory]
     [InlineData("Dpapi", "dpapi:AQAA-stored-dpapi", "dpapi:AQAAblob")]
     [InlineData("EnvironmentVariable", "env:JENKINS_SECRET", "env:JENKINS_PROXY_PASSWORD")]
-    public void A_silent_ssh_write_keeps_the_stored_protection_and_secret(string mode, string stored, string password)
+    public void ASilentSshWriteKeepsTheStoredProtectionAndSecret(string mode, string stored, string password)
     {
         // A proxy password protected like the secret stays as it is: it is read back only when the mode changes.
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
@@ -303,7 +303,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_silent_ssh_write_checks_its_impersonation_inputs_before_writing()
+    public void ASilentSshWriteChecksItsImpersonationInputsBeforeWriting()
     {
         // Its protected values (a proxy password) are written as the --impersonate identity, so a run without one
         // fails instead of protecting them as the caller.
@@ -316,7 +316,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_silent_inbound_write_still_needs_a_url()
+    public void ASilentInboundWriteStillNeedsAUrl()
     {
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected"], _tempDir,
@@ -327,7 +327,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_silent_ssh_write_with_a_secret_still_needs_its_mode()
+    public void ASilentSshWriteWithASecretStillNeedsItsMode()
     {
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--cm", "Ssh", "--secret", "s"], _tempDir,
@@ -338,7 +338,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_silent_ssh_write_with_a_secret_needs_no_url()
+    public void ASilentSshWriteWithASecretNeedsNoUrl()
     {
         var code = UpdateSecretCommand.Run(
             [UpdateSecretCommand.Name, "--silent", "--cm", "Ssh", "--secret", "s", "--mode", "Unprotected"], _tempDir,
@@ -352,7 +352,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_back_to_inbound_is_refused_when_the_stored_settings_conflict()
+    public void AMergeBackToInboundIsRefusedWhenTheStoredSettingsConflict()
     {
         // Ssh mode ignored the tunnel/WebSocket pair; Inbound would refuse it at start.
         const string config =
@@ -368,7 +368,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_back_to_inbound_needs_a_stored_url_and_secret()
+    public void AMergeBackToInboundNeedsAStoredUrlAndSecret()
     {
         const string config = """{"Version":2,"Mode":"Ssh"}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
@@ -382,7 +382,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_back_to_inbound_judges_the_stored_remoting_arguments()
+    public void AMergeBackToInboundJudgesTheStoredRemotingArguments()
     {
         // Ssh start never judged Remoting:Arguments; Inbound start refuses a -internalDir remoting refuses.
         const string config =
@@ -413,7 +413,7 @@ public sealed class SshModeTests : IDisposable
     [InlineData("", "\"MaxHeap\":\"lots\"", "MaxHeap")]
     [InlineData("", "\"Encoding\":\"no such charset!\"", "Encoding")]
     [InlineData(",\"ControllerCertThumbprint\":\"xyz\"", "", "ControllerCertThumbprint")]
-    public void A_merge_back_to_inbound_runs_the_whole_start_up_validation(string connection, string agent, string setting)
+    public void AMergeBackToInboundRunsTheWholeStartUpValidation(string connection, string agent, string setting)
     {
         // Ssh start skipped these; the merge supplies the missing URL, so only the stored value can refuse it.
         var config = "{\"Version\":2,\"Mode\":\"Ssh\"" + connection + ",\"Secret\":\"s\",\"Jvm\":{"
@@ -441,7 +441,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void An_interactive_switch_to_inbound_prompts_for_the_url_before_judging()
+    public void AnInteractiveSwitchToInboundPromptsForTheUrlBeforeJudging()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), """{"Version":2,"Mode":"Ssh"}""");
 
@@ -454,7 +454,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void An_interactive_switch_to_inbound_still_refuses_a_stored_value()
+    public void AnInteractiveSwitchToInboundStillRefusesAStoredValue()
     {
         const string config = """{"Version":2,"Mode":"Ssh","Jvm":{"MaxHeap":"lots"}}""";
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir), config);
@@ -469,7 +469,7 @@ public sealed class SshModeTests : IDisposable
     [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 1)]
-    public void A_full_write_to_inbound_judges_the_thumbprint_it_writes(bool replaces, int expected)
+    public void AFullWriteToInboundJudgesTheThumbprintItWrites(bool replaces, int expected)
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
             """{"Version":2,"Mode":"Ssh","ControllerCertThumbprint":"xyz"}""");
@@ -481,7 +481,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_full_write_to_inbound_judges_the_agent_name_it_writes()
+    public void AFullWriteToInboundJudgesTheAgentNameItWrites()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
             """{"Version":2,"Mode":"Ssh","AgentName":"bad/name"}""");
@@ -495,7 +495,7 @@ public sealed class SshModeTests : IDisposable
     [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 1)]
-    public void A_merge_to_inbound_judges_the_agent_name_it_writes(bool replaces, int expected)
+    public void AMergeToInboundJudgesTheAgentNameItWrites(bool replaces, int expected)
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
             """{"Version":2,"Mode":"Ssh","Url":"https://jenkins:8443","AgentName":"bad/name","Secret":"s"}""");
@@ -511,7 +511,7 @@ public sealed class SshModeTests : IDisposable
     // With --url the start-up validation can run before the prompts: the stored invalid name must not refuse then.
     [InlineData("good-name\n", 0, true)]
     [InlineData("\n", 1, true)]
-    public void An_interactive_switch_to_inbound_judges_the_prompted_agent_name(string agentNameInput, int expected,
+    public void AnInteractiveSwitchToInboundJudgesThePromptedAgentName(string agentNameInput, int expected,
         bool urlGiven)
     {
         const string config = """{"Version":2,"Mode":"Ssh","AgentName":"bad/name"}""";
@@ -561,7 +561,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_that_stays_in_ssh_mode_ignores_stored_inbound_values()
+    public void AMergeThatStaysInSshModeIgnoresStoredInboundValues()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
             """{"Version":2,"Mode":"Ssh","Jvm":{"MaxHeap":"lots"}}""");
@@ -571,7 +571,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_back_to_inbound_accepts_the_url_it_supplies()
+    public void AMergeBackToInboundAcceptsTheUrlItSupplies()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
             """{"Version":2,"Mode":"Ssh","Secret":"s"}""");
@@ -587,7 +587,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_back_to_inbound_with_compatible_settings_is_written()
+    public void AMergeBackToInboundWithCompatibleSettingsIsWritten()
     {
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),
             """{"Version":2,"Mode":"Ssh","Url":"https://jenkins:8443","Secret":"s","Inbound":{"Method":"Https","Tunnel":"relay:50000"}}""");
@@ -602,7 +602,7 @@ public sealed class SshModeTests : IDisposable
     }
 
     [Fact]
-    public void An_upgrade_keeps_an_ssh_config_that_has_no_secret()
+    public void AnUpgradeKeepsAnSshConfigThatHasNoSecret()
     {
         // Without the mode, no secret means "repair-write from the arguments", which needs a URL and a secret.
         File.WriteAllText(SecretWriter.ConfigPath(_tempDir),

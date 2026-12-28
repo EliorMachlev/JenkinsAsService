@@ -42,7 +42,7 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
-    public void The_secret_goes_in_a_protected_file_never_on_the_command_line()
+    public void TheSecretGoesInAProtectedFileNeverOnTheCommandLine()
     {
         var psi = Create(viaFile: true).Build(ConnectionMethod.WebSocket);
 
@@ -58,7 +58,7 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
-    public void Http_credentials_go_only_to_a_direct_tcp_launch_and_only_in_a_file()
+    public void HttpCredentialsGoOnlyToADirectTcpLaunchAndOnlyInAFile()
     {
         var commandLine = Create(viaFile: true);
         var credentialsFile = Path.Join(_dataDir, AgentSecretFile.HttpCredentialsFileName);
@@ -74,7 +74,7 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
-    public void With_ViaFile_off_the_secret_is_the_argument_itself()
+    public void WithViaFileOffTheSecretIsTheArgumentItself()
     {
         var psi = Create(viaFile: false).Build(ConnectionMethod.WebSocket);
 
@@ -87,7 +87,7 @@ public sealed class AgentCommandLineTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void The_variable_holding_the_secret_never_reaches_the_agent(bool sanitize)
+    public void TheVariableHoldingTheSecretNeverReachesTheAgent(bool sanitize)
     {
         // The service inherits the machine variable its secret is stored in; the resolver reads it from the machine
         // store, so passing it on only hands the secret to every build step. Sanitization off used to do exactly that.
@@ -113,7 +113,7 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
-    public void RemoveSecretVariables_drops_every_protected_setting_variable_in_any_case()
+    public void RemoveSecretVariablesDropsEveryProtectedSettingVariableInAnyCase()
     {
         var settings = new ServiceSettings();
         settings.Secret = "env:" + SecretStoreNames.EnvironmentVariable;
@@ -135,7 +135,7 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
-    public void RemoveSecretVariables_leaves_the_environment_alone_in_other_modes()
+    public void RemoveSecretVariablesLeavesTheEnvironmentAloneInOtherModes()
     {
         // Outside env: the Secret value is the secret (or its ciphertext), never a variable name.
         var settings = new ServiceSettings();
@@ -152,7 +152,7 @@ public sealed class AgentCommandLineTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_bypassed_controller_host_reaches_the_agent_environment_even_when_sanitized(bool sanitize)
+    public void ABypassedControllerHostReachesTheAgentEnvironmentEvenWhenSanitized(bool sanitize)
     {
         var psi = Create(viaFile: true, noProxyHost: "Jenkins.example", sanitize: sanitize).Build(ConnectionMethod.WebSocket);
 
@@ -162,7 +162,7 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
-    public void Without_a_bypassed_controller_the_environment_is_left_alone()
+    public void WithoutABypassedControllerTheEnvironmentIsLeftAlone()
     {
         var inherited = Environment.GetEnvironmentVariable(AgentProxyJvmOptions.NoProxyVariable);
         var psi = Create(viaFile: true).Build(ConnectionMethod.WebSocket);
@@ -172,7 +172,7 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
-    public void SetNoProxy_folds_every_spelling_into_one_and_keeps_the_inherited_entries()
+    public void SetNoProxyFoldsEverySpellingIntoOneAndKeepsTheInheritedEntries()
     {
         var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
         {

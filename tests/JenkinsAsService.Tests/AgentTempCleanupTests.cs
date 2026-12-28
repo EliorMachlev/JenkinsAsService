@@ -36,7 +36,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Start_hands_the_agent_an_empty_temp_folder_and_defers_deleting_the_old_tree()
+    public void StartHandsTheAgentAnEmptyTempFolderAndDefersDeletingTheOldTree()
     {
         SeedOldTree();
         var resolver = Resolver();
@@ -50,7 +50,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task The_background_cleanup_deletes_the_moved_tree_and_the_folder_it_sits_in()
+    public async Task TheBackgroundCleanupDeletesTheMovedTreeAndTheFolderItSitsIn()
     {
         SeedOldTree();
         var resolver = Resolver();
@@ -63,7 +63,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task A_tree_a_crashed_run_left_aside_is_deleted_by_the_next_start()
+    public async Task ATreeACrashedRunLeftAsideIsDeletedByTheNextStart()
     {
         var leftover = Directory.CreateDirectory(Path.Join(_data, "temp.old-0a1b2c3d")).FullName;
         File.WriteAllText(Path.Join(leftover, "old.tmp"), "x");
@@ -76,7 +76,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task A_folder_that_only_looks_like_an_aside_folder_is_left_alone()
+    public async Task AFolderThatOnlyLooksLikeAnAsideFolderIsLeftAlone()
     {
         var other = Directory.CreateDirectory(Path.Join(_data, "temp.old-notes")).FullName; // not 8 hex digits
         File.WriteAllText(Path.Join(other, "keep.txt"), "x");
@@ -89,7 +89,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task A_link_named_like_an_aside_folder_is_unlinked_and_its_target_is_not_entered()
+    public async Task ALinkNamedLikeAnAsideFolderIsUnlinkedAndItsTargetIsNotEntered()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -120,7 +120,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task A_stop_request_ends_the_background_cleanup_without_throwing()
+    public async Task AStopRequestEndsTheBackgroundCleanupWithoutThrowing()
     {
         SeedOldTree();
         var resolver = Resolver();
@@ -134,7 +134,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public void A_temp_folder_that_cannot_be_moved_is_emptied_in_place_as_before()
+    public void ATempFolderThatCannotBeMovedIsEmptiedInPlaceAsBefore()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -152,7 +152,7 @@ public sealed class AgentTempCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Nothing_is_moved_when_the_folder_is_not_one_the_service_may_empty()
+    public void NothingIsMovedWhenTheFolderIsNotOneTheServiceMayEmpty()
     {
         // A temp folder outside the data directory is never cleaned (AgentDirectories.MayClean).
         var outside = Directory.CreateDirectory(Path.Join(Path.GetTempPath(), "JAS_OutsideTemp_" + Guid.NewGuid().ToString("N")[..8])).FullName;

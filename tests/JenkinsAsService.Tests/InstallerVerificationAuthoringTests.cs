@@ -21,7 +21,7 @@ public class InstallerVerificationAuthoringTests
     private const string SkipArg = "JasSkipVerificationArg";
 
     [Fact]
-    public void The_skip_property_is_a_secure_checkbox_property_with_no_default_and_no_restore()
+    public void TheSkipPropertyIsASecureCheckboxPropertyWithNoDefaultAndNoRestore()
     {
         var package = RepoFiles.Installer("Package.wxs");
 
@@ -33,7 +33,7 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
-    public void The_derived_argument_is_the_flag_only_for_exactly_true_and_is_computed_in_the_execute_sequence()
+    public void TheDerivedArgumentIsTheFlagOnlyForExactlyTrueAndIsComputedInTheExecuteSequence()
     {
         var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
             .Single(s => Id(s) == SkipArg && s.Attribute("Action") is null);
@@ -48,7 +48,7 @@ public class InstallerVerificationAuthoringTests
     [Theory]
     [InlineData("WriteConfig")]
     [InlineData("UpgradeConfig")]
-    public void The_custom_actions_that_write_a_url_carry_the_quoted_skip_argument(string action)
+    public void TheCustomActionsThatWriteAUrlCarryTheQuotedSkipArgument(string action)
     {
         Command(action).Should().Contain($"\"[{SkipArg}]\"");
     }
@@ -56,14 +56,14 @@ public class InstallerVerificationAuthoringTests
     [Theory]
     [InlineData("WriteConfig")]
     [InlineData("UpgradeConfig")]
-    public void The_custom_actions_that_can_write_a_full_config_carry_the_service_account(string action)
+    public void TheCustomActionsThatCanWriteAFullConfigCarryTheServiceAccount(string action)
     {
         // Without it the config DACL is not hardened and a Tpm key is not granted to the service account.
         Command(action).Should().Contain("--service-account \"[SERVICE_ACCOUNT]\"");
     }
 
     [Fact]
-    public void With_a_proxy_on_a_fresh_install_WriteConfig_defers_its_reachability_check_to_WriteNetwork1()
+    public void WithAProxyOnAFreshInstallWriteConfigDefersItsReachabilityCheckToWriteNetwork1()
     {
         // #112: WriteConfig runs before the proxy is written, so it cannot probe through it; WriteNetwork1 does.
         var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty")
@@ -92,7 +92,7 @@ public class InstallerVerificationAuthoringTests
     [Theory]
     [InlineData("", false)]
     [InlineData("--svs", true)]
-    public void WriteNetwork1_carries_its_own_quoted_skip_argument(string skipArg, bool skips)
+    public void WriteNetwork1CarriesItsOwnQuotedSkipArgument(string skipArg, bool skips)
     {
         const string networkSkipArg = "JasSkipNetworkVerificationArg";
         Command("WriteNetwork1").Should().Contain($"\"[{networkSkipArg}]\"")
@@ -108,7 +108,7 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
-    public void Every_custom_action_command_line_stays_within_the_msi_limit()
+    public void EveryCustomActionCommandLineStaysWithinTheMsiLimit()
     {
         foreach (var action in RepoFiles.Installer("Package.wxs").Descendants(Wix + "CustomAction").Where(c => c.Attribute("ExeCommand") is not null))
         {
@@ -123,7 +123,7 @@ public class InstallerVerificationAuthoringTests
 
     [Theory]
     [MemberData(nameof(UpdateSecretActions))]
-    public void Every_update_secret_command_line_parses_with_every_property_empty(string action)
+    public void EveryUpdateSecretCommandLineParsesWithEveryPropertyEmpty(string action)
     {
         // Nothing set at all - including JasSkipVerificationArg, which then arrives as "".
         var args = Split(Format(Command(action), _ => ""));
@@ -137,7 +137,7 @@ public class InstallerVerificationAuthoringTests
     [Theory]
     [InlineData("WriteConfig")]
     [InlineData("UpgradeConfig")]
-    public void With_the_box_ticked_the_command_line_skips_verification(string action)
+    public void WithTheBoxTickedTheCommandLineSkipsVerification(string action)
     {
         var values = new Dictionary<string, string>
         {
@@ -159,7 +159,7 @@ public class InstallerVerificationAuthoringTests
     [Theory]
     [InlineData("", false)]
     [InlineData("--svs", true)]
-    public void A_java_path_typed_with_a_trailing_backslash_neither_corrupts_nor_swallows_the_skip_flag(
+    public void AJavaPathTypedWithATrailingBackslashNeitherCorruptsNorSwallowsTheSkipFlag(
         string skipArg, bool skips)
     {
         // ...\" is a literal quote to the command-line parser, which update-secret repairs only when the path is
@@ -183,7 +183,7 @@ public class InstallerVerificationAuthoringTests
     private static readonly string[] FreshInstallWriters = ["WriteConfig", "WriteAdvanced3"];
 
     [Fact]
-    public void The_agent_name_still_reaches_the_config_on_a_fresh_install()
+    public void TheAgentNameStillReachesTheConfigOnAFreshInstall()
     {
         // It moved from WriteConfig to WriteAdvanced3 to make room under the 255-character limit; both run on
         // every fresh install, so it must be in exactly one of them.
@@ -197,7 +197,7 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
-    public void The_wizard_offers_the_box_on_Advanced_Options()
+    public void TheWizardOffersTheBoxOnAdvancedOptions()
     {
         var box = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg")
             .Elements(Wix + "Control").Single(c => (string?)c.Attribute("Property") == SkipProperty);
@@ -207,7 +207,7 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
-    public void The_java_path_prefill_is_the_bin_folder_of_JAVA_HOME()
+    public void TheJavaPathPrefillIsTheBinFolderOfJAVAHOME()
     {
         // A JDK root would now fail verification on every wizard install with JAVA_HOME set.
         var row = RepoFiles.Installer("Package.wxs").Descendants(Wix + "SetProperty").Single(s => Id(s) == "JENKINS_JAVA_PATH");
@@ -217,7 +217,7 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
-    public void The_bundle_forwards_the_skip_property()
+    public void TheBundleForwardsTheSkipProperty()
     {
         // MsiProperties.wxi generates every package's MsiProperty rows from this one list.
         var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs")).DescendantNodes()
@@ -229,7 +229,7 @@ public class InstallerVerificationAuthoringTests
     }
 
     [Fact]
-    public void Every_custom_action_that_carries_a_secret_hides_its_command_line_from_the_log()
+    public void EveryCustomActionThatCarriesASecretHidesItsCommandLineFromTheLog()
     {
         // A verbose MSI log (/l*v) records each deferred action's formatted target unless HideTarget is set;
         // the property's Hidden flag does not reach that line. Any command line with the agent secret or a

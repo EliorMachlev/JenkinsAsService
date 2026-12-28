@@ -14,7 +14,7 @@ public sealed class DirectoryGuardTests : IDisposable
     public void Dispose() => _temp.Dispose();
 
     [Fact]
-    public void An_open_guard_stops_the_folder_being_renamed_or_replaced()
+    public void AnOpenGuardStopsTheFolderBeingRenamedOrReplaced()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -40,7 +40,7 @@ public sealed class DirectoryGuardTests : IDisposable
     }
 
     [Fact]
-    public void A_junction_is_reported_as_a_link_and_its_target_is_not_opened()
+    public void AJunctionIsReportedAsALinkAndItsTargetIsNotOpened()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -74,7 +74,7 @@ public sealed class DirectoryGuardTests : IDisposable
     }
 
     [Fact]
-    public void A_missing_folder_is_null_rather_than_an_exception()
+    public void AMissingFolderIsNullRatherThanAnException()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -85,7 +85,7 @@ public sealed class DirectoryGuardTests : IDisposable
     }
 
     [Fact]
-    public void OpenEntry_holds_a_file_another_process_is_writing_and_pins_its_name()
+    public void OpenEntryHoldsAFileAnotherProcessIsWritingAndPinsItsName()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -108,7 +108,7 @@ public sealed class DirectoryGuardTests : IDisposable
     }
 
     [Fact]
-    public void OpenEntry_reports_the_real_path_below_a_junction()
+    public void OpenEntryReportsTheRealPathBelowAJunction()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -139,7 +139,7 @@ public sealed class DirectoryGuardTests : IDisposable
     }
 
     [Fact]
-    public void OpenEntry_tells_a_folder_from_a_file_and_is_null_for_a_missing_entry()
+    public void OpenEntryTellsAFolderFromAFileAndIsNullForAMissingEntry()
     {
         var folder = Directory.CreateDirectory(Path.Join(_temp, "folder")).FullName;
         var file = Path.Join(_temp, "file.txt");

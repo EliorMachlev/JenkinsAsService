@@ -28,7 +28,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_gives_the_account_modify_access()
+    public void GrantGivesTheAccountModifyAccess()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -51,7 +51,7 @@ public class DataDirectoryAclTests : IDisposable
     /// inherited, that let them plant a jarCache jar or the download's staging file (A2).
     /// </summary>
     [Fact]
-    public void Grant_protects_the_DACL_from_the_parent_and_leaves_no_Users_access()
+    public void GrantProtectsTheDACLFromTheParentAndLeavesNoUsersAccess()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -80,7 +80,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_propagates_to_existing_children_that_inherit()
+    public void GrantPropagatesToExistingChildrenThatInherit()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -107,7 +107,7 @@ public class DataDirectoryAclTests : IDisposable
     /// <c>agent\</c> or <c>work\remoting\jarCache</c> and granted themselves access) survives propagation.
     /// </summary>
     [Fact]
-    public void Grant_strips_explicit_foreign_ACEs_from_existing_children()
+    public void GrantStripsExplicitForeignACEsFromExistingChildren()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -130,7 +130,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_strips_foreign_ACEs_from_a_child_that_blocks_inheritance()
+    public void GrantStripsForeignACEsFromAChildThatBlocksInheritance()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -158,7 +158,7 @@ public class DataDirectoryAclTests : IDisposable
     /// for attributes only, so a file another process is writing - a log - is still reset, not a sharing failure.
     /// </summary>
     [Fact]
-    public void Grant_resets_a_file_another_process_has_open_for_writing()
+    public void GrantResetsAFileAnotherProcessHasOpenForWriting()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -180,7 +180,7 @@ public class DataDirectoryAclTests : IDisposable
 
     /// <summary>The secret file, heap-dump folder and temp folder carry their own protected DACLs; keep them.</summary>
     [Fact]
-    public void Grant_keeps_the_protected_DACL_of_a_folder_the_service_hardened_itself()
+    public void GrantKeepsTheProtectedDACLOfAFolderTheServiceHardenedItself()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -199,7 +199,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_does_not_follow_a_junction_inside_the_tree()
+    public void GrantDoesNotFollowAJunctionInsideTheTree()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -230,7 +230,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_takes_over_a_child_owned_by_someone_untrusted()
+    public void GrantTakesOverAChildOwnedBySomeoneUntrusted()
     {
         var folder = Directory.CreateDirectory(Path.Join(_tempDir, "agent")).FullName;
         if (!ForeignOwner.TryGiveToUsers(folder))
@@ -245,7 +245,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_resolves_a_virtual_service_account_before_the_service_exists()
+    public void GrantResolvesAVirtualServiceAccountBeforeTheServiceExists()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -263,7 +263,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_refuses_a_link_instead_of_changing_its_target()
+    public void GrantRefusesALinkInsteadOfChangingItsTarget()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -292,7 +292,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_refuses_a_drive_root_or_system_folder()
+    public void GrantRefusesADriveRootOrSystemFolder()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -310,7 +310,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_is_idempotent()
+    public void GrantIsIdempotent()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -329,7 +329,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_creates_a_missing_directory()
+    public void GrantCreatesAMissingDirectory()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -344,7 +344,7 @@ public class DataDirectoryAclTests : IDisposable
     }
 
     [Fact]
-    public void Grant_reports_failure_for_an_unresolvable_account()
+    public void GrantReportsFailureForAnUnresolvableAccount()
     {
         if (!OperatingSystem.IsWindows())
         {

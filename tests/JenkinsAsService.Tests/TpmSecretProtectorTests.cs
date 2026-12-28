@@ -67,7 +67,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     [InlineData("1", true)]
     [InlineData("true", true)]
     [InlineData("TRUE", true)]
-    public void The_require_tpm_switch_is_read_from_the_environment(string? value, bool expected)
+    public void TheRequireTpmSwitchIsReadFromTheEnvironment(string? value, bool expected)
     {
         // The whole point of the switch is that a TPM job cannot silently stop testing the TPM. If this
         // parsing were wrong the switch would read as "not required" and restore exactly that blind spot,
@@ -94,7 +94,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void An_upgrade_grant_adds_the_new_account_and_keeps_the_previous_one()
+    public void AnUpgradeGrantAddsTheNewAccountAndKeepsThePreviousOne()
     {
         var previous = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
         var next = new SecurityIdentifier("S-1-5-21-1-2-3-1002");
@@ -108,7 +108,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void A_repair_grant_gives_the_key_to_the_new_account_alone()
+    public void ARepairGrantGivesTheKeyToTheNewAccountAlone()
     {
         var previous = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
         var next = new SecurityIdentifier("S-1-5-21-1-2-3-1002");
@@ -122,7 +122,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void Protect_then_resolve_round_trips_the_secret()
+    public void ProtectThenResolveRoundTripsTheSecret()
     {
         if (ShouldBailOut(_tpm, "no TPM / Platform Crypto Provider is available on this host"))
         {
@@ -138,7 +138,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void Protect_produces_base64_ciphertext_that_differs_from_plaintext()
+    public void ProtectProducesBase64CiphertextThatDiffersFromPlaintext()
     {
         if (ShouldBailOut(_tpm, "no TPM / Platform Crypto Provider is available on this host"))
         {
@@ -155,7 +155,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void Resolve_with_no_key_present_throws_a_clear_error()
+    public void ResolveWithNoKeyPresentThrowsAClearError()
     {
         if (ShouldBailOut(_tpm, "no TPM / Platform Crypto Provider is available on this host"))
         {
@@ -171,7 +171,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void Resolve_with_invalid_base64_throws_a_clear_error()
+    public void ResolveWithInvalidBase64ThrowsAClearError()
     {
         var act = () => TpmSecretProtector.Resolve("not valid base64!!!", machineKey: false);
 
@@ -180,7 +180,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
 
     /// <summary>The proxy password and WebSocket headers share the agent secret's mode: a failure names its own setting.</summary>
     [Fact]
-    public void A_resolve_failure_names_the_setting_it_came_from()
+    public void AResolveFailureNamesTheSettingItCameFrom()
     {
         var act = () => SecretResolver.ResolveValue("not valid base64!!!", SecretMode.Tpm, DpapiScope.Machine,
             ConfigKeys.Proxy.PasswordPath);
@@ -190,7 +190,7 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void Resolves_virtual_service_account_sid_without_the_service_existing()
+    public void ResolvesVirtualServiceAccountSidWithoutTheServiceExisting()
     {
         // Computed from the name (SHA-1 service-SID algorithm); must match `sc showsid Jenkins`.
         // NTAccount.Translate cannot resolve this until the service is registered, which is why the
@@ -201,14 +201,14 @@ public sealed class TpmSecretProtectorTests : IDisposable
     }
 
     [Fact]
-    public void Resolves_virtual_service_account_prefix_case_insensitively()
+    public void ResolvesVirtualServiceAccountPrefixCaseInsensitively()
     {
         TpmSecretProtector.ResolveAccountSid(@"nt service\Jenkins").Value
             .Should().Be("S-1-5-80-1814819820-3735751029-1300315571-615649680-2171313575");
     }
 
     [Fact]
-    public void Machine_key_round_trips_and_grants_service_account_access()
+    public void MachineKeyRoundTripsAndGrantsServiceAccountAccess()
     {
         // Machine-scoped TPM keys need a TPM *and* elevation; an unelevated TPM box legitimately skips this.
         if (ShouldBailOut(_tpm, "no TPM / Platform Crypto Provider is available on this host") || !IsElevated())
@@ -240,7 +240,7 @@ public class TpmSecretEnvelopeTests
     [InlineData(TpmSecretProtector.MaxDirectBytes)]
     [InlineData(TpmSecretProtector.MaxDirectBytes + 1)]
     [InlineData(8192)]
-    public void Values_of_any_length_round_trip(int length)
+    public void ValuesOfAnyLengthRoundTrip(int length)
     {
         using var rsa = RSA.Create(2048);
         var plain = RandomNumberGenerator.GetBytes(length);
@@ -255,7 +255,7 @@ public class TpmSecretEnvelopeTests
     }
 
     [Fact]
-    public void A_single_block_from_an_earlier_version_still_opens()
+    public void ASingleBlockFromAnEarlierVersionStillOpens()
     {
         using var rsa = RSA.Create(2048);
         var legacy = rsa.Encrypt("0123456789abcdef"u8.ToArray(), RSAEncryptionPadding.OaepSHA256);
@@ -264,7 +264,7 @@ public class TpmSecretEnvelopeTests
     }
 
     [Fact]
-    public void A_tampered_envelope_fails()
+    public void ATamperedEnvelopeFails()
     {
         using var rsa = RSA.Create(2048);
         var sealedValue = TpmSecretProtector.Seal(rsa, new byte[500]);

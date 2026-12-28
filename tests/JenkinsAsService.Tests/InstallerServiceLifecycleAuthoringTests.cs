@@ -18,12 +18,12 @@ public class InstallerServiceLifecycleAuthoringTests
     private const string DependenciesProperty = "JENKINS_SERVICE_DEPENDENCIES";
 
     [Fact]
-    public void Delayed_auto_start_starts_as_default() =>
+    public void DelayedAutoStartStartsAsDefault() =>
         WizardChoices.ShouldStartAsDefault(RepoFiles.Installer("Package.wxs"), DelayedProperty);
 
     [Theory]
     [InlineData(DependenciesProperty)]
-    public void The_properties_are_secure_with_no_default_and_no_restore(string name)
+    public void ThePropertiesAreSecureWithNoDefaultAndNoRestore(string name)
     {
         var package = RepoFiles.Installer("Package.wxs");
 
@@ -34,7 +34,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void The_installer_registers_the_service_under_the_name_the_host_uses()
+    public void TheInstallerRegistersTheServiceUnderTheNameTheHostUses()
     {
         var service = RepoFiles.Installer("Service.wxs");
 
@@ -48,7 +48,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void The_default_account_is_the_virtual_account_of_the_registered_service()
+    public void TheDefaultAccountIsTheVirtualAccountOfTheRegisteredService()
     {
         var define = RepoFiles.Installer("Package.wxs").DescendantNodes()
             .OfType<XProcessingInstruction>()
@@ -60,7 +60,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced5_carries_both_properties_into_the_config()
+    public void WriteAdvanced5CarriesBothPropertiesIntoTheConfig()
     {
         var values = new Dictionary<string, string> { [DelayedProperty] = "true", [DependenciesProperty] = "Tcpip; Dnscache" };
 
@@ -75,7 +75,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void With_both_unset_WriteAdvanced5_writes_the_defaults()
+    public void WithBothUnsetWriteAdvanced5WritesTheDefaults()
     {
         var parsed = UpdateSecretOptions.ParseArgs(InstallerVerificationAuthoringTests.Split(
             InstallerVerificationAuthoringTests.Format(InstallerVerificationAuthoringTests.Command("WriteAdvanced5"), _ => "")));
@@ -85,7 +85,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced5_runs_on_a_fresh_install_before_the_service_is_installed()
+    public void WriteAdvanced5RunsOnAFreshInstallBeforeTheServiceIsInstalled()
     {
         var rows = Sequence();
         var row = rows.Single(c => (string?)c.Attribute("Action") == "WriteAdvanced5");
@@ -98,7 +98,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void A_changed_data_folder_on_upgrade_is_written_after_the_upgrade_reconcile()
+    public void AChangedDataFolderOnUpgradeIsWrittenAfterTheUpgradeReconcile()
     {
         // Before UpgradeConfig, the Jenkins section it creates in a missing config would make the repair write keep
         // the POCO defaults instead of the fresh-install ones.
@@ -113,7 +113,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void ConfigureRecovery_still_applies_the_config_after_RegisterService_on_every_non_uninstall_path()
+    public void ConfigureRecoveryStillAppliesTheConfigAfterRegisterServiceOnEveryNonUninstallPath()
     {
         // The lifecycle settings ride on this action: it reads Jenkins:Service from the config, so it needs no
         // new arguments, and its existing window (after RegisterService, before StartServices) is the right one.
@@ -125,7 +125,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void The_wizard_offers_both_on_Advanced_Options()
+    public void TheWizardOffersBothOnAdvancedOptions()
     {
         var controls = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog")
             .Single(d => Id(d) == "AdvancedOptionsDlg").Elements(Wix + "Control").ToList();
@@ -139,7 +139,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void No_two_controls_on_Advanced_Options_overlap()
+    public void NoTwoControlsOnAdvancedOptionsOverlap()
     {
         // The page was full; making room for the new row moved others. Overlapping MSI controls draw over each
         // other and can steal clicks, and nothing else would notice.
@@ -160,7 +160,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void The_bundle_forwards_both_properties()
+    public void TheBundleForwardsBothProperties()
     {
         var forwarded = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"))
             .DescendantNodes().OfType<XProcessingInstruction>()
@@ -171,7 +171,7 @@ public class InstallerServiceLifecycleAuthoringTests
     }
 
     [Fact]
-    public void The_service_is_registered_in_place_before_the_grants_and_kept_by_an_upgrade()
+    public void TheServiceIsRegisteredInPlaceBeforeTheGrantsAndKeptByAnUpgrade()
     {
         var rows = Sequence();
         string? After(string action) => (string?)rows.Single(c => (string?)c.Attribute("Action") == action).Attribute("After");
@@ -217,7 +217,7 @@ public class InstallerServiceLifecycleAuthoringTests
     [InlineData(true, @"CORP\svc", @"corp\SVC", false)]
     // 1.15 and earlier delete the service on upgrade anyway, so the account given applies there.
     [InlineData(false, @"CORP\svc", @"CORP\other", false)]
-    public void An_upgrade_does_not_change_the_account(bool kept, string previous, string account, bool refused)
+    public void AnUpgradeDoesNotChangeTheAccount(bool kept, string previous, string account, bool refused)
     {
         var props = new Dictionary<string, string>
         {

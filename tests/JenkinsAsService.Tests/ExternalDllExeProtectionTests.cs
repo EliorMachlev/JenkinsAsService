@@ -6,7 +6,7 @@ namespace JenkinsAsService.Tests;
 public class ExternalDllExeProtectionTests
 {
     [Fact]
-    public void Apply_does_not_throw_and_applies_image_load_policy_on_windows()
+    public void ApplyDoesNotThrowAndAppliesImageLoadPolicyOnWindows()
     {
         var warnings = new List<string>();
 
@@ -24,7 +24,7 @@ public class ExternalDllExeProtectionTests
     }
 
     [Fact]
-    public void Apply_is_idempotent()
+    public void ApplyIsIdempotent()
     {
         var act = () =>
         {
@@ -48,7 +48,7 @@ public class ExternalDllExeProtectionTests
     [InlineData("BlockLowLabelDlls", NoLowLabel)]
     [InlineData("PreferSystem32Dlls", PreferSystem32)]
     [InlineData("Off", 0u)]
-    public void ImageLoadFlags_match_the_names_and_round_trip(string value, uint expected)
+    public void ImageLoadFlagsMatchTheNamesAndRoundTrip(string value, uint expected)
     {
         ExternalDllExeProtectionMask.TryParse(value, out var mask).Should().BeTrue();
         mask.ImageLoadFlags.Should().Be(expected);
@@ -62,7 +62,7 @@ public class ExternalDllExeProtectionTests
     [InlineData("BlockRemoteDlls,BlockRemoteDlls", "BlockRemoteDlls")]
     [InlineData("all", "All")]
     [InlineData(" off ", "Off")]
-    public void TryParse_ignores_case_order_and_spaces_and_writes_the_canonical_form(string value, string canonical)
+    public void TryParseIgnoresCaseOrderAndSpacesAndWritesTheCanonicalForm(string value, string canonical)
     {
         ExternalDllExeProtectionMask.TryParse(value, out var mask).Should().BeTrue();
         mask.ToString().Should().Be(canonical);
@@ -82,14 +82,14 @@ public class ExternalDllExeProtectionTests
     [InlineData("None, BlockRemoteDlls")]
     [InlineData("All, None")]
     [InlineData("true")]
-    public void TryParse_rejects_anything_but_the_named_form(string value) =>
+    public void TryParseRejectsAnythingButTheNamedForm(string value) =>
         ExternalDllExeProtectionMask.TryParse(value, out _).Should().BeFalse();
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("  ")]
-    public void Resolve_defaults_to_all_when_unset_without_warning(string? configured)
+    public void ResolveDefaultsToAllWhenUnsetWithoutWarning(string? configured)
     {
         var warnings = new List<string>();
         ExternalDllExeProtection.Resolve(configured, warnings.Add).Should().Be(ExternalDllExeProtectionMask.All);
@@ -100,7 +100,7 @@ public class ExternalDllExeProtectionTests
     [InlineData("Off")]
     [InlineData("BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("BlockRemoteDlls,PreferSystem32Dlls")]
-    public void Resolve_honours_a_valid_value_without_warning(string configured)
+    public void ResolveHonoursAValidValueWithoutWarning(string configured)
     {
         var warnings = new List<string>();
         ExternalDllExeProtectionMask.TryParse(configured, out var expected).Should().BeTrue();
@@ -118,7 +118,7 @@ public class ExternalDllExeProtectionTests
     [InlineData("7")]
     [InlineData("BlockRemoteDlls, Bogus")]
     [InlineData("None")]                    // never released; Off is the name for all three off
-    public void A_malformed_value_is_a_problem_and_resolves_to_all(string configured)
+    public void AMalformedValueIsAProblemAndResolvesToAll(string configured)
     {
         ExternalDllExeProtection.Resolve(configured).Should().Be(ExternalDllExeProtectionMask.All);
 
@@ -139,7 +139,7 @@ public class ExternalDllExeProtectionTests
     [InlineData("Full", "All")]
     [InlineData("AllowNetworkImages", "BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("allownetworkimages", "BlockLowLabelDlls, PreferSystem32Dlls")]
-    public void Resolve_migrates_an_earlier_format_with_a_warning(string configured, string expected)
+    public void ResolveMigratesAnEarlierFormatWithAWarning(string configured, string expected)
     {
         var warnings = new List<string>();
 
@@ -151,7 +151,7 @@ public class ExternalDllExeProtectionTests
     }
 
     [Fact]
-    public void AllowNetworkImages_maps_to_the_mask_that_drops_only_the_network_dll_block()
+    public void AllowNetworkImagesMapsToTheMaskThatDropsOnlyTheNetworkDllBlock()
     {
         // Derived from the flags, not restated as a string: the old level's image-load word was
         // NoLowLabel | PreferSystem32 (see 418d8e4 ExternalDllExeProtection.ImageLoadFlags).
@@ -161,7 +161,7 @@ public class ExternalDllExeProtectionTests
     }
 
     [Fact]
-    public void Default_mask_is_all_three_so_an_uninitialised_value_fails_closed()
+    public void DefaultMaskIsAllThreeSoAnUninitialisedValueFailsClosed()
     {
         default(ExternalDllExeProtectionMask).Should().Be(ExternalDllExeProtectionMask.All);
         default(ExternalDllExeProtectionMask).ToString().Should().Be("All");
@@ -170,14 +170,14 @@ public class ExternalDllExeProtectionTests
     }
 
     [Fact]
-    public void TryParse_leaves_the_mask_at_all_three_when_it_fails()
+    public void TryParseLeavesTheMaskAtAllThreeWhenItFails()
     {
         ExternalDllExeProtectionMask.TryParse("nope", out var mask).Should().BeFalse();
         mask.Should().Be(ExternalDllExeProtectionMask.All);
     }
 
     [Fact]
-    public void Apply_with_no_digits_set_still_does_not_throw()
+    public void ApplyWithNoDigitsSetStillDoesNotThrow()
     {
         var act = () => ExternalDllExeProtection.Apply(new ExternalDllExeProtectionMask(false, false, false));
         act.Should().NotThrow();

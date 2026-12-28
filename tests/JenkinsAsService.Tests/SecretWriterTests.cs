@@ -23,7 +23,7 @@ public sealed class SecretWriterTests : IDisposable
     private void Seed(string json) => File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), json);
 
     [Fact]
-    public void Dpapi_writes_base64_encrypted_secret()
+    public void DpapiWritesBase64EncryptedSecret()
     {
         SecretWriter.WriteConfig(_tempDir, "my-secret", SecretMode.Dpapi,
             "https://jenkins:8443", null, null);
@@ -39,7 +39,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void Dpapi_user_scope_writes_currentuser_encrypted_secret()
+    public void DpapiUserScopeWritesCurrentuserEncryptedSecret()
     {
         SecretWriter.WriteConfig(_tempDir, "user-secret", SecretMode.Dpapi,
             "https://jenkins:8443", null, null, DpapiScope.User);
@@ -51,7 +51,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void Writes_the_controller_thumbprint_at_the_root()
+    public void WritesTheControllerThumbprintAtTheRoot()
     {
         SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Unprotected,
             "https://jenkins:8443", null, null, DpapiScope.Machine, "AB:CD:EF");
@@ -62,7 +62,7 @@ public sealed class SecretWriterTests : IDisposable
     // Every key a fresh write does not take from its arguments is the POCO default, so the writer cannot drift
     // from the defaults the service binds.
     [Fact]
-    public void A_fresh_write_holds_the_POCO_defaults()
+    public void AFreshWriteHoldsThePOCODefaults()
     {
         SecretWriter.WriteConfig(_tempDir, "plain-secret", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
@@ -77,7 +77,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void Unprotected_writes_plaintext_secret()
+    public void UnprotectedWritesPlaintextSecret()
     {
         SecretWriter.WriteConfig(_tempDir, "plain-secret", SecretMode.Unprotected,
             "https://jenkins:8443", "my-agent", "/usr/lib/jvm");
@@ -91,7 +91,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void An_unprotected_secret_that_looks_like_a_scheme_is_written_with_plain()
+    public void AnUnprotectedSecretThatLooksLikeASchemeIsWrittenWithPlain()
     {
         SecretWriter.WriteConfig(_tempDir, "env:NOT_A_VARIABLE", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
@@ -100,7 +100,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void Preserves_existing_config_fields()
+    public void PreservesExistingConfigFields()
     {
         // Seed a config with custom values in groups the writer does not explicitly set.
         Seed("""
@@ -128,7 +128,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void A_version_1_config_is_rewritten_in_the_version_2_layout_keeping_its_values()
+    public void AVersion1ConfigIsRewrittenInTheVersion2LayoutKeepingItsValues()
     {
         Seed("{\"Jenkins\":{" +
              "\"Connection\":{\"Url\":\"https://old:8443\",\"Method\":\"WebSocket\"}," +
@@ -150,7 +150,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void A_fresh_write_leaves_the_connection_method_out_so_it_reads_as_the_default()
+    public void AFreshWriteLeavesTheConnectionMethodOutSoItReadsAsTheDefault()
     {
         SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Unprotected, "https://jenkins:8443", null, null);
 
@@ -159,7 +159,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void Preserves_existing_connection_method()
+    public void PreservesExistingConnectionMethod()
     {
         Seed("""{ "Version": 2, "Url": "https://old:8443", "Secret": "old", "Inbound": { "Method": "WebSocket" } }""");
 
@@ -169,7 +169,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void Writes_correct_secret_scheme()
+    public void WritesCorrectSecretScheme()
     {
         SecretWriter.WriteConfig(_tempDir, "secret", SecretMode.Dpapi,
             "https://jenkins:8443", null, null);
@@ -178,7 +178,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_preserves_existing_data_directory()
+    public void WriteConfigPreservesExistingDataDirectory()
     {
         Seed("""{ "Version": 2, "Url": "https://old:8443", "Secret": "old", "Folders": { "Data": "D:\\JenkinsData" } }""");
 
@@ -188,7 +188,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_keeps_a_wrong_typed_existing_field_as_written_instead_of_replacing_it()
+    public void WriteConfigKeepsAWrongTypedExistingFieldAsWrittenInsteadOfReplacingIt()
     {
         // A hand-edited config where Retained is a word, Arguments a number and Compact a list. The write must not
         // throw, and must not replace them with defaults without a word: a mistyped value stays as written
@@ -214,7 +214,7 @@ public sealed class SecretWriterTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void PreviewTypeProblems_reports_a_kept_mistyped_value_but_not_one_this_write_replaces(bool fullWrite)
+    public void PreviewTypeProblemsReportsAKeptMistypedValueButNotOneThisWriteReplaces(bool fullWrite)
     {
         Seed("""{ "Logging": { "Retained": "three" }, "Recovery": { "MaxRetries": 7.5 }, "Telemetry": { "Enabled": "on" } }""");
 
@@ -227,7 +227,7 @@ public sealed class SecretWriterTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void PreviewTypeProblems_keeps_a_structured_enum_or_text_value_instead_of_its_default(bool fullWrite)
+    public void PreviewTypeProblemsKeepsAStructuredEnumOrTextValueInsteadOfItsDefault(bool fullWrite)
     {
         // A full write once read {"bad":true} as empty and wrote Auto in its place, so the write passed.
         Seed("""{ "Inbound": { "Method": { "bad": true } }, "ControllerCertThumbprint": ["AAAA"] }""");
@@ -239,7 +239,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_fresh_install_writes_only_what_it_was_given()
+    public void WriteConfigFreshInstallWritesOnlyWhatItWasGiven()
     {
         // Missing keys read as the release default, so a later release's default reaches this install too (#190).
         SecretWriter.WriteConfig(_tempDir, "fresh-secret", SecretMode.Unprotected,
@@ -260,7 +260,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_fresh_install_output_binds_and_needs_no_further_reconcile()
+    public void WriteConfigFreshInstallOutputBindsAndNeedsNoFurtherReconcile()
     {
         // A fresh write is already in the current layout: a follow-up NormalizeConfig must be a no-op
         // (nothing upgraded, nothing removed), proving the writer and the upgrade path agree.
@@ -273,7 +273,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void SetDataDirectory_sets_field_and_preserves_other_fields_and_groups()
+    public void SetDataDirectorySetsFieldAndPreservesOtherFieldsAndGroups()
     {
         Seed("""{ "Version": 2, "Url": "https://j:8443", "Secret": "keep", "Remoting": { "Arguments": ["-x"] }, "Telemetry": { "Enabled": true } }""");
 
@@ -287,7 +287,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void SetDataDirectory_creates_the_group_when_file_absent()
+    public void SetDataDirectoryCreatesTheGroupWhenFileAbsent()
     {
         SecretWriter.SetDataDirectory(_tempDir, @"C:\Data");
 
@@ -295,7 +295,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void A_write_for_a_virtual_service_account_creates_the_config_under_the_protected_DACL()
+    public void AWriteForAVirtualServiceAccountCreatesTheConfigUnderTheProtectedDACL()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -318,7 +318,7 @@ public sealed class SecretWriterTests : IDisposable
     }
 
     [Fact]
-    public void A_write_for_an_unresolvable_service_account_is_refused_before_anything_is_written()
+    public void AWriteForAnUnresolvableServiceAccountIsRefusedBeforeAnythingIsWritten()
     {
         if (!OperatingSystem.IsWindows())
         {

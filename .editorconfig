@@ -9,7 +9,3 @@ trim_trailing_whitespace = true
 [*.cs]
 indent_style = space
 indent_size = 4
-
-# Underscores separate the words of a test's name. EXCEPTIONS.md #18.
-[tests/**.cs]
-dotnet_diagnostic.CA1707.severity = none

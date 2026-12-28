@@ -14,7 +14,7 @@ public class SecretInputTests
     private const string Sentinel = "s3cr3t-SENTINEL";
 
     [Fact]
-    public void A_set_variable_is_read()
+    public void ASetVariableIsRead()
     {
         var variable = "JAS_SECRET_INPUT_" + Guid.NewGuid().ToString("N");
         Environment.SetEnvironmentVariable(variable, Sentinel);
@@ -37,7 +37,7 @@ public class SecretInputTests
     [InlineData(null, false, false)]
     [InlineData("  ", true, false)]
     [InlineData("  ", false, true)]
-    public void An_unset_or_blank_variable_is_refused_naming_the_option_not_the_variable(
+    public void AnUnsetOrBlankVariableIsRefusedNamingTheOptionNotTheVariable(
         string? content, bool refuseWhitespace, bool accepted)
     {
         var variable = "JAS_SECRET_INPUT_" + Sentinel + Guid.NewGuid().ToString("N");
@@ -59,7 +59,7 @@ public class SecretInputTests
     }
 
     [Fact]
-    public void A_file_is_read_whole_and_an_unreadable_one_is_reported_by_exception_type_not_path()
+    public void AFileIsReadWholeAndAnUnreadableOneIsReportedByExceptionTypeNotPath()
     {
         var folder = Path.Join(Path.GetTempPath(), "JAS_SecretInput_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
@@ -84,7 +84,7 @@ public class SecretInputTests
     }
 
     [Fact]
-    public void Two_sources_of_one_value_are_refused_by_name()
+    public void TwoSourcesOfOneValueAreRefusedByName()
     {
         SecretInput.MutuallyExclusive("--a", "--a-env").Should().Be("Error: --a and --a-env are mutually exclusive.");
     }

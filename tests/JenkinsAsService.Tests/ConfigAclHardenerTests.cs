@@ -29,7 +29,7 @@ public sealed class ConfigAclHardenerTests : IDisposable
     }
 
     [Fact]
-    public void Harden_disables_inheritance_and_grants_system_and_admins()
+    public void HardenDisablesInheritanceAndGrantsSystemAndAdmins()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -59,7 +59,7 @@ public sealed class ConfigAclHardenerTests : IDisposable
     }
 
     [Fact]
-    public void Harden_removes_a_pre_existing_Users_grant()
+    public void HardenRemovesAPreExistingUsersGrant()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -85,7 +85,7 @@ public sealed class ConfigAclHardenerTests : IDisposable
     }
 
     [Fact]
-    public void Harden_resolves_a_virtual_service_account_whose_service_does_not_exist_yet()
+    public void HardenResolvesAVirtualServiceAccountWhoseServiceDoesNotExistYet()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -104,7 +104,7 @@ public sealed class ConfigAclHardenerTests : IDisposable
     }
 
     [Fact]
-    public void Harden_refuses_an_account_that_cannot_be_resolved_naming_the_option_not_the_account()
+    public void HardenRefusesAnAccountThatCannotBeResolvedNamingTheOptionNotTheAccount()
     {
         if (!OperatingSystem.IsWindows())
         {

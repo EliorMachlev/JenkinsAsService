@@ -27,7 +27,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
-    public void Reads_the_service_section()
+    public void ReadsTheServiceSection()
     {
         WriteConfig("""{ "StopTimeout": "45s", "DelayedAutoStart": true, "Dependencies": ["Tcpip", "Dnscache"] }""");
 
@@ -40,7 +40,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_config_without_the_section_applies_the_defaults()
+    public void AConfigWithoutTheSectionAppliesTheDefaults()
     {
         // A sparse file leaves Service out: a manual run must still mean "defaults", including clearing dependencies.
         File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Version": 2, "Recovery": { "MaxRetries": 3 } }""");
@@ -56,7 +56,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     [Theory]
     [InlineData("\"Tcpip\"")]
     [InlineData("""{ "first": "Tcpip" }""")]
-    public void A_Dependencies_that_is_not_a_list_is_an_error_not_a_silent_clear(string json)
+    public void ADependenciesThatIsNotAListIsAnErrorNotASilentClear(string json)
     {
         WriteConfig($$"""{ "Dependencies": {{json}} }""");
 
@@ -66,7 +66,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_version_1_service_section_is_upgraded_on_read()
+    public void AVersion1ServiceSectionIsUpgradedOnRead()
     {
         File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName),
             """{ "Jenkins": { "Service": { "StopTimeoutSeconds": 45, "Dependencies": "Tcpip; Dnscache" } } }""");
@@ -79,7 +79,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
-    public void An_unreadable_config_applies_only_the_failure_actions_with_a_warning()
+    public void AnUnreadableConfigAppliesOnlyTheFailureActionsWithAWarning()
     {
         // Half-written: must not clear dependencies an operator set, so no lifecycle at all.
         File.WriteAllText(Path.Combine(_dir, ConfigKeys.FileName), """{ "Version": 2, "Service": """);
@@ -92,7 +92,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_non_numeric_timeout_is_an_error_that_does_not_echo_the_value()
+    public void ANonNumericTimeoutIsAnErrorThatDoesNotEchoTheValue()
     {
         WriteConfig("""{ "StopTimeout": "ten-ish" }""");
 
@@ -102,7 +102,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_malformed_dependency_list_is_an_error()
+    public void AMalformedDependencyListIsAnError()
     {
         WriteConfig("""{ "Dependencies": ["Tcpip", "not/a/service"] }""");
 
@@ -116,7 +116,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     [InlineData("StopTimeout", """["60s"]""")]
     [InlineData("DelayedAutoStart", """{ "value": true }""")]
     [InlineData("DelayedAutoStart", "[true]")]
-    public void A_structured_value_is_an_error_naming_the_key_rather_than_being_ignored(string key, string json)
+    public void AStructuredValueIsAnErrorNamingTheKeyRatherThanBeingIgnored(string key, string json)
     {
         WriteConfig($$"""{ "{{key}}": {{json}} }""");
 
@@ -130,7 +130,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     [InlineData("11m")]
     [InlineData("100000s")]
     [InlineData("1500ms")]
-    public void An_out_of_range_timeout_is_an_error_that_does_not_echo_the_value(string value)
+    public void AnOutOfRangeTimeoutIsAnErrorThatDoesNotEchoTheValue(string value)
     {
         WriteConfig($$"""{ "StopTimeout": "{{value}}" }""");
 
@@ -141,7 +141,7 @@ public sealed class ConfigureRecoveryCommandTests : IDisposable
     }
 
     [Fact]
-    public void Run_fails_and_records_the_error_when_a_dependency_does_not_exist()
+    public void RunFailsAndRecordsTheErrorWhenADependencyDoesNotExist()
     {
         if (!OperatingSystem.IsWindows())
         {
