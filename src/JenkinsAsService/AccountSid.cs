@@ -71,7 +71,9 @@ internal static class AccountSid
     private static SecurityIdentifier ComputeServiceSid(string serviceName)
     {
         var nameBytes = Encoding.Unicode.GetBytes(serviceName.ToUpperInvariant());
+#pragma warning disable CA5350 // EXCEPTIONS.md #17: Windows defines the service SID with SHA-1
         var hash = SHA1.HashData(nameBytes); // nosemgrep: csharp.lang.security.weak-hash.weak-hash
+#pragma warning restore CA5350
 
         var sid = new StringBuilder("S-1-5-80");
         for (var i = 0; i < 5; i++)

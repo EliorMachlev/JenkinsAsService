@@ -34,6 +34,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 | [14](#14-ruff-s603-on-the-ci-scripts) | ruff `S603` | `.github/scripts` and `.clusterfuzzlite` (rule switched off) | `--ignore` in [`.github/workflows/python-checks.yml`](.github/workflows/python-checks.yml) | when ruff can tell a fixed argument list from untrusted input | [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203) |
 | [15](#15-trivy-ds-0002-on-the-clusterfuzzlite-image) | Trivy `DS-0002` (no non-root `USER`) | `.clusterfuzzlite/Dockerfile` | [`.trivyignore.yaml`](.trivyignore.yaml) | 2027-12-28 (expires) | none |
 | [16](#16-semgrep-two-rules-without---strict) | Semgrep `--strict` | `yaml.github-actions.security.curl-eval.curl-eval` and `yaml.github-actions.security.gha-curl-pipe-shell.gha-curl-pipe-shell` (both still run, without `--strict`) | two `--exclude-rule` lines and a second scan step in [`.github/workflows/semgrep.yml`](.github/workflows/semgrep.yml) | when the rules skip steps that are not Bash | [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214) |
+| [17](#17-net-analyzers-ca5350-on-the-service-sid-derivation) | .NET analyzers `CA5350` (weak algorithm) | `SHA1.HashData` in `AccountSid.ComputeServiceSid` | `#pragma warning disable`/`restore` around that line, [`src/JenkinsAsService/AccountSid.cs`](src/JenkinsAsService/AccountSid.cs) | permanent (OS-defined algorithm) | [#210](https://github.com/EliorMachlev/JenkinsAsService/issues/210) |
 
 ### 1. Semgrep's pinned `mcp` and `wcmatch` advisories
 
@@ -162,9 +163,16 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 - **What exactly is excluded:** only `--strict`, only for these two rules. The main scan leaves them out and stays strict for every other rule; a second step runs them over the same files with `--error`, so a finding still fails the job. Its findings are printed in the job log, not uploaded to code scanning. What these rules cannot check, a PowerShell step that does not parse as Bash, they could not check before `--strict` either.
 - **When it goes:** when the rules skip steps that are not Bash; then remove the two `--exclude-rule` lines, the second step, and this row and section.
 
+### 17. .NET analyzers: CA5350 on the service SID derivation
+
+- **What the rule says:** SHA-1 is a weak cryptographic algorithm.
+- **Why it's acceptable:** this is the call that #2 covers for Semgrep, for the same reason: Windows defines a service SID with SHA-1, and any other hash would produce a SID that does not exist.
+- **What exactly is excluded:** that one line, with a `#pragma` that is restored right after it. `.editorconfig` turns the rule on for the service, so any other SHA-1 use there fails the build. A `#pragma` has no expiry.
+- **When it goes:** with #2: never, unless the SID is obtained from the OS instead of computed.
+
 ### Decided
 
-1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change. 10, 11 and 12 decided by the maintainer on 2026-12-22 (PR [#184](https://github.com/EliorMachlev/JenkinsAsService/pull/184), issue [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183)). 13 decided by the maintainer on 2026-12-27 (PR [#200](https://github.com/EliorMachlev/JenkinsAsService/pull/200)). 14 decided by the maintainer on 2026-12-27 (PR [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203)). 15 and 16 decided by the maintainer on 2026-12-28 (PR [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214)).
+1 decided by the maintainer on 2026-11-11 (PR [#110](https://github.com/EliorMachlev/JenkinsAsService/pull/110), issue [#111](https://github.com/EliorMachlev/JenkinsAsService/issues/111)) and extended on 2026-12-08 to GHSA-qx49-fqc8-xw99 and GHSA-53pm-wgxf-c6qf. 2 to 9 predate this file and were recorded here on 2026-11-11 without change. 10, 11 and 12 decided by the maintainer on 2026-12-22 (PR [#184](https://github.com/EliorMachlev/JenkinsAsService/pull/184), issue [#183](https://github.com/EliorMachlev/JenkinsAsService/issues/183)). 13 decided by the maintainer on 2026-12-27 (PR [#200](https://github.com/EliorMachlev/JenkinsAsService/pull/200)). 14 decided by the maintainer on 2026-12-27 (PR [#203](https://github.com/EliorMachlev/JenkinsAsService/pull/203)). 15 and 16 decided by the maintainer on 2026-12-28 (PR [#214](https://github.com/EliorMachlev/JenkinsAsService/pull/214)). 17 decided by the maintainer on 2026-12-28 (issue [#210](https://github.com/EliorMachlev/JenkinsAsService/issues/210)).
 
 ## Not exceptions
 

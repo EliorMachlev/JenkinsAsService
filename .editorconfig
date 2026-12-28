@@ -18,3 +18,4 @@ dotnet_diagnostic.CA1826.severity = warning
 dotnet_diagnostic.CA1859.severity = warning
 dotnet_diagnostic.CA1863.severity = warning
 dotnet_diagnostic.CA1870.severity = warning
+dotnet_diagnostic.CA5350.severity = warning
