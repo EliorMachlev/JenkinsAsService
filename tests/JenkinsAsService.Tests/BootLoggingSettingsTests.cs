@@ -1,4 +1,5 @@
 // Copyright (c) 2024 All rights reserved
+using System.Globalization;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Serilog;
@@ -19,7 +20,7 @@ public class BootLoggingSettingsTests
             .GetSection(ConfigKeys.Section);
 
     [Fact]
-    public void Configured_values_are_read()
+    public void ConfiguredValuesAreRead()
     {
         var boot = BootLoggingSettings.Read(Section(
             (ConfigKeys.Logging.LevelPath, "debug"),
@@ -30,14 +31,14 @@ public class BootLoggingSettingsTests
     }
 
     [Fact]
-    public void Absent_values_take_their_defaults()
+    public void AbsentValuesTakeTheirDefaults()
     {
         BootLoggingSettings.Read(Section())
             .Should().Be(new BootLoggingSettings(false, false, LoggingSettings.DefaultRetained));
     }
 
     [Fact]
-    public void Values_that_do_not_parse_take_their_defaults_without_throwing()
+    public void ValuesThatDoNotParseTakeTheirDefaultsWithoutThrowing()
     {
         var boot = BootLoggingSettings.Read(Section(
             (ConfigKeys.Logging.LevelPath, "yes"),
@@ -50,7 +51,7 @@ public class BootLoggingSettingsTests
     [Theory]
     [InlineData("0")]
     [InlineData("-1")]
-    public void A_retained_count_below_one_is_replaced_by_the_default(string retained)
+    public void ARetainedCountBelowOneIsReplacedByTheDefault(string retained)
     {
         BootLoggingSettings.Read(Section((ConfigKeys.Logging.RetainedPath, retained)))
             .RetainedLogs.Should().Be(LoggingSettings.DefaultRetained);
@@ -60,7 +61,7 @@ public class BootLoggingSettingsTests
     [InlineData("0")]
     [InlineData("-1")]
     [InlineData("three")]
-    public void The_file_sink_can_be_built_from_whatever_the_read_returns(string retained)
+    public void TheFileSinkCanBeBuiltFromWhateverTheReadReturns(string retained)
     {
         // The original failure: Serilog throws "At least one file must be retained" while the logger is built.
         var boot = BootLoggingSettings.Read(Section((ConfigKeys.Logging.RetainedPath, retained)));
@@ -69,7 +70,8 @@ public class BootLoggingSettingsTests
         try
         {
             var act = () => new LoggerConfiguration()
-                .WriteTo.File(Path.Join(dir, "log.txt"), retainedFileCountLimit: boot.RetainedLogs)
+                .WriteTo.File(Path.Join(dir, "log.txt"), retainedFileCountLimit: boot.RetainedLogs,
+                    formatProvider: CultureInfo.InvariantCulture)
                 .CreateLogger()
                 .Dispose();
 

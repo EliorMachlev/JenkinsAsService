@@ -7,7 +7,7 @@ namespace JenkinsAsService.Tests;
 /// The argument walk and run prologue shared by <c>grant-data-access</c> and <c>configure-recovery</c>, and the two
 /// error messages every CLI parser reports.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public class CliOptionParserTests
 {
     private const string Verb = "verb";
@@ -18,7 +18,7 @@ public class CliOptionParserTests
         CliOptionParser.ParseValues(args, Verb, Aliases, "--alpha", "--beta");
 
     [Fact]
-    public void Each_option_takes_the_next_argument_and_the_last_occurrence_wins()
+    public void EachOptionTakesTheNextArgumentAndTheLastOccurrenceWins()
     {
         var (values, error) = Parse(Verb, "--alpha", "1", "--beta", "2", "--alpha", "3");
 
@@ -27,7 +27,7 @@ public class CliOptionParserTests
     }
 
     [Fact]
-    public void Aliases_resolve_to_the_long_option_and_the_verb_is_skipped_anywhere()
+    public void AliasesResolveToTheLongOptionAndTheVerbIsSkippedAnywhere()
     {
         var (values, error) = Parse("--a", "1", Verb, "--b", "2");
 
@@ -36,19 +36,19 @@ public class CliOptionParserTests
     }
 
     [Fact]
-    public void A_value_that_reads_like_an_option_is_still_the_value()
+    public void AValueThatReadsLikeAnOptionIsStillTheValue()
     {
         Parse("--alpha", "--beta").Values!["--alpha"].Should().Be("--beta");
     }
 
     [Fact]
-    public void An_option_with_no_value_after_it_is_named()
+    public void AnOptionWithNoValueAfterItIsNamed()
     {
         Parse(Verb, "--beta", "2", "--a").Error.Should().Be("Error: --alpha requires a value.");
     }
 
     [Fact]
-    public void An_unrecognised_argument_is_reported_by_position_not_echoed()
+    public void AnUnrecognisedArgumentIsReportedByPositionNotEchoed()
     {
         var (values, error) = Parse(Verb, "--alpha", "1", Sentinel);
 
@@ -57,7 +57,7 @@ public class CliOptionParserTests
     }
 
     [Fact]
-    public void No_options_parse_to_no_values()
+    public void NoOptionsParseToNoValues()
     {
         var (values, error) = Parse(Verb);
 
@@ -66,7 +66,7 @@ public class CliOptionParserTests
     }
 
     [Fact]
-    public void Help_prints_the_usage_and_runs_nothing()
+    public void HelpPrintsTheUsageAndRunsNothing()
     {
         var ran = false;
 
@@ -80,7 +80,7 @@ public class CliOptionParserTests
     }
 
     [Fact]
-    public void A_parse_error_goes_to_stderr_and_exits_1_without_running()
+    public void AParseErrorGoesToStderrAndExits1WithoutRunning()
     {
         var ran = false;
 
@@ -93,7 +93,7 @@ public class CliOptionParserTests
     }
 
     [Fact]
-    public void A_parsed_command_line_runs_and_its_exit_code_is_returned()
+    public void AParsedCommandLineRunsAndItsExitCodeIsReturned()
     {
         var (code, _, stderr) = Capture(() => CliOptionParser.RunParsed(
             [Verb, "--alpha", "1"], "USAGE", Parse, p => p.Error, p => p.Values!["--alpha"] == "1" ? 7 : 8));
@@ -103,7 +103,7 @@ public class CliOptionParserTests
     }
 
     [Fact]
-    public void The_value_of_a_free_form_option_is_not_taken_for_a_help_request()
+    public void TheValueOfAFreeFormOptionIsNotTakenForAHelpRequest()
     {
         var (code, _, _) = Capture(() => CliOptionParser.RunParsed(
             [Verb, "--alpha", "--help"], "USAGE", Parse, p => p.Error, _ => 7, arg => arg == "--alpha"));

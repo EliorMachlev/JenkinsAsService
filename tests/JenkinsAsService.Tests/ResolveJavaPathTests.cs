@@ -7,7 +7,7 @@ public class ResolveJavaPathTests
 {
     private const string JavaExeFilename = "java.exe";
     [Fact]
-    public void Throws_when_no_java_found()
+    public void ThrowsWhenNoJavaFound()
     {
         var act = () => JavaPathResolver.Resolve(null, null);
 
@@ -16,7 +16,7 @@ public class ResolveJavaPathTests
     }
 
     [Fact]
-    public void Throws_when_paths_dont_contain_java()
+    public void ThrowsWhenPathsDontContainJava()
     {
         var act = () => JavaPathResolver.Resolve(@"C:\nonexistent", @"C:\also-nonexistent");
 
@@ -25,7 +25,7 @@ public class ResolveJavaPathTests
     }
 
     [Fact]
-    public void Resolves_from_configured_path()
+    public void ResolvesFromConfiguredPath()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "JAS_Test_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
@@ -44,7 +44,7 @@ public class ResolveJavaPathTests
     }
 
     [Fact]
-    public void Resolves_from_JAVA_HOME_bin()
+    public void ResolvesFromJAVAHOMEBin()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "JAS_Test_" + Guid.NewGuid().ToString("N"));
         var binDir = Path.Combine(tempDir, "bin");
@@ -64,7 +64,7 @@ public class ResolveJavaPathTests
     }
 
     [Fact]
-    public void Configured_path_takes_priority_over_JAVA_HOME()
+    public void ConfiguredPathTakesPriorityOverJAVAHOME()
     {
         var configDir = Path.Combine(Path.GetTempPath(), "JAS_Config_" + Guid.NewGuid().ToString("N"));
         var homeDir = Path.Combine(Path.GetTempPath(), "JAS_Home_" + Guid.NewGuid().ToString("N"));
@@ -94,7 +94,7 @@ public class ResolveJavaPathTests
     [InlineData(@"C:\JDK\BIN", false)]
     [InlineData(@"C:\jdk", true)]
     [InlineData(@"C:\gone\bin", true)]
-    public void A_configured_path_that_was_not_used_is_reported(string? configured, bool fellBack)
+    public void AConfiguredPathThatWasNotUsedIsReported(string? configured, bool fellBack)
     {
         JavaPathResolver.FellBackFrom(configured, Path.Combine(@"C:\jdk\bin", JavaExeFilename)).Should().Be(fellBack);
     }

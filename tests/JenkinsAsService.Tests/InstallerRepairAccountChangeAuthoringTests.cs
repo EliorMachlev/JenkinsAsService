@@ -40,7 +40,7 @@ public class InstallerRepairAccountChangeAuthoringTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Only_a_repair_that_changes_the_account_is_flagged(string? previous, string? account, string? remove, bool flagged)
+    public void OnlyARepairThatChangesTheAccountIsFlagged(string? previous, string? account, string? remove, bool flagged)
     {
         var props = new Dictionary<string, string> { ["Installed"] = "1" };
         if (previous is not null) props["JasPreviousServiceAccount"] = previous;
@@ -51,7 +51,7 @@ public class InstallerRepairAccountChangeAuthoringTests
     }
 
     [Fact]
-    public void An_upgrade_is_not_flagged()
+    public void AnUpgradeIsNotFlagged()
     {
         Flagged(new Dictionary<string, string>
         {
@@ -62,7 +62,7 @@ public class InstallerRepairAccountChangeAuthoringTests
     [Theory]
     [InlineData(null, true)]
     [InlineData("1", false)]
-    public void An_unapproved_change_is_refused_before_anything_changes(string? approved, bool refused)
+    public void AnUnapprovedChangeIsRefusedBeforeAnythingChanges(string? approved, bool refused)
     {
         var block = Custom("BlockUnapprovedAccountChange");
         var props = new Dictionary<string, string> { ["JasRepairChangesAccount"] = "1" };
@@ -76,7 +76,7 @@ public class InstallerRepairAccountChangeAuthoringTests
     }
 
     [Fact]
-    public void The_approval_is_secure_so_the_wizard_checkbox_reaches_the_server()
+    public void TheApprovalIsSecureSoTheWizardCheckboxReachesTheServer()
     {
         var property = Package().Descendants(Wix + "Property").Single(p => Attr(p, "Id") == "APPROVE_ACCOUNT_CHANGE");
         Attr(property, "Secure").Should().Be("yes");
@@ -84,7 +84,7 @@ public class InstallerRepairAccountChangeAuthoringTests
     }
 
     [Fact]
-    public void An_approved_change_regrants_the_config_and_gives_it_back_on_rollback()
+    public void AnApprovedChangeRegrantsTheConfigAndGivesItBackOnRollback()
     {
         var regrant = Action("RegrantConfig");
         Attr(regrant, "Execute").Should().Be("deferred");
@@ -103,7 +103,7 @@ public class InstallerRepairAccountChangeAuthoringTests
     }
 
     [Fact]
-    public void The_previous_account_is_known_to_the_wizard_too()
+    public void ThePreviousAccountIsKnownToTheWizardToo()
     {
         var rows = RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty")
             .Concat(Package().Descendants(Wix + "SetProperty"))
@@ -117,7 +117,7 @@ public class InstallerRepairAccountChangeAuthoringTests
     [InlineData("Repair", "CONTOSO\\svc$", "1", true, true)]
     [InlineData("Repair", "NT SERVICE\\Jenkins", null, false, true)]
     [InlineData("Remove", "CONTOSO\\svc$", null, false, true)]
-    public void The_wizard_warns_and_waits_for_approval(string mode, string account, string? approved, bool shown, bool nextEnabled)
+    public void TheWizardWarnsAndWaitsForApproval(string mode, string account, string? approved, bool shown, bool nextEnabled)
     {
         var dialog = RepoFiles.Installer("ConfigDialog.wxs").Descendants(Wix + "Dialog").Single(d => Attr(d, "Id") == "BeforeStartDlg");
         XElement Control(string id) => dialog.Elements(Wix + "Control").Single(c => Attr(c, "Id") == id);

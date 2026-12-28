@@ -15,7 +15,7 @@ public class InstallerSwitchDefaultsAuthoringTests
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
 
     [Fact]
-    public void A_silent_install_without_the_switches_writes_none_of_their_keys()
+    public void ASilentInstallWithoutTheSwitchesWritesNoneOfTheirKeys()
     {
         var package = RepoFiles.Installer("Package.wxs");
         string Value(string name)

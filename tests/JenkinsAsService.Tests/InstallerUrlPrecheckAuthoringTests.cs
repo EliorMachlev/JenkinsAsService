@@ -45,7 +45,7 @@ public class InstallerUrlPrecheckAuthoringTests
         "localhost:8080",
         // No "//" after the scheme. Uri.TryCreate may parse these, so what rejects them is ControllerUrl's textual
         // port scan, which sees no "host:port" authority in them. If a runtime ever accepted one, this row fails
-        // (A_url_without_a_scheme_is_stopped_on_the_page) and the pre-check must be loosened, not the row dropped.
+        // (AUrlWithoutASchemeIsStoppedOnThePage) and the pre-check must be loosened, not the row dropped.
         "http:jenkins.example.com:8080",
         "http:/jenkins.example.com:8080",
     };
@@ -103,7 +103,7 @@ public class InstallerUrlPrecheckAuthoringTests
     [MemberData(nameof(LeftToTheInstall))]
     [MemberData(nameof(Accepted))]
     [MemberData(nameof(Odd))]
-    public void Whatever_the_wizard_rejects_the_install_time_check_rejects_too(string url)
+    public void WhateverTheWizardRejectsTheInstallTimeCheckRejectsToo(string url)
     {
         var (_, problem) = PressNext(url);
 
@@ -116,7 +116,7 @@ public class InstallerUrlPrecheckAuthoringTests
 
     [Theory]
     [MemberData(nameof(Accepted))]
-    public void A_url_the_install_accepts_goes_on_to_the_next_page(string url)
+    public void AUrlTheInstallAcceptsGoesOnToTheNextPage(string url)
     {
         InstallRejects(url).Should().BeFalse("the row belongs in another table");
 
@@ -125,7 +125,7 @@ public class InstallerUrlPrecheckAuthoringTests
 
     [Theory]
     [MemberData(nameof(CaughtMissingPort))]
-    public void A_url_without_a_port_is_stopped_on_the_page(string url)
+    public void AUrlWithoutAPortIsStoppedOnThePage(string url)
     {
         InstallRejects(url).Should().BeTrue();
 
@@ -134,7 +134,7 @@ public class InstallerUrlPrecheckAuthoringTests
 
     [Theory]
     [MemberData(nameof(CaughtMissingScheme))]
-    public void A_url_without_a_scheme_is_stopped_on_the_page(string url)
+    public void AUrlWithoutASchemeIsStoppedOnThePage(string url)
     {
         InstallRejects(url).Should().BeTrue();
 
@@ -145,7 +145,7 @@ public class InstallerUrlPrecheckAuthoringTests
 
     [Theory]
     [MemberData(nameof(LeftToTheInstall))]
-    public void What_the_conditions_cannot_see_is_left_to_the_install_time_check(string url)
+    public void WhatTheConditionsCannotSeeIsLeftToTheInstallTimeCheck(string url)
     {
         // Documents the boundary. If the pre-check is strengthened to catch one of these, move the row.
         InstallRejects(url).Should().BeTrue();
@@ -159,13 +159,13 @@ public class InstallerUrlPrecheckAuthoringTests
     [InlineData("", "s")]
     [InlineData("https://jenkins.example.com:8443", "")]
     [InlineData("jenkins.example.com", "")]
-    public void A_missing_url_or_secret_still_gets_the_required_field_dialog_and_only_that(string url, string secret)
+    public void AMissingUrlOrSecretStillGetsTheRequiredFieldDialogAndOnlyThat(string url, string secret)
     {
         PressNext(url, secret).Dialog.Should().Be("RequiredFieldDlg");
     }
 
     [Fact]
-    public void State_left_by_an_earlier_click_changes_nothing()
+    public void StateLeftByAnEarlierClickChangesNothing()
     {
         // Both scratch properties are cleared first on every click: a stale problem must not block a corrected
         // URL, and a stale colon-digit flag must not wave through a URL that has lost its port.
@@ -176,7 +176,7 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void Every_wizard_condition_fits_the_ControlEvent_column()
+    public void EveryWizardConditionFitsTheControlEventColumn()
     {
         // ControlEvent.Condition holds 255 characters; a longer one is an ICE03 warning, which is how the
         // colon-digit test came to be split over two rows.
@@ -188,7 +188,7 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void The_dialog_offers_OK_only_and_shows_the_reason_and_the_ControllerUrl_example()
+    public void TheDialogOffersOKOnlyAndShowsTheReasonAndTheControllerUrlExample()
     {
         // A format failure is never skippable, in the wizard as in update-secret.
         var dialog = Dialog("UrlFormatDlg");
@@ -203,7 +203,7 @@ public class InstallerUrlPrecheckAuthoringTests
     // ─── The check behind Next (issue #141) ───
 
     [Fact]
-    public void The_check_runs_once_the_page_is_complete_and_the_url_passed_its_format_rows()
+    public void TheCheckRunsOnceThePageIsCompleteAndTheUrlPassedItsFormatRows()
     {
         Click(GoodUrl, "s", null, () => null).CheckRan.Should().BeTrue();
         Click("https://jenkins.example.com", "s", null, () => null).CheckRan.Should().BeFalse("the format rows stop it first");
@@ -212,7 +212,7 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void The_check_does_not_run_when_verification_is_already_skipped()
+    public void TheCheckDoesNotRunWhenVerificationIsAlreadySkipped()
     {
         Click(GoodUrl, "s", new() { ["JENKINS_SKIP_VERIFICATION"] = "true" }, () => "found")
             .Should().Match<(string Dialog, Dictionary<string, string> Props, bool CheckRan)>(
@@ -220,7 +220,7 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void A_finding_leads_to_the_check_page_with_the_reason()
+    public void AFindingLeadsToTheCheckPageWithTheReason()
     {
         var (dialog, props, _) = Click(GoodUrl, "s", null, () => "Jenkins URL: cannot reach Jenkins");
 
@@ -229,14 +229,14 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void Nothing_found_or_a_dll_that_failed_to_run_goes_on_to_the_next_page()
+    public void NothingFoundOrADllThatFailedToRunGoesOnToTheNextPage()
     {
         // Return="ignore": a DLL that cannot load sets nothing, and the install-time check stays the authority.
         Click(GoodUrl, "s", null, () => null).Dialog.Should().Be("SecurityOptionsDlg");
     }
 
     [Fact]
-    public void A_finding_from_an_earlier_click_does_not_block_a_corrected_page()
+    public void AFindingFromAnEarlierClickDoesNotBlockACorrectedPage()
     {
         Click(GoodUrl, "s", new() { [CheckProblemProperty] = "stale" }, () => null).Dialog.Should().Be("SecurityOptionsDlg");
         Click("https://jenkins.example.com", "s", new() { [CheckProblemProperty] = "stale" }, () => null)
@@ -244,7 +244,7 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void The_check_page_shows_the_reason_and_offers_Back_and_Skip()
+    public void TheCheckPageShowsTheReasonAndOffersBackAndSkip()
     {
         var dialog = Dialog("WizardCheckDlg");
         var controls = dialog.Elements(Wix + "Control").ToList();
@@ -258,7 +258,7 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void Skip_ticks_the_Advanced_Options_box_and_moves_on()
+    public void SkipTicksTheAdvancedOptionsBoxAndMovesOn()
     {
         // The install-time check would fail the install on the same finding, so Skip must reach WriteConfig as
         // the skip flag; it sets exactly what the Advanced Options box sets, which then shows ticked.
@@ -274,7 +274,7 @@ public class InstallerUrlPrecheckAuthoringTests
     }
 
     [Fact]
-    public void The_check_is_an_immediate_action_that_ignores_its_result_and_is_in_no_sequence()
+    public void TheCheckIsAnImmediateActionThatIgnoresItsResultAndIsInNoSequence()
     {
         // The x64 -> arm64 migration died once on native custom actions of two architectures sharing the execute
         // server (the WiX Util extension). Run only from a ControlEvent, this one stays in the UI's client.

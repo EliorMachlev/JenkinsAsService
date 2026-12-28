@@ -14,7 +14,7 @@ namespace JenkinsAsService.Tests;
 /// real loopback sockets only - a listener for "reachable", a just-released port for "unreachable" - so these
 /// tests neither resolve a name nor leave the machine.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class UpdateSecretVerificationTests : IDisposable
 {
     private readonly string _tempDir;
@@ -66,7 +66,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("https://jenkins.example.com:8443/#a", "HasQueryOrFragment")]
     [InlineData("not-a-url", "NotAbsolute")]
     [InlineData("", "NotAbsolute")]
-    public void The_url_rule_is_absolute_with_an_explicit_port(string url, string expected)
+    public void TheUrlRuleIsAbsoluteWithAnExplicitPort(string url, string expected)
     {
         // By name: the enum is internal, and a public test method cannot take it as a parameter.
         ControllerUrl.Check(url).ToString().Should().Be(expected);
@@ -75,7 +75,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Theory]
     [InlineData("not-a-url")]
     [InlineData("https://jenkins.example.com")]
-    public void The_service_and_update_secret_reject_the_same_urls(string url)
+    public void TheServiceAndUpdateSecretRejectTheSameUrls(string url)
     {
         // One rule, two callers: the startup validator and the verifier must agree on every input.
         var startup = () => ServiceSettingsValidator.Validate(new ServiceSettings
@@ -106,7 +106,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("https://jenkins:8443/p?contact=a@b.example", "https://jenkins:8443/p?contact=a@b.example")]
     [InlineData("https://jenkins:8443/#frag@ment", "https://jenkins:8443/#frag@ment")]
     [InlineData("https://user:pw@jenkins:8443/p?c=a@b", "https://jenkins:8443/p?c=a@b")]
-    public void Userinfo_is_stripped_from_a_url_before_it_is_shown(string url, string shown)
+    public void UserinfoIsStrippedFromAUrlBeforeItIsShown(string url, string shown)
     {
         ControllerUrl.WithoutUserInfo(url).Should().Be(shown);
     }
@@ -114,7 +114,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Theory]
     [InlineData("localhost:8080")]
     [InlineData(@"C:\jenkins")]
-    public void The_verifier_also_requires_a_host_which_the_startup_rule_does_not(string url)
+    public void TheVerifierAlsoRequiresAHostWhichTheStartupRuleDoesNot(string url)
     {
         // Both parse as absolute URIs whose "authority" holds a colon, so the shared rule passes them; the
         // verifier refuses them because there is nothing to connect to. Pinned so the difference documented on
@@ -131,13 +131,13 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     // ─── The verifier ──────────────────────────────────────────────────────────
 
     [Fact]
-    public void A_reachable_url_passes()
+    public void AReachableUrlPasses()
     {
         TestVerifiers.RealTcp().VerifyUrl(_reachableUrl).Should().BeNull();
     }
 
     [Fact]
-    public void An_unreachable_url_fails_naming_the_option_the_reason_and_the_url()
+    public void AnUnreachableUrlFailsNamingTheOptionTheReasonAndTheUrl()
     {
         var failure = TestVerifiers.RealTcp().VerifyUrl(_unreachableUrl);
 
@@ -148,7 +148,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_malformed_url_fails_before_any_connect()
+    public void AMalformedUrlFailsBeforeAnyConnect()
     {
         var checker = Substitute.For<IConnectivityChecker>();
         var failure = new UpdateSecretVerifier(checker, 100).VerifyUrl("https://jenkins.example.com");
@@ -158,7 +158,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Credentials_in_the_url_are_never_shown()
+    public void CredentialsInTheUrlAreNeverShown()
     {
         const string sentinel = "SENTINEL-c7e1";
         var url = $"https://ci-user:{sentinel}@127.0.0.1:{TestVerifiers.ClosedLoopbackPort()}";
@@ -173,7 +173,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("https://alice/{0}@controller:8443")]   // slash typed for a colon: "parses", host "alice"
     [InlineData("not-a-url/alice:{0}@controller")]      // does not parse at all
     [InlineData("alice:{0}@controller")]
-    public void Credentials_in_a_malformed_url_are_never_shown_either(string shape)
+    public void CredentialsInAMalformedUrlAreNeverShownEither(string shape)
     {
         const string sentinel = "SENTINEL-41d9";
         var recorded = new List<string>();
@@ -190,7 +190,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_java_path_holding_java_exe_passes()
+    public void AJavaPathHoldingJavaExePasses()
     {
         File.WriteAllBytes(Path.Combine(_tempDir, "java.exe"), []);
 
@@ -198,7 +198,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_java_path_without_java_exe_fails_naming_the_path()
+    public void AJavaPathWithoutJavaExeFailsNamingThePath()
     {
         var missing = Path.Combine(_tempDir, "no-jdk-here");
 
@@ -209,7 +209,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_jdk_root_is_pointed_at_its_bin_folder()
+    public void AJdkRootIsPointedAtItsBinFolder()
     {
         // JAVA_HOME holds the JDK root; Jvm:Path is the folder containing java.exe.
         var bin = Path.Combine(_tempDir, "bin");
@@ -220,7 +220,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void An_explicit_java_path_gets_no_JAVA_HOME_fallback()
+    public void AnExplicitJavaPathGetsNoJAVAHOMEFallback()
     {
         var home = Path.Combine(_tempDir, "home");
         Directory.CreateDirectory(Path.Combine(home, "bin"));
@@ -239,7 +239,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Blank_values_are_not_verified()
+    public void BlankValuesAreNotVerified()
     {
         var checker = Substitute.For<IConnectivityChecker>();
 
@@ -270,7 +270,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_silent_write_to_an_unreachable_url_fails_and_writes_nothing()
+    public void ASilentWriteToAnUnreachableUrlFailsAndWritesNothing()
     {
         var recorded = new List<string>();
 
@@ -286,7 +286,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_silent_write_to_a_reachable_url_succeeds()
+    public void ASilentWriteToAReachableUrlSucceeds()
     {
         var (code, stdout, _) = Run(
             ["--silent", "--secret", "s", "--url", _reachableUrl, "--mode", "Unprotected"], TestVerifiers.RealTcp());
@@ -299,7 +299,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     // ─── Reachability follows Proxy:Url (#112) ─────────────────────────
 
     [Fact]
-    public void Behind_an_explicit_proxy_the_proxy_is_what_must_answer()
+    public void BehindAnExplicitProxyTheProxyIsWhatMustAnswer()
     {
         // The controller name is never resolved: through a proxy, the probe connects to the proxy only.
         var proxyPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -313,7 +313,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void An_unreachable_proxy_fails_naming_the_proxy()
+    public void AnUnreachableProxyFailsNamingTheProxy()
     {
         var closed = TestVerifiers.ClosedLoopbackPort();
 
@@ -328,7 +328,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void The_stored_proxy_is_used_when_none_is_being_written()
+    public void TheStoredProxyIsUsedWhenNoneIsBeingWritten()
     {
         var checker = Substitute.For<IConnectivityChecker>();
         File.WriteAllText(ConfigPath,
@@ -343,7 +343,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_bypassed_controller_is_probed_directly()
+    public void ABypassedControllerIsProbedDirectly()
     {
         var checker = Substitute.For<IConnectivityChecker>();
 
@@ -357,7 +357,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     // ─── A fresh install with a proxy: WriteConfig defers, WriteNetwork1 checks (#112) ───
 
     [Fact]
-    public void Deferring_skips_only_the_reachability_check()
+    public void DeferringSkipsOnlyTheReachabilityCheck()
     {
         var checker = Substitute.For<IConnectivityChecker>();
 
@@ -371,7 +371,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Deferring_still_checks_the_url_format_and_the_java_path()
+    public void DeferringStillChecksTheUrlFormatAndTheJavaPath()
     {
         var checker = Substitute.For<IConnectivityChecker>();
 
@@ -385,7 +385,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void The_deferral_flag_has_no_short_alias()
+    public void TheDeferralFlagHasNoShortAlias()
     {
         UpdateSecretOptions.Aliases.All.Should().NotContainKey(UpdateSecretOptions.DeferReachabilityOption);
         UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, UpdateSecretOptions.DeferReachabilityOption])!
@@ -393,7 +393,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_writing_a_proxy_checks_the_stored_url_through_it()
+    public void AMergeWritingAProxyChecksTheStoredUrlThroughIt()
     {
         var checker = Substitute.For<IConnectivityChecker>();
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
@@ -408,7 +408,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_writing_an_unreachable_proxy_fails_and_writes_nothing()
+    public void AMergeWritingAnUnreachableProxyFailsAndWritesNothing()
     {
         var closed = TestVerifiers.ClosedLoopbackPort();
         var recorded = new List<string>();
@@ -425,7 +425,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void The_skip_flag_also_skips_the_route_check()
+    public void TheSkipFlagAlsoSkipsTheRouteCheck()
     {
         var checker = Substitute.For<IConnectivityChecker>();
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
@@ -437,7 +437,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_writing_no_route_or_with_no_stored_url_checks_nothing()
+    public void AMergeWritingNoRouteOrWithNoStoredUrlChecksNothing()
     {
         var checker = Substitute.For<IConnectivityChecker>();
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://jenkins.corp:8443\"}}}");
@@ -452,7 +452,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_bad_java_path_fails_a_silent_write()
+    public void ABadJavaPathFailsASilentWrite()
     {
         var (code, _, stderr) = Run(
             ["--silent", "--secret", "s", "--url", _reachableUrl, "--mode", "Unprotected",
@@ -467,7 +467,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Theory]
     [InlineData("--skip-verification-steps")]
     [InlineData("--svs")]
-    public void The_skip_flag_writes_unchecked_and_says_so(string flag)
+    public void TheSkipFlagWritesUncheckedAndSaysSo(string flag)
     {
         var missingJava = Path.Combine(_tempDir, "nope");
 
@@ -483,7 +483,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_failed_verification_does_not_consume_the_secret_file()
+    public void AFailedVerificationDoesNotConsumeTheSecretFile()
     {
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret");
@@ -497,7 +497,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void The_secret_is_never_part_of_a_verification_message()
+    public void TheSecretIsNeverPartOfAVerificationMessage()
     {
         const string sentinel = "SENTINEL-5b02";
         var recorded = new List<string>();
@@ -513,7 +513,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Merge_verifies_a_supplied_url_and_writes_it_when_good()
+    public void MergeVerifiesASuppliedUrlAndWritesItWhenGood()
     {
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Secret\":{\"Value\":\"kept\"}}}");
 
@@ -527,7 +527,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Merge_without_a_url_or_java_path_verifies_nothing()
+    public void MergeWithoutAUrlOrJavaPathVerifiesNothing()
     {
         // The installer's WriteAdvanced custom actions: nothing they write is verifiable, so nothing connects.
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{}}");
@@ -540,7 +540,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void An_upgrade_that_keeps_the_existing_config_verifies_nothing()
+    public void AnUpgradeThatKeepsTheExistingConfigVerifiesNothing()
     {
         // Nothing new is written, so an unreachable URL in the arguments is irrelevant.
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Secret\":{\"Value\":\"live\"}}}");
@@ -550,7 +550,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void An_upgrade_that_repair_writes_verifies_what_it_writes()
+    public void AnUpgradeThatRepairWritesVerifiesWhatItWrites()
     {
         File.WriteAllText(ConfigPath, "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"}}}");
 
@@ -559,7 +559,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_failed_upgrade_repair_leaves_the_config_byte_for_byte_untouched()
+    public void AFailedUpgradeRepairLeavesTheConfigByteForByteUntouched()
     {
         // The config lacks most schema keys, so normalizing it would rewrite the file. "Nothing was written"
         // must hold for the normalization too: verification runs before it.
@@ -580,7 +580,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Theory]
     [InlineData("--merge", "--debug", "true")]
     [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected", "--svs")]
-    public void A_write_over_a_mistyped_value_is_refused_by_name_and_writes_nothing(params string[] args)
+    public void AWriteOverAMistypedValueIsRefusedByNameAndWritesNothing(params string[] args)
     {
         File.WriteAllText(ConfigPath, MistypedConfig);
         var recorded = new List<string>();
@@ -595,7 +595,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void An_upgrade_repair_write_over_a_mistyped_value_leaves_the_file_unreconciled()
+    public void AnUpgradeRepairWriteOverAMistypedValueLeavesTheFileUnreconciled()
     {
         // No secret, so the upgrade repair-writes; the refusal must come before the reconcile touches the file.
         const string sparse = """{ "Version": 2, "Logging": { "Retained": "three" } }""";
@@ -613,7 +613,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_failed_impersonated_write_is_recorded_like_any_other_refused_write()
+    public void AFailedImpersonatedWriteIsRecordedLikeAnyOtherRefusedWrite()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -641,7 +641,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_that_supplies_the_mistyped_value_replaces_it()
+    public void AMergeThatSuppliesTheMistypedValueReplacesIt()
     {
         File.WriteAllText(ConfigPath, MistypedConfig);
 
@@ -662,7 +662,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
         "--java-path", "C:\\Java\\bin", "--svs")]
     [InlineData("ControllerCertThumbprint", "--secret", "s", "--url", "https://j:8443", "--mode",
         "Unprotected", "--thumbprint", "")]
-    public void A_write_that_supplies_a_mistyped_write_parameter_replaces_it(string path, params string[] args)
+    public void AWriteThatSuppliesAMistypedWriteParameterReplacesIt(string path, params string[] args)
     {
         File.WriteAllText(ConfigPath, MistypedWriteParameter(path));
 
@@ -678,7 +678,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Theory]
     [InlineData("--merge", "--debug", "true")]
     [InlineData("--secret", "s", "--url", "https://j:8443", "--mode", "Unprotected")]
-    public void A_write_that_keeps_a_mistyped_write_parameter_is_refused(params string[] args)
+    public void AWriteThatKeepsAMistypedWriteParameterIsRefused(params string[] args)
     {
         var config = MistypedWriteParameter("AgentName");
         File.WriteAllText(ConfigPath, config);
@@ -695,7 +695,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [Theory]
     [InlineData("good-name", "good-name")]
     [InlineData("", "")]
-    public void An_interactive_write_judges_the_prompted_agent_name_over_a_mistyped_one(string answer, string written)
+    public void AnInteractiveWriteJudgesThePromptedAgentNameOverAMistypedOne(string answer, string written)
     {
         File.WriteAllText(ConfigPath, MistypedWriteParameter("AgentName"));
         var originalIn = Console.In;
@@ -729,7 +729,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Set_data_dir_verifies_nothing()
+    public void SetDataDirVerifiesNothing()
     {
         var checker = Substitute.For<IConnectivityChecker>();
 
@@ -741,7 +741,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Set_data_dir_refuses_the_folder_holding_the_config()
+    public void SetDataDirRefusesTheFolderHoldingTheConfig()
     {
         // The overlap is judged against the folder the command writes the config in, not the test host's own.
         Run(["--silent", "--set-data-dir", _tempDir], TestVerifiers.AlwaysReachable()).Code.Should().Be(1);
@@ -750,7 +750,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     // ─── The installer's quoted, possibly-empty skip argument ─────────────────
 
     [Fact]
-    public void An_empty_argument_at_an_option_position_is_ignored()
+    public void AnEmptyArgumentAtAnOptionPositionIsIgnored()
     {
         // WriteConfig ends in "[JasSkipVerificationArg]", which is "" unless JENKINS_SKIP_VERIFICATION=true.
         var parsed = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", ""]);
@@ -761,14 +761,14 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void The_installer_form_of_the_skip_argument_turns_verification_off()
+    public void TheInstallerFormOfTheSkipArgumentTurnsVerificationOff()
     {
         UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--url", "https://j:1", "--svs"])!
             .SkipVerification.Should().BeTrue();
     }
 
     [Fact]
-    public void An_empty_value_is_still_consumed_by_its_option()
+    public void AnEmptyValueIsStillConsumedByItsOption()
     {
         // The ignore applies at option positions only: "--url" "" is an unset URL, not a URL of "--silent".
         var parsed = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--url", "", "--silent"]);
@@ -784,14 +784,14 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("Retry", "Retry")]
     [InlineData(" s ", "Skip")]
     [InlineData("C", "Cancel")]
-    public void The_choice_prompt_reads_each_answer(string answer, string expected)
+    public void TheChoicePromptReadsEachAnswer(string answer, string expected)
     {
         InteractiveConfigPrompts.PromptVerificationChoice(new StringReader(answer + "\n"), new StringWriter())
             .ToString().Should().Be(expected);
     }
 
     [Fact]
-    public void The_choice_prompt_asks_again_until_it_understands()
+    public void TheChoicePromptAsksAgainUntilItUnderstands()
     {
         var output = new StringWriter();
 
@@ -801,14 +801,14 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void End_of_input_is_cancel()
+    public void EndOfInputIsCancel()
     {
         InteractiveConfigPrompts.PromptVerificationChoice(new StringReader(""), new StringWriter())
             .Should().Be(InteractiveConfigPrompts.VerificationChoice.Cancel);
     }
 
     [Fact]
-    public void Retry_re_asks_the_failing_url_and_proceeds_with_the_new_one()
+    public void RetryReAsksTheFailingUrlAndProceedsWithTheNewOne()
     {
         var error = new StringWriter();
 
@@ -820,7 +820,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Retry_with_enter_keeps_the_value_and_re_runs_the_check()
+    public void RetryWithEnterKeepsTheValueAndReRunsTheCheck()
     {
         // The controller was down; the operator brings it up and presses Enter.
         var checker = Substitute.For<IConnectivityChecker>();
@@ -835,7 +835,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Retry_re_asks_the_failing_java_path_and_dash_clears_it()
+    public void RetryReAsksTheFailingJavaPathAndDashClearsIt()
     {
         var result = InteractiveConfigPrompts.VerifyWithRetry(TestVerifiers.AlwaysReachable(), "https://ctl:8443",
             Path.Combine(_tempDir, "nope"), new StringReader("r\n-\n"), new StringWriter(), new StringWriter());
@@ -845,7 +845,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Clearing_a_failing_java_path_really_clears_the_stored_one()
+    public void ClearingAFailingJavaPathReallyClearsTheStoredOne()
     {
         // The interactive flow offers the stored path as the default; clearing it after a failure must write
         // no Jvm:Path, not fall back to the stored (failing) one.
@@ -876,7 +876,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Skip_writes_the_failing_value_unchecked_but_still_checks_the_other()
+    public void SkipWritesTheFailingValueUncheckedButStillChecksTheOther()
     {
         var output = new StringWriter();
         var missingJava = Path.Combine(_tempDir, "nope");
@@ -890,7 +890,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Skip_proceeds_with_the_unchecked_value()
+    public void SkipProceedsWithTheUncheckedValue()
     {
         var result = InteractiveConfigPrompts.VerifyWithRetry(TestVerifiers.RealTcp(), _unreachableUrl, null,
             new StringReader("s\n"), new StringWriter(), new StringWriter());
@@ -899,7 +899,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Cancel_proceeds_with_nothing()
+    public void CancelProceedsWithNothing()
     {
         var error = new StringWriter();
 
@@ -923,7 +923,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_cancel_exits_non_zero_without_writing_or_consuming_the_secret()
+    public void InteractiveCancelExitsNonZeroWithoutWritingOrConsumingTheSecret()
     {
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret");
@@ -936,7 +936,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_retry_writes_the_corrected_url()
+    public void InteractiveRetryWritesTheCorrectedUrl()
     {
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret");
@@ -949,7 +949,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_skip_writes_the_unchecked_url()
+    public void InteractiveSkipWritesTheUncheckedUrl()
     {
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret");
@@ -961,7 +961,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_with_the_skip_flag_asks_nothing()
+    public void InteractiveWithTheSkipFlagAsksNothing()
     {
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret");
@@ -980,7 +980,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     [InlineData("https://jenkins", "explicit port")]
     [InlineData("not-a-url", "not a valid absolute URL")]
     [InlineData("localhost:8080", "names no host")]
-    public void The_skip_flag_does_not_excuse_a_url_the_service_would_refuse(string url, string reason)
+    public void TheSkipFlagDoesNotExcuseAUrlTheServiceWouldRefuse(string url, string reason)
     {
         var (code, _, stderr) = Run(
             ["--silent", "--secret", "s", "--url", url, "--mode", "Unprotected", "--svs"],
@@ -992,7 +992,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void The_verifier_keeps_the_format_rule_when_reachability_is_skipped()
+    public void TheVerifierKeepsTheFormatRuleWhenReachabilityIsSkipped()
     {
         var verifier = new UpdateSecretVerifier(Substitute.For<IConnectivityChecker>(), 100);
 
@@ -1006,7 +1006,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void A_format_failure_offers_retry_or_cancel_but_not_skip()
+    public void AFormatFailureOffersRetryOrCancelButNotSkip()
     {
         var output = new StringWriter();
 
@@ -1019,7 +1019,7 @@ public sealed class UpdateSecretVerificationTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_with_the_skip_flag_still_refuses_a_bad_url_format()
+    public void InteractiveWithTheSkipFlagStillRefusesABadUrlFormat()
     {
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret");

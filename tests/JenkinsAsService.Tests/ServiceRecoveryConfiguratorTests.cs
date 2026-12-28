@@ -13,7 +13,7 @@ namespace JenkinsAsService.Tests;
 public class ServiceRecoveryConfiguratorTests
 {
     [Fact]
-    public void Configure_reports_failure_for_a_service_that_does_not_exist()
+    public void ConfigureReportsFailureForAServiceThatDoesNotExist()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -37,7 +37,7 @@ public class ServiceRecoveryConfiguratorTests
     /// changing recovery behaviour.
     /// </summary>
     [Fact]
-    public void Recovery_settings_match_the_documented_policy()
+    public void RecoverySettingsMatchTheDocumentedPolicy()
     {
         ServiceRecoveryConfigurator.RestartAttempts.Should().Be(3);
         ServiceRecoveryConfigurator.RestartDelayMs.Should().Be(10_000);
@@ -45,7 +45,7 @@ public class ServiceRecoveryConfiguratorTests
     }
 
     [Fact]
-    public void FindMissingServices_tells_an_existing_service_from_a_missing_one()
+    public void FindMissingServicesTellsAnExistingServiceFromAMissingOne()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -61,7 +61,7 @@ public class ServiceRecoveryConfiguratorTests
     }
 
     [Fact]
-    public void A_missing_dependency_fails_before_the_service_is_touched_and_is_named()
+    public void AMissingDependencyFailsBeforeTheServiceIsTouchedAndIsNamed()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -82,7 +82,7 @@ public class ServiceRecoveryConfiguratorTests
     }
 
     [Fact]
-    public void Dependency_list_is_nul_separated_and_an_empty_one_clears_rather_than_keeps()
+    public void DependencyListIsNulSeparatedAndAnEmptyOneClearsRatherThanKeeps()
     {
         ServiceRecoveryConfigurator.BuildDependencyList(["Tcpip", "Dnscache"]).Should().Be("Tcpip\0Dnscache\0");
         ServiceRecoveryConfigurator.BuildDependencyList([]).Should().Be("\0",
@@ -90,7 +90,7 @@ public class ServiceRecoveryConfiguratorTests
     }
 
     [Fact]
-    public void The_applied_settings_are_described_for_the_log()
+    public void TheAppliedSettingsAreDescribedForTheLog()
     {
         ServiceRecoveryConfigurator.DescribeLifecycle(new ServiceLifecycleOptions(10, true, ["Tcpip", "Dnscache"]))
             .Should().Be("Pre-shutdown timeout 25s (stop timeout 10s + 15s); delayed auto-start on; dependencies: Tcpip, Dnscache.");

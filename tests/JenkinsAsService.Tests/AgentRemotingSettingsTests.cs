@@ -11,7 +11,7 @@ namespace JenkinsAsService.Tests;
 /// binding, the startup validator, the upgrade reconcile, the config writer and the update-secret CLI. Every
 /// default is "as before": an upgraded config must launch the agent exactly as it did.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class AgentRemotingSettingsTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Rem_");
@@ -21,7 +21,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     // ─── Binding and defaults ────────────────────────────────────────────────
 
     [Fact]
-    public void The_home_folder_set_in_JvmArguments_is_the_last_one_resolved_against_the_work_directory()
+    public void TheHomeFolderSetInJvmArgumentsIsTheLastOneResolvedAgainstTheWorkDirectory()
     {
         var work = Path.Join(_tempDir, "work");
 
@@ -34,7 +34,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void FailIfWorkDirIsMissing_names_the_missing_work_or_internal_folder()
+    public void FailIfWorkDirIsMissingNamesTheMissingWorkOrInternalFolder()
     {
         var work = Path.Join(_tempDir, "work");
         AgentFolderResolver.MissingWorkFolder(work, null).Should().Be(("work directory", work));
@@ -49,7 +49,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_settings_bind_from_their_sections()
+    public void TheSettingsBindFromTheirSections()
     {
         const string json = """
         { "Version": 2,
@@ -70,7 +70,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_poco_and_shipped_defaults_change_nothing()
+    public void ThePocoAndShippedDefaultsChangeNothing()
     {
         var shipped = new ConfigurationBuilder().AddJenkinsConfigFile(RepoFiles.ShippedAppSettings, optional: false)
             .Build().GetSection(ConfigKeys.Section).Get<ServiceSettings>()!;
@@ -88,7 +88,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void An_upgrade_moves_version_1_keys_to_their_groups_and_leaves_unset_keys_out()
+    public void AnUpgradeMovesVersion1KeysToTheirGroupsAndLeavesUnsetKeysOut()
     {
         const string existing = """{"Jenkins":{"Connection":{"Url":"https://j:8443"},"Agent":{"TempDirectory":"temp"}}}""";
 
@@ -112,7 +112,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("TempDirectory", "D:relative", "Folders:Temp")]
     [InlineData("HomeDirectory", "ho|me", "Folders:Home")]
     [InlineData("Tunnel", "no-port-separator", "Inbound:Tunnel")]
-    public void A_malformed_value_fails_startup_naming_the_setting_not_the_value(string key, string value, string setting)
+    public void AMalformedValueFailsStartupNamingTheSettingNotTheValue(string key, string value, string setting)
     {
         var settings = TestSettings.Valid();
         switch (key)
@@ -135,7 +135,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("-internalDir a/b")]
     [InlineData("-jar-cache=\"ca\tche\"")]
     [InlineData("-workDir \"wo\0rk\"")]
-    public void A_malformed_work_directory_option_in_CustomArguments_fails_startup_naming_the_setting(string custom)
+    public void AMalformedWorkDirectoryOptionInCustomArgumentsFailsStartupNamingTheSetting(string custom)
     {
         // The worker resolves these itself to check and protect the folders the agent uses; a malformed one used to
         // fail there with a bare path error naming no setting.
@@ -149,7 +149,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Usable_work_directory_options_in_CustomArguments_pass_startup_validation()
+    public void UsableWorkDirectoryOptionsInCustomArgumentsPassStartupValidation()
     {
         var settings = TestSettings.Valid();
         settings.Remoting.Arguments = ["-workDir", @"D:\agent work", "-internalDir", "meta", @"-jar-cache=..\cache"];
@@ -158,7 +158,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_tunnel_is_refused_with_the_websocket_method()
+    public void ATunnelIsRefusedWithTheWebsocketMethod()
     {
         var settings = TestSettings.Valid();
         settings.Inbound.Tunnel = "tunnel:50000";
@@ -173,7 +173,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Theory]
     [InlineData(ConnectionMethod.Auto)]
     [InlineData(ConnectionMethod.Https)]
-    public void Valid_values_pass_startup_validation(ConnectionMethod method)
+    public void ValidValuesPassStartupValidation(ConnectionMethod method)
     {
         var settings = TestSettings.Valid();
         settings.Inbound.Method = method;
@@ -190,7 +190,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     // ─── Config writer ───────────────────────────────────────────────────────
 
     [Fact]
-    public void A_full_write_preserves_existing_values_and_defaults_missing_ones()
+    public void AFullWritePreservesExistingValuesAndDefaultsMissingOnes()
     {
         WriteJson("""{"Version":2,"Inbound":{"Tunnel":"t:1"},"Folders":{"Internal":"meta","Temp":"temp"},"Remoting":{"FailIfWorkDirIsMissing":true}}""");
 
@@ -206,7 +206,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_applies_supplied_fields_and_leaves_the_rest()
+    public void AMergeAppliesSuppliedFieldsAndLeavesTheRest()
     {
         WriteJson("""{"Version":2,"Folders":{"Internal":"meta"},"Remoting":{"NoReconnectAfter":"10m"}}""");
 
@@ -226,7 +226,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     // ─── update-secret ───────────────────────────────────────────────────────
 
     [Fact]
-    public void The_options_parse_into_their_fields()
+    public void TheOptionsParseIntoTheirFields()
     {
         var parsed = Parse("--internal-dir", "meta", "--fail-if-workdir-missing", "true", "--no-reconnect-after", "10m",
             "--jar-cache", "jar-cache", "--temp-dir", "temp", "--home-dir", @"C:\agent\home", "--tunnel", "tunnel:50000");
@@ -242,7 +242,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_short_aliases_are_stable()
+    public void TheShortAliasesAreStable()
     {
         UpdateSecretOptions.Aliases["--internal-dir"].Should().Be("--in", "chosen, so --impersonate keeps --i");
         UpdateSecretOptions.Aliases["--impersonate"].Should().Be("--i");
@@ -264,7 +264,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Empty_is_unset_and_default_clears()
+    public void EmptyIsUnsetAndDefaultClears()
     {
         var unset = Parse("--internal-dir", "", "--no-reconnect-after", "", "--temp-dir", "", "--tunnel", "");
         unset!.Fields.InternalDir.Should().BeNull();
@@ -280,7 +280,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_folder_from_an_installer_property_loses_its_stray_quote_and_trailing_separator()
+    public void AFolderFromAnInstallerPropertyLosesItsStrayQuoteAndTrailingSeparator()
     {
         // A folder property ending in a separator arrives as ...temp\" once msiexec quotes it. (Forward slashes
         // here: they are a separator on every host the suite runs on.)
@@ -297,7 +297,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("--home-dir", @"\rooted")]
     [InlineData("--tunnel", "host")]
     [InlineData("--fail-if-workdir-missing", "maybe")]
-    public void A_malformed_value_is_a_hard_error(string option, string value) =>
+    public void AMalformedValueIsAHardError(string option, string value) =>
         Parse(option, value).Should().BeNull();
 
     [Theory]
@@ -305,7 +305,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("--no-reconnect-after", "600", AgentRemotingOptions.NoReconnectAfterFormat)]
     [InlineData("--tunnel", "host", AgentRemotingOptions.TunnelFormat)]
     [InlineData("--temp-dir", "a|b", AgentDirectories.FolderFormat)]
-    public void A_malformed_value_is_explained_in_the_words_the_service_uses(string option, string value, string format)
+    public void AMalformedValueIsExplainedInTheWordsTheServiceUses(string option, string value, string format)
     {
         var original = Console.Error;
         using var stderr = new StringWriter();
@@ -323,7 +323,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_service_refuses_a_malformed_tunnel_in_the_words_update_secret_uses()
+    public void TheServiceRefusesAMalformedTunnelInTheWordsUpdateSecretUses()
     {
         var settings = TestSettings.Valid();
         settings.Inbound.Tunnel = "host";
@@ -334,14 +334,14 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_priority_names_in_messages_come_from_the_enum()
+    public void ThePriorityNamesInMessagesComeFromTheEnum()
     {
         AgentJobLimits.PriorityNames.Should().Be("Normal, BelowNormal or Idle");
         UpdateSecretOptions.UsageText.Should().Contain($"Limits:Priority - {AgentJobLimits.PriorityNames}");
     }
 
     [Fact]
-    public void The_help_text_quotes_the_socket_timeout_default_the_service_uses()
+    public void TheHelpTextQuotesTheSocketTimeoutDefaultTheServiceUses()
     {
         UpdateSecretOptions.UsageText.Should().Contain(
             AgentRemotingProperties.DefaultSocketTimeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -349,7 +349,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_help_text_documents_every_option()
+    public void TheHelpTextDocumentsEveryOption()
     {
         UpdateSecretOptions.UsageText.Should().Contain("--in, --internal-dir")
             .And.Contain("--f, --fail-if-workdir-missing")
@@ -361,7 +361,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_run_writes_the_settings()
+    public void AMergeRunWritesTheSettings()
     {
         WriteJson("""{"Version":2,"Folders":{"Internal":"keep"}}""");
 
@@ -382,7 +382,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Theory]
     [InlineData("""{"Version":2,"Inbound":{"Method":"WebSocket"}}""", new[] { "--tunnel", "tunnel:50000" })]
     [InlineData("""{"Version":2,"Inbound":{"Tunnel":"tunnel:50000"}}""", new[] { "--method", "WebSocket" })]
-    public void A_merge_that_would_pair_a_tunnel_with_WebSocket_writes_nothing(string existing, string[] options)
+    public void AMergeThatWouldPairATunnelWithWebSocketWritesNothing(string existing, string[] options)
     {
         WriteJson(existing);
 
@@ -397,7 +397,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("""{"Version":2,"Inbound":{"Method":"WebSocket","Tunnel":"tunnel:50000"}}""", new[] { "--tunnel", "default" })]
     [InlineData("""{"Version":2,"Inbound":{"Tunnel":"tunnel:50000"}}""", new[] { "--method", "Https" })]
     [InlineData("""{"Version":2,"Inbound":{"Method":"WebSocket"}}""", new[] { "--tunnel", "" })]
-    public void A_merge_that_leaves_a_usable_pair_is_written(string existing, string[] options)
+    public void AMergeThatLeavesAUsablePairIsWritten(string existing, string[] options)
     {
         WriteJson(existing);
 
@@ -411,7 +411,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("""{"Version":2,"CaCertificate":"ca.pem","TrustStore":{"Type":"Off"}}""", new[] { "--trust-store", "Windows-ROOT" })]
     [InlineData("""{"Version":2,"CaCertificate":"ca.pem"}""", new[] { "--trust-store", "Windows-ROOT-LOCALMACHINE" })]
     [InlineData("""{"Version":2,"CaCertificate":"ca.pem"}""", new[] { "--trust-store", "PKCS11" })]
-    public void A_merge_that_would_pair_a_CA_certificate_with_a_system_trust_store_writes_nothing(string existing, string[] options)
+    public void AMergeThatWouldPairACACertificateWithASystemTrustStoreWritesNothing(string existing, string[] options)
     {
         WriteJson(existing);
 
@@ -427,7 +427,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store-path", "default" })]
     [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--trust-store-path", "ca.p12" })]
     [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store", "Off" })]
-    public void A_merge_leaving_a_trust_store_the_service_refuses_writes_nothing(string existing, string[] options)
+    public void AMergeLeavingATrustStoreTheServiceRefusesWritesNothing(string existing, string[] options)
     {
         WriteJson(existing);
 
@@ -441,7 +441,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [Theory]
     [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store", "Off", "--trust-store-path", "default" })]
     [InlineData("""{"Version":2}""", new[] { "--trust-store", "PKCS12", "--trust-store-path", "ca.p12" })]
-    public void A_merge_leaving_a_usable_trust_store_is_written(string existing, string[] options)
+    public void AMergeLeavingAUsableTrustStoreIsWritten(string existing, string[] options)
     {
         WriteJson(existing);
 
@@ -450,7 +450,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_first_write_judges_a_file_trust_store_without_its_file()
+    public void AFirstWriteJudgesAFileTrustStoreWithoutItsFile()
     {
         var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
                 "--url", "https://jenkins:8443", "--trust-store", "JKS"],
@@ -466,7 +466,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("""{"Version":2}""", new[] { "--ca-certificate", "ca.pem" })] // unset reads as Off next to a CA
     [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "ca.pem", "--trust-store", "JKS", "--trust-store-path", "ca.jks" })]
     [InlineData("""{"Version":2,"CaCertificate":"ca.pem","TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--ca-certificate", "default" })]
-    public void A_merge_that_leaves_the_CA_certificate_usable_is_written(string existing, string[] options)
+    public void AMergeThatLeavesTheCACertificateUsableIsWritten(string existing, string[] options)
     {
         WriteJson(existing);
 
@@ -477,7 +477,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_first_write_judges_the_CA_certificate_against_an_explicit_Windows_trust_store()
+    public void AFirstWriteJudgesTheCACertificateAgainstAnExplicitWindowsTrustStore()
     {
         var code = UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
                 "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem", "--trust-store", "Windows-ROOT"],
@@ -488,7 +488,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_first_write_with_the_trust_store_off_keeps_the_CA_certificate()
+    public void AFirstWriteWithTheTrustStoreOffKeepsTheCACertificate()
     {
         UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
                 "--url", "https://jenkins:8443", "--ca-certificate", "ca.pem", "--trust-store", "Off"],
@@ -496,7 +496,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     }
 
     [Fact]
-    public void A_first_write_with_a_CA_certificate_and_no_trust_store_type_leaves_the_type_unset()
+    public void AFirstWriteWithACACertificateAndNoTrustStoreTypeLeavesTheTypeUnset()
     {
         // An unset TrustStore:Type reads as Off next to a CA certificate, so the pair is usable and nothing is added.
         UpdateSecretCommand.Run([UpdateSecretCommand.Name, "--silent", "--secret", "s", "--mode", "Unprotected",
@@ -512,14 +512,14 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("3")]
     [InlineData("-1")]
     [InlineData("Realtime")]
-    public void An_undefined_priority_class_is_rejected(string value) =>
+    public void AnUndefinedPriorityClassIsRejected(string value) =>
         UpdateSecretOptions.ParsePriority(value).Should().BeNull();
 
     [Theory]
     [InlineData("Normal", AgentPriority.Normal)]
     [InlineData("belownormal", AgentPriority.BelowNormal)]
     [InlineData("Idle", AgentPriority.Idle)]
-    public void A_named_priority_class_is_accepted(string value, AgentPriority expected) =>
+    public void ANamedPriorityClassIsAccepted(string value, AgentPriority expected) =>
         UpdateSecretOptions.ParsePriority(value).Should().Be(expected);
 
     // ─── Helpers ─────────────────────────────────────────────────────────────

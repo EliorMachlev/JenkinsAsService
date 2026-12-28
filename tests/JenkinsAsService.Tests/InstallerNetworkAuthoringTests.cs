@@ -29,7 +29,7 @@ public class InstallerNetworkAuthoringTests
     // ─── Properties ─────────────────────────────────────────────────────
 
     [Fact]
-    public void The_proxy_password_is_a_secure_hidden_property()
+    public void TheProxyPasswordIsASecureHiddenProperty()
     {
         var property = Package().Descendants(Wix + "Property").Single(p => Id(p) == "JENKINS_PROXY_PASSWORD");
         ((string?)property.Attribute("Secure")).Should().Be("yes");
@@ -43,7 +43,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("JENKINS_TRUST_STORE")]
     [InlineData("JENKINS_TRUST_STORE_PATH")]
     [InlineData("JENKINS_USE_CONNECTION_PROXY")]
-    public void Network_properties_are_secure_with_no_default_and_no_empty_value_restore(string name)
+    public void NetworkPropertiesAreSecureWithNoDefaultAndNoEmptyValueRestore(string name)
     {
         var package = Package();
         var property = package.Descendants(Wix + "Property").Single(p => Id(p) == name);
@@ -53,13 +53,13 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void Pass_proxy_credentials_starts_as_default() =>
+    public void PassProxyCredentialsStartsAsDefault() =>
         WizardChoices.ShouldStartAsDefault(Package(), "JENKINS_PASS_PROXY_CREDENTIALS");
 
     // ─── Custom actions ─────────────────────────────────────────────────
 
     [Fact]
-    public void WriteNetwork1_then_WriteNetwork2_run_on_a_fresh_install_only()
+    public void WriteNetwork1ThenWriteNetwork2RunOnAFreshInstallOnly()
     {
         var rows = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom").ToList();
         var first = rows.Single(c => (string?)c.Attribute("Action") == "WriteNetwork1");
@@ -74,7 +74,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void The_password_carrying_action_hides_its_target_from_the_log()
+    public void ThePasswordCarryingActionHidesItsTargetFromTheLog()
     {
         var action = Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == "WriteNetwork2");
         ((string?)action.Attribute("HideTarget")).Should().Be("yes");
@@ -85,7 +85,7 @@ public class InstallerNetworkAuthoringTests
     [Theory]
     [InlineData("WriteNetwork1")]
     [InlineData("WriteNetwork2")]
-    public void Every_property_in_the_network_actions_is_quoted(string action)
+    public void EveryPropertyInTheNetworkActionsIsQuoted(string action)
     {
         var command = Command(action);
         foreach (Match m in Regex.Matches(command, @"\[[A-Za-z_][A-Za-z0-9_.]*\]"))
@@ -95,7 +95,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void With_every_property_set_the_network_actions_carry_each_setting()
+    public void WithEveryPropertySetTheNetworkActionsCarryEachSetting()
     {
         var values = new Dictionary<string, string>
         {
@@ -123,7 +123,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void Unset_network_properties_change_nothing()
+    public void UnsetNetworkPropertiesChangeNothing()
     {
         var first = Parse("WriteNetwork1", new Dictionary<string, string>())!;
         first.Fields.Proxy.Should().BeNull();
@@ -146,7 +146,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("TRUE", "On")]
     [InlineData("false", "Off")]
     [InlineData("FALSE", "Off")]
-    public void The_on_off_lists_start_from_the_incoming_property(string? incoming, string choice)
+    public void TheOnOffListsStartFromTheIncomingProperty(string? incoming, string choice)
     {
         WizardChoices.Seed("JAS_AGENT_PROXY_CHOICE", new Dictionary<string, string?> { ["JENKINS_USE_CONNECTION_PROXY"] = incoming })
             .Should().Be(choice);
@@ -174,12 +174,12 @@ public class InstallerNetworkAuthoringTests
     [InlineData("pkcs12", "PKCS12")]
     [InlineData("caseexactjks", "CaseExactJKS")]
     [InlineData("jks", "JKS")]
-    public void The_trust_store_list_starts_from_the_incoming_type(string? incoming, string choice) =>
+    public void TheTrustStoreListStartsFromTheIncomingType(string? incoming, string choice) =>
         TrustStoreSeed(incoming).Should().Be(choice);
 
     [Theory]
     [MemberData(nameof(TrustStoreTypes))]
-    public void Every_type_selects_its_own_entry_in_any_case(string type)
+    public void EveryTypeSelectsItsOwnEntryInAnyCase(string type)
     {
         TrustStoreSeed(type).Should().Be(type);
         TrustStoreSeed(type.ToUpperInvariant()).Should().Be(type, "update-secret reads any case");
@@ -190,7 +190,7 @@ public class InstallerNetworkAuthoringTests
         WizardChoices.Seed("JAS_TRUST_STORE_CHOICE", new Dictionary<string, string?> { ["JENKINS_TRUST_STORE"] = incoming });
 
     [Fact]
-    public void The_trust_store_list_offers_Default_every_type_and_Off()
+    public void TheTrustStoreListOffersDefaultEveryTypeAndOff()
     {
         var control = NetworkControls().Single(c => Id(c) == "TrustStoreChoice");
         ((string?)control.Attribute("Type")).Should().Be("ComboBox");
@@ -205,12 +205,12 @@ public class InstallerNetworkAuthoringTests
     [Theory]
     [InlineData("AgentProxyChoice", "JAS_AGENT_PROXY_CHOICE")]
     [InlineData("PassCredentialsChoice", "JAS_PASS_PROXY_CREDENTIALS_CHOICE")]
-    public void Each_switch_is_a_Default_On_Off_list(string control, string choice) =>
+    public void EachSwitchIsADefaultOnOffList(string control, string choice) =>
         WizardChoices.ShouldBeDefaultOnOffList(NetworkControls().Single(c => Id(c) == control), choice);
 
     [Theory]
     [MemberData(nameof(TrustStoreChoices))]
-    public void The_trust_store_file_is_editable_for_a_file_type_only(string choice)
+    public void TheTrustStoreFileIsEditableForAFileTypeOnly(string choice)
     {
         var file = TrustStoreSettings.FileTypes.Contains(choice);
         var props = new Dictionary<string, string?> { ["JAS_TRUST_STORE_CHOICE"] = choice };
@@ -245,7 +245,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("ca.pem", "Typo", null, null, true)] // not a type: update-secret refuses it
     [InlineData("ca.pem", "Windows-ROOT", "{GUID}", null, true)]
     [InlineData("ca.pem", "Windows-ROOT", null, "00:00:00", true)]
-    public void A_ca_certificate_with_an_explicit_Windows_trust_store_is_refused_at_launch(
+    public void ACaCertificateWithAnExplicitWindowsTrustStoreIsRefusedAtLaunch(
         string? caCertificate, string? trustStore, string? upgrade, string? installed, bool allowed)
     {
         // update-secret refuses a CA certificate with an explicit Windows type, which would fail WriteAdvanced8 and roll
@@ -264,7 +264,7 @@ public class InstallerNetworkAuthoringTests
             .Single(c => c.Contains("NOT JENKINS_CA_CERTIFICATE", StringComparison.Ordinal));
 
     [Fact]
-    public void The_launch_condition_refuses_a_ca_certificate_with_exactly_the_system_trust_stores()
+    public void TheLaunchConditionRefusesACaCertificateWithExactlyTheSystemTrustStores()
     {
         // The condition names the system stores by prefix; a type added to TrustStoreSettings must still land on the
         // side update-secret puts it (CaCertificateTrustConflict).
@@ -281,7 +281,7 @@ public class InstallerNetworkAuthoringTests
     [Theory]
     [InlineData("Off")]
     [InlineData("off")]
-    public void The_value_the_launch_condition_accepts_is_one_the_wizard_and_update_secret_read_as_off(string off)
+    public void TheValueTheLaunchConditionAcceptsIsOneTheWizardAndUpdateSecretReadAsOff(string off)
     {
         Evaluate(CaLaunchCondition(), new Dictionary<string, string?>
         {
@@ -298,7 +298,7 @@ public class InstallerNetworkAuthoringTests
 
     [Theory]
     [MemberData(nameof(TrustStoreChoices))]
-    public void Next_writes_the_chosen_trust_store_which_update_secret_reads_back(string choice)
+    public void NextWritesTheChosenTrustStoreWhichUpdateSecretReadsBack(string choice)
     {
         var file = TrustStoreSettings.FileTypes.Contains(choice);
         var props = new Dictionary<string, string?>
@@ -329,7 +329,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void An_unset_choice_writes_default()
+    public void AnUnsetChoiceWritesDefault()
     {
         var props = new Dictionary<string, string?> { ["JENKINS_TRUST_STORE"] = "Windows-MY" };
         RunNext(props);
@@ -340,7 +340,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("PKCS12", null)]
     [InlineData("JKS", "")]
     [InlineData("BCFKS", null)]
-    public void Next_refuses_a_file_type_without_a_file(string choice, string? path)
+    public void NextRefusesAFileTypeWithoutAFile(string choice, string? path)
     {
         var props = new Dictionary<string, string?>
         {
@@ -355,7 +355,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void WriteAdvanced8_carries_the_type_with_its_file()
+    public void WriteAdvanced8CarriesTheTypeWithItsFile()
     {
         // update-secret refuses a file type without its file and a file beside another type: one write, or the
         // first of two would fail the install.
@@ -365,7 +365,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void The_page_conditions_fit_their_columns()
+    public void ThePageConditionsFitTheirColumns()
     {
         // ControlEvent.Condition and ControlCondition.Condition hold 255 characters (ICE03).
         foreach (var element in Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == "NetworkOptionsDlg").Descendants())
@@ -382,7 +382,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData(null, "default", null, true)] // never drawn: the Property row says Default
     [InlineData("On", "true", true, false)]
     [InlineData("Off", "false", false, false)]
-    public void Next_writes_default_true_or_false_which_update_secret_reads_back(string? choice, string written, bool? value,
+    public void NextWritesDefaultTrueOrFalseWhichUpdateSecretReadsBack(string? choice, string written, bool? value,
         bool defaulted)
     {
         var props = new Dictionary<string, string?>
@@ -414,7 +414,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData(null)]
     [InlineData("direct")]
     [InlineData("System")]
-    public void Next_clears_credentials_typed_before_the_proxy_was_cleared(string? proxy)
+    public void NextClearsCredentialsTypedBeforeTheProxyWasCleared(string? proxy)
     {
         var props = new Dictionary<string, string?>
         {
@@ -431,7 +431,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void Next_keeps_the_opt_in_with_an_explicit_proxy()
+    public void NextKeepsTheOptInWithAnExplicitProxy()
     {
         var props = new Dictionary<string, string?>
         {
@@ -447,7 +447,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("JENKINS_PROXY_USERNAME")]
     [InlineData("JENKINS_PROXY_PASSWORD")]
     [InlineData("JENKINS_TRUST_STORE_PATH")]
-    public void Credentials_the_command_line_would_mangle_are_refused_up_front(string property)
+    public void CredentialsTheCommandLineWouldMangleAreRefusedUpFront(string property)
     {
         // A '"' ends the quoted argument and a trailing '\' escapes the closing quote, so either would store
         // a different value than the one typed.
@@ -457,7 +457,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void The_page_sits_between_Advanced_Options_and_the_Agent_Folders_page()
+    public void ThePageSitsBetweenAdvancedOptionsAndTheAgentFoldersPage()
     {
         string?[] NextTargets(string dialog) => Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == dialog)
             .Elements(Wix + "Control").Single(c => Id(c) == "Next").Elements(Wix + "Publish")
@@ -468,7 +468,7 @@ public class InstallerNetworkAuthoringTests
     }
 
     [Fact]
-    public void The_password_field_is_masked()
+    public void ThePasswordFieldIsMasked()
     {
         var password = NetworkControls().Single(c => (string?)c.Attribute("Property") == "JENKINS_PROXY_PASSWORD");
         ((string?)password.Attribute("Password")).Should().Be("yes");
@@ -480,7 +480,7 @@ public class InstallerNetworkAuthoringTests
     // ─── Bundle ─────────────────────────────────────────────────────────
 
     [Fact]
-    public void The_bundle_forwards_the_settings_and_hides_the_password()
+    public void TheBundleForwardsTheSettingsAndHidesThePassword()
     {
         var bundle = RepoFiles.Installer(Path.Combine("..", "JenkinsAsService.Bundle", "Bundle.wxs"));
         string[] List(string name) => bundle.DescendantNodes().OfType<XProcessingInstruction>()
@@ -505,7 +505,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("Default", "ca.pem", "AgentFoldersDlg")] // unset beside a CA is Off, with a warning
     [InlineData("Off", "ca.pem", "AgentFoldersDlg")]
     [InlineData("Windows-ROOT-Auto", null, "AgentFoldersDlg")]
-    public void Next_refuses_a_system_trust_store_beside_a_ca_certificate(string choice, string? ca, string dialog)
+    public void NextRefusesASystemTrustStoreBesideACaCertificate(string choice, string? ca, string dialog)
     {
         var props = new Dictionary<string, string?>
         {
@@ -518,7 +518,7 @@ public class InstallerNetworkAuthoringTests
 
     [Theory]
     [MemberData(nameof(TrustStoreTypes))]
-    public void Next_refuses_a_ca_certificate_exactly_where_update_secret_does(string type)
+    public void NextRefusesACaCertificateExactlyWhereUpdateSecretDoes(string type)
     {
         // The publish names the system stores by prefix; a type added to TrustStoreSettings must still land on the
         // side update-secret puts it (CaCertificateTrustConflict).
@@ -535,7 +535,7 @@ public class InstallerNetworkAuthoringTests
     [InlineData("Off", "Off")]
     [InlineData("Default", "default")]
     [InlineData("JKS", "JKS")]
-    public void Choosing_Off_Default_or_a_file_type_after_the_refusal_lets_the_ca_certificate_through(string choice,
+    public void ChoosingOffDefaultOrAFileTypeAfterTheRefusalLetsTheCaCertificateThrough(string choice,
         string written)
     {
         var props = new Dictionary<string, string?>

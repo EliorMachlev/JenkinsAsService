@@ -6,7 +6,7 @@ namespace JenkinsAsService.Tests;
 public class DataPathsTests
 {
     [Fact]
-    public void Empty_resolves_to_programdata_appfolder()
+    public void EmptyResolvesToProgramdataAppfolder()
     {
         var resolved = DataPaths.ResolveDataDirectory("");
 
@@ -17,7 +17,7 @@ public class DataPathsTests
     }
 
     [Fact]
-    public void Null_resolves_to_programdata_appfolder()
+    public void NullResolvesToProgramdataAppfolder()
     {
         var resolved = DataPaths.ResolveDataDirectory(null);
 
@@ -25,7 +25,7 @@ public class DataPathsTests
     }
 
     [Fact]
-    public void Explicit_path_is_used_and_created()
+    public void ExplicitPathIsUsedAndCreated()
     {
         var target = Path.Combine(Path.GetTempPath(), "JAS_Data_" + Guid.NewGuid().ToString("N")[..8]);
         try
@@ -49,7 +49,7 @@ public class DataPathsTests
     [InlineData("..\\data")]
     [InlineData("C:data")]
     [InlineData("%JAS_NO_SUCH_VARIABLE%\\data")]
-    public void A_relative_data_directory_is_a_problem_naming_the_setting(string configured)
+    public void ARelativeDataDirectoryIsAProblemNamingTheSetting(string configured)
     {
         DataPaths.DataDirectoryProblem(configured).Should()
             .Contain(ConfigKeys.Folders.DataPath).And.Contain("full path").And.NotContain(configured);
@@ -59,13 +59,13 @@ public class DataPathsTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void An_empty_data_directory_is_the_default_and_no_problem(string? configured)
+    public void AnEmptyDataDirectoryIsTheDefaultAndNoProblem(string? configured)
     {
         DataPaths.DataDirectoryProblem(configured).Should().BeNull();
     }
 
     [Fact]
-    public void A_full_path_is_no_problem_including_one_built_from_an_environment_variable()
+    public void AFullPathIsNoProblemIncludingOneBuiltFromAnEnvironmentVariable()
     {
         DataPaths.DataDirectoryProblem(Path.Join(Path.GetTempPath(), "jas")).Should().BeNull();
         var fromVariable = OperatingSystem.IsWindows() ? @"%ProgramData%\Jenkins" : "%HOME%/jenkins";
@@ -73,7 +73,7 @@ public class DataPathsTests
     }
 
     [Fact]
-    public void Environment_variables_are_expanded()
+    public void EnvironmentVariablesAreExpanded()
     {
         var resolved = DataPaths.ResolveDataDirectory(@"%ProgramData%\JAS_EnvTest_Marker");
 
@@ -82,7 +82,7 @@ public class DataPathsTests
     }
 
     [Fact]
-    public void Agent_and_work_dirs_are_created_as_siblings_under_the_data_dir()
+    public void AgentAndWorkDirsAreCreatedAsSiblingsUnderTheDataDir()
     {
         var dataDir = Path.Combine(Path.GetTempPath(), "JAS_Sub_" + Guid.NewGuid().ToString("N")[..8]);
         try

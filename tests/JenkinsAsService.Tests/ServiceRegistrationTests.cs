@@ -29,7 +29,7 @@ public class ServiceRegistrationTests : IDisposable
     // ─── register-service ───────────────────────────────────────────────────────
 
     [Fact]
-    public void Register_parses_the_installers_command_line()
+    public void RegisterParsesTheInstallersCommandLine()
     {
         var options = RegisterServiceCommand.ParseArguments(
             [RegisterServiceCommand.Name, "--account", @"CORP\svc", "--password", " p a s s "]);
@@ -40,7 +40,7 @@ public class ServiceRegistrationTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("\"\"")]
-    public void An_empty_password_is_none_so_the_stored_one_is_kept(string password)
+    public void AnEmptyPasswordIsNoneSoTheStoredOneIsKept(string password)
     {
         RegisterServiceCommand.ParseArguments(["--account", @"CORP\svc", "--password", password])
             .Password.Should().BeNull();
@@ -50,7 +50,7 @@ public class ServiceRegistrationTests : IDisposable
     [InlineData(null)]
     [InlineData("")]
     [InlineData("  ")]
-    public void No_account_is_the_virtual_account_of_the_service(string? account)
+    public void NoAccountIsTheVirtualAccountOfTheService(string? account)
     {
         string[] args = account is null ? [RegisterServiceCommand.Name] : [RegisterServiceCommand.Name, "--account", account];
 
@@ -58,7 +58,7 @@ public class ServiceRegistrationTests : IDisposable
     }
 
     [Fact]
-    public void Rollback_is_a_flag()
+    public void RollbackIsAFlag()
     {
         var options = RegisterServiceCommand.ParseArguments(["--rollback", "--account", @"CORP\svc"]);
 
@@ -70,7 +70,7 @@ public class ServiceRegistrationTests : IDisposable
     [InlineData("--account")]
     [InlineData("--password")]
     [InlineData("--bogus")]
-    public void A_bad_command_line_is_an_error(string arg)
+    public void ABadCommandLineIsAnError(string arg)
     {
         RegisterServiceCommand.ParseArguments([arg]).Error.Should().NotBeNull();
     }
@@ -85,7 +85,7 @@ public class ServiceRegistrationTests : IDisposable
     [InlineData("LocalSystem", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
-    public void NeedsPassword_matches_the_installers_rule(string? account, bool needs)
+    public void NeedsPasswordMatchesTheInstallersRule(string? account, bool needs)
     {
         ServiceRegistration.NeedsPassword(account).Should().Be(needs);
 
@@ -101,14 +101,14 @@ public class ServiceRegistrationTests : IDisposable
     }
 
     [Fact]
-    public void Accounts_spelled_in_another_case_are_the_same()
+    public void AccountsSpelledInAnotherCaseAreTheSame()
     {
         ServiceRegistration.SameAccount(@"CORP\Svc", @" corp\SVC").Should().BeTrue();
         ServiceRegistration.SameAccount(@"CORP\svc", @"CORP\other").Should().BeFalse();
     }
 
     [Fact]
-    public void The_image_path_is_quoted()
+    public void TheImagePathIsQuoted()
     {
         ServiceRegistration.BinaryPathFor(@"C:\Program Files\JenkinsAsService\JenkinsAsService.exe")
             .Should().Be(@"""C:\Program Files\JenkinsAsService\JenkinsAsService.exe""");
@@ -117,7 +117,7 @@ public class ServiceRegistrationTests : IDisposable
     // ─── The rollback record ───────────────────────────────────────────────────
 
     [Fact]
-    public void The_record_round_trips_and_holds_no_password()
+    public void TheRecordRoundTripsAndHoldsNoPassword()
     {
         var state = new ServiceRegistration.State(0x10, 2, 1, @"""C:\x\JenkinsAsService.exe""", @"CORP\svc", "Jenkins Agent Service");
 
@@ -134,7 +134,7 @@ public class ServiceRegistrationTests : IDisposable
     [InlineData("{\"serviceType\":16}")]
     [InlineData("{\"serviceType\":16,\"startType\":2,\"errorControl\":1,\"binaryPath\":\"\",\"account\":\"a\",\"displayName\":\"d\"}")]
     [InlineData("{\"serviceType\":\"x\",\"startType\":2,\"errorControl\":1,\"binaryPath\":\"p\",\"account\":\"a\",\"displayName\":\"d\"}")]
-    public void A_damaged_record_restores_nothing(string json)
+    public void ADamagedRecordRestoresNothing(string json)
     {
         ServiceRegistration.State.FromJson(json).Should().BeNull();
     }
@@ -142,7 +142,7 @@ public class ServiceRegistrationTests : IDisposable
     // ─── service-snapshot / unregister-service ────────────────────────────────
 
     [Fact]
-    public void Discard_removes_the_record()
+    public void DiscardRemovesTheRecord()
     {
         var path = Path.Join(_root, ServiceSnapshotCommand.SnapshotFileName);
         File.WriteAllText(path, ServiceSnapshotCommand.NoServiceContent);
@@ -153,7 +153,7 @@ public class ServiceRegistrationTests : IDisposable
     }
 
     [Fact]
-    public void Discard_without_a_record_succeeds()
+    public void DiscardWithoutARecordSucceeds()
     {
         ServiceSnapshotCommand.Run([ServiceSnapshotCommand.Name, "--discard"], _root).Should().Be(0);
     }
@@ -162,20 +162,20 @@ public class ServiceRegistrationTests : IDisposable
     [InlineData]
     [InlineData("--save", "--restore")]
     [InlineData("--keep")]
-    public void Snapshot_needs_exactly_one_option(params string[] options)
+    public void SnapshotNeedsExactlyOneOption(params string[] options)
     {
         ServiceSnapshotCommand.Run([ServiceSnapshotCommand.Name, .. options], _root).Should().Be(1);
     }
 
     [Fact]
-    public void Unregister_takes_no_arguments()
+    public void UnregisterTakesNoArguments()
     {
         UnregisterServiceCommand.ParseArguments([UnregisterServiceCommand.Name]).Should().BeNull();
         UnregisterServiceCommand.ParseArguments([UnregisterServiceCommand.Name, "--force"]).Should().NotBeNull();
     }
 
     [Fact]
-    public void Only_errors_reach_the_failure_sink()
+    public void OnlyErrorsReachTheFailureSink()
     {
         var recorded = new List<string>();
         var log = ServiceCommandLog.For(recorded.Add);

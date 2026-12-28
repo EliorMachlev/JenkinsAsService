@@ -9,7 +9,7 @@ namespace JenkinsAsService.Tests;
 /// sequence against one config with the properties expanded as an Ssh install leaves them, and SetupSsh's command line
 /// parses into the options the wizard collected.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class InstallerSshAuthoringTests : IDisposable
 {
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
@@ -45,7 +45,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void Ssh_mode_writes_its_config_in_place_of_WriteConfig()
+    public void SshModeWritesItsConfigInPlaceOfWriteConfig()
     {
         var rows = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom")
             .ToDictionary(r => (string)r.Attribute("Action")!, r => (string)r.Attribute("Condition")!);
@@ -61,7 +61,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void The_rollback_is_scheduled_before_the_action_it_undoes()
+    public void TheRollbackIsScheduledBeforeTheActionItUndoes()
     {
         var rows = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom");
         ((string?)rows.Single(r => (string?)r.Attribute("Action") == "SetupSsh").Attribute("After"))
@@ -71,7 +71,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void The_snapshot_is_taken_before_the_rollback_is_armed_and_discarded_on_commit()
+    public void TheSnapshotIsTakenBeforeTheRollbackIsArmedAndDiscardedOnCommit()
     {
         var after = Package().Descendants(Wix + "InstallExecuteSequence").Single().Elements(Wix + "Custom")
             .ToDictionary(r => (string)r.Attribute("Action")!, r => (string?)r.Attribute("After"));
@@ -93,7 +93,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     [InlineData("", "--svs", "--svs")]
     [InlineData("http://proxy.corp:3128", "--defer-reachability", "")]
     [InlineData("http://proxy.corp:3128", "--svs", "--svs")]
-    public void A_fresh_ssh_install_runs_every_config_action(string proxy, string skip, string skipNetwork)
+    public void AFreshSshInstallRunsEveryConfigAction(string proxy, string skip, string skipNetwork)
     {
         // The skip slots as SetJasSkipVerificationArg / SetJasDeferReachabilityArg / JasSkipNetworkVerificationArg fill them.
         var values = new Dictionary<string, string>
@@ -123,7 +123,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     [Theory]
     [InlineData("", "jenkins", "true", true)]
     [InlineData(@"CORP\svc-jenkins", "svc-jenkins", "false", false)]
-    public void SetupSsh_parses_what_the_wizard_collected(string account, string user, string firewall, bool open)
+    public void SetupSshParsesWhatTheWizardCollected(string account, string user, string firewall, bool open)
     {
         var values = new Dictionary<string, string>
         {
@@ -149,7 +149,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     [InlineData("", "true", null, true, null)]
     [InlineData("2222", "10.0.0.0/24, 10.0.1.5", 2222, true, "10.0.0.0/24,10.0.1.5")]
     [InlineData("65535", "false", 65535, false, null)]
-    public void SetupSsh_takes_the_port_and_the_firewall_addresses(string port, string firewall, int? expectedPort, bool open,
+    public void SetupSshTakesThePortAndTheFirewallAddresses(string port, string firewall, int? expectedPort, bool open,
         string? remote)
     {
         var values = new Dictionary<string, string>
@@ -171,7 +171,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void SetupSsh_reads_a_key_file_when_no_key_is_given()
+    public void SetupSshReadsAKeyFileWhenNoKeyIsGiven()
     {
         var values = new Dictionary<string, string>
         {
@@ -193,7 +193,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     [InlineData("true", @"C:\jdk\bin", true, @"C:\jdk\bin")]
     [InlineData("", @"C:\jdk\bin\", false, @"C:\jdk\bin")]
     [InlineData("false", "", false, null)]
-    public void SetupSsh_takes_the_skip_switch_and_the_java_path(string skip, string javaPath, bool skipped, string? expected)
+    public void SetupSshTakesTheSkipSwitchAndTheJavaPath(string skip, string javaPath, bool skipped, string? expected)
     {
         var values = new Dictionary<string, string>
         {
@@ -214,7 +214,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void SetupSsh_fits_the_target_limit_with_the_java_path_last()
+    public void SetupSshFitsTheTargetLimitWithTheJavaPathLast()
     {
         var command = (string)Package().Descendants(Wix + "CustomAction").Single(c => Id(c) == "SetupSsh")
             .Attribute("ExeCommand")!;
@@ -224,7 +224,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void Every_launch_condition_message_fits_its_column()
+    public void EveryLaunchConditionMessageFitsItsColumn()
     {
         // LaunchCondition.Description holds 255 characters too; a longer message is an ICE03 overflow.
         Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Message")!)
@@ -232,7 +232,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void Every_launch_condition_fits_its_column()
+    public void EveryLaunchConditionFitsItsColumn()
     {
         // LaunchCondition.Condition holds 255 characters, as CustomAction.Target does.
         var conditions = Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!).ToList();
@@ -250,7 +250,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     [InlineData("true", "", "", true, false, false)]
     [InlineData("", "true", "true", false, true, true)]
     [InlineData("stray", "true", "", false, true, false)]
-    public void RemoveSsh_passes_uninstalls_opt_in_choices(string server, string shell, string account, bool removeServer,
+    public void RemoveSshPassesUninstallsOptInChoices(string server, string shell, string account, bool removeServer,
         bool restoreShell, bool deleteAccount)
     {
         var args = Expand("RemoveSsh", new Dictionary<string, string>
@@ -268,7 +268,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void Uninstalls_choices_default_to_keeping_everything()
+    public void UninstallsChoicesDefaultToKeepingEverything()
     {
         foreach (var name in new[] { "JENKINS_SSH_REMOVE_SERVER", "JENKINS_SSH_RESTORE_SHELL", "JENKINS_SSH_DELETE_ACCOUNT" })
         {
@@ -279,7 +279,7 @@ public sealed class InstallerSshAuthoringTests : IDisposable
     }
 
     [Fact]
-    public void Remove_shows_the_ssh_choices_only_where_setup_ssh_ran()
+    public void RemoveShowsTheSshChoicesOnlyWhereSetupSshRan()
     {
         var dialogs = RepoFiles.Installer("ConfigDialog.wxs");
         var remove = dialogs.Descendants(Wix + "Publish")

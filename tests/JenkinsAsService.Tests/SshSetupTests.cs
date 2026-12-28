@@ -5,7 +5,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary><c>Mode = Ssh</c> (issue #113), phase 2: the pieces of <c>setup-ssh</c> that run off Windows.</summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public sealed class SshSetupTests
 {
     private const string Machine = "BUILD01";
@@ -17,14 +17,14 @@ public sealed class SshSetupTests
     // ─── SshPublicKey ────────────────────────────────────────────────────────
 
     [Fact]
-    public void A_pub_file_line_is_kept_with_its_comment()
+    public void APubFileLineIsKeptWithItsComment()
     {
         SshPublicKey.Normalize(Ed25519 + "\r\n", out var error).Should().Be(Ed25519 + "\n");
         error.Should().BeNull();
     }
 
     [Fact]
-    public void Blank_lines_and_comments_are_dropped_and_keys_joined_with_LF()
+    public void BlankLinesAndCommentsAreDroppedAndKeysJoinedWithLF()
     {
         var rsa = $"ssh-rsa {Blob("ssh-rsa")}";
         var text = $"# controller keys\r\n\r\n  {Ed25519}  \r\n{rsa}\r\n";
@@ -35,7 +35,7 @@ public sealed class SshSetupTests
     [Theory]
     [InlineData("")]
     [InlineData("   \n# only a comment\n")]
-    public void No_key_is_an_error(string text)
+    public void NoKeyIsAnError(string text)
     {
         SshPublicKey.Normalize(text, out var error).Should().BeNull();
         error.Should().Be("no public key was given.");
@@ -68,7 +68,7 @@ public sealed class SshSetupTests
 
     [Theory]
     [MemberData(nameof(BadLines))]
-    public void A_line_that_is_not_a_public_key_is_refused_by_line_number_without_echoing_it(string line)
+    public void ALineThatIsNotAPublicKeyIsRefusedByLineNumberWithoutEchoingIt(string line)
     {
         SshPublicKey.Normalize($"# keys\n{line}\n", out var error).Should().BeNull();
 
@@ -86,14 +86,14 @@ public sealed class SshSetupTests
     [InlineData("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBJdhcFTTdUTHTDqnBMDPyYLVMX7QXIwal082Zt9a4bTZ4flkQsYa/hjikUy3Qwemkgrwzi4BVdPpVszraoKW8Js=")]
     [InlineData("ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBPqGNwzRXZVMtk0Xe6jCuMkAibHxn0KFKWdqjBKDTdiPt2VKxMXjdetX/yx7vT36g9OuVCQZ2gdWAj7IdSfkffgj6CVnmoCSQh2fXm2TkO79c1ECNW2mql7qzWaer0ekPA==")]
     [InlineData("ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBAHp+XWPR/sUO2hsZrfZ5D90VH4F6Hv9jKyRZZIz5bvOTP4MdebHq5BelCib/dClOSfduiJI2pPh0Sx1Dc3c7b6+7QAUbIdzyENVzxQkagvOBs/VWetelF1s3hC3KxfcBmLV20NW7EFkpMp+B9GfukTLAK/4+d8r1D6oSfnI6xmMfZJxUQ==")]
-    public void A_key_ssh_keygen_wrote_is_accepted(string line)
+    public void AKeySshKeygenWroteIsAccepted(string line)
     {
         SshPublicKey.Normalize(line + " jenkins@controller", out var error).Should().Be(line + " jenkins@controller\n");
         error.Should().BeNull();
     }
 
     [Fact]
-    public void Every_supported_type_is_accepted_in_its_own_encoding()
+    public void EverySupportedTypeIsAcceptedInItsOwnEncoding()
     {
         foreach (var type in SshPublicKey.KeyTypes)
         {
@@ -103,7 +103,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_length_prefix_beyond_the_blob_is_refused()
+    public void ALengthPrefixBeyondTheBlobIsRefused()
     {
         var blob = Convert.FromBase64String(Blob("ssh-ed25519"));
         BinaryPrimitives.WriteUInt32BigEndian(blob, uint.MaxValue);
@@ -126,7 +126,7 @@ public sealed class SshSetupTests
         """.ReplaceLineEndings("\n");
 
     [Fact]
-    public void The_block_goes_before_the_first_Match_so_its_keys_file_wins()
+    public void TheBlockGoesBeforeTheFirstMatchSoItsKeysFileWins()
     {
         var updated = SshdConfigEditor.Apply(StockConfig, "jenkins");
 
@@ -145,7 +145,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Applying_again_replaces_the_block_instead_of_stacking_it()
+    public void ApplyingAgainReplacesTheBlockInsteadOfStackingIt()
     {
         var once = SshdConfigEditor.Apply(StockConfig, "jenkins");
         var twice = SshdConfigEditor.Apply(once, "jenkins");
@@ -157,7 +157,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Removing_restores_the_original_text()
+    public void RemovingRestoresTheOriginalText()
     {
         var applied = SshdConfigEditor.Apply(StockConfig, "jenkins");
 
@@ -166,14 +166,14 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Removing_without_a_block_changes_nothing()
+    public void RemovingWithoutABlockChangesNothing()
     {
         SshdConfigEditor.Remove(StockConfig, out var removed).Should().BeSameAs(StockConfig);
         removed.Should().BeFalse();
     }
 
     [Fact]
-    public void Without_a_Match_the_block_is_appended_once()
+    public void WithoutAMatchTheBlockIsAppendedOnce()
     {
         const string config = "Port 2222\n\n\n";
 
@@ -184,7 +184,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void CRLF_files_keep_CRLF()
+    public void CRLFFilesKeepCRLF()
     {
         var crlf = StockConfig.ReplaceLineEndings("\r\n");
 
@@ -195,7 +195,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_unterminated_block_is_removed_up_to_the_next_Match_only()
+    public void AnUnterminatedBlockIsRemovedUpToTheNextMatchOnly()
     {
         var damaged = $"Port 22\n{SshdConfigEditor.BeginMarker}\nMatch User jenkins\n    PasswordAuthentication no\nMatch Group administrators\n    X11Forwarding no\n";
 
@@ -206,7 +206,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_begin_marker_on_the_last_line_is_removed_without_throwing()
+    public void ABeginMarkerOnTheLastLineIsRemovedWithoutThrowing()
     {
         SshdConfigEditor.Remove($"Port 22\n{SshdConfigEditor.BeginMarker}", out var removed).Should().Be("Port 22");
         removed.Should().BeTrue();
@@ -224,13 +224,13 @@ public sealed class SshSetupTests
     [InlineData("Port=2222\nPort = 2223\n", "2222,2223")]
     [InlineData("ListenAddress=0.0.0.0:2222\n", "2222")]
     [InlineData("Match=all\nPort 2222\n", "22")]
-    public void The_ports_are_the_global_Port_and_ListenAddress_ones(string config, string expected)
+    public void ThePortsAreTheGlobalPortAndListenAddressOnes(string config, string expected)
     {
         string.Join(",", SshdConfigEditor.ConfiguredPorts(config)).Should().Be(expected);
     }
 
     [Fact]
-    public void A_port_goes_before_the_block_and_replaces_the_files_own_Port_until_removed()
+    public void APortGoesBeforeTheBlockAndReplacesTheFilesOwnPortUntilRemoved()
     {
         var config = "Port 22\n" + StockConfig;
 
@@ -247,7 +247,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Lines_using_the_equals_separator_are_read_as_sshd_reads_them()
+    public void LinesUsingTheEqualsSeparatorAreReadAsSshdReadsThem()
     {
         var config = "Port=22\nSubsystem sftp sftp-server.exe\n\nMatch=all\n    X11Forwarding no\n";
 
@@ -266,7 +266,7 @@ public sealed class SshSetupTests
     [InlineData("ListenAddress 0.0.0.0\n", 2200, "")]
     [InlineData("Match User x\nListenAddress 0.0.0.0:2222\n", 2200, "")]
     [InlineData("ListenAddress=0.0.0.0:2222\n", 2200, "ListenAddress=0.0.0.0:2222")]
-    public void Listen_addresses_with_another_port_are_found(string config, int port, string expected)
+    public void ListenAddressesWithAnotherPortAreFound(string config, int port, string expected)
     {
         string.Join(";", SshdConfigEditor.ListenAddressesOffPort(config, port)).Should().Be(expected);
     }
@@ -280,7 +280,7 @@ public sealed class SshSetupTests
     [InlineData(".\\builder", null, "builder", true, "builder", ".\\builder")]
     [InlineData("build01\\builder", null, "builder", true, "builder", ".\\builder")]
     [InlineData("CORP\\Builder", "CORP", "Builder", false, "corp\\builder", "CORP\\Builder")]
-    public void Account_names_parse(string? name, string? domain, string user, bool local, string pattern, string lookup)
+    public void AccountNamesParse(string? name, string? domain, string user, bool local, string pattern, string lookup)
     {
         var account = SshAgentAccount.Parse(name, Machine, out var error);
 
@@ -303,14 +303,14 @@ public sealed class SshSetupTests
     [InlineData("a,b", "spaces")]
     [InlineData("averyveryverylongusername", "at most 20")]
     [InlineData("bad/name", "at most 20")]
-    public void Unusable_account_names_are_refused(string name, string reason)
+    public void UnusableAccountNamesAreRefused(string name, string reason)
     {
         SshAgentAccount.Parse(name, Machine, out var error).Should().BeNull();
         error.Should().Contain(reason);
     }
 
     [Fact]
-    public void A_long_domain_user_name_is_left_to_the_domain()
+    public void ALongDomainUserNameIsLeftToTheDomain()
     {
         SshAgentAccount.Parse("CORP\\averyveryverylongusername", Machine, out _).Should().NotBeNull();
     }
@@ -325,7 +325,7 @@ public sealed class SshSetupTests
     [InlineData("CMD.exe", true)]
     [InlineData("powershell", false)]
     [InlineData("pwsh", false)]
-    public void Shell_names_resolve_to_their_exe(string name, bool isCmd)
+    public void ShellNamesResolveToTheirExe(string name, bool isCmd)
     {
         var shell = SshShell.Resolve(name, Windows, ProgramFiles, _ => true, out var error);
 
@@ -336,7 +336,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_full_path_is_taken_as_given()
+    public void AFullPathIsTakenAsGiven()
     {
         var path = Path.Join(ProgramFiles, "Git", "bin", "bash.exe");
 
@@ -346,7 +346,7 @@ public sealed class SshSetupTests
     [Theory]
     [InlineData("bash", "expected cmd")]
     [InlineData("pwsh", "does not exist")]
-    public void Unknown_or_missing_shells_are_refused(string name, string reason)
+    public void UnknownOrMissingShellsAreRefused(string name, string reason)
     {
         SshShell.Resolve(name, Windows, ProgramFiles, _ => false, out var error).Should().BeNull();
         error.Should().Contain(reason);
@@ -359,7 +359,7 @@ public sealed class SshSetupTests
         new(SshAgentAccount.Parse(account, Machine, out _)!, Ed25519 + "\n", shell, firewall, Port: port, FirewallRemote: remote);
 
     [Fact]
-    public void A_dns_domain_account_is_set_up_under_its_netbios_name()
+    public void ADnsDomainAccountIsSetUpUnderItsNetbiosName()
     {
         var host = new FakeSshHost();
         host.Accounts.Add("corp.example.com\\builder");
@@ -379,7 +379,7 @@ public sealed class SshSetupTests
     [InlineData("", "corp.example.com\\builder")]
     [InlineData("CORP\\", "corp.example.com\\builder")]
     [InlineData("CORP\\builder", "CORP\\builder")]
-    public void The_windows_name_replaces_a_domain_account_name_only_when_usable(string? windowsName, string expected)
+    public void TheWindowsNameReplacesADomainAccountNameOnlyWhenUsable(string? windowsName, string expected)
     {
         SshAgentAccount.Parse("corp.example.com\\builder", Machine, out _)!.WithWindowsName(windowsName)
             .QualifiedName.Should().Be(expected);
@@ -387,7 +387,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_fresh_machine_is_set_up_in_order()
+    public void AFreshMachineIsSetUpInOrder()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
 
@@ -407,7 +407,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_second_run_neither_rewrites_sshd_config_nor_restarts_sshd()
+    public void ASecondRunNeitherRewritesSshdConfigNorRestartsSshd()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { });
@@ -420,7 +420,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_config_sshd_rejects_is_never_swapped_in()
+    public void AConfigSshdRejectsIsNeverSwappedIn()
     {
         var host = new FakeSshHost { ValidationError = "line 3: Bad configuration option" };
         var original = host.Files[host.Path("sshd_config")];
@@ -435,7 +435,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_missing_domain_account_is_not_created()
+    public void AMissingDomainAccountIsNotCreated()
     {
         var host = new FakeSshHost();
         var log = new List<string>();
@@ -447,7 +447,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_failed_capability_install_stops_before_anything_else()
+    public void AFailedCapabilityInstallStopsBeforeAnythingElse()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled, InstallError = "0x800f0954" };
         var log = new List<string>();
@@ -459,7 +459,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_firewall_rule_is_optional_and_follows_the_configured_port()
+    public void TheFirewallRuleIsOptionalAndFollowsTheConfiguredPort()
     {
         var host = new FakeSshHost();
         host.Files[host.Path("sshd_config")] = "Port 2222\n" + StockConfig;
@@ -473,7 +473,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_firewall_rule_opens_a_ListenAddress_port()
+    public void TheFirewallRuleOpensAListenAddressPort()
     {
         var host = new FakeSshHost();
         host.Files[host.Path("sshd_config")] = "ListenAddress 0.0.0.0:2222\n" + StockConfig;
@@ -484,7 +484,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_firewall_rule_follows_the_ports_sshd_T_reports()
+    public void TheFirewallRuleFollowsThePortsSshdTReports()
     {
         var host = new FakeSshHost
         {
@@ -498,7 +498,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Firewall_false_removes_the_rule_an_earlier_run_added()
+    public void FirewallFalseRemovesTheRuleAnEarlierRunAdded()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -512,7 +512,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_firewall_rule_is_limited_to_the_given_remote_addresses()
+    public void TheFirewallRuleIsLimitedToTheGivenRemoteAddresses()
     {
         var host = new FakeSshHost();
         var log = new List<string>();
@@ -524,7 +524,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_port_moves_sshd_the_rule_and_the_probe_and_survives_a_rerun_without_it()
+    public void APortMovesSshdTheRuleAndTheProbeAndSurvivesARerunWithoutIt()
     {
         var host = new FakeSshHost();
         var log = new List<string>();
@@ -547,7 +547,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_port_a_ListenAddress_overrides_is_refused_before_anything_changes()
+    public void APortAListenAddressOverridesIsRefusedBeforeAnythingChanges()
     {
         var host = new FakeSshHost();
         var config = "ListenAddress 0.0.0.0:2222\n" + StockConfig;
@@ -561,7 +561,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Sshd_listening_elsewhere_than_the_port_fails_the_setup()
+    public void SshdListeningElsewhereThanThePortFailsTheSetup()
     {
         var host = new FakeSshHost
         {
@@ -582,7 +582,7 @@ public sealed class SshSetupTests
     [InlineData("fe80::1,2001:db8::/32", "fe80::1,2001:db8::/32")]
     [InlineData("", null)]
     [InlineData("  ", null)]
-    public void Firewall_remote_addresses_are_normalized(string text, string? expected)
+    public void FirewallRemoteAddressesAreNormalized(string text, string? expected)
     {
         SshFirewallRemote.Normalize(text, out var error).Should().Be(expected);
         error.Should().BeNull();
@@ -599,14 +599,14 @@ public sealed class SshSetupTests
     [InlineData("10.0.0.1-fe80::1")]
     [InlineData("10.0.0.1,")]
     [InlineData("controller.corp")]
-    public void Unusable_firewall_remote_addresses_are_refused(string text)
+    public void UnusableFirewallRemoteAddressesAreRefused(string text)
     {
         SshFirewallRemote.Normalize(text, out var error).Should().BeNull();
         error.Should().Contain("is not an IP address");
     }
 
     [Fact]
-    public void Cmd_is_not_written_when_no_default_shell_is_set()
+    public void CmdIsNotWrittenWhenNoDefaultShellIsSet()
     {
         var host = new FakeSshHost();
 
@@ -616,7 +616,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_chosen_shell_replaces_a_different_one_and_says_so()
+    public void AChosenShellReplacesADifferentOneAndSaysSo()
     {
         var host = new FakeSshHost { DefaultShell = @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" };
         var log = new List<string>();
@@ -628,7 +628,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void No_shell_leaves_the_default_shell_alone()
+    public void NoShellLeavesTheDefaultShellAlone()
     {
         var host = new FakeSshHost { DefaultShell = @"C:\tools\bash.exe" };
 
@@ -638,7 +638,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remove_undoes_the_block_the_keys_file_and_the_rule()
+    public void RemoveUndoesTheBlockTheKeysFileAndTheRule()
     {
         var host = new FakeSshHost();
         var original = host.Files[host.Path("sshd_config")];
@@ -652,7 +652,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remove_on_an_untouched_machine_changes_nothing()
+    public void RemoveOnAnUntouchedMachineChangesNothing()
     {
         var host = new FakeSshHost();
 
@@ -672,7 +672,7 @@ public sealed class SshSetupTests
             || k.EndsWith(SshSetupSnapshot.MarkerName(SshSetupSnapshot.Kind.Install), StringComparison.Ordinal));
 
     [Fact]
-    public void A_failed_rerun_puts_back_the_keys_sshd_config_and_firewall_rule_that_worked()
+    public void AFailedRerunPutsBackTheKeysSshdConfigAndFirewallRuleThatWorked()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -691,7 +691,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_failed_rerun_for_another_account_with_the_same_key_gives_the_keys_file_back_to_the_first()
+    public void AFailedRerunForAnotherAccountWithTheSameKeyGivesTheKeysFileBackToTheFirst()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -706,7 +706,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_installers_rollback_gives_the_keys_file_back_to_the_earlier_account()
+    public void TheInstallersRollbackGivesTheKeysFileBackToTheEarlierAccount()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -721,7 +721,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_failed_first_run_leaves_no_keys_file_block_or_rule()
+    public void AFailedFirstRunLeavesNoKeysFileBlockOrRule()
     {
         var host = new FakeSshHost { BannerError = "connection refused" };
 
@@ -734,7 +734,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Sshd_failing_to_restart_puts_the_old_config_back_and_a_retry_restarts_it()
+    public void SshdFailingToRestartPutsTheOldConfigBackAndARetryRestartsIt()
     {
         var host = new FakeSshHost();
         host.RestartErrors.Enqueue("service did not start");
@@ -753,7 +753,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_firewall_rule_that_cannot_be_deleted_fails_instead_of_counting_as_none()
+    public void AFirewallRuleThatCannotBeDeletedFailsInsteadOfCountingAsNone()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -774,7 +774,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remote_addresses_disable_the_stock_rule_until_a_run_without_them_or_remove()
+    public void RemoteAddressesDisableTheStockRuleUntilARunWithoutThemOrRemove()
     {
         var host = new FakeSshHost();
         var log = new List<string>();
@@ -794,7 +794,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remote_addresses_fail_while_another_allow_rule_admits_the_ssh_port_and_undo_the_run()
+    public void RemoteAddressesFailWhileAnotherAllowRuleAdmitsTheSshPortAndUndoTheRun()
     {
         var host = new FakeSshHost();
         host.OtherRules.Add("Open SSH to all");
@@ -814,7 +814,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remote_addresses_fail_when_the_other_rules_cannot_be_read()
+    public void RemoteAddressesFailWhenTheOtherRulesCannotBeRead()
     {
         var host = new FakeSshHost { OtherRulesError = "exit code 1" };
         var log = new List<string>();
@@ -826,7 +826,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Without_remote_addresses_other_allow_rules_are_not_checked()
+    public void WithoutRemoteAddressesOtherAllowRulesAreNotChecked()
     {
         var host = new FakeSshHost { OtherRulesError = "unreadable" };
         host.OtherRules.Add("Open SSH to all");
@@ -835,7 +835,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_stock_rule_someone_else_disabled_stays_disabled()
+    public void AStockRuleSomeoneElseDisabledStaysDisabled()
     {
         var host = new FakeSshHost { StockRuleEnabled = false };
 
@@ -847,7 +847,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_stock_rule_that_cannot_be_disabled_fails_the_run_and_is_left_enabled()
+    public void AStockRuleThatCannotBeDisabledFailsTheRunAndIsLeftEnabled()
     {
         var host = new FakeSshHost { EnableRuleError = "access denied" };
         var log = new List<string>();
@@ -860,7 +860,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Another_port_sshd_listens_on_besides_the_given_one_fails_the_setup()
+    public void AnotherPortSshdListensOnBesidesTheGivenOneFailsTheSetup()
     {
         var host = new FakeSshHost
         {
@@ -875,7 +875,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_installers_rollback_puts_an_earlier_setup_back_instead_of_removing_it()
+    public void TheInstallersRollbackPutsAnEarlierSetupBackInsteadOfRemovingIt()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(remote: "10.0.0.5"), host, _ => { }).Should().BeTrue();
@@ -895,7 +895,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_installers_rollback_without_an_earlier_setup_removes_what_setup_added()
+    public void TheInstallersRollbackWithoutAnEarlierSetupRemovesWhatSetupAdded()
     {
         var host = new FakeSshHost();
         SshSetup.Snapshot(host, _ => { }).Should().BeTrue();
@@ -914,7 +914,7 @@ public sealed class SshSetupTests
     [InlineData(new[] { "remove-ssh", "--snapshot", "true" }, true, false)]
     [InlineData(new[] { "remove-ssh", "--rollback", "true" }, false, true)]
     [InlineData(new[] { "remove-ssh", "--snapshot", "", "--remove-server", "true" }, false, false)]
-    public void Snapshot_and_rollback_parse(string[] args, bool snapshot, bool rollback)
+    public void SnapshotAndRollbackParse(string[] args, bool snapshot, bool rollback)
     {
         var (options, error) = RemoveSshCommand.Parse(args);
 
@@ -930,7 +930,7 @@ public sealed class SshSetupTests
     [InlineData("--snapshot", "true", "--rollback", "true")]
     [InlineData("--rollback", "true", "--delete-account", "true")]
     [InlineData("--discard-snapshot", "true", "--snapshot", "true")]
-    public void Snapshot_and_rollback_each_go_alone(params string[] args)
+    public void SnapshotAndRollbackEachGoAlone(params string[] args)
     {
         RemoveSshCommand.Parse(["remove-ssh", .. args]).Error.Should().Contain("each go alone");
     }
@@ -943,7 +943,7 @@ public sealed class SshSetupTests
     private static SshCreatedAccount Created(string user) => new(user, FakeSshHost.SidOf(user));
 
     [Fact]
-    public void Only_the_account_setup_created_is_deleted_not_a_namesake()
+    public void OnlyTheAccountSetupCreatedIsDeletedNotANamesake()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -959,7 +959,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_account_recorded_by_name_only_is_never_deleted()
+    public void AnAccountRecordedByNameOnlyIsNeverDeleted()
     {
         var host = new FakeSshHost();
         host.Accounts.Add("jenkins");
@@ -973,7 +973,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_account_created_meanwhile_by_someone_else_is_used_but_not_recorded()
+    public void AnAccountCreatedMeanwhileBySomeoneElseIsUsedButNotRecorded()
     {
         var host = new FakeSshHost { CreateUserExisted = true };
 
@@ -983,7 +983,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_account_created_but_left_half_set_up_is_still_recorded()
+    public void AnAccountCreatedButLeftHalfSetUpIsStillRecorded()
     {
         var host = new FakeSshHost { CreateUserError = "the user was created, but adding it to Users failed with 5." };
         var log = new List<string>();
@@ -995,7 +995,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_capability_installed_before_sshd_failed_to_start_is_recorded()
+    public void ACapabilityInstalledBeforeSshdFailedToStartIsRecorded()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled, StartError = "1053" };
 
@@ -1005,7 +1005,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_failed_first_start_with_no_ssh_folder_yet_is_recorded_and_a_retry_can_remove_the_server()
+    public void AFailedFirstStartWithNoSshFolderYetIsRecordedAndARetryCanRemoveTheServer()
     {
         // A fresh install: %ProgramData%\ssh does not exist until something creates it.
         var host = new FakeSshHost { State = SshServerState.NotInstalled, StartError = "1053", ConfigDirectoryExists = false };
@@ -1026,7 +1026,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_ssh_folder_that_cannot_be_made_ahead_leaves_the_record_to_after_the_start()
+    public void AnSshFolderThatCannotBeMadeAheadLeavesTheRecordToAfterTheStart()
     {
         var host = new FakeSshHost
         {
@@ -1041,7 +1041,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Both_a_folder_that_cannot_be_made_and_a_failed_start_are_warned_about()
+    public void BothAFolderThatCannotBeMadeAndAFailedStartAreWarnedAbout()
     {
         var host = new FakeSshHost
         {
@@ -1057,7 +1057,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_untrusted_ssh_folder_made_before_the_install_stops_setup_before_anything_is_installed_or_written()
+    public void AnUntrustedSshFolderMadeBeforeTheInstallStopsSetupBeforeAnythingIsInstalledOrWritten()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
         host.DirectoryProblems.Enqueue("S-1-5-21-1-2-3-1001 may write to it (FullControl).");
@@ -1073,7 +1073,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_ssh_folder_made_by_someone_else_during_the_install_is_not_written_into()
+    public void AnSshFolderMadeBySomeoneElseDuringTheInstallIsNotWrittenInto()
     {
         // Missing at the first check, then made by a local user before setup-ssh could create it.
         var host = new FakeSshHost { State = SshServerState.NotInstalled, ConfigDirectoryExists = false };
@@ -1089,7 +1089,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_ssh_folder_left_untrusted_after_sshd_starts_is_not_written_into()
+    public void AnSshFolderLeftUntrustedAfterSshdStartsIsNotWrittenInto()
     {
         var host = new FakeSshHost { State = SshServerState.NotRunning, ConfigDirectoryExists = false };
         var log = new List<string>();
@@ -1109,7 +1109,7 @@ public sealed class SshSetupTests
     [InlineData("O:BUD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", "owned by S-1-5-32-545")]
     [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;CI;0x100116;;;BU)", "S-1-5-32-545 may write")]
     [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;FA;;;AU)", "S-1-5-11 may write")]
-    public void The_ssh_folder_check_accepts_only_system_and_administrators_as_owner_and_writers(string sddl, string? problem)
+    public void TheSshFolderCheckAcceptsOnlySystemAndAdministratorsAsOwnerAndWriters(string sddl, string? problem)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -1132,7 +1132,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_ssh_folder_check_rejects_a_link()
+    public void TheSshFolderCheckRejectsALink()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -1147,7 +1147,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_rollback_sets_the_recorded_rule_again_even_when_the_state_file_already_matches()
+    public void ARollbackSetsTheRecordedRuleAgainEvenWhenTheStateFileAlreadyMatches()
     {
         var host = new FakeSshHost();
         var target = new SshFirewallState([2200], "10.0.0.0/24", DisabledStockRule: false);
@@ -1163,7 +1163,7 @@ public sealed class SshSetupTests
         SshSetupRecord.Parse(host.ReadText(host.Path(SshSetupRecord.FileName)));
 
     [Fact]
-    public void Setup_records_what_it_added_beyond_sshds_files()
+    public void SetupRecordsWhatItAddedBeyondSshdsFiles()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled, DefaultShell = @"C:\tools\bash.exe" };
 
@@ -1173,7 +1173,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_rerun_keeps_the_first_runs_record()
+    public void ARerunKeepsTheFirstRunsRecord()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
@@ -1185,7 +1185,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Setup_on_a_prepared_machine_records_nothing_to_undo()
+    public void SetupOnAPreparedMachineRecordsNothingToUndo()
     {
         var host = new FakeSshHost { DefaultShell = Pwsh.Path };
         host.Accounts.Add("jenkins");
@@ -1196,7 +1196,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remove_without_options_keeps_the_server_the_shell_and_the_account()
+    public void RemoveWithoutOptionsKeepsTheServerTheShellAndTheAccount()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
@@ -1210,7 +1210,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_reinstall_after_a_rollback_can_still_remove_what_the_first_install_added()
+    public void AReinstallAfterARollbackCanStillRemoveWhatTheFirstInstallAdded()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
@@ -1227,7 +1227,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remove_with_every_option_undoes_what_setup_added_server_last()
+    public void RemoveWithEveryOptionUndoesWhatSetupAddedServerLast()
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
@@ -1244,7 +1244,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remove_never_undoes_what_was_there_before_setup()
+    public void RemoveNeverUndoesWhatWasThereBeforeSetup()
     {
         var host = new FakeSshHost { DefaultShell = Pwsh.Path };
         host.Accounts.Add("jenkins");
@@ -1260,7 +1260,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remove_without_a_record_undoes_nothing_beyond_sshds_files()
+    public void RemoveWithoutARecordUndoesNothingBeyondSshdsFiles()
     {
         var host = new FakeSshHost { DefaultShell = Pwsh.Path };
         host.Accounts.Add("jenkins");
@@ -1272,7 +1272,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_shell_changed_after_setup_is_not_restored()
+    public void AShellChangedAfterSetupIsNotRestored()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
@@ -1284,7 +1284,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_replaced_shell_is_put_back()
+    public void TheReplacedShellIsPutBack()
     {
         var host = new FakeSshHost { DefaultShell = @"C:\tools\bash.exe" };
         SshSetup.Apply(Options(Pwsh), host, _ => { }).Should().BeTrue();
@@ -1297,7 +1297,7 @@ public sealed class SshSetupTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_failed_undo_keeps_the_record_for_a_rerun(bool serverFails)
+    public void AFailedUndoKeepsTheRecordForARerun(bool serverFails)
     {
         var host = new FakeSshHost { State = SshServerState.NotInstalled };
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -1321,7 +1321,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_profile_that_stays_is_a_warning_not_a_failure()
+    public void AProfileThatStaysIsAWarningNotAFailure()
     {
         var host = new FakeSshHost();
         SshSetup.Apply(Options(), host, _ => { }).Should().BeTrue();
@@ -1334,7 +1334,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_record_round_trips_and_ignores_what_it_does_not_know()
+    public void TheRecordRoundTripsAndIgnoresWhatItDoesNotKnow()
     {
         var record = new SshSetupRecord(true, [Created("jenkins"), new SshCreatedAccount("builder", null)], Pwsh.Path, null);
 
@@ -1349,7 +1349,7 @@ public sealed class SshSetupTests
     [InlineData(new[] { "remove-ssh", "--remove-server", "true", "--restore-shell", "", "--delete-account", "TRUE" }, true, false, true)]
     [InlineData(new[] { "remove-ssh", "--remove-server", "1", "--restore-shell", "yes", "--delete-account", "on" }, false, false, false)]
     [InlineData(new[] { "remove-ssh", "--remove-server", "maybe", "--restore-shell", "true", "--delete-account", "0" }, false, true, false)]
-    public void Remove_ssh_switches_are_on_only_for_true(string[] args, bool server, bool shell, bool account)
+    public void RemoveSshSwitchesAreOnOnlyForTrue(string[] args, bool server, bool shell, bool account)
     {
         var (options, error) = RemoveSshCommand.Parse(args);
 
@@ -1358,7 +1358,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Remove_ssh_refuses_an_unknown_option()
+    public void RemoveSshRefusesAnUnknownOption()
     {
         RemoveSshCommand.Parse(["remove-ssh", "--everything", "1"]).Error.Should().NotBeNull();
     }
@@ -1370,7 +1370,7 @@ public sealed class SshSetupTests
             _ => true, Machine, Windows, ProgramFiles);
 
     [Fact]
-    public void The_installer_command_line_parses_with_blank_optional_values()
+    public void TheInstallerCommandLineParsesWithBlankOptionalValues()
     {
         var (options, error) = Parse("--account", "\"\"", "--key", Ed25519, "--key-file", "", "--shell", "", "--firewall", "true");
 
@@ -1382,7 +1382,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_key_file_is_read_and_the_firewall_defaults_on()
+    public void AKeyFileIsReadAndTheFirewallDefaultsOn()
     {
         var (options, error) = Parse("--kf", "keys.pub", "--shell", "cmd");
 
@@ -1406,7 +1406,7 @@ public sealed class SshSetupTests
     [InlineData(new[] { "--key-file", "keys.pub", "--port", "22x" }, "--port '22x'")]
     [InlineData(new[] { "--key-file", "keys.pub", "--port", "+22" }, "--port '+22'")]
     [InlineData(new[] { "--key-file", "keys.pub", "--firewall", "10" }, "--firewall must be true, false, or the addresses to admit: '10'")]
-    public void Bad_options_are_refused(string[] args, string reason)
+    public void BadOptionsAreRefused(string[] args, string reason)
     {
         var (options, error) = Parse(args);
 
@@ -1418,7 +1418,7 @@ public sealed class SshSetupTests
     [InlineData("", null)]
     [InlineData("2200", 2200)]
     [InlineData("65535", 65535)]
-    public void The_port_is_optional(string value, int? expected)
+    public void ThePortIsOptional(string value, int? expected)
     {
         var (options, error) = Parse("--key-file", "keys.pub", "--port", value);
 
@@ -1427,7 +1427,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Firewall_remote_addresses_are_parsed()
+    public void FirewallRemoteAddressesAreParsed()
     {
         var options = Parse("--key-file", "keys.pub", "--firewall", "10.0.0.5, LocalSubnet").Options!;
         options.Firewall.Should().BeTrue();
@@ -1442,7 +1442,7 @@ public sealed class SshSetupTests
     [InlineData("1", false)]
     [InlineData("maybe", false)]
     [InlineData("2", false)]
-    public void Only_true_skips_verification_and_no_value_is_an_error(string value, bool skip)
+    public void OnlyTrueSkipsVerificationAndNoValueIsAnError(string value, bool skip)
     {
         var (options, error) = Parse("--key-file", "keys.pub", "--skip-verification", value);
 
@@ -1451,20 +1451,20 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_blank_firewall_value_is_an_unticked_box()
+    public void ABlankFirewallValueIsAnUntickedBox()
     {
         Parse("--key-file", "keys.pub", "--firewall", "").Options!.Firewall.Should().BeFalse();
     }
 
     [Fact]
-    public void Remove_ssh_takes_no_options()
+    public void RemoveSshTakesNoOptions()
     {
         RemoveSshCommand.Run(["remove-ssh", "--force"], new FakeSshHost()).Should().Be(1);
         RemoveSshCommand.Run(["remove-ssh"], new FakeSshHost()).Should().Be(0);
     }
 
     [Fact]
-    public void Setup_ssh_runs_against_the_host_and_fails_with_exit_code_1()
+    public void SetupSshRunsAgainstTheHostAndFailsWithExitCode1()
     {
         SetupSshCommand.Run(["setup-ssh", "--key", Ed25519], new FakeSshHost(), _ => "", _ => true).Should().Be(0);
         SetupSshCommand.Run(["setup-ssh", "--key", Ed25519], new FakeSshHost { ValidationError = "bad" }, _ => "", _ => true)
@@ -1478,7 +1478,7 @@ public sealed class SshSetupTests
         Options(firewall: firewall) with { JavaPath = javaPath, SkipVerification = skip };
 
     [Fact]
-    public void A_setup_is_checked_read_back_and_probed_on_loopback()
+    public void ASetupIsCheckedReadBackAndProbedOnLoopback()
     {
         var host = new FakeSshHost();
         var log = new List<string>();
@@ -1491,7 +1491,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Sshd_not_answering_fails_the_setup_and_names_the_escape()
+    public void SshdNotAnsweringFailsTheSetupAndNamesTheEscape()
     {
         var host = new FakeSshHost { BannerError = "connection refused" };
         var log = new List<string>();
@@ -1504,7 +1504,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Skipping_verification_skips_only_the_port_and_java_checks()
+    public void SkippingVerificationSkipsOnlyThePortAndJavaChecks()
     {
         var host = new FakeSshHost { BannerError = "refused", Effective = "authorizedkeysfile .ssh/authorized_keys\n" };
         var log = new List<string>();
@@ -1518,7 +1518,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_java_path_without_java_exe_fails_and_one_with_it_passes()
+    public void AJavaPathWithoutJavaExeFailsAndOneWithItPasses()
     {
         var log = new List<string>();
         SshSetup.Apply(Verified(javaPath: @"C:\jdk\bin"), new FakeSshHost(), log.Add).Should().BeFalse();
@@ -1530,7 +1530,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_blank_java_path_finds_the_machine_java_home()
+    public void ABlankJavaPathFindsTheMachineJavaHome()
     {
         var host = new FakeSshHost();
         host.MachineVariables["JAVA_HOME"] = @"C:\jdk";
@@ -1544,7 +1544,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_missing_firewall_rule_or_changed_keys_file_fails_the_setup()
+    public void AMissingFirewallRuleOrChangedKeysFileFailsTheSetup()
     {
         var host = new FakeSshHost();
         var log = new List<string>();
@@ -1562,7 +1562,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_firewall_rule_that_could_not_be_looked_up_fails_the_setup_not_as_missing()
+    public void AFirewallRuleThatCouldNotBeLookedUpFailsTheSetupNotAsMissing()
     {
         var host = new FakeSshHost();
         var log = new List<string>();
@@ -1579,7 +1579,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void An_unreadable_effective_config_fails_the_setup_and_probes_the_configured_port()
+    public void AnUnreadableEffectiveConfigFailsTheSetupAndProbesTheConfiguredPort()
     {
         var host = new FakeSshHost { EffectiveError = "exit code 255. bad" };
         var log = new List<string>();
@@ -1593,7 +1593,7 @@ public sealed class SshSetupTests
     private const string GroupLookupError = "exit code 255. ga_init, unable to resolve user jenkins";
 
     [Fact]
-    public void A_group_lookup_failure_outside_SYSTEM_is_a_warning_and_the_other_checks_still_run()
+    public void AGroupLookupFailureOutsideSYSTEMIsAWarningAndTheOtherChecksStillRun()
     {
         var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = false };
         var log = new List<string>();
@@ -1607,7 +1607,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_group_lookup_failure_as_SYSTEM_still_fails_the_setup()
+    public void AGroupLookupFailureAsSYSTEMStillFailsTheSetup()
     {
         var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = true };
         var log = new List<string>();
@@ -1618,7 +1618,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void Another_sshd_T_failure_outside_SYSTEM_still_fails_the_setup()
+    public void AnotherSshdTFailureOutsideSYSTEMStillFailsTheSetup()
     {
         var host = new FakeSshHost { EffectiveError = "exit code 255. bad", RunsAsSystem = false };
 
@@ -1630,7 +1630,7 @@ public sealed class SshSetupTests
     [InlineData("GA_INIT failed", true)]
     [InlineData("exit code 255. bad", false)]
     [InlineData(null, false)]
-    public void The_group_lookup_failure_is_recognised(string? error, bool expected) =>
+    public void TheGroupLookupFailureIsRecognised(string? error, bool expected) =>
         SshSetupVerifier.NeedsSystemToResolveGroups(error).Should().Be(expected);
 
     [Theory]
@@ -1639,7 +1639,7 @@ public sealed class SshSetupTests
     [InlineData("authorizedkeysfile {ProgramData}/ssh/jenkinsasservice_authorized_keys", true)]
     [InlineData("authorizedkeysfile .ssh/authorized_keys", false)]
     [InlineData("authorizedkeysfile __PROGRAMDATA__/ssh/administrators_authorized_keys", false)]
-    public void The_keys_file_may_come_back_as_written_or_expanded(string line, bool ours)
+    public void TheKeysFileMayComeBackAsWrittenOrExpanded(string line, bool ours)
     {
         var host = new FakeSshHost();
         var programData = Path.GetDirectoryName(host.ConfigDirectory)!.Replace('\\', '/');
@@ -1656,7 +1656,7 @@ public sealed class SshSetupTests
     [InlineData("allowgroups administrators\nallowgroups openssh users", 1)]
     [InlineData("allowusers runneradmin", 1)]
     [InlineData("allowusers runneradmin\nallowgroups administrators", 2)]
-    public void A_global_allow_list_the_agent_is_not_on_is_reported(string lists, int problems)
+    public void AGlobalAllowListTheAgentIsNotOnIsReported(string lists, int problems)
     {
         var host = new FakeSshHost();
         var config = SshEffectiveConfig.Parse(
@@ -1668,7 +1668,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_global_allow_list_is_overridden_for_the_agent_and_a_deny_list_is_a_warning()
+    public void AGlobalAllowListIsOverriddenForTheAgentAndADenyListIsAWarning()
     {
         var host = new FakeSshHost();
         host.Files[host.Path("sshd_config")] = "AllowGroups administrators \"openssh users\"\nDenyUsers guest\n" + StockConfig;
@@ -1682,7 +1682,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void The_access_lists_are_read_from_the_global_section_only()
+    public void TheAccessListsAreReadFromTheGlobalSectionOnly()
     {
         var config = SshdConfigEditor.Apply("AllowUsers admin\n" + StockConfig + "Match User other\n    DenyUsers x\n", "jenkins");
 
@@ -1693,7 +1693,7 @@ public sealed class SshSetupTests
     }
 
     [Fact]
-    public void A_password_or_extra_method_in_the_effective_config_is_reported()
+    public void APasswordOrExtraMethodInTheEffectiveConfigIsReported()
     {
         var host = new FakeSshHost();
         var config = SshEffectiveConfig.Parse(
@@ -1712,7 +1712,7 @@ public sealed class SshSetupTests
     [InlineData("listenaddress 10.0.0.5:22", 22, "10.0.0.5", 22)]
     [InlineData("listenaddress [fe80::1]:23", 22, "fe80::1", 23)]
     [InlineData("port 24\nlistenaddress 10.0.0.5", 22, "10.0.0.5", 24)]
-    public void The_probe_target_follows_the_first_listen_address(string output, int fallback, string address, int port)
+    public void TheProbeTargetFollowsTheFirstListenAddress(string output, int fallback, string address, int port)
     {
         SshEffectiveConfig.Parse(output).ProbeTarget(fallback).Should().Be((address, port));
     }

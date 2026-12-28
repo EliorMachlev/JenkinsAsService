@@ -17,7 +17,7 @@ public sealed class GracefulStopProcessTests
     private static readonly TimeSpan Generous = TimeSpan.FromSeconds(15);
 
     [Fact]
-    public async Task Ctrl_c_stops_a_console_child_started_like_the_agent()
+    public async Task CtrlCStopsAConsoleChildStartedLikeTheAgent()
     {
         var (agent, ready) = StartWithReadiness("ping", "-t", "127.0.0.1");
         using var disposeAgent = agent;
@@ -38,7 +38,7 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public async Task Exited_completes_only_after_the_last_output_line_is_delivered()
+    public async Task ExitedCompletesOnlyAfterTheLastOutputLineIsDelivered()
     {
         // Process.Exited fires on the process handle, not at the end of the pipes. The worker counts SEVERE lines and
         // disposes the process (cancelling the readers) as soon as Exited completes, so output still in flight - the
@@ -55,7 +55,7 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public async Task Exited_is_not_held_up_by_a_child_that_keeps_the_output_pipe_open()
+    public async Task ExitedIsNotHeldUpByAChildThatKeepsTheOutputPipeOpen()
     {
         // A build step that outlives the agent inherits its stdout and keeps the pipe open: the drain is bounded.
         using var agent = OperatingSystem.IsWindows()
@@ -74,7 +74,7 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public async Task Signalling_does_not_stop_this_process()
+    public async Task SignallingDoesNotStopThisProcess()
     {
         // The event reaches every process on the target's console, the sender included while attached. Reaching
         // the assertions at all is the test: the default handler would have ended the test host.
@@ -99,7 +99,7 @@ public sealed class GracefulStopProcessTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // a temp path with a space, e.g. under C:\Users\Jane Doe: CI's own temp path has none
-    public async Task The_job_sees_and_kills_a_process_left_behind_when_its_parent_exits(bool directoryWithSpace)
+    public async Task TheJobSeesAndKillsAProcessLeftBehindWhenItsParentExits(bool directoryWithSpace)
     {
         // cmd starts ping and is then killed on its own (not as a tree): ping is the orphan a build step becomes
         // when java.exe exits on the stop signal. A parent-PID walk from cmd can no longer find it; the job can.
@@ -164,7 +164,7 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public async Task Kill_alone_leaves_an_orphan_running_as_before()
+    public async Task KillAloneLeavesAnOrphanRunningAsBefore()
     {
         // The crash path's Kill must not take build steps that outlived their agent: only a deliberate stop does.
         using var agent = await StartParentWithLongChild();
@@ -190,7 +190,7 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public async Task Signalling_a_process_that_has_exited_reports_success_without_sending()
+    public async Task SignallingAProcessThatHasExitedReportsSuccessWithoutSending()
     {
         using var agent = Start("cmd.exe", "/c", "exit 0");
         await agent.Exited.WaitAsync(Generous, TestContext.Current.CancellationToken);
@@ -200,7 +200,7 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public async Task A_disposed_process_reports_an_empty_tree_instead_of_throwing()
+    public async Task ADisposedProcessReportsAnEmptyTreeInsteadOfThrowing()
     {
         var agent = Start("cmd.exe", "/c", "exit 0");
         // Bounded but non-throwing, as before: the assertions below are about disposal, and Dispose must run.
@@ -215,7 +215,7 @@ public sealed class GracefulStopProcessTests
     // The agent plus a task that completes once it has written a line to stdout - an observed signal that it
     // is running its loop, in place of a fixed delay. Faults (rather than hangs) after Generous.
     [Fact]
-    public void Kill_absorbs_a_tree_kill_that_could_not_terminate_every_process()
+    public void KillAbsorbsATreeKillThatCouldNotTerminateEveryProcess()
     {
         // Process.Kill(entireProcessTree: true) wraps each per-process failure (access denied, an exit race) in an
         // AggregateException; IAgentProcess.Kill must not let it reach the worker, whose stop and crash paths
@@ -229,7 +229,7 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public void Kill_still_absorbs_a_bare_win32_or_already_exited_failure()
+    public void KillStillAbsorbsABareWin32OrAlreadyExitedFailure()
     {
         ((Action)(() => AgentProcessLauncher.KillQuietly(() => throw new System.ComponentModel.Win32Exception(5))))
             .Should().NotThrow();
@@ -238,16 +238,16 @@ public sealed class GracefulStopProcessTests
     }
 
     [Fact]
-    public void Kill_does_not_hide_an_unrelated_failure()
+    public void KillDoesNotHideAnUnrelatedFailure()
     {
         var kill = () => AgentProcessLauncher.KillQuietly(() =>
-            throw new AggregateException(new OutOfMemoryException()));
+            throw new AggregateException(new TimeoutException()));
 
         kill.Should().Throw<AggregateException>();
     }
 
     [Fact]
-    public void Kill_after_dispose_does_not_throw()
+    public void KillAfterDisposeDoesNotThrow()
     {
         var agent = OperatingSystem.IsWindows() ? Start("cmd.exe", "/c", "exit 0") : Start("sh", "-c", "exit 0");
         agent.Dispose();

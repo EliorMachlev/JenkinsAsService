@@ -20,7 +20,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private const int ConnectivityTimeoutMs = 2_000;
     private const int BannerWidth = 80;
     private const char BannerChar = '=';
-    private const string OutputMessageTemplate = "{Output}";
 
     /// <summary>OpenTelemetry Meter name. Referenced by <c>Program.cs</c> when registering the meter,
     /// so both sides stay in sync.</summary>
@@ -214,11 +213,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             // The same kind of death leaves the agent itself running and connected (its job has no kill-on-close):
             // stop it before a second one starts under the same name (JENKINS-39231's Runaway Process Killer).
-            if (AgentPidFile.KillLeftover(_dataDir, msg => _logger.LogWarning("{Warning}", msg)) is { } leftover)
+            if (AgentPidFile.KillLeftover(_dataDir, msg => _logger.RelayedWarning(msg)) is { } leftover)
             {
-                _logger.LogWarning(
-                    "Stopped the agent a previous run of this service left running ({Name}, PID {Pid}).",
-                    leftover.Name, leftover.Id);
+                _logger.LeftoverAgentStopped(leftover.Name, leftover.Id);
             }
 
             // Connect, download and start are all handled inside the supervision loop's bring-up path, so a
@@ -233,14 +230,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
         catch (Exception ex) when (ex is WorkDirectoryMissingException or LeftoverAgentException)
         {
             // An operator condition, not a fault: the message says what to do, a stack trace would only bury it.
-            _logger.LogError("{Reason} Stopping the service.", ex.Message);
+            _logger.ServiceStopping(ex.Message);
             StopAsFailed(stoppingToken);
         }
         catch (Exception ex)
         {
             // Non-transient failure (bad config, unresolvable secret, missing Java). Retrying will not help,
             // so shut the host down cleanly rather than faulting — SCM recovery, if configured, restarts us.
-            _logger.LogError(ex, "Service failed — shutting down");
+            _logger.ServiceFailed(ex);
             StopAsFailed(stoppingToken);
         }
         finally
@@ -296,7 +293,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        _logger.LogWarning("Service stop requested");
+        _logger.StopRequested();
         // Ask the agent to exit and wait for its processes, bounded by Service:StopTimeout; whatever is
         // left is killed next. The supervision loop is not cancelled until base.StopAsync, and on seeing
         // _stopping it returns without killing, so this wait is the only thing deciding when the kill comes.
@@ -325,7 +322,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Whatever went wrong while waiting, the kill and the secret-file delete below still run.
-                _logger.LogWarning(ex, "Graceful stop failed; killing the agent");
+                _logger.GracefulStopFailed(ex);
             }
             finally
             {
@@ -354,7 +351,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _stopping = true;
         KillAgent(deliberateStop: true);
         DeleteLaunchFiles();
-        _logger.LogWarning("Jenkins Agent stopped");
+        _logger.AgentStopped();
         OnStopKilledForTests?.Invoke();
         await base.StopAsync(cancellationToken);
     }
@@ -374,21 +371,18 @@ public sealed class JenkinsAgentWorker : BackgroundService
         var seconds = (int)_stopTimeout.TotalSeconds;
         if (_stopTimeout <= TimeSpan.Zero)
         {
-            _logger.LogInformation("{Setting} is 0: killing the agent without a stop signal.",
-                ConfigKeys.Service.StopTimeoutPath);
+            _logger.KillingWithoutStopSignal(ConfigKeys.Service.StopTimeoutPath);
             return;
         }
 
         if (!agent.RequestGracefulExit(out var failure))
         {
             // No signal means nothing will exit on its own: waiting would only delay the same kill.
-            _logger.LogWarning("Could not send the stop signal to the agent ({Reason}); killing it now.", failure);
+            _logger.StopSignalNotSent(failure);
             return;
         }
 
-        _logger.LogInformation(
-            "Sent CTRL+C to the agent (PID: {Pid}); waiting up to {Seconds}s for it and its build processes to exit.",
-            agent.Id, seconds);
+        _logger.StopSignalSent(agent.Id, seconds);
 
         bool exited;
         try
@@ -397,22 +391,20 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
         catch (OperationCanceledException)
         {
-            _logger.LogWarning("The host's shutdown deadline arrived during the stop wait; killing what is left.");
+            _logger.ShutdownDeadlineReached();
             exited = false;
         }
 
         if (exited)
         {
-            _logger.LogInformation("The agent and its build processes exited within the stop timeout.");
+            _logger.AgentExitedInTime();
             return;
         }
 
         var survivors = agent.RunningProcesses();
         if (survivors.Count > 0)
         {
-            _logger.LogWarning(
-                "Stop timeout ({Seconds}s) reached; killing {Count} process(es) still running: {Processes}. " +
-                "A build they belong to is cut off; raise {Setting} to give builds longer.",
+            _logger.StopTimeoutReached(
                 seconds, survivors.Count, string.Join(", ", survivors), ConfigKeys.Service.StopTimeoutPath);
         }
     }
@@ -431,10 +423,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void LogStartupBanner()
     {
         var banner = new string(BannerChar, BannerWidth);
-        _logger.LogInformation("{Sep}", banner);
-        _logger.LogInformation("=== SERVICE STARTING (PID: {Pid}) ===", Environment.ProcessId);
-        _logger.LogInformation("Base directory: {BasePath}", _basePath);
-        _logger.LogInformation("{Sep}", banner);
+        _logger.BannerLine(banner);
+        _logger.ServiceStarting(Environment.ProcessId);
+        _logger.BaseDirectory(_basePath);
+        _logger.BannerLine(banner);
     }
 
     // ─── Validation ─────────────────────────────────────────────────────────
@@ -452,33 +444,30 @@ public sealed class JenkinsAgentWorker : BackgroundService
             var sent = string.IsNullOrWhiteSpace(_settings.HttpAuth.Username)
                 ? "agent secret"
                 : $"agent secret and the HTTP Basic credentials ({ConfigKeys.HttpAuth.UsernamePath} and its password)";
-            _logger.LogWarning($"{ConfigKeys.Url} uses {{Scheme}} — {{Sent}} will be sent unencrypted. Consider HTTPS.", uri.Scheme, sent);
+            _logger.UnencryptedUrl(uri.Scheme, sent);
             if (_settings.JarUpdate.Enabled)
             {
                 // JENKINS-39237: Jenkins' own Windows services auto-upgrade remoting only over HTTPS, since a jar
                 // fetched over http can be swapped in transit. A start still has to download one; a running agent
                 // is not restarted onto one unprompted.
-                _logger.LogWarning(
-                    "{Setting} is ignored: {Url} uses {Scheme}, and a new agent.jar is only applied to a running agent " +
-                    "over HTTPS. The jar is still refreshed whenever the agent starts.",
-                    ConfigKeys.JarUpdate.EnabledPath, ConfigKeys.Url, uri.Scheme);
+                _logger.JarUpdateIgnored(ConfigKeys.JarUpdate.EnabledPath, ConfigKeys.Url, uri.Scheme);
             }
         }
 
         if (ServiceSettingsValidator.JnlpUrlWarning(_settings) is { } jnlpWarning)
         {
-            _logger.LogWarning("{Warning}", jnlpWarning);
+            _logger.RelayedWarning(jnlpWarning);
         }
 
         if (ServiceSettingsValidator.SecretModeWarning(_settings) is { } modeWarning)
         {
-            _logger.LogWarning("{Warning}", modeWarning);
+            _logger.RelayedWarning(modeWarning);
         }
 
         if (string.IsNullOrWhiteSpace(_settings.AgentName))
         {
             _agentName = Environment.MachineName;
-            _logger.LogDebug("AgentName is empty. Using hostname '{Name}'", _agentName);
+            _logger.AgentNameDefaulted(_agentName);
         }
         else
         {
@@ -487,7 +476,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         _secrets = AgentConnectionSecrets.Resolve(_settings, _secretResolver);
         _secretPatterns = _secrets.RedactionPatterns;
-        _logger.LogInformation("Secret resolved via {Mode} mode", SecretReference.Parse(_settings.Secret).Mode);
+        _logger.SecretResolved(SecretReference.Parse(_settings.Secret).Mode);
 
         var dataDir = DataPaths.ResolveDataDirectory(_settings.Folders.Data);
         // Before _dataDir is set: the launch-file clean-up on the way out deletes by name in it, and must not take
@@ -500,8 +489,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _workDir = _settings.Remoting.FailIfWorkDirIsMissing
             ? DataPaths.ComputeWorkDirectory(_dataDir)
             : DataPaths.ResolveWorkDirectory(_dataDir);
-        _logger.LogInformation("Data directory: {DataDir} (agent cache: {AgentDir}, work dir: {WorkDir})",
-            _dataDir, _agentDir, _workDir);
+        _logger.DataDirectories(_dataDir, _agentDir, _workDir);
         _userJvmArguments = AgentArgumentParser.Parse(_settings.Jvm.Arguments);
         _customArguments = AgentArgumentParser.Parse(_settings.Remoting.Arguments);
         _customOverrides = AgentRemotingOptions.OverridesIn(_customArguments);
@@ -517,8 +505,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _endpoint = AgentConnectionOptions.EndpointOf(_settings);
         _transportMethod = AgentConnectionOptions.TransportMethod(_settings);
         _effectiveMethod = AgentTransport.InitialMethod(_transportMethod);
-        _logger.LogInformation("Connection method: {Configured} (starting transport: {Effective})",
-            _settings.Inbound.Method, _effectiveMethod);
+        _logger.ConnectionMethodChosen(_settings.Inbound.Method, _effectiveMethod);
         LogEndpoint();
         LogRemotingOptions();
     }
@@ -529,9 +516,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (!string.IsNullOrWhiteSpace(_settings.Remoting.NoReconnectAfter)
             && AgentTransport.UsesWatchdogReconnect(_transportMethod))
         {
-            _logger.LogWarning(
-                "{Setting} is ignored with {Method} = Auto: the service starts the agent with {NoReconnect} and " +
-                "reconnects it itself, and remoting refuses both options together. Set a fixed method to use it.",
+            _logger.NoReconnectIgnored(
                 ConfigKeys.Remoting.NoReconnectAfterPath, ConfigKeys.Inbound.MethodPath,
                 AgentRemotingOptions.NoReconnectOption);
         }
@@ -543,22 +528,17 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         if (!string.IsNullOrWhiteSpace(_settings.Inbound.Tunnel))
         {
-            _logger.LogInformation(
-                "{Setting} is passed only on direct-TCP attempts; WebSocket attempts connect to the controller URL",
-                ConfigKeys.Inbound.TunnelPath);
+            _logger.TunnelOnlyOnTcp(ConfigKeys.Inbound.TunnelPath);
         }
 
         if (_secrets.HasHttpCredentials)
         {
-            _logger.LogInformation(
-                "{Setting} is passed only on direct-TCP attempts: remoting refuses -credentials with -webSocket",
-                ConfigKeys.HttpAuth.UsernamePath);
+            _logger.HttpAuthOnlyOnTcp(ConfigKeys.HttpAuth.UsernamePath);
         }
 
         if (_secrets.WebSocketHeaders.Count > 0)
         {
-            _logger.LogInformation("{Setting} is passed only on WebSocket attempts",
-                ConfigKeys.Inbound.WebSocketHeadersPath);
+            _logger.HeadersOnlyOnWebSocket(ConfigKeys.Inbound.WebSocketHeadersPath);
         }
     }
 
@@ -568,15 +548,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         switch (_endpoint)
         {
             case AgentEndpoint.Direct:
-                _logger.LogInformation(
-                    "Connecting directly to the TCP agent port {Direct} ({Setting}); {Url} is used for the agent.jar download only",
+                _logger.ConnectingDirectly(
                     _settings.Inbound.Direct.Trim(), ConfigKeys.Inbound.DirectPath, ConfigKeys.Url);
                 break;
             case AgentEndpoint.JnlpUrl:
-                _logger.LogWarning(
-                    "Connecting through {Setting}, a legacy endpoint remoting deprecates; {Url} is used for the " +
-                    "agent.jar download only. Prefer {Url} alone.",
-                    ConfigKeys.Inbound.JnlpUrlPath, ConfigKeys.Url, ConfigKeys.Url);
+                _logger.ConnectingThroughJnlpUrl(ConfigKeys.Inbound.JnlpUrlPath, ConfigKeys.Url);
                 break;
         }
     }
@@ -624,13 +600,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         using var own = preloaded is null ? CaCertificateFile.Load(path, out extra) : null;
         var certificate = preloaded?.Certificate ?? own!;
         _caCertificatePath = path;
-        _logger.LogInformation(
-            "{Setting}: the agent also trusts {Subject} (expires {Expiry:yyyy-MM-dd}) for the controller connection, besides the JVM trust store",
-            ConfigKeys.CaCertificate, certificate.Subject, certificate.NotAfter);
+        _logger.ExtraCaTrusted(ConfigKeys.CaCertificate, certificate.Subject, certificate.NotAfter);
         if (extra)
         {
-            _logger.LogWarning("{Setting} holds more than one certificate; remoting uses only the first",
-                ConfigKeys.CaCertificate);
+            _logger.ExtraCaCertificatesIgnored(ConfigKeys.CaCertificate);
         }
     }
 
@@ -705,7 +678,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         if (_remotingLogFile is not null
-            && RemotingLog.PrepareFolder(_remotingLogFile, _dataDir, msg => _logger.LogWarning("{Warning}", msg)) is { } folderProblem)
+            && RemotingLog.PrepareFolder(_remotingLogFile, _dataDir, msg => _logger.RelayedWarning(msg)) is { } folderProblem)
         {
             throw new InvalidOperationException(folderProblem);
         }
@@ -757,12 +730,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // Created new with the secret file's DACL, never written into what is at the name: a file another user
             // left there would keep its owner and DACL, and they could then point a FileHandler anywhere.
             AgentSecretFile.Write(_dataDir, RemotingLog.DebugConfigFileName, RemotingLog.DebugConfig);
-            _logger.LogInformation("Debug mode: remoting logs at FINE through {File}", _loggingConfigFile);
+            _logger.RemotingDebugLog(_loggingConfigFile);
         }
 
         if (_remotingLogFile is not null || _loggingConfigFile is not null)
         {
-            _logger.LogInformation("Remoting log file {Log}, logging configuration {Config}",
+            _logger.RemotingLogFiles(
                 _remotingLogFile ?? "(remoting default)", _loggingConfigFile ?? "(remoting default)");
         }
     }
@@ -773,11 +746,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _jobLimits = AgentJobLimits.From(_settings);
         if (_jobLimits.Any)
         {
-            _logger.LogInformation(
-                "Agent resource limits (the agent and every build process under it): priority {Priority}, " +
-                "memory {Memory}, CPU {Cpu}",
-                _jobLimits.Priority,
-                _jobLimits.MemoryLimitMb > 0 ? $"{_jobLimits.MemoryLimitMb} MB" : "no cap",
+            _logger.ResourceLimits(
+                _jobLimits.Priority, _jobLimits.MemoryLimitMb > 0 ? $"{_jobLimits.MemoryLimitMb} MB" : "no cap",
                 _jobLimits.CpuRatePercent > 0 ? $"{_jobLimits.CpuRatePercent}%" : "no cap");
         }
     }
@@ -797,21 +767,17 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _trustStoreFellBack);
         foreach (var warning in _jvmPlan.Warnings)
         {
-            _logger.LogWarning("{Warning}", warning);
+            _logger.RelayedWarning(warning);
         }
 
-        _logger.LogInformation(
-            $"Agent JVM: trust store {{TrustStore}}, proxy from {ConfigKeys.Proxy.UrlPath} {{Proxy}}, proxy credentials {{Credentials}}",
-            TrustStoreDescription(),
-            _settings.Proxy.ForAgent ? "on" : "off",
+        _logger.AgentJvmTrustAndProxy(
+            TrustStoreDescription(), _settings.Proxy.ForAgent ? "on" : "off",
             _jvmPlan.PassProxyCredentials ? "passed via argument file" : "not passed");
 
         if (_jvmPlan.NoProxyHost is { } noProxyHost)
         {
             // Remoting's WebSocket transport goes direct only when NO_PROXY exempts the host too (#119).
-            _logger.LogInformation(
-                $"Agent JVM: the controller host {{Host}} bypasses the proxy, so it is added to the agent's {AgentProxyJvmOptions.NoProxyVariable}",
-                noProxyHost);
+            _logger.ControllerBypassesProxy(noProxyHost);
         }
     }
 
@@ -845,14 +811,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
         var javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
         _javaExe = JavaPathResolver.Resolve(_settings.Jvm.Path, javaHome);
         var java = JavaRuntimeInfo.Read(_javaExe, JavaPathResolver.SourceOf(_settings.Jvm.Path, javaHome, _javaExe));
-        _logger.LogInformation("Java: {Java}", java.Describe());
+        _logger.JavaFound(java.Describe());
         if (JavaPathResolver.FellBackFrom(_settings.Jvm.Path, _javaExe))
         {
             // Kept for installs whose JavaPath is the JDK root (it worked only through this fallback), but a
             // broken path must not switch JDKs silently.
-            _logger.LogWarning(
-                $"{ConfigKeys.Jvm.PathPath} has no {{Exe}}; using '{{Path}}' from JAVA_HOME instead. Set it to the folder that contains java.exe",
-                "java.exe", Path.GetDirectoryName(_javaExe));
+            _logger.JavaPathFellBack("java.exe", Path.GetDirectoryName(_javaExe));
         }
 
         // Decides which encoding options the JVM is given; unknown is safe (it gets all of them, see AgentJvmOptions).
@@ -860,8 +824,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _javaMajor = _javaVersion?.Feature;
         if (_javaMajor is null)
         {
-            _logger.LogInformation("Java runtime version could not be detected (no readable 'release' file); " +
-                                   "version-specific JVM options fall back to the set every JVM accepts");
+            _logger.JavaVersionUnknown();
         }
     }
 
@@ -876,7 +839,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         var (host, port, viaProxy) = ProxyResolver.ReachabilityTarget(controller, proxy);
         if (viaProxy)
         {
-            _logger.LogDebug("Connectivity check: probing the proxy {Host}:{Port} the controller is reached through", host, port);
+            _logger.ProbingProxy(host, port);
         }
 
         var probes = new List<Task> { _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct) };
@@ -934,17 +897,17 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (_remotingLogFile is not null)
         {
             // Remoting truncates its -agentLog file at start: keep the previous run's, which explains a crash.
-            RemotingLog.Rotate(_remotingLogFile, _settings.Logging.Retained, msg => _logger.LogWarning("{Warning}", msg));
+            RemotingLog.Rotate(_remotingLogFile, _settings.Logging.Retained, msg => _logger.RelayedWarning(msg));
         }
 
         var agent = _launcher.Start(psi, ParseAgentStdout, _jobLimits, ParseAgentOutput);
         if (agent.Identity is { } identity)
         {
-            AgentPidFile.Write(_dataDir, identity, msg => _logger.LogWarning("{Warning}", msg));
+            AgentPidFile.Write(_dataDir, identity, msg => _logger.RelayedWarning(msg));
         }
         if (agent.JobLimitError is { } limitError)
         {
-            _logger.LogWarning("Agent resource limits: {Reason}", limitError);
+            _logger.ResourceLimitsProblem(limitError);
         }
 
         // The agent is up: now the old temp trees can go, without anything waiting for it (C3). Once per run.
@@ -983,7 +946,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             record.Reset(); // a new record starts: its level line decides
             if (debug)
             {
-                _logger.LogDebug(OutputMessageTemplate, SecretRedactor.Redact(line, _secretPatterns));
+                _logger.AgentOutputDebug(SecretRedactor.Redact(line, _secretPatterns));
             }
 
             return;
@@ -1001,18 +964,18 @@ public sealed class JenkinsAgentWorker : BackgroundService
             {
                 case JavaLogSeverity.Debug:
                     // Written only while Logging:Level is on, whatever the JVM was started with.
-                    _logger.LogDebug(OutputMessageTemplate, message);
+                    _logger.AgentOutputDebug(message);
                     break;
                 case JavaLogSeverity.Warning:
-                    _logger.LogWarning(OutputMessageTemplate, message);
+                    _logger.AgentOutputWarning(message);
                     break;
                 case JavaLogSeverity.Severe:
                     Interlocked.Increment(ref _severeCount);
                     _severeEventCounter.Add(1);
-                    _logger.LogError(OutputMessageTemplate, message);
+                    _logger.AgentOutputError(message);
                     break;
                 default:
-                    _logger.LogInformation(OutputMessageTemplate, message);
+                    _logger.AgentOutput(message);
                     break;
             }
         }
@@ -1040,11 +1003,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             if (debug || continuesDebugRecord)
             {
                 // Written only while Logging:Level is on: the continuation of a debug-level record stays there.
-                _logger.LogDebug(OutputMessageTemplate, line);
+                _logger.AgentOutputDebug(line);
             }
             else
             {
-                _logger.LogInformation(OutputMessageTemplate, line);
+                _logger.AgentOutput(line);
             }
         }
     }
@@ -1064,7 +1027,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// </summary>
     private async Task RunSupervisionLoop(CancellationToken ct)
     {
-        _logger.LogInformation("Watchdog started");
+        _logger.WatchdogStarted();
 
         var crashCount = 0;      // consecutive real agent deaths — the only thing that trips give-up
         var bringUpAttempts = 0; // consecutive failed connect/download/start attempts — drive backoff only
@@ -1090,7 +1053,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             {
                 if (crashDelaySec > 0)
                 {
-                    _logger.LogInformation("Watchdog: waiting {Delay}s before restarting the agent...", crashDelaySec);
+                    _logger.WaitingToRestart(crashDelaySec);
                     var owed = crashDelaySec;
                     crashDelaySec = 0;
                     await Task.Delay(TimeSpan.FromSeconds(owed), ct);
@@ -1100,7 +1063,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     var delay = ComputeBackoffDelaySeconds(bringUpAttempts, _backoffBaseSec, _backoffMaxSec, BackoffMultiplier);
                     if (delay > 0)
                     {
-                        _logger.LogInformation("Watchdog: waiting {Delay}s before the next connect attempt...", delay);
+                        _logger.WaitingToConnect(delay);
                         await Task.Delay(TimeSpan.FromSeconds(delay), ct);
                     }
                 }
@@ -1140,7 +1103,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 if (crashCount > 0)
                 {
                     crashCount = 0;
-                    _logger.LogInformation("Watchdog: Agent stable for {Seconds}s. Crash counter reset.", _stabilityMs / 1000);
+                    _logger.AgentStable(_stabilityMs / 1000);
                 }
 
                 // JarUpdate:Enabled. On a restart onto the new jar the next pass brings it back up, which downloads it.
@@ -1156,7 +1119,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             var severeCount = Interlocked.Exchange(ref _severeCount, 0);
             if (severeCount > 0)
             {
-                _logger.LogWarning("Watchdog: Agent emitted {Count} SEVERE event(s) before exiting.", severeCount);
+                _logger.SevereEventsBeforeExit(severeCount);
             }
 
             var exitCode = ReadExitCode(agent);
@@ -1190,13 +1153,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ApplyAutoTransportFallback(agentActuallyExited: true);
 
             crashCount++;
-            _logger.LogWarning("Watchdog: Agent exited (code: {Code}). Crash {Count}.", exitCode, crashCount);
+            _logger.AgentExited(exitCode, crashCount);
 
             if (HasExceededMaxRetries(crashCount, _settings.Recovery.MaxRetries))
             {
-                _logger.LogError(
-                    "Watchdog: Max retries ({Max}) exceeded — the agent keeps crashing. Stopping the service.",
-                    _settings.Recovery.MaxRetries);
+                _logger.MaxRetriesExceeded(_settings.Recovery.MaxRetries);
                 StopAsFailed(ct);
                 return;
             }
@@ -1230,15 +1191,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
             catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
             {
                 // A controller that is down right now is checked again next interval; the agent is unaffected.
-                _logger.LogDebug(ex, "Could not check the controller for a new {Jar}", AgentJar.FileName);
+                _logger.JarCheckFailed(ex, AgentJar.FileName);
             }
 
             update.CheckCompleted(NowForJarUpdate(), found);
             if (found)
             {
-                _logger.LogInformation(
-                    "A new {Jar} is available. The agent restarts onto it once no build process has run under it for " +
-                    "{Minutes} min ({Setting}).",
+                _logger.NewJarAvailable(
                     AgentJar.FileName, (int)update.IdleWindow.TotalMinutes, ConfigKeys.JarUpdate.IdleForPath);
             }
 
@@ -1252,9 +1211,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return;
         }
 
-        _logger.LogWarning(
-            "Watchdog: restarting the agent onto the new {Jar}: no build process has run under it for {Minutes} min.",
-            AgentJar.FileName, (int)update.IdleFor(NowForJarUpdate())!.Value.TotalMinutes);
+        _logger.RestartingOntoNewJar(AgentJar.FileName, (int)update.IdleFor(NowForJarUpdate())!.Value.TotalMinutes);
         if (await StopForRestart(agent, $"the {AgentJar.FileName} update", ct))
         {
             _jarUpdate = null;
@@ -1350,7 +1307,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
         catch (InvalidOperationException ex)
         {
-            _logger.LogWarning("Watchdog: Jenkins unreachable — will keep retrying. {Reason}", ex.Message);
+            _logger.JenkinsUnreachable(ex.Message);
             return false;
         }
 
@@ -1372,15 +1329,14 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 ? new AgentJarUpdate(_settings.JarUpdate.CheckEvery.Value,
                     _settings.JarUpdate.IdleFor.Value, NowForJarUpdate())
                 : null;
-            _logger.LogInformation("Jenkins Agent started (Java PID: {Pid}, transport: {Transport})",
-                started.Id, _effectiveMethod);
+            _logger.AgentStarted(started.Id, _effectiveMethod);
             return true;
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested)
                                    && ex is not WorkDirectoryMissingException)
         {
             // A cancellation that is not the service stopping (an inner timeout) is retried like any failure.
-            _logger.LogError(ex, "Watchdog: Failed to download or start the agent — will retry");
+            _logger.AgentStartFailed(ex);
             return false;
         }
     }
@@ -1398,10 +1354,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void ApplyTrustStoreFallback(string how)
     {
         _trustStoreFellBack = true;
-        _logger.LogWarning(
-            "Watchdog: the controller's certificate was not trusted with {Machine} ({How}). {Auto} falls back to " +
-            $"{{User}}, the service account's roots, until the service restarts; set {ConfigKeys.TrustStore.TypePath} " +
-            "to choose a store yourself.",
+        _logger.TrustStoreFellBack(
             TrustStoreSettings.MachineRoot, how, TrustStoreSettings.Auto, TrustStoreSettings.UserRoot);
         PlanJvmOptions();
         _commandLine = CreateCommandLine();
@@ -1421,8 +1374,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         var previous = _effectiveMethod;
         _effectiveMethod = AgentTransport.Toggle(_effectiveMethod);
-        _logger.LogWarning("Watchdog: {Previous} transport failed to stabilise — falling back to {Next}.",
-            previous, _effectiveMethod);
+        _logger.TransportFellBack(previous, _effectiveMethod);
     }
 
     /// <summary>Waits for <paramref name="agent"/>'s <see cref="IAgentProcess.Exited"/>, with a margin over the
@@ -1487,10 +1439,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         if (peakUsed is { } peak && _jobLimits.ReachedMemoryLimit(peak))
         {
-            _logger.LogWarning(
-                "Watchdog: the agent's processes reached {Setting} ({Limit} MB, peak {Peak} MB); an allocation over it " +
-                "fails, which can end the agent or a build. Raise the limit if this is expected.",
-                ConfigKeys.Limits.MemoryMbPath, _jobLimits.MemoryLimitMb, peak / (1024 * 1024));
+            _logger.MemoryLimitReached(ConfigKeys.Limits.MemoryMbPath, _jobLimits.MemoryLimitMb, peak / (1024 * 1024));
         }
     }
 
@@ -1556,7 +1505,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return true;
         }
 
-        _logger.LogDebug("Killing agent process tree (PID: {Pid})", agent.Id);
+        _logger.KillingAgentTree(agent.Id);
         // Never throws — handled inside the launcher. A deliberate stop also takes the build processes the agent
         // left behind when it exited on the stop signal; a crash does not, as before.
         if (deliberateStop || _stopping)

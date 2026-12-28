@@ -10,7 +10,7 @@ public class ParseArgumentsTests
     [InlineData(@"-workDir ""D:\agent work\\"" -noCertificateCheck", "-workDir", @"D:\agent work\", "-noCertificateCheck")]
     [InlineData(@"C:\dir\ -a", @"C:\dir\", "-a")]
     [InlineData(@"""a\\\""b""", @"a\""b")]
-    public void Backslashes_before_a_quote_follow_the_windows_rules(string input, params string[] expected)
+    public void BackslashesBeforeAQuoteFollowTheWindowsRules(string input, params string[] expected)
     {
         AgentArgumentParser.Parse(input).Should().Equal(expected);
     }
@@ -21,46 +21,46 @@ public class ParseArgumentsTests
     [InlineData(@"""-Dx=D:\t\\"" -Xmx4g", false)]
     [InlineData(@"-Dmsg=\""hi\""", false)]
     [InlineData(null, false)]
-    public void A_quote_left_open_is_reported(string? input, bool unclosed)
+    public void AQuoteLeftOpenIsReported(string? input, bool unclosed)
     {
         AgentArgumentParser.HasUnclosedQuote(input).Should().Be(unclosed);
     }
 
     [Fact]
-    public void Returns_empty_for_null()
+    public void ReturnsEmptyForNull()
     {
         AgentArgumentParser.Parse((string?)null).Should().BeEmpty();
     }
 
     [Fact]
-    public void Returns_empty_for_whitespace()
+    public void ReturnsEmptyForWhitespace()
     {
         AgentArgumentParser.Parse("   ").Should().BeEmpty();
     }
 
     [Fact]
-    public void Splits_simple_arguments()
+    public void SplitsSimpleArguments()
     {
         AgentArgumentParser.Parse("-noCertificateCheck -webSocket")
             .Should().Equal("-noCertificateCheck", "-webSocket");
     }
 
     [Fact]
-    public void Handles_quoted_arguments_with_spaces()
+    public void HandlesQuotedArgumentsWithSpaces()
     {
         AgentArgumentParser.Parse("-Xmx512m \"-Dpath=C:\\Program Files\\Java\"")
             .Should().Equal("-Xmx512m", "-Dpath=C:\\Program Files\\Java");
     }
 
     [Fact]
-    public void Handles_extra_whitespace()
+    public void HandlesExtraWhitespace()
     {
         AgentArgumentParser.Parse("  -a   -b   -c  ")
             .Should().Equal("-a", "-b", "-c");
     }
 
     [Fact]
-    public void Handles_single_argument()
+    public void HandlesSingleArgument()
     {
         AgentArgumentParser.Parse("-noCertificateCheck")
             .Should().ContainSingle()
@@ -68,7 +68,7 @@ public class ParseArgumentsTests
     }
 
     [Fact]
-    public void Handles_escaped_quotes_inside_quoted_argument()
+    public void HandlesEscapedQuotesInsideQuotedArgument()
     {
         AgentArgumentParser.Parse(@"""-Dmsg=hello \""world\""""")
             .Should().ContainSingle()
@@ -76,14 +76,14 @@ public class ParseArgumentsTests
     }
 
     [Fact]
-    public void Handles_a_quoted_span_that_starts_inside_a_token()
+    public void HandlesAQuotedSpanThatStartsInsideAToken()
     {
         AgentArgumentParser.Parse("-Djavax.net.ssl.trustStore=\"C:\\Program Files\\Jenkins\\truststore.jks\" -Xmx256m")
             .Should().Equal(@"-Djavax.net.ssl.trustStore=C:\Program Files\Jenkins\truststore.jks", "-Xmx256m");
     }
 
     [Fact]
-    public void Keeps_an_empty_quoted_argument()
+    public void KeepsAnEmptyQuotedArgument()
     {
         AgentArgumentParser.Parse("-a \"\" -b").Should().Equal("-a", "", "-b");
     }

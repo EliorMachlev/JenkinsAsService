@@ -11,7 +11,7 @@ public class AgentJvmOptionsTests
         AgentJvmOptions.Build(jvm, major, heapDumpDir, user);
 
     [Fact]
-    public void Default_settings_emit_only_the_encoding()
+    public void DefaultSettingsEmitOnlyTheEncoding()
     {
         // The release defaults (#190): UTF-8 output, nothing else.
         var jvm = Build(new JvmSettings());
@@ -22,7 +22,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void Encoding_off_emits_nothing()
+    public void EncodingOffEmitsNothing()
     {
         var jvm = Build(new JvmSettings { Encoding = "Off" });
 
@@ -31,7 +31,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void Memory_settings_emit_their_options_in_a_fixed_order()
+    public void MemorySettingsEmitTheirOptionsInAFixedOrder()
     {
         var jvm = Build(new JvmSettings { MaxHeap = " 1g ", OnOutOfMemory = OutOfMemoryAction.Both, Encoding = "Off" });
 
@@ -43,7 +43,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void Heap_dump_without_a_trusted_folder_is_not_enabled()
+    public void HeapDumpWithoutATrustedFolderIsNotEnabled()
     {
         // HeapDumpDirectory.Prepare returns null for a folder it cannot trust; the JVM's fallback would be its
         // working directory, which builds can read, and a dump holds the agent secret.
@@ -60,7 +60,7 @@ public class AgentJvmOptionsTests
     [InlineData(19, new[] { "file.encoding", "stdout.encoding", "stderr.encoding" })]
     [InlineData(21, new[] { "file.encoding", "stdout.encoding", "stderr.encoding" })]
     [InlineData(25, new[] { "file.encoding", "stdout.encoding", "stderr.encoding" })]
-    public void Encoding_emits_only_the_properties_the_detected_jdk_honours(int major, string[] properties)
+    public void EncodingEmitsOnlyThePropertiesTheDetectedJdkHonours(int major, string[] properties)
     {
         var jvm = Build(new JvmSettings { Encoding = "UTF-8" }, major);
 
@@ -69,7 +69,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void An_undetected_jdk_gets_every_encoding_property()
+    public void AnUndetectedJdkGetsEveryEncodingProperty()
     {
         // An unknown -D is ignored by every JVM, so over-emitting is harmless; under-emitting garbles output.
         Build(new JvmSettings { Encoding = "UTF-8" }, major: null).Arguments.Should().Equal(
@@ -77,7 +77,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void A_key_already_in_JvmArguments_wins_and_is_reported_without_its_value()
+    public void AKeyAlreadyInJvmArgumentsWinsAndIsReportedWithoutItsValue()
     {
         var agent = new JvmSettings { MaxHeap = "1g", OnOutOfMemory = OutOfMemoryAction.Exit, Encoding = "UTF-8" };
 
@@ -92,7 +92,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void MaxHeapSize_is_recognised_as_the_long_form_of_Xmx()
+    public void MaxHeapSizeIsRecognisedAsTheLongFormOfXmx()
     {
         var jvm = Build(new JvmSettings { MaxHeap = "1g", Encoding = "Off" }, 21, DumpDir, "-XX:MaxHeapSize=2g");
 
@@ -101,7 +101,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void A_user_heap_dump_path_overrides_only_the_path()
+    public void AUserHeapDumpPathOverridesOnlyThePath()
     {
         var jvm = Build(new JvmSettings { OnOutOfMemory = OutOfMemoryAction.HeapDump, Encoding = "Off" }, 21, DumpDir, @"-XX:HeapDumpPath=D:\dumps");
 
@@ -110,7 +110,7 @@ public class AgentJvmOptionsTests
     }
 
     [Fact]
-    public void Unrelated_user_options_do_not_conflict()
+    public void UnrelatedUserOptionsDoNotConflict()
     {
         var jvm = Build(new JvmSettings { MaxHeap = "1g", Encoding = "UTF-8" }, 21, DumpDir,
             "-Xms512m", "-Dhttps.proxyHost=proxy", "-XX:+UseG1GC", "-verbose:gc");
@@ -133,7 +133,7 @@ public class AgentJvmOptionsTests
     [InlineData("-D=x", null)]
     [InlineData("-jar", null)]
     [InlineData("", null)]
-    public void OptionKey_names_the_setting_an_option_controls(string option, string? key)
+    public void OptionKeyNamesTheSettingAnOptionControls(string option, string? key)
     {
         AgentJvmOptions.OptionKey(option).Should().Be(key);
     }
@@ -158,7 +158,7 @@ public class AgentJvmOptionsTests
     [InlineData("1 g", false)]
     [InlineData("99999999999999999999g", false)]
     [InlineData("9999999999t", false)]
-    public void MaxHeap_is_a_whole_number_with_a_unit_of_at_least_2m(string? value, bool valid)
+    public void MaxHeapIsAWholeNumberWithAUnitOfAtLeast2m(string? value, bool valid)
     {
         AgentJvmOptions.IsValidMaxHeap(value).Should().Be(valid);
     }
@@ -180,20 +180,20 @@ public class AgentJvmOptionsTests
     [InlineData("UTF-32", false)]
     [InlineData("IBM037", false)]
     [InlineData("x-no-such-charset", true)]   // unknown to .NET: the JVM's call, as before
-    public void Encoding_is_a_java_charset_name(string? value, bool valid)
+    public void EncodingIsAJavaCharsetName(string? value, bool valid)
     {
         AgentJvmOptions.IsValidEncoding(value).Should().Be(valid);
     }
 
     [Fact]
-    public void Encoding_names_longer_than_64_characters_are_refused()
+    public void EncodingNamesLongerThan64CharactersAreRefused()
     {
         AgentJvmOptions.IsValidEncoding(new string('a', 64)).Should().BeTrue();
         AgentJvmOptions.IsValidEncoding(new string('a', 65)).Should().BeFalse();
     }
 
     [Fact]
-    public void Output_encoding_resolves_utf8_without_a_bom_and_code_pages_without_registration()
+    public void OutputEncodingResolvesUtf8WithoutABomAndCodePagesWithoutRegistration()
     {
         var utf8 = AgentJvmOptions.ResolveOutputEncoding("utf-8");
         utf8.Should().NotBeNull();

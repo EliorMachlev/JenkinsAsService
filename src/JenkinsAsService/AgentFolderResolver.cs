@@ -39,7 +39,7 @@ internal sealed class AgentFolderResolver(
             return;
         }
 
-        logger.LogInformation("Agent folders: jar cache {JarCache}, temp {Temp}, home {Home}",
+        logger.AgentFolders(
             JarCacheDir ?? "(remoting default)", TempDir ?? "(account default)", HomeDir ?? "(account default)");
 
         if (TempDir is null)
@@ -76,7 +76,7 @@ internal sealed class AgentFolderResolver(
             _pendingAside.AddRange(AgentDirectories.FindAside(TempDir));
             if (!AgentDirectories.TrySetAside(TempDir, out var aside))
             {
-                AgentDirectories.Clean(TempDir, msg => logger.LogWarning("{Warning}", msg), cancellationToken);
+                AgentDirectories.Clean(TempDir, msg => logger.RelayedWarning(msg), cancellationToken);
             }
             else if (aside is not null)
             {
@@ -84,16 +84,13 @@ internal sealed class AgentFolderResolver(
                 // The folder the agent gets is protected like the one Clean protects in place.
                 if (OperatingSystem.IsWindows() && ServiceFolderAcl.Restrict(TempDir) is { } aclError)
                 {
-                    logger.LogWarning("{Setting}: the new folder's access could not be restricted to the service ({Error}).",
-                        ConfigKeys.Folders.TempPath, aclError);
+                    logger.TempFolderNotRestricted(ConfigKeys.Folders.TempPath, aclError);
                 }
             }
         }
         else
         {
-            logger.LogInformation(
-                "{Setting} is not a folder of its own inside the data directory, so it is not emptied at start",
-                ConfigKeys.Folders.TempPath);
+            logger.TempFolderNotEmptied(ConfigKeys.Folders.TempPath);
         }
     }
 
@@ -125,10 +122,10 @@ internal sealed class AgentFolderResolver(
                         foreach (var folder in pending)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            AgentDirectories.RemoveAside(folder, msg => logger.LogWarning("{Warning}", msg), cancellationToken);
+                            AgentDirectories.RemoveAside(folder, msg => logger.RelayedWarning(msg), cancellationToken);
                         }
 
-                        logger.LogInformation("Removed {Count} old temp folder(s) in the background", pending.Length);
+                        logger.OldTempFoldersRemoved(pending.Length);
                     }
                     catch (OperationCanceledException)
                     {
@@ -167,8 +164,7 @@ internal sealed class AgentFolderResolver(
             return;
         }
 
-        logger.LogWarning("{Setting}: the folder {Folder} does not exist and could not be created; the agent may fail " +
-            "to start. Check that the service account may create it.", setting, folder);
+        logger.FolderNotCreated(setting, folder);
     }
 
     // The work directory the agent really uses: a -workDir in Remoting:Arguments (resolved against the agent's

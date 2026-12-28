@@ -21,7 +21,7 @@ public sealed class InstalledConfigTests : IDisposable
     [InlineData("dpapi-user:AQAA", SecretMode.Dpapi)]
     [InlineData("env:JENKINS_SECRET", SecretMode.EnvironmentVariable)]
     [InlineData("abc123", SecretMode.Unprotected)]
-    public void The_stored_mode_is_the_secrets_scheme_matched_case_insensitively(string secret, SecretMode expected)
+    public void TheStoredModeIsTheSecretsSchemeMatchedCaseInsensitively(string secret, SecretMode expected)
     {
         File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), $$"""{ "Version": 2, "Secret": "{{secret}}" }""");
 
@@ -32,7 +32,7 @@ public sealed class InstalledConfigTests : IDisposable
     [InlineData("""{ "Version": 2 }""")]
     [InlineData("""{ "Version": 2, "Secret": null }""")]
     [InlineData("""{ "Version": 2, "Secret": "" }""")]
-    public void A_config_without_a_secret_has_no_stored_mode(string json)
+    public void AConfigWithoutASecretHasNoStoredMode(string json)
     {
         File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), json);
 
@@ -40,7 +40,7 @@ public sealed class InstalledConfigTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_defaults_read_a_lower_case_mode()
+    public void InteractiveDefaultsReadALowerCaseMode()
     {
         File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName),
             """{ "Version": 2, "Url": "https://jenkins:8443", "Secret": "tpm:JenkinsAsService" }""");
@@ -52,7 +52,7 @@ public sealed class InstalledConfigTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_defaults_fall_back_on_a_malformed_config_instead_of_throwing()
+    public void InteractiveDefaultsFallBackOnAMalformedConfigInsteadOfThrowing()
     {
         // ConfigurationBuilder reports a malformed file as InvalidDataException, which the old read let through.
         File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), """{ "Url": """);
@@ -64,7 +64,7 @@ public sealed class InstalledConfigTests : IDisposable
     }
 
     [Fact]
-    public void A_malformed_config_reads_as_null_and_names_the_file()
+    public void AMalformedConfigReadsAsNullAndNamesTheFile()
     {
         // The one reader every verb uses, upgrade's secret check included, so none of them throws on a half-written file.
         File.WriteAllText(Path.Join(_dir, ConfigKeys.FileName), """{ "Jenkins": { "Secret": """);
@@ -76,7 +76,7 @@ public sealed class InstalledConfigTests : IDisposable
     }
 
     [Fact]
-    public void A_missing_config_reads_as_an_empty_section()
+    public void AMissingConfigReadsAsAnEmptySection()
     {
         var section = InstalledConfig.TryReadJenkinsSection(_dir, _ => throw new InvalidOperationException("no error expected"));
 
@@ -85,7 +85,7 @@ public sealed class InstalledConfigTests : IDisposable
     }
 
     [Fact]
-    public void Interactive_defaults_for_a_missing_config_are_empty_with_Dpapi()
+    public void InteractiveDefaultsForAMissingConfigAreEmptyWithDpapi()
     {
         UpdateSecretCommand.TryReadExistingConfig(_dir, out var server, out _, out _, out var mode);
 

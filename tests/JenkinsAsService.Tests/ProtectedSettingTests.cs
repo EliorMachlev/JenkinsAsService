@@ -32,7 +32,7 @@ public class ProtectedSettingTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    public void The_stored_value_is_the_settings_property_named_by_the_path(string path)
+    public void TheStoredValueIsTheSettingsPropertyNamedByThePath(string path)
     {
         var settings = new ServiceSettings();
         foreach (var other in ProtectedSetting.All)
@@ -45,7 +45,7 @@ public class ProtectedSettingTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    public void The_supplied_value_is_the_merge_field_for_the_setting(string path)
+    public void TheSuppliedValueIsTheMergeFieldForTheSetting(string path)
     {
         var fields = new ConfigMergeFields();
         foreach (var other in ProtectedSetting.All)
@@ -59,7 +59,7 @@ public class ProtectedSettingTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    public void Each_setting_is_resolved_from_its_own_stored_value(string path)
+    public void EachSettingIsResolvedFromItsOwnStoredValue(string path)
     {
         var settings = new ServiceSettings { Secret = "" };
         foreach (var other in ProtectedSetting.All)
@@ -71,7 +71,7 @@ public class ProtectedSettingTests
     }
 
     [Fact]
-    public void Each_setting_has_its_own_path_and_store_names()
+    public void EachSettingHasItsOwnPathAndStoreNames()
     {
         ProtectedSetting.All.Select(s => s.Path).Should().OnlyHaveUniqueItems();
         ProtectedSetting.All.Select(s => s.EnvironmentVariable).Should().OnlyHaveUniqueItems();

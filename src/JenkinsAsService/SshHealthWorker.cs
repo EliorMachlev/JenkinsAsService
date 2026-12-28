@@ -75,10 +75,7 @@ internal sealed class SshHealthWorker : BackgroundService
             return;
         }
 
-        _logger.LogInformation(
-            "{Key} = Ssh: the controller starts the agent over SSH. This service starts no agent; it checks the " +
-            "OpenSSH Server service ({Service}) and Java every {Seconds} s and logs when either changes.",
-            ConfigKeys.Mode, WindowsSshServerProbe.ServiceName, (int)CheckInterval.TotalSeconds);
+        _logger.SshModeActive(ConfigKeys.Mode, WindowsSshServerProbe.ServiceName, (int)CheckInterval.TotalSeconds);
 
         try
         {
@@ -110,12 +107,11 @@ internal sealed class SshHealthWorker : BackgroundService
         {
             if (problem is null)
             {
-                _logger.LogInformation("Java for SSH-launched agents: {Java}", state);
+                _logger.SshJavaFound(state);
             }
             else
             {
-                _logger.LogWarning("{Problem} The controller's SSH launch will fail unless its node configuration " +
-                                   "names a JDK on this machine.", problem);
+                _logger.SshJavaProblem(problem);
             }
         }
 
@@ -158,7 +154,7 @@ internal sealed class SshHealthWorker : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Probing {Service} failed.", WindowsSshServerProbe.ServiceName);
+            _logger.SshProbeFailed(ex, WindowsSshServerProbe.ServiceName);
             return SshServerState.Unknown;
         }
     }
@@ -168,21 +164,16 @@ internal sealed class SshHealthWorker : BackgroundService
         switch (state)
         {
             case SshServerState.Running:
-                _logger.LogInformation("OpenSSH Server ({Service}) is running.", WindowsSshServerProbe.ServiceName);
+                _logger.SshServerRunning(WindowsSshServerProbe.ServiceName);
                 break;
             case SshServerState.NotRunning:
-                _logger.LogWarning(
-                    "OpenSSH Server ({Service}) is not running: the controller cannot connect. Start it, and set its " +
-                    "startup type to Automatic.", WindowsSshServerProbe.ServiceName);
+                _logger.SshServerNotRunning(WindowsSshServerProbe.ServiceName);
                 break;
             case SshServerState.NotInstalled:
-                _logger.LogWarning(
-                    "OpenSSH Server is not installed ({Service} service not found): the controller cannot connect. " +
-                    "Add the Windows capability OpenSSH.Server.", WindowsSshServerProbe.ServiceName);
+                _logger.SshServerNotInstalled(WindowsSshServerProbe.ServiceName);
                 break;
             default:
-                _logger.LogWarning("The state of OpenSSH Server ({Service}) could not be read.",
-                    WindowsSshServerProbe.ServiceName);
+                _logger.SshServerStateUnreadable(WindowsSshServerProbe.ServiceName);
                 break;
         }
     }

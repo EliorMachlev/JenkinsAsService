@@ -4,8 +4,8 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-[Collection(ConsoleCollection.Name)]
-public class UpdateSecretCommandTests : IDisposable
+[Collection(ConsoleCapture.Name)]
+public sealed class UpdateSecretCommandTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_CLI_Test_");
 
@@ -21,7 +21,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── Help ────────────────────────────────────────────────────────────────
 
     [Fact]
-    public void Help_exits_zero()
+    public void HelpExitsZero()
     {
         RunCommand(["update-secret", "--help"], _tempDir).Should().Be(0);
     }
@@ -29,7 +29,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── Silent mode — required field validation ──────────────────────────────
 
     [Fact]
-    public void Silent_missing_secret_returns_1()
+    public void SilentMissingSecretReturns1()
     {
         var code = RunCommand(
             ["update-secret", "--silent", "--url", "https://jenkins:8443", "--mode", "Unprotected"],
@@ -38,7 +38,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Silent_write_for_an_unresolvable_service_account_returns_1_without_writing()
+    public void SilentWriteForAnUnresolvableServiceAccountReturns1WithoutWriting()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -55,7 +55,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Silent_missing_url_returns_1()
+    public void SilentMissingUrlReturns1()
     {
         var code = RunCommand(
             ["update-secret", "--silent", "--secret", "s3cr3t", "--mode", "Unprotected"],
@@ -64,7 +64,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Silent_missing_mode_returns_1()
+    public void SilentMissingModeReturns1()
     {
         var code = RunCommand(
             ["update-secret", "--silent", "--secret", "s3cr3t", "--url", "https://jenkins:8443"],
@@ -73,7 +73,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Silent_invalid_mode_returns_1()
+    public void SilentInvalidModeReturns1()
     {
         // C4 fix: typo in --mode must fail rather than silently default to Dpapi
         var code = RunCommand(
@@ -90,7 +90,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("Unprotected",         SecretMode.Unprotected)]
     [InlineData("EnvironmentVariable", SecretMode.EnvironmentVariable)]
     [InlineData("CredentialManager",   SecretMode.CredentialManager)]
-    public void ParseMode_recognises_all_valid_modes(string input, SecretMode expected)
+    public void ParseModeRecognisesAllValidModes(string input, SecretMode expected)
     {
         UpdateSecretOptions.ParseMode(input).Should().Be(expected);
     }
@@ -99,7 +99,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("Dapi")]
     [InlineData("plaintext")]
     [InlineData("DPAPI")] // exact-case variant already covered above; test a clearly wrong value
-    public void ParseMode_returns_null_for_invalid_input(string input)
+    public void ParseModeReturnsNullForInvalidInput(string input)
     {
         // Must return null, not silently default to Dpapi
         UpdateSecretOptions.ParseMode(input == "DPAPI" ? "NotAMode" : input).Should().BeNull();
@@ -109,7 +109,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("0")]                             // Unprotected by number: a plaintext secret nobody asked for
     [InlineData("3")]
     [InlineData("Dpapi,EnvironmentVariable")]     // OR'd to CredentialManager
-    public void ParseMode_refuses_numbers_and_comma_lists(string input)
+    public void ParseModeRefusesNumbersAndCommaLists(string input)
     {
         UpdateSecretOptions.ParseMode(input).Should().BeNull();
     }
@@ -117,7 +117,7 @@ public class UpdateSecretCommandTests : IDisposable
     [Theory]
     [InlineData("1")]
     [InlineData("Machine,User")]
-    public void ParseDpapiScope_refuses_numbers_and_comma_lists(string input)
+    public void ParseDpapiScopeRefusesNumbersAndCommaLists(string input)
     {
         UpdateSecretOptions.ParseDpapiScope(input).Should().BeNull();
     }
@@ -127,7 +127,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("-3", null)]
     [InlineData("0", 0)]
     [InlineData("5", 5)]
-    public void ParseMaxRetries_refuses_a_negative_count(string input, int? expected)
+    public void ParseMaxRetriesRefusesANegativeCount(string input, int? expected)
     {
         UpdateSecretOptions.ParseMaxRetries(input).Should().Be(expected);
     }
@@ -135,7 +135,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── Silent mode — successful write ──────────────────────────────────────
 
     [Fact]
-    public void Silent_unprotected_writes_config()
+    public void SilentUnprotectedWritesConfig()
     {
         var code = RunCommand(
             ["update-secret", "--silent",
@@ -156,7 +156,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── --secret-file ────────────────────────────────────────────────────────
 
     [Fact]
-    public void SecretFile_reads_secret_and_deletes_file()
+    public void SecretFileReadsSecretAndDeletesFile()
     {
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
         File.WriteAllText(secretFile, "file-secret\n"); // trailing newline trimmed
@@ -176,7 +176,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void SecretFile_missing_file_returns_1()
+    public void SecretFileMissingFileReturns1()
     {
         var code = RunCommand(
             ["update-secret", "--silent",
@@ -189,7 +189,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Two_secret_sources_are_refused_and_the_secret_file_is_kept()
+    public void TwoSecretSourcesAreRefusedAndTheSecretFileIsKept()
     {
         // --secret used to win silently, leaving the plaintext --secret-file on disk and the run reporting success.
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
@@ -206,7 +206,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Impersonate_without_a_username_is_refused_and_the_secret_file_is_kept()
+    public void ImpersonateWithoutAUsernameIsRefusedAndTheSecretFileIsKept()
     {
         // The impersonation inputs used to be checked only after the secret file had been read and deleted.
         var secretFile = Path.Combine(_tempDir, "secret.tmp");
@@ -225,7 +225,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── --secret-env ─────────────────────────────────────────────────────────
 
     [Fact]
-    public void SecretEnv_reads_secret_from_env_var()
+    public void SecretEnvReadsSecretFromEnvVar()
     {
         const string varName = "JAS_TEST_SECRET_TEMP";
         Environment.SetEnvironmentVariable(varName, "env-secret");
@@ -249,7 +249,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void SecretEnv_missing_env_var_returns_1()
+    public void SecretEnvMissingEnvVarReturns1()
     {
         const string varName = "JAS_TEST_SECRET_DEFINITELY_NOT_SET_XYZ";
         Environment.SetEnvironmentVariable(varName, null); // ensure not set
@@ -267,7 +267,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── Unknown option ───────────────────────────────────────────────────────
 
     [Fact]
-    public void Unknown_option_returns_1()
+    public void UnknownOptionReturns1()
     {
         var code = RunCommand(
             ["update-secret", "--not-a-real-option"],
@@ -278,7 +278,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── Merge mode ───────────────────────────────────────────────────────────
 
     [Fact]
-    public void Merge_applies_optional_fields_without_a_secret()
+    public void MergeAppliesOptionalFieldsWithoutASecret()
     {
         // Seed a config as WriteConfig would have.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
@@ -304,7 +304,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Merge_with_empty_quoted_bool_treats_as_false()
+    public void MergeWithEmptyQuotedBoolTreatsAsFalse()
     {
         // Mirrors an unchecked MSI checkbox: --debug "" arrives as an empty argument.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{\"Logging\":{\"Level\":\"Debug\"}}");
@@ -319,7 +319,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Merge_writes_the_service_lifecycle_settings_in_their_stored_form()
+    public void MergeWritesTheServiceLifecycleSettingsInTheirStoredForm()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{}");
 
@@ -336,7 +336,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Dependencies_none_clears_the_list_and_an_empty_value_leaves_it()
+    public void DependenciesNoneClearsTheListAndAnEmptyValueLeavesIt()
     {
         // Empty is "unset" (an untouched installer field), so clearing needs a word of its own.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
@@ -352,7 +352,7 @@ public class UpdateSecretCommandTests : IDisposable
     [Theory]
     [InlineData("0", 0)]
     [InlineData("600", 600)]
-    public void Stop_timeout_accepts_its_bounds(string value, int expected)
+    public void StopTimeoutAcceptsItsBounds(string value, int expected)
     {
         UpdateSecretOptions.ParseStopTimeout(value).Should().Be(expected);
     }
@@ -361,7 +361,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("-1")]
     [InlineData("601")]
     [InlineData("10s")]
-    public void Stop_timeout_refuses_values_outside_its_range(string value)
+    public void StopTimeoutRefusesValuesOutsideItsRange(string value)
     {
         UpdateSecretOptions.ParseStopTimeout(value).Should().BeNull();
     }
@@ -370,13 +370,13 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("Auto", ConnectionMethod.Auto)]
     [InlineData("websocket", ConnectionMethod.WebSocket)]
     [InlineData("Https", ConnectionMethod.Https)]
-    public void ParseMethod_recognises_valid_methods(string input, ConnectionMethod expected)
+    public void ParseMethodRecognisesValidMethods(string input, ConnectionMethod expected)
     {
         UpdateSecretOptions.ParseMethod(input).Should().Be(expected);
     }
 
     [Fact]
-    public void ParseMethod_returns_null_for_invalid()
+    public void ParseMethodReturnsNullForInvalid()
     {
         UpdateSecretOptions.ParseMethod("Carrier-Pigeon").Should().BeNull();
     }
@@ -386,7 +386,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("TRUE", true)]
     [InlineData("false", false)]
     [InlineData("", false)]
-    public void ParseBool_maps_known_values(string input, bool expected)
+    public void ParseBoolMapsKnownValues(string input, bool expected)
     {
         UpdateSecretOptions.ParseBool(input).Should().Be(expected);
     }
@@ -398,13 +398,13 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("no")]
     [InlineData("on")]
     [InlineData("off")]
-    public void ParseBool_refuses_every_spelling_but_true_and_false(string input)
+    public void ParseBoolRefusesEverySpellingButTrueAndFalse(string input)
     {
         UpdateSecretOptions.ParseBool(input).Should().BeNull("only true / false mean anything (#190)");
     }
 
     [Fact]
-    public void ParseInt_parses_and_rejects()
+    public void ParseIntParsesAndRejects()
     {
         UpdateSecretOptions.ParseInt("7").Should().Be(7);
         UpdateSecretOptions.ParseInt("nope").Should().BeNull();
@@ -421,7 +421,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("D:\\Jenkins", "D:\\Jenkins")]    // already clean
     [InlineData("  D:\\My Data\"  ", "D:\\My Data")] // spaces in path + surrounding whitespace
     [InlineData("D:\\", "D:\\")]                    // drive root preserved
-    public void SanitizePathArgument_recovers_mangled_paths(string input, string expected)
+    public void SanitizePathArgumentRecoversMangledPaths(string input, string expected)
     {
         UpdateSecretOptions.SanitizePathArgument(input).Should().Be(expected);
     }
@@ -430,13 +430,13 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData(null)]
     [InlineData("")]
     [InlineData("\"")]
-    public void SanitizePathArgument_returns_null_for_empty(string? input)
+    public void SanitizePathArgumentReturnsNullForEmpty(string? input)
     {
         UpdateSecretOptions.SanitizePathArgument(input).Should().BeNull();
     }
 
     [Fact]
-    public void SetDataDir_with_escaped_trailing_quote_writes_clean_path()
+    public void SetDataDirWithEscapedTrailingQuoteWritesCleanPath()
     {
         // Reproduces the installer bug: the mangled 'D:\Jenkins"' must be stored as 'D:\Jenkins',
         // not 'D:\Jenkins"' (which serialised as "D:\\Jenkins""). A full path on this platform, as one is required.
@@ -453,7 +453,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("Jenkins")]
     [InlineData("..\\Jenkins")]
     [InlineData("C:Jenkins")]
-    public void SetDataDir_refuses_a_relative_path_and_writes_nothing(string dir)
+    public void SetDataDirRefusesARelativePathAndWritesNothing(string dir)
     {
         var configPath = Path.Combine(_tempDir, "appsettings.json");
         File.WriteAllText(configPath, "{}");
@@ -469,7 +469,7 @@ public class UpdateSecretCommandTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SetDataDir_with_merge_is_refused_rather_than_dropping_one_of_them(bool upgrade)
+    public void SetDataDirWithMergeIsRefusedRatherThanDroppingOneOfThem(bool upgrade)
     {
         var configPath = Path.Combine(_tempDir, "appsettings.json");
         File.WriteAllText(configPath, "{}");
@@ -486,7 +486,7 @@ public class UpdateSecretCommandTests : IDisposable
     [Theory]
     [InlineData("-workDir \"D:\\agent work\\\"", "never closed")]
     [InlineData("-internalDir a/b", "-internalDir")]
-    public void A_merged_custom_args_the_service_would_refuse_is_not_written(string customArgs, string expected)
+    public void AMergedCustomArgsTheServiceWouldRefuseIsNotWritten(string customArgs, string expected)
     {
         var configPath = Path.Combine(_tempDir, "appsettings.json");
         File.WriteAllText(configPath, "{}");
@@ -503,7 +503,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── Upgrade mode ─────────────────────────────────────────────────────────
 
     [Fact]
-    public void Upgrade_with_existing_secret_reconciles_and_preserves()
+    public void UpgradeWithExistingSecretReconcilesAndPreserves()
     {
         // Config predating a new key, has extra/unknown keys, and carries a secret.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
@@ -524,7 +524,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Upgrade_without_secret_writes_from_args()
+    public void UpgradeWithoutSecretWritesFromArgs()
     {
         // No secret on disk → repair-write from supplied args.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
@@ -542,7 +542,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Upgrade_that_rebuilds_a_missing_config_writes_the_installers_data_folder()
+    public void UpgradeThatRebuildsAMissingConfigWritesTheInstallersDataFolder()
     {
         // The installer's record and grant-data-access keep DATAFOLDER; a rebuilt config must not fall back to the default.
         var dataDir = Path.Combine(Path.GetTempPath(), "jas-upgrade-data-" + Guid.NewGuid().ToString("N"));
@@ -559,7 +559,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Upgrade_keeps_the_data_folder_of_an_existing_config()
+    public void UpgradeKeepsTheDataFolderOfAnExistingConfig()
     {
         // MoveDataDir, not the upgrade, moves a recorded folder; an existing config's own value stays.
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
@@ -576,7 +576,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Upgrade_without_secret_and_no_args_fails()
+    public void UpgradeWithoutSecretAndNoArgsFails()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
             "{\"Jenkins\":{\"Connection\":{\"Url\":\"https://old:8443\"}}}");
@@ -589,7 +589,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Upgrade_against_corrupt_config_leaves_file_untouched()
+    public void UpgradeAgainstCorruptConfigLeavesFileUntouched()
     {
         // Corrupt JSON that would-be hold a secret: must never be repair-written over with defaults —
         // it may be unparseable but still carry a secret we simply cannot read.
@@ -610,7 +610,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("""{"Jenkins":{"Connection":{"Url":"https://old:8443"},"Connection":{"Url":"https://old:8443"}}}""")]
     [InlineData("""{"Version":2,"Secret":"plain:SENTINEL-a","Secret":"plain:SENTINEL-b"}""")]
     [InlineData("""{"Version":2,"Proxy":{"Url":"p:8080"},"Proxy":{"Url":"p:8080"}}""")]
-    public void Upgrade_against_a_config_with_a_repeated_key_leaves_it_untouched_and_succeeds(string config)
+    public void UpgradeAgainstAConfigWithARepeatedKeyLeavesItUntouchedAndSucceeds(string config)
     {
         // The service reads such a file (its configuration provider keeps the last value). The upgrade used to crash
         // in the reconcile (an ArgumentException past its handler) or fail the repair-write, rolling back the MSI.
@@ -639,7 +639,7 @@ public class UpdateSecretCommandTests : IDisposable
 
     [Theory]
     [MemberData(nameof(WritesOverAConfig))]
-    public void A_write_refuses_a_config_file_that_is_not_valid_json(string[] args)
+    public void AWriteRefusesAConfigFileThatIsNotValidJson(string[] args)
     {
         var configPath = Path.Combine(_tempDir, "appsettings.json");
         File.WriteAllText(configPath, CorruptConfig);
@@ -651,7 +651,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_refused_config_file_does_not_consume_the_secret_file()
+    public void ARefusedConfigFileDoesNotConsumeTheSecretFile()
     {
         var configPath = Path.Combine(_tempDir, "appsettings.json");
         File.WriteAllText(configPath, CorruptConfig);
@@ -667,7 +667,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_merge_into_a_config_with_comments_and_trailing_commas_keeps_the_secret()
+    public void AMergeIntoAConfigWithCommentsAndTrailingCommasKeepsTheSecret()
     {
         // The service's configuration provider reads this file; the merge used to parse it strictly, fail, and
         // write a new file holding only the merged value.
@@ -693,7 +693,7 @@ public class UpdateSecretCommandTests : IDisposable
     private const string Sha1Thumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
 
     [Fact]
-    public void A_thumbprint_that_is_not_sha256_is_refused_by_name_and_nothing_is_written()
+    public void AThumbprintThatIsNotSha256IsRefusedByNameAndNothingIsWritten()
     {
         var stderr = CaptureStderr(() => RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected",
@@ -706,7 +706,7 @@ public class UpdateSecretCommandTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89")]
-    public void An_empty_or_sha256_thumbprint_is_written_as_given(string thumbprint)
+    public void AnEmptyOrSha256ThumbprintIsWrittenAsGiven(string thumbprint)
     {
         RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443", "--mode", "Unprotected",
@@ -724,7 +724,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void The_url_prompt_shows_a_stored_url_without_its_credentials()
+    public void TheUrlPromptShowsAStoredUrlWithoutItsCredentials()
     {
         // A config from before credentials in the URL were refused can still hold them; the prompt printed them.
         var output = new StringWriter();
@@ -761,7 +761,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("BlockRemoteDlls, PreferSystem32Dlls")]
     [InlineData("Off")]
-    public void ParseExternalDllExeProtection_accepts_the_named_form(string value)
+    public void ParseExternalDllExeProtectionAcceptsTheNamedForm(string value)
     {
         var parsed = UpdateSecretOptions.ParseExternalDllExeProtection(value);
 
@@ -777,7 +777,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("7")]
     [InlineData("BlockRemoteDlls,")]
     [InlineData("None")]
-    public void ParseExternalDllExeProtection_rejects_anything_but_the_named_form(string value) =>
+    public void ParseExternalDllExeProtectionRejectsAnythingButTheNamedForm(string value) =>
         CaptureStderr(() => UpdateSecretOptions.ParseExternalDllExeProtection(value).Should().BeNull())
             .Should().Contain("--external-dll-exe-protection").And.Contain("BlockRemoteDlls").And.NotContain($"'{value}'");
 
@@ -815,7 +815,7 @@ public class UpdateSecretCommandTests : IDisposable
 
     [Theory]
     [MemberData(nameof(UnsetEnumOptions))]
-    public void An_unset_enum_option_is_no_change_and_is_silent(string option, Func<string?, object?> parse)
+    public void AnUnsetEnumOptionIsNoChangeAndIsSilent(string option, Func<string?, object?> parse)
     {
         foreach (var unset in new[] { null, "", "   " })
         {
@@ -827,7 +827,7 @@ public class UpdateSecretCommandTests : IDisposable
 
     [Theory]
     [MemberData(nameof(UnsetEnumOptions))]
-    public void A_misspelled_enum_option_still_reports_the_valid_values(string option, Func<string?, object?> parse)
+    public void AMisspelledEnumOptionStillReportsTheValidValues(string option, Func<string?, object?> parse)
     {
         var stderr = CaptureStderr(() => parse("Carrier-Pigeon").Should().BeNull());
 
@@ -863,7 +863,7 @@ public class UpdateSecretCommandTests : IDisposable
 
     [Theory]
     [MemberData(nameof(RejectedValues))]
-    public void A_supplied_value_that_cannot_be_used_fails_the_command(string option, string value)
+    public void ASuppliedValueThatCannotBeUsedFailsTheCommand(string option, string value)
     {
         var code = RunCommand(
             ["update-secret", "--silent", "--merge", option, value], _tempDir);
@@ -875,7 +875,7 @@ public class UpdateSecretCommandTests : IDisposable
 
     [Theory]
     [MemberData(nameof(RejectedValues))]
-    public void An_empty_value_for_the_same_option_is_accepted_and_changes_nothing(string option, string _)
+    public void AnEmptyValueForTheSameOptionIsAcceptedAndChangesNothing(string option, string _)
     {
         // The counterpart to the theory above: an untouched installer property arrives as "", and every
         // one of these options must tolerate that. Run them all in one command, exactly as WriteAdvanced
@@ -887,7 +887,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void An_option_with_no_value_at_all_fails_the_command()
+    public void AnOptionWithNoValueAtAllFailsTheCommand()
     {
         // --method consumes the next token; at the end of the argument list there is none. This reported
         // the problem and then exited 0 anyway.
@@ -897,7 +897,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Every_bad_option_is_reported_before_the_command_gives_up()
+    public void EveryBadOptionIsReportedBeforeTheCommandGivesUp()
     {
         var stderr = CaptureStderr(() => RunCommand(
             ["update-secret", "--silent", "--merge", "--method", "Pigeon", "--max-retries", "lots"],
@@ -945,7 +945,7 @@ public class UpdateSecretCommandTests : IDisposable
 
     [Theory]
     [MemberData(nameof(SentinelFailures))]
-    public void A_rejected_value_is_never_echoed(string[] options)
+    public void ARejectedValueIsNeverEchoed(string[] options)
     {
         Environment.SetEnvironmentVariable(Sentinel, null);
 
@@ -959,7 +959,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void The_secret_env_message_names_the_option_and_the_reason()
+    public void TheSecretEnvMessageNamesTheOptionAndTheReason()
     {
         Environment.SetEnvironmentVariable(Sentinel, null);
 
@@ -971,7 +971,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Other_commands_do_not_echo_a_rejected_argument()
+    public void OtherCommandsDoNotEchoARejectedArgument()
     {
         ConfigureRecoveryCommand.ParseArguments([ConfigureRecoveryCommand.Name, Sentinel]).Error
             .Should().NotBeNull().And.NotContain(Sentinel);
@@ -985,7 +985,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("Full")]
     [InlineData("AllowNetworkImages")]
     [InlineData("011")]
-    public void A_legacy_level_name_on_the_command_line_is_rejected(string value)
+    public void ALegacyLevelNameOnTheCommandLineIsRejected(string value)
     {
         // Migrated when READ from a stored config; a new command line (or msiexec JENKINS_EDEP) must
         // state the names. Rejection fails the custom action instead of installing a guess.
@@ -999,7 +999,7 @@ public class UpdateSecretCommandTests : IDisposable
     // ─── --external-dll-exe-protection (and the other optional fields) on a full write ─────────
 
     [Fact]
-    public void Silent_full_write_applies_mitigations()
+    public void SilentFullWriteAppliesMitigations()
     {
         // Used to be parsed and then silently dropped outside --merge.
         var code = RunCommand(
@@ -1013,7 +1013,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Silent_full_write_applies_the_other_optional_fields_too()
+    public void SilentFullWriteAppliesTheOtherOptionalFieldsToo()
     {
         var code = RunCommand(
             ["update-secret", "--silent", "--secret", "s", "--url", "https://jenkins:8443",
@@ -1028,7 +1028,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Silent_full_write_without_mitigations_keeps_the_existing_value()
+    public void SilentFullWriteWithoutMitigationsKeepsTheExistingValue()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
             "{\"Version\":2,\"ExternalDllExeProtection\":\"BlockRemoteDlls, PreferSystem32Dlls\"}");
@@ -1043,7 +1043,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Silent_full_write_refuses_an_unreadable_stored_mitigation_value()
+    public void SilentFullWriteRefusesAnUnreadableStoredMitigationValue()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"),
             "{\"Version\":2,\"ExternalDllExeProtection\":\"SENTINEL-mit\"}");
@@ -1057,7 +1057,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_value_that_reads_dash_dash_h_is_not_a_help_request()
+    public void AValueThatReadsDashDashHIsNotAHelpRequest()
     {
         // --custom-args consumes "--h": it is the value, not a request for usage. Before, WantsHelp scanned
         // every argument, so this printed usage and exited 0 without updating anything.
@@ -1074,7 +1074,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("--url", "--help")]
     [InlineData("--url", "-h")]
     [InlineData("--mode", "--h")]
-    public void A_help_token_as_the_value_of_a_non_free_form_option_is_still_help(string option, string token)
+    public void AHelpTokenAsTheValueOfANonFreeFormOptionIsStillHelp(string option, string token)
     {
         // A URL or a mode is never "--help": writing it as the value and reporting success was the regression.
         // Silent, it also fails: nothing was written, and an installer custom action must not read that as success.
@@ -1087,7 +1087,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_help_token_as_a_secret_is_a_value_not_help()
+    public void AHelpTokenAsASecretIsAValueNotHelp()
     {
         UpdateSecretOptions.ParseArgs(["update-secret", "--secret", "--h"])!.SecretArg.Should().Be("--h");
 
@@ -1098,7 +1098,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void An_alias_option_consumes_its_value_for_help_detection_too()
+    public void AnAliasOptionConsumesItsValueForHelpDetectionToo()
     {
         // --cu is the alias of --custom-args, resolved the same way the parser resolves it.
         var alias = UpdateSecretOptions.Aliases["--custom-args"];
@@ -1116,7 +1116,7 @@ public class UpdateSecretCommandTests : IDisposable
     [InlineData("--job-memory-limit-mb", "lots", "job-memory-limit-mb")]
     [InlineData("--cpu-rate-percent", "101", "cpu-rate-percent")]
     [InlineData("--cpu-rate-percent", "-5", "cpu-rate-percent")]
-    public void A_refused_resource_limit_fails_the_run_and_writes_nothing(string option, string value, string named)
+    public void ARefusedResourceLimitFailsTheRunAndWritesNothing(string option, string value, string named)
     {
         var (code, _, stderr) = CaptureBoth(() => RunCommand(
             [UpdateSecretCommand.Name, "--merge", option, value], _tempDir));
@@ -1147,7 +1147,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Grant_config_changes_nothing_in_the_file()
+    public void GrantConfigChangesNothingInTheFile()
     {
         const string original = "{\"Jenkins\":{\"Secret\":{\"Value\":\"kept\",\"Mode\":\"Unprotected\"},\"LegacyFlag\":true}}";
         var configPath = Path.Combine(_tempDir, "appsettings.json");
@@ -1164,7 +1164,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Grant_config_without_a_config_is_a_no_op()
+    public void GrantConfigWithoutAConfigIsANoOp()
     {
         var code = RunCommand(["update-secret", "--silent", "--grant-config", "--service-account", @"NT SERVICE\Jenkins"], _tempDir);
 
@@ -1173,7 +1173,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Grant_config_needs_an_account()
+    public void GrantConfigNeedsAnAccount()
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{}");
         var code = 0;
@@ -1187,7 +1187,7 @@ public class UpdateSecretCommandTests : IDisposable
     [Theory]
     [InlineData("--merge")]
     [InlineData("--upgrade")]
-    public void Grant_config_is_not_combined_with_a_write(string other)
+    public void GrantConfigIsNotCombinedWithAWrite(string other)
     {
         File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), "{}");
         var code = 0;
@@ -1201,7 +1201,7 @@ public class UpdateSecretCommandTests : IDisposable
     }
 
     [Fact]
-    public void Grant_config_is_installer_only_and_gets_no_alias()
+    public void GrantConfigIsInstallerOnlyAndGetsNoAlias()
     {
         UpdateSecretOptions.Aliases.All.Should().NotContainKey(UpdateSecretOptions.GrantConfigOption);
         UpdateSecretOptions.UsageText.Should().Contain(UpdateSecretOptions.GrantConfigOption);

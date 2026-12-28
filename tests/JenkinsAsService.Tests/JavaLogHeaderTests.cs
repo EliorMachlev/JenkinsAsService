@@ -24,7 +24,7 @@ public class JavaLogHeaderTests
     [InlineData("Ara 10, 2026 4:23:04 ÖS hudson.remoting.jnlp.LogDemo main")] // tr_TR
     [InlineData("déc. 10, 2026 4:22:59 PM hudson.remoting.jnlp.LogDemo main")] // fr_FR
     [InlineData("dic 10, 2026 4:23:00 P. M. hudson.remoting.jnlp.LogDemo main")] // es_ES
-    public void A_simple_formatter_header_is_recognised(string line)
+    public void ASimpleFormatterHeaderIsRecognised(string line)
     {
         JavaLogHeader.Matches(line).Should().BeTrue();
     }
@@ -37,7 +37,7 @@ public class JavaLogHeaderTests
     [InlineData("Agent discovery successful")]
     [InlineData("Connected to jenkins.example.com")] // a dotted name but no time
     [InlineData("10:00:00")]
-    public void Other_output_is_not_a_header(string line)
+    public void OtherOutputIsNotAHeader(string line)
     {
         JavaLogHeader.Matches(line).Should().BeFalse();
     }

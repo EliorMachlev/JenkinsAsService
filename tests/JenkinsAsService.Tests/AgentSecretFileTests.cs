@@ -6,14 +6,14 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class AgentSecretFileTests : IDisposable
+public sealed class AgentSecretFileTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Secret_");
 
     public void Dispose() => _tempDir.Dispose();
 
     [Fact]
-    public void Write_persists_secret_verbatim_without_bom_or_newline()
+    public void WritePersistsSecretVerbatimWithoutBomOrNewline()
     {
         const string secret = "s3cr3t-jnlp-token";
 
@@ -25,7 +25,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_overwrites_existing_file()
+    public void WriteOverwritesExistingFile()
     {
         AgentSecretFile.Write(_tempDir, "first");
         var path = AgentSecretFile.Write(_tempDir, "second");
@@ -34,7 +34,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_replaces_an_empty_folder_left_at_the_name()
+    public void WriteReplacesAnEmptyFolderLeftAtTheName()
     {
         // A folder at the secret file's name used to fail every agent start.
         Directory.CreateDirectory(Path.Join(_tempDir, AgentSecretFile.FileName));
@@ -45,7 +45,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_names_a_folder_with_content_in_the_way_and_leaves_it_alone()
+    public void WriteNamesAFolderWithContentInTheWayAndLeavesItAlone()
     {
         var folder = Path.Join(_tempDir, AgentSecretFile.FileName);
         var inside = Path.Join(folder, "keep.txt");
@@ -60,7 +60,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_replaces_a_link_at_the_name_without_writing_through_it()
+    public void WriteReplacesALinkAtTheNameWithoutWritingThroughIt()
     {
         var target = Path.Join(_tempDir, "elsewhere.txt");
         File.WriteAllText(target, "untouched");
@@ -81,7 +81,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_replaces_a_directory_link_at_the_name_and_leaves_its_target_alone()
+    public void WriteReplacesADirectoryLinkAtTheNameAndLeavesItsTargetAlone()
     {
         var target = Directory.CreateDirectory(Path.Join(_tempDir, "elsewhere")).FullName;
         File.WriteAllText(Path.Join(target, "keep.txt"), "keep");
@@ -101,11 +101,11 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_on_unix_is_owner_only()
+    public void WriteOnUnixIsOwnerOnly()
     {
         if (OperatingSystem.IsWindows())
         {
-            return; // Windows restricts the file with a DACL instead; see Write_restricts_acl_to_system_and_admins
+            return; // Windows restricts the file with a DACL instead; see WriteRestrictsAclToSystemAndAdmins
         }
 
         var path = AgentSecretFile.Write(_tempDir, "s3cret");
@@ -114,7 +114,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Delete_removes_the_file_and_is_safe_on_missing_path()
+    public void DeleteRemovesTheFileAndIsSafeOnMissingPath()
     {
         var path = AgentSecretFile.Write(_tempDir, "x");
 
@@ -127,7 +127,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_restricts_acl_to_system_and_admins()
+    public void WriteRestrictsAclToSystemAndAdmins()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -154,7 +154,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_grants_the_writing_identity_write_and_delete_rights()
+    public void WriteGrantsTheWritingIdentityWriteAndDeleteRights()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -186,7 +186,7 @@ public class AgentSecretFileTests : IDisposable
     }
 
     [Fact]
-    public void LaunchFileAt_names_only_the_launch_files_of_that_directory()
+    public void LaunchFileAtNamesOnlyTheLaunchFilesOfThatDirectory()
     {
         AgentSecretFile.LaunchFileAt(_tempDir, Path.Combine(_tempDir, AgentSecretFile.CertificateArgsFileName))
             .Should().Be(AgentSecretFile.CertificateArgsFileName);
@@ -206,7 +206,7 @@ public class AgentSecretFileTests : IDisposable
     /// writer's: the failed write must leave it, not delete it on the way out.
     /// </summary>
     [Fact]
-    public void A_file_that_appears_at_the_name_mid_write_is_not_deleted_by_the_failed_write()
+    public void AFileThatAppearsAtTheNameMidWriteIsNotDeletedByTheFailedWrite()
     {
         var target = Path.Join(_tempDir, AgentSecretFile.FileName);
         AgentSecretFile.BeforeCreateForTests.Value = path =>

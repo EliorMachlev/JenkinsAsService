@@ -167,7 +167,7 @@ Every exclusion is the narrowest one available: one rule or advisory id, where i
 
 - **What the rule says:** SHA-1 is a weak cryptographic algorithm.
 - **Why it's acceptable:** this is the call that #2 covers for Semgrep, for the same reason: Windows defines a service SID with SHA-1, and any other hash would produce a SID that does not exist.
-- **What exactly is excluded:** that one line, with a `#pragma` that is restored right after it. `.editorconfig` turns the rule on for the service, so any other SHA-1 use there fails the build. A `#pragma` has no expiry.
+- **What exactly is excluded:** that one line, with a `#pragma` that is restored right after it. `Directory.Build.props` turns the rule on for every project, so any other SHA-1 use fails the build. A `#pragma` has no expiry.
 - **When it goes:** with #2: never, unless the SID is obtained from the OS instead of computed.
 
 ### Decided

@@ -37,11 +37,11 @@ public class JavaRuntimeInfoTests
     [InlineData("IMPLEMENTOR=\"N/A\"\nIMPLEMENTOR_VERSION=\"SapMachine\"", "SapMachine (OpenJDK)")]
     [InlineData("JAVA_VERSION=\"21\"", "Unknown distribution")]
     [InlineData("IMPLEMENTOR=\"\"", "Unknown distribution")]
-    public void Distribution_is_named_from_the_release_file(string release, string expected) =>
+    public void DistributionIsNamedFromTheReleaseFile(string release, string expected) =>
         Read(release).Distribution.Should().Be(expected);
 
     [Fact]
-    public void Describe_gives_distribution_version_kind_path_and_source()
+    public void DescribeGivesDistributionVersionKindPathAndSource()
     {
         var info = Read("JAVA_VERSION=\"21.0.5\"\nJAVA_RUNTIME_VERSION=\"21.0.5+11-LTS\"\nIMPLEMENTOR=\"Amazon.com Inc.\"");
 
@@ -53,7 +53,7 @@ public class JavaRuntimeInfoTests
     }
 
     [Fact]
-    public void A_missing_release_file_and_javac_read_as_unknown_jre()
+    public void AMissingReleaseFileAndJavacReadAsUnknownJre()
     {
         var info = Read(null, javac: false, source: JavaSource.JavaPath);
 
@@ -63,11 +63,11 @@ public class JavaRuntimeInfoTests
     }
 
     [Fact]
-    public void A_relative_path_is_logged_in_full() =>
+    public void ARelativePathIsLoggedInFull() =>
         Read(null).ExePath.Should().Be(Path.GetFullPath(Exe)).And.Match(p => Path.IsPathRooted(p));
 
     [Fact]
-    public void A_relative_path_finds_its_release_file()
+    public void ARelativePathFindsItsReleaseFile()
     {
         // Jvm:Path = "bin": the resolver returns bin/java.exe, whose release file is in the working directory.
         var exe = Path.Join("bin", "java.exe");
@@ -81,11 +81,11 @@ public class JavaRuntimeInfoTests
     }
 
     [Fact]
-    public void Version_falls_back_to_JAVA_VERSION() =>
+    public void VersionFallsBackToJAVAVERSION() =>
         Read("JAVA_VERSION=\"1.8.0_392\"").Version.Should().Be("1.8.0_392");
 
     [Fact]
-    public void Unprintable_or_overlong_values_are_dropped()
+    public void UnprintableOrOverlongValuesAreDropped()
     {
         var props = JavaRuntimeInfo.ParseProperties("A=\"ok\"\nB=\"" + new string('x', 201) + "\"\nC=\"a\u0007b\"\nA=\"second\"");
         props.Should().Equal(new Dictionary<string, string> { ["A"] = "ok" });
@@ -96,7 +96,7 @@ public class JavaRuntimeInfoTests
     [InlineData("cfg", "home", "home", "JavaHome")]
     [InlineData("", "home", "home/bin", "JavaHomeBin")]
     [InlineData("CFG", null, "cfg", "JavaPath")]
-    public void SourceOf_names_the_folder_java_exe_came_from(string configured, string? home, string folder,
+    public void SourceOfNamesTheFolderJavaExeCameFrom(string configured, string? home, string folder,
         string expected) =>
         JavaPathResolver.SourceOf(configured, home, Path.Join(folder, "java.exe")).ToString().Should().Be(expected);
 }

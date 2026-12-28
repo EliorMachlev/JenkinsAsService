@@ -21,7 +21,7 @@ public class UninstallCleanupTests : IDisposable
     // ---- The stopped service may still be exiting when the installer runs purge -------------------------
 
     [Fact]
-    public void Waiting_for_other_instances_is_bounded_and_never_counts_itself()
+    public void WaitingForOtherInstancesIsBoundedAndNeverCountsItself()
     {
         var lines = new List<string>();
         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -44,7 +44,7 @@ public class UninstallCleanupTests : IDisposable
     [InlineData(@"C:\Data\")]               // ...including with a trailing separator
     [InlineData("relative\\path")]          // resolves against the CWD, which a deferred CA does not control
     [InlineData("C:data")]                  // drive-relative, same problem
-    public void Refuses_paths_that_are_not_clearly_a_data_directory(string? path)
+    public void RefusesPathsThatAreNotClearlyADataDirectory(string? path)
     {
         UninstallCleanup.IsSafeToDelete(path).Should().BeFalse();
     }
@@ -55,7 +55,7 @@ public class UninstallCleanupTests : IDisposable
     [InlineData(Environment.SpecialFolder.ProgramFiles)]
     [InlineData(Environment.SpecialFolder.CommonApplicationData)]
     [InlineData(Environment.SpecialFolder.UserProfile)]
-    public void Refuses_well_known_system_directories(Environment.SpecialFolder folder)
+    public void RefusesWellKnownSystemDirectories(Environment.SpecialFolder folder)
     {
         var path = Environment.GetFolderPath(folder);
         if (string.IsNullOrEmpty(path))
@@ -70,7 +70,7 @@ public class UninstallCleanupTests : IDisposable
     [Theory]
     [InlineData(Environment.SpecialFolder.Windows, @"System32\drivers")]
     [InlineData(Environment.SpecialFolder.System, @"config\systemprofile")]
-    public void Refuses_folders_anywhere_inside_system_trees(Environment.SpecialFolder folder, string below)
+    public void RefusesFoldersAnywhereInsideSystemTrees(Environment.SpecialFolder folder, string below)
     {
         var root = Environment.GetFolderPath(folder);
         if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
@@ -84,7 +84,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Program_Files_is_a_tree_for_delete_but_only_itself_for_restrict()
+    public void ProgramFilesIsATreeForDeleteButOnlyItselfForRestrict()
     {
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         if (string.IsNullOrEmpty(programFiles) || !Path.IsPathFullyQualified(programFiles))
@@ -100,7 +100,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Refuses_a_whole_user_profile_but_accepts_a_folder_inside_one()
+    public void RefusesAWholeUserProfileButAcceptsAFolderInsideOne()
     {
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var profiles = Path.GetDirectoryName(profile);
@@ -129,14 +129,14 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Accepts_the_default_data_directory()
+    public void AcceptsTheDefaultDataDirectory()
     {
         // %ProgramData%\JenkinsAsService - the shipped default, and the case that must not be refused.
         UninstallCleanup.IsSafeToDelete(DataPaths.ComputeDataDirectory(null)).Should().BeTrue();
     }
 
     [Fact]
-    public void Accepts_a_relocated_data_directory()
+    public void AcceptsARelocatedDataDirectory()
     {
         UninstallCleanup.IsSafeToDelete(@"D:\JenkinsData\agent-node-1").Should().BeTrue();
     }
@@ -149,13 +149,13 @@ public class UninstallCleanupTests : IDisposable
     [InlineData("   ")]
     [InlineData("relative\\path")]
     [InlineData("C:data")]
-    public void Restrict_refuses_paths_that_are_not_fully_qualified(string? path)
+    public void RestrictRefusesPathsThatAreNotFullyQualified(string? path)
     {
         UninstallCleanup.IsSafeToRestrict(path).Should().BeFalse();
     }
 
     [Fact]
-    public void Restrict_refuses_roots_and_system_folders_but_accepts_a_shallow_folder_of_its_own()
+    public void RestrictRefusesRootsAndSystemFoldersButAcceptsAShallowFolderOfItsOwn()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -172,7 +172,7 @@ public class UninstallCleanupTests : IDisposable
     // ---- Purge ---------------------------------------------------------------------------------------
 
     [Fact]
-    public void Deletes_the_data_tree_and_the_generated_config()
+    public void DeletesTheDataTreeAndTheGeneratedConfig()
     {
         var install = CreateDirectory("install");
         var data = CreateDirectory("data", "JenkinsAsServiceData");
@@ -189,7 +189,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Deletes_config_temp_files_a_crashed_write_left_and_nothing_else()
+    public void DeletesConfigTempFilesACrashedWriteLeftAndNothingElse()
     {
         var install = CreateDirectory("install");
         var data = CreateDirectory("data", "JenkinsAsServiceData");
@@ -209,7 +209,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Leaves_a_system_directory_alone_and_says_so()
+    public void LeavesASystemDirectoryAloneAndSaysSo()
     {
         var install = CreateDirectory("install");
         var unsafeTarget = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
@@ -222,7 +222,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Succeeds_when_there_is_nothing_left_to_remove()
+    public void SucceedsWhenThereIsNothingLeftToRemove()
     {
         var install = CreateDirectory("install");
         var missing = Path.Combine(_root, "never-created");
@@ -233,7 +233,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Reports_rather_than_throws_when_a_file_is_locked()
+    public void ReportsRatherThanThrowsWhenAFileIsLocked()
     {
         var install = CreateDirectory("install");
         var data = CreateDirectory("data", "JenkinsAsServiceData");
@@ -252,7 +252,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Removes_a_link_in_the_data_tree_without_touching_its_target()
+    public void RemovesALinkInTheDataTreeWithoutTouchingItsTarget()
     {
         // Purge runs as SYSTEM over a tree other accounts could write to: a link planted there must not turn the
         // recursive delete into a delete of whatever the link points at.
@@ -275,7 +275,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Refuses_a_data_directory_that_is_itself_a_link()
+    public void RefusesADataDirectoryThatIsItselfALink()
     {
         var install = CreateDirectory("install");
         var outside = CreateDirectory("outside");
@@ -296,7 +296,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Removes_read_only_files()
+    public void RemovesReadOnlyFiles()
     {
         // Git checkouts in the agent work tree mark their object files read-only.
         var install = CreateDirectory("install");
@@ -315,7 +315,7 @@ public class UninstallCleanupTests : IDisposable
     // ---- PurgeCommand: the CLI surface the installer invokes ------------------------------------------
 
     [Fact]
-    public void The_purge_command_removes_the_configured_data_directory()
+    public void ThePurgeCommandRemovesTheConfiguredDataDirectory()
     {
         // Not the default location: an operator who relocated Folders:Data must have THEIR tree
         // removed, and reading it back out of the config is the only way the command can know that.
@@ -336,7 +336,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void Purge_config_only_removes_the_config_and_keeps_the_data_directory()
+    public void PurgeConfigOnlyRemovesTheConfigAndKeepsTheDataDirectory()
     {
         // The rollback of a failed fresh install: the data folder may hold what was there before the install.
         var install = CreateDirectory("install");
@@ -354,7 +354,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void The_purge_command_is_named_as_a_verb_the_installer_invokes_directly()
+    public void ThePurgeCommandIsNamedAsAVerbTheInstallerInvokesDirectly()
     {
         // Guards the contract with Package.wxs: the uninstall custom action runs `purge`, so a rename here
         // silently breaks uninstall on a real machine - the CA would fail and Return="ignore" would hide it.
@@ -362,7 +362,7 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
-    public void The_purge_command_help_does_not_delete_anything()
+    public void ThePurgeCommandHelpDoesNotDeleteAnything()
     {
         var install = CreateDirectory("install");
         var data = CreateDirectory("data", "JenkinsAsServiceData");

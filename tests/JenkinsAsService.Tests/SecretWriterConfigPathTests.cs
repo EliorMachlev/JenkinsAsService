@@ -9,7 +9,7 @@ namespace JenkinsAsService.Tests;
 /// before a rooted later segment; Join never does). These pin that the switch changed nothing for the
 /// inputs that actually occur: the base directory with or without a trailing separator, and empty.
 /// </summary>
-public class SecretWriterConfigPathTests : IDisposable
+public sealed class SecretWriterConfigPathTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_CfgPath_");
 
@@ -22,13 +22,13 @@ public class SecretWriterConfigPathTests : IDisposable
     [InlineData(@"\\server\share\JenkinsAsService\")]
     [InlineData("relative")]
     [InlineData("")]
-    public void ConfigPath_matches_what_Path_Combine_produced(string basePath)
+    public void ConfigPathMatchesWhatPathCombineProduced(string basePath)
     {
         SecretWriter.ConfigPath(basePath).Should().Be(Path.Combine(basePath, ConfigKeys.FileName));
     }
 
     [Fact]
-    public void ConfigPath_of_the_application_base_directory_is_unchanged()
+    public void ConfigPathOfTheApplicationBaseDirectoryIsUnchanged()
     {
         // AppContext.BaseDirectory, the only base production passes, always ends in a separator.
         var basePath = AppContext.BaseDirectory;
@@ -37,7 +37,7 @@ public class SecretWriterConfigPathTests : IDisposable
     }
 
     [Fact]
-    public void ConfigPath_rejects_null_as_Path_Combine_did()
+    public void ConfigPathRejectsNullAsPathCombineDid()
     {
         var act = () => SecretWriter.ConfigPath(null!);
 
@@ -56,7 +56,7 @@ public class SecretWriterConfigPathTests : IDisposable
 
     [Theory]
     [MemberData(nameof(TrailingSeparator))]
-    public void WriteConfig_writes_the_config_in_the_base_directory(bool trailingSeparator)
+    public void WriteConfigWritesTheConfigInTheBaseDirectory(bool trailingSeparator)
     {
         SecretWriter.WriteConfig(Base(trailingSeparator), "s3cret", SecretMode.Unprotected,
             "https://ci.example.com:8443/", "agent-1", javaPath: null);
@@ -67,7 +67,7 @@ public class SecretWriterConfigPathTests : IDisposable
 
     [Theory]
     [MemberData(nameof(TrailingSeparator))]
-    public void SetDataDirectory_and_MergeConfig_update_the_same_file(bool trailingSeparator)
+    public void SetDataDirectoryAndMergeConfigUpdateTheSameFile(bool trailingSeparator)
     {
         SecretWriter.SetDataDirectory(Base(trailingSeparator), @"D:\JenkinsData");
         SecretWriter.MergeConfig(Base(trailingSeparator), new ConfigMergeFields { MaxRetries = 3 });
@@ -81,7 +81,7 @@ public class SecretWriterConfigPathTests : IDisposable
 
     [Theory]
     [MemberData(nameof(TrailingSeparator))]
-    public void NormalizeConfig_reconciles_the_config_in_the_base_directory(bool trailingSeparator)
+    public void NormalizeConfigReconcilesTheConfigInTheBaseDirectory(bool trailingSeparator)
     {
         File.WriteAllText(ExpectedConfig, """{"Jenkins":{"Secret":{"Value":"keep"}}}""");
 

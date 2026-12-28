@@ -10,13 +10,13 @@ public class ValidateSettingsTests
     [InlineData(SecretMode.Tpm)]
     [InlineData(SecretMode.CredentialManager)]
     [InlineData(SecretMode.Unprotected)]
-    public void Only_the_environment_variable_mode_carries_a_secret_mode_warning(SecretMode mode)
+    public void OnlyTheEnvironmentVariableModeCarriesASecretModeWarning(SecretMode mode)
     {
         ServiceSettingsValidator.SecretModeWarning(mode).Should().BeNull();
     }
 
     [Fact]
-    public void The_environment_variable_mode_warning_names_the_setting_and_who_can_read_it()
+    public void TheEnvironmentVariableModeWarningNamesTheSettingAndWhoCanReadIt()
     {
         var warning = ServiceSettingsValidator.SecretModeWarning(SecretMode.EnvironmentVariable);
 
@@ -24,7 +24,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void The_environment_variable_mode_still_validates()
+    public void TheEnvironmentVariableModeStillValidates()
     {
         // A warning, not a refusal: existing installs rely on the mode.
         var settings = new ServiceSettings
@@ -43,7 +43,7 @@ public class ValidateSettingsTests
     [InlineData(" HTTP://jenkins:8080/computer/a/jenkins-agent.jnlp ", true)]
     [InlineData("https://jenkins:8443/computer/a/jenkins-agent.jnlp", false)]
     [InlineData("", false)]
-    public void Only_a_plain_http_jnlp_url_is_warned_about(string jnlpUrl, bool warned)
+    public void OnlyAPlainHttpJnlpUrlIsWarnedAbout(string jnlpUrl, bool warned)
     {
         var warning = ServiceSettingsValidator.JnlpUrlWarning(new ServiceSettings { Inbound = { JnlpUrl = jnlpUrl } });
 
@@ -58,7 +58,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void A_relative_data_directory_is_refused_by_setting_name()
+    public void ARelativeDataDirectoryIsRefusedBySettingName()
     {
         var settings = new ServiceSettings
         {
@@ -75,7 +75,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void Throws_when_url_is_empty()
+    public void ThrowsWhenUrlIsEmpty()
     {
         var settings = new ServiceSettings { Secret = "secret" };
 
@@ -86,7 +86,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void Throws_when_secret_is_empty()
+    public void ThrowsWhenSecretIsEmpty()
     {
         var settings = new ServiceSettings { Url = "https://jenkins:8443" };
 
@@ -97,7 +97,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void Throws_when_URL_uses_default_port()
+    public void ThrowsWhenURLUsesDefaultPort()
     {
         var settings = new ServiceSettings
         {
@@ -115,7 +115,7 @@ public class ValidateSettingsTests
     [InlineData("https://jenkins.example.com:443")]   // explicit standard HTTPS port (reverse proxy)
     [InlineData("http://jenkins.example.com:80")]      // explicit standard HTTP port
     [InlineData("https://[2001:db8::1]:443")]          // explicit port on an IPv6 literal
-    public void Passes_when_URL_specifies_an_explicit_port_even_if_it_is_the_scheme_default(string url)
+    public void PassesWhenURLSpecifiesAnExplicitPortEvenIfItIsTheSchemeDefault(string url)
     {
         var settings = new ServiceSettings
         {
@@ -129,7 +129,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void Throws_a_friendly_error_when_URL_is_malformed()
+    public void ThrowsAFriendlyErrorWhenURLIsMalformed()
     {
         var settings = new ServiceSettings
         {
@@ -145,7 +145,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void URL_errors_do_not_echo_the_configured_value()
+    public void URLErrorsDoNotEchoTheConfiguredValue()
     {
         // A URL can carry user-info credentials; the validator names the setting, not its value.
         const string sentinel = "https://SENTINEL-c4f1e2@jenkins.example.com";
@@ -163,7 +163,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void Passes_with_valid_settings()
+    public void PassesWithValidSettings()
     {
         var settings = new ServiceSettings
         {
@@ -177,7 +177,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void SecretMode_defaults_to_Unprotected_when_not_in_config()
+    public void SecretModeDefaultsToUnprotectedWhenNotInConfig()
     {
         // A Secret with no scheme prefix falls back to the plain (unprotected) default.
         var settings = new ServiceSettings
@@ -195,7 +195,7 @@ public class ValidateSettingsTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public void A_retained_log_count_below_one_is_refused_by_name(int retained)
+    public void ARetainedLogCountBelowOneIsRefusedByName(int retained)
     {
         // Serilog's file sink throws for these while the logger is built, so they must never reach it.
         var settings = new ServiceSettings
@@ -211,7 +211,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void A_negative_max_retries_is_refused()
+    public void ANegativeMaxRetriesIsRefused()
     {
         // HasExceededMaxRetries treats anything below 1 as "retry forever", so -1 used to pass as infinite.
         var settings = new ServiceSettings
@@ -227,7 +227,7 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void A_single_retained_log_is_accepted()
+    public void ASingleRetainedLogIsAccepted()
     {
         var settings = new ServiceSettings
         {
@@ -246,7 +246,7 @@ public class ValidateSettingsTests
     [InlineData(601, false)]
     [InlineData(0, true)]
     [InlineData(600, true)]
-    public void A_stop_timeout_outside_0_to_600_fails_the_start_by_name(int seconds, bool accepted)
+    public void AStopTimeoutOutside0To600FailsTheStartByName(int seconds, bool accepted)
     {
         var settings = new ServiceSettings
         {
@@ -276,6 +276,6 @@ public class ValidateSettingsTests
     [InlineData("a/b", false)]
     [InlineData("a:b", false)]
     [InlineData("a\tb", false)]
-    public void AgentName_is_a_name_Jenkins_accepts(string name, bool valid) =>
+    public void AgentNameIsANameJenkinsAccepts(string name, bool valid) =>
         ServiceSettingsValidator.IsValidAgentName(name).Should().Be(valid);
 }

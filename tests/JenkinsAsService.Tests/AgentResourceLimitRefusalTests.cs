@@ -1,4 +1,5 @@
 // Copyright (c) 2024 All rights reserved
+using System.Globalization;
 using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
@@ -17,7 +18,7 @@ public class AgentResourceLimitRefusalTests
     }
 
     [Fact]
-    public void An_undefined_priority_class_is_refused_by_name()
+    public void AnUndefinedPriorityClassIsRefusedByName()
     {
         var act = () => ServiceSettingsValidator.Validate(Settings(a => a.Priority = (AgentPriority)99));
 
@@ -29,7 +30,7 @@ public class AgentResourceLimitRefusalTests
     [InlineData(AgentPriority.Normal)]
     [InlineData(AgentPriority.BelowNormal)]
     [InlineData(AgentPriority.Idle)]
-    public void Every_defined_priority_class_is_accepted(AgentPriority priority)
+    public void EveryDefinedPriorityClassIsAccepted(AgentPriority priority)
     {
         var act = () => ServiceSettingsValidator.Validate(Settings(a => a.Priority = priority));
 
@@ -41,7 +42,7 @@ public class AgentResourceLimitRefusalTests
     [InlineData(1)]
     [InlineData(63)]
     [InlineData(AgentJobLimits.MaxMemoryLimitMb + 1)]
-    public void A_memory_cap_outside_zero_or_64MB_to_the_maximum_is_refused(int megabytes)
+    public void AMemoryCapOutsideZeroOr64MBToTheMaximumIsRefused(int megabytes)
     {
         var act = () => ServiceSettingsValidator.Validate(Settings(a => a.MemoryMb = megabytes));
 
@@ -53,7 +54,7 @@ public class AgentResourceLimitRefusalTests
     [InlineData(0)]
     [InlineData(AgentJobLimits.MinMemoryLimitMb)]
     [InlineData(4095)]
-    public void A_memory_cap_of_zero_or_within_range_is_accepted(int megabytes)
+    public void AMemoryCapOfZeroOrWithinRangeIsAccepted(int megabytes)
     {
         var act = () => ServiceSettingsValidator.Validate(Settings(a => a.MemoryMb = megabytes));
 
@@ -63,7 +64,7 @@ public class AgentResourceLimitRefusalTests
     [Theory]
     [InlineData(-1)]
     [InlineData(101)]
-    public void A_cpu_rate_outside_zero_to_100_is_refused(int percent)
+    public void ACpuRateOutsideZeroTo100IsRefused(int percent)
     {
         var act = () => ServiceSettingsValidator.Validate(Settings(a => a.CpuPercent = percent));
 
@@ -75,17 +76,18 @@ public class AgentResourceLimitRefusalTests
     [Theory]
     [InlineData(4, AgentJobLimits.MaxMemoryLimitMb32Bit)]
     [InlineData(8, AgentJobLimits.MaxMemoryLimitMb)]
-    public void The_largest_memory_cap_follows_the_pointer_size(int pointerSize, int expected) =>
+    public void TheLargestMemoryCapFollowsThePointerSize(int pointerSize, int expected) =>
         AgentJobLimits.MaxMemoryLimitMbFor(pointerSize).Should().Be(expected);
 
     [Fact]
-    public void On_a_32_bit_process_4096_MB_is_refused_and_the_message_names_the_x86_limit()
+    public void OnA32BitProcess4096MBIsRefusedAndTheMessageNamesTheX86Limit()
     {
         const int x86Max = AgentJobLimits.MaxMemoryLimitMb32Bit;
 
         AgentJobLimits.IsValidMemoryLimit(x86Max, x86Max).Should().BeTrue();
         AgentJobLimits.IsValidMemoryLimit(x86Max + 1, x86Max).Should().BeFalse();
-        AgentJobLimits.MemoryLimitRange(x86Max).Should().Contain("32-bit (x86)").And.Contain(x86Max.ToString());
+        AgentJobLimits.MemoryLimitRange(x86Max).Should().Contain("32-bit (x86)").And
+            .Contain(x86Max.ToString(CultureInfo.InvariantCulture));
         AgentJobLimits.MemoryLimitRange(AgentJobLimits.MaxMemoryLimitMb).Should().NotContain("x86");
     }
 }

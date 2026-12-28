@@ -14,7 +14,7 @@ public class WatchdogTimingTests
     [InlineData(5, 160)]
     [InlineData(6, 300)]   // 320 clamped to the 300s cap
     [InlineData(10, 300)]  // stays clamped
-    public void ComputeBackoffDelaySeconds_follows_exponential_curve_and_caps(int attempt, int expected)
+    public void ComputeBackoffDelaySecondsFollowsExponentialCurveAndCaps(int attempt, int expected)
     {
         JenkinsAgentWorker.ComputeBackoffDelaySeconds(attempt, baseSec: 10, maxSec: 300, multiplier: 2)
             .Should().Be(expected);
@@ -25,7 +25,7 @@ public class WatchdogTimingTests
     [InlineData(false, 2, 20)]  // ...growing with consecutive crashes
     [InlineData(false, 9, 300)] // capped like a bring-up
     [InlineData(true, 1, 0)]    // a crash after a stable run restarts at once
-    public void ComputeCrashDelaySeconds_backs_off_only_a_crash_before_stability(bool stable, int crashCount, int expected)
+    public void ComputeCrashDelaySecondsBacksOffOnlyACrashBeforeStability(bool stable, int crashCount, int expected)
     {
         JenkinsAgentWorker.ComputeCrashDelaySeconds(stable, crashCount, baseSec: 10, maxSec: 300).Should().Be(expected);
     }
@@ -36,7 +36,7 @@ public class WatchdogTimingTests
     [InlineData(3, 3, false)]   // at the limit — not yet exceeded
     [InlineData(3, 4, true)]    // one past the limit
     [InlineData(1, 2, true)]
-    public void HasExceededMaxRetries_only_trips_past_a_positive_limit(int maxRetries, int crashCount, bool expected)
+    public void HasExceededMaxRetriesOnlyTripsPastAPositiveLimit(int maxRetries, int crashCount, bool expected)
     {
         JenkinsAgentWorker.HasExceededMaxRetries(crashCount, maxRetries).Should().Be(expected);
     }

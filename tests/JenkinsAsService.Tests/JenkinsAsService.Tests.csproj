@@ -7,11 +7,6 @@
     <IsPackable>false</IsPackable>
     <!-- xunit.v3 test projects are self-hosting executables -->
     <OutputType>Exe</OutputType>
-    <!-- AssemblyInfo.cs supplies these explicitly so Codacy source analysis can see them -->
-    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-    <GenerateAssemblyCLSCompliantAttribute>false</GenerateAssemblyCLSCompliantAttribute>
-    <GenerateAssemblyComVisibleAttribute>false</GenerateAssemblyComVisibleAttribute>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 

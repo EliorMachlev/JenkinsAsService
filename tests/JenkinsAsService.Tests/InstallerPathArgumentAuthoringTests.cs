@@ -12,7 +12,7 @@ namespace JenkinsAsService.Tests;
 /// a typed path is either the last argument, where update-secret repairs the stray quote, or refused with either
 /// character by a launch condition before anything runs.
 /// </summary>
-[Collection(ConsoleCollection.Name)]
+[Collection(ConsoleCapture.Name)]
 public class InstallerPathArgumentAuthoringTests
 {
     private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
@@ -67,7 +67,7 @@ public class InstallerPathArgumentAuthoringTests
     }
 
     [Fact]
-    public void Exactly_the_directory_properties_are_passed_with_the_doubled_backslash()
+    public void ExactlyTheDirectoryPropertiesArePassedWithTheDoubledBackslash()
     {
         var directories = DirectoryProperties();
         directories.Should().Contain("DATAFOLDER");
@@ -80,7 +80,7 @@ public class InstallerPathArgumentAuthoringTests
     }
 
     [Fact]
-    public void Every_typed_path_before_the_last_argument_is_refused_with_a_quote_or_a_trailing_backslash()
+    public void EveryTypedPathBeforeTheLastArgumentIsRefusedWithAQuoteOrATrailingBackslash()
     {
         var paths = Arguments().Where(a => a.Verb == UpdateSecretCommand.Name && IsPathOption(a.Option)).ToList();
         paths.Select(a => a.Property).Should().Contain(

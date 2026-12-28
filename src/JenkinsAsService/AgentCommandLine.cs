@@ -293,12 +293,12 @@ internal sealed class AgentCommandLine
         // JVM is pointed at exists and a crash loop cannot fill the disk with dumps. Null when the folder is not
         // trusted, which turns dumps off for the run (Build emits nothing without a folder).
         var heapDumpDirectory = _settings.Jvm.HeapDumpOnOutOfMemory
-            ? HeapDumpDirectory.Prepare(_inputs.DataDir, msg => _logger.LogWarning("{Warning}", msg))
+            ? HeapDumpDirectory.Prepare(_inputs.DataDir, msg => _logger.RelayedWarning(msg))
             : null;
         if (!_settings.Jvm.HeapDumpOnOutOfMemory)
         {
             // Switched off: dumps from earlier runs hold the agent's heap (and its secret), so do not leave them.
-            HeapDumpDirectory.Clear(_inputs.DataDir, msg => _logger.LogWarning("{Warning}", msg));
+            HeapDumpDirectory.Clear(_inputs.DataDir, msg => _logger.RelayedWarning(msg));
         }
 
         var jvm = AgentJvmOptions.Build(
@@ -310,9 +310,7 @@ internal sealed class AgentCommandLine
             _jvmOptionConflictsLogged = true;
             foreach (var conflict in jvm.Conflicts)
             {
-                _logger.LogWarning(
-                    "{Setting} is overridden by {Flag} in {Source}; that value is used",
-                    conflict.Setting, conflict.Flag, ConfigKeys.Jvm.ArgumentsPath);
+                _logger.SettingOverriddenByFlag(conflict.Setting, conflict.Flag, ConfigKeys.Jvm.ArgumentsPath);
             }
         }
 
@@ -371,7 +369,7 @@ internal sealed class AgentCommandLine
         var command = SecretRedactor.Redact(
             $"{psi.FileName} {string.Join(' ', psi.ArgumentList)}", _secrets.RedactionPatterns);
 
-        _logger.LogDebug("Launching agent ({Transport}): {Command}", _effectiveMethod, command);
+        _logger.LaunchingAgent(_effectiveMethod, command);
     }
 
     /// <summary>

@@ -4,7 +4,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-public class SecretWriterMergeTests : IDisposable
+public sealed class SecretWriterMergeTests : IDisposable
 {
     private readonly TempDirectory _tempDir = new("JAS_Merge_");
 
@@ -17,7 +17,7 @@ public class SecretWriterMergeTests : IDisposable
     private void Seed(string json) => File.WriteAllText(Path.Combine(_tempDir, "appsettings.json"), json);
 
     [Fact]
-    public void Merge_sets_all_provided_fields_in_correct_groups()
+    public void MergeSetsAllProvidedFieldsInCorrectGroups()
     {
         SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields
         {
@@ -49,7 +49,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void Merge_preserves_secret_and_unset_fields()
+    public void MergePreservesSecretAndUnsetFields()
     {
         Seed("""
             {"Version":2,"Url":"https://j:8443","Secret":"dpapi:keep-me",
@@ -69,7 +69,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void Merge_on_missing_file_creates_a_sparse_config()
+    public void MergeOnMissingFileCreatesASparseConfig()
     {
         SecretWriter.MergeConfig(_tempDir, new ConfigMergeFields { Method = ConnectionMethod.Https });
 
@@ -79,7 +79,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void Merge_of_a_default_value_removes_the_key()
+    public void MergeOfADefaultValueRemovesTheKey()
     {
         Seed("""{"Version":2,"Inbound":{"Method":"Https"}}""");
 
@@ -103,7 +103,7 @@ public class SecretWriterMergeTests : IDisposable
     [InlineData("default")]
     [InlineData("DEFAULT")]
     [InlineData(" Default ")]
-    public void Every_on_off_option_takes_default_and_clears_its_key(string value)
+    public void EveryOnOffOptionTakesDefaultAndClearsItsKey(string value)
     {
         Seed("""
             {"Version":2,"Url":"https://j:8443","Secret":"dpapi:keep-me",
@@ -130,7 +130,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void A_later_value_overrides_an_earlier_default_and_the_other_way_round()
+    public void ALaterValueOverridesAnEarlierDefaultAndTheOtherWayRound()
     {
         var on = UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--via-file", "default", "--via-file", "false"])!;
         on.Fields.ViaFile.Should().BeFalse();
@@ -142,12 +142,12 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void A_value_that_is_neither_on_off_nor_default_is_refused() =>
+    public void AValueThatIsNeitherOnOffNorDefaultIsRefused() =>
         UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--silent", "--merge", "--debug", "maybe"])
             .Should().BeNull("a refused value fails the parse");
 
     [Fact]
-    public void Default_for_one_out_of_memory_switch_keeps_the_other()
+    public void DefaultForOneOutOfMemorySwitchKeepsTheOther()
     {
         Seed("""{"Version":2,"Jvm":{"OnOutOfMemory":"Both"}}""");
 
@@ -158,7 +158,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void Default_for_both_out_of_memory_switches_clears_the_key()
+    public void DefaultForBothOutOfMemorySwitchesClearsTheKey()
     {
         Seed("""{"Version":2,"Jvm":{"OnOutOfMemory":"Both"}}""");
 
@@ -181,7 +181,7 @@ public class SecretWriterMergeTests : IDisposable
     [InlineData("101", "BlockRemoteDlls, PreferSystem32Dlls")]
     [InlineData("111", "All")]
     [InlineData("preferSystem32Dlls,blockRemoteDlls", "BlockRemoteDlls, PreferSystem32Dlls")]
-    public void WriteConfig_migrates_a_legacy_mitigation_level(string stored, string expected)
+    public void WriteConfigMigratesALegacyMitigationLevel(string stored, string expected)
     {
         Seed($"{{\"Jenkins\":{{\"Hardening\":{{\"ExternalDllExeProtection\":\"{stored}\"}}}}}}");
 
@@ -204,7 +204,7 @@ public class SecretWriterMergeTests : IDisposable
     [Theory]
     [InlineData("011", "BlockLowLabelDlls, PreferSystem32Dlls")]
     [InlineData("Off", "Off")]
-    public void WriteConfig_moves_the_settings_earlier_name(string stored, string expected)
+    public void WriteConfigMovesTheSettingsEarlierName(string stored, string expected)
     {
         Seed($"{{\"Jenkins\":{{\"Hardening\":{{\"ProcessMitigations\":\"{stored}\"}}}}}}");
 
@@ -218,7 +218,7 @@ public class SecretWriterMergeTests : IDisposable
     [Theory]
     [InlineData("dpapi:blob", DpapiScope.User)]
     [InlineData("dpapi-user:blob", DpapiScope.Machine)]
-    public void A_merge_refuses_to_relabel_the_scope_of_a_dpapi_secret(string stored, DpapiScope requested)
+    public void AMergeRefusesToRelabelTheScopeOfADpapiSecret(string stored, DpapiScope requested)
     {
         var json = $"{{\"Version\":2,\"Secret\":\"{stored}\"}}";
         Seed(json);
@@ -234,7 +234,7 @@ public class SecretWriterMergeTests : IDisposable
     [InlineData("dpapi:blob", DpapiScope.Machine)]
     [InlineData("DPAPI-USER:blob", DpapiScope.User)]
     [InlineData("tpm:blob", DpapiScope.User)]
-    public void A_merge_accepts_the_scope_it_already_has_or_one_no_dpapi_secret_depends_on(
+    public void AMergeAcceptsTheScopeItAlreadyHasOrOneNoDpapiSecretDependsOn(
         string stored, DpapiScope requested)
     {
         Seed($"{{\"Version\":2,\"Secret\":\"{stored}\"}}");
@@ -247,7 +247,7 @@ public class SecretWriterMergeTests : IDisposable
     [Theory]
     [InlineData("credman:JenkinsAsService/AgentSecret")]
     [InlineData("dpapi-user:blob")]
-    public void A_merged_password_is_refused_without_impersonation_when_only_the_writer_could_read_it(string stored)
+    public void AMergedPasswordIsRefusedWithoutImpersonationWhenOnlyTheWriterCouldReadIt(string stored)
     {
         // The caller's vault or profile key: the service account could never read the password back.
         Seed($"{{\"Version\":2,\"Secret\":\"{stored}\"}}");
@@ -260,7 +260,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_keeps_an_unreadable_mitigation_value_so_the_write_is_refused_on_it()
+    public void WriteConfigKeepsAnUnreadableMitigationValueSoTheWriteIsRefusedOnIt()
     {
         Seed("""{"Version":2,"ExternalDllExeProtection":"garbage"}""");
 
@@ -276,7 +276,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_applies_a_supplied_mitigation_mask_over_the_stored_one()
+    public void WriteConfigAppliesASuppliedMitigationMaskOverTheStoredOne()
     {
         Seed("""{"Version":2,"ExternalDllExeProtection":"Off"}""");
 
@@ -287,7 +287,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void WriteConfig_ignores_the_optional_dpapi_scope_in_favour_of_the_one_it_protected_with()
+    public void WriteConfigIgnoresTheOptionalDpapiScopeInFavourOfTheOneItProtectedWith()
     {
         SecretWriter.WriteConfig(_tempDir, "s", SecretMode.Unprotected, "https://j:8443", null, null,
             DpapiScope.Machine, optionalFields: new ConfigMergeFields { DpapiScope = DpapiScope.User });
@@ -296,7 +296,7 @@ public class SecretWriterMergeTests : IDisposable
     }
 
     [Fact]
-    public void Merge_with_all_null_fields_is_a_noop_write()
+    public void MergeWithAllNullFieldsIsANoopWrite()
     {
         Seed("""{"Version":2,"Secret":"s"}""");
 

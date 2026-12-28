@@ -30,7 +30,7 @@ public class InstallerFolderPathAuthoringTests
     [InlineData("INSTALLFOLDER", "Jenkins", false)]
     [InlineData("INSTALLFOLDER", "C:\\Program Files\\Jenkins\\", true)]
     [InlineData("INSTALLFOLDER", null, true)]
-    public void A_folder_must_be_a_full_path_on_a_fresh_install(string property, string? value, bool allowed)
+    public void AFolderMustBeAFullPathOnAFreshInstall(string property, string? value, bool allowed)
     {
         var condition = ConditionFor(property);
 
@@ -40,7 +40,7 @@ public class InstallerFolderPathAuthoringTests
     [Theory]
     [InlineData("DATAFOLDER")]
     [InlineData("INSTALLFOLDER")]
-    public void A_maintenance_run_is_never_refused(string property)
+    public void AMaintenanceRunIsNeverRefused(string property)
     {
         var condition = ConditionFor(property);
 

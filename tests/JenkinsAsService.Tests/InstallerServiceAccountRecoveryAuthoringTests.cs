@@ -32,19 +32,19 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     [InlineData("JAS_SVCACCOUNT_X64")]
     [InlineData("JAS_SVCACCOUNT_ARM64")]
     [InlineData("JAS_SVCACCOUNT_X86")]
-    public void An_upgrade_that_does_not_pass_the_account_keeps_the_recorded_one(string search)
+    public void AnUpgradeThatDoesNotPassTheAccountKeepsTheRecordedOne(string search)
     {
         Run(incoming: null, new() { [search] = Recorded })[Account].Should().Be(Recorded);
     }
 
     [Fact]
-    public void An_empty_account_from_the_bundle_also_keeps_the_recorded_one()
+    public void AnEmptyAccountFromTheBundleAlsoKeepsTheRecordedOne()
     {
         Run(incoming: "", new() { ["JAS_SVCACCOUNT_X64"] = Recorded })[Account].Should().Be(Recorded);
     }
 
     [Fact]
-    public void An_explicit_account_wins_over_the_recorded_one()
+    public void AnExplicitAccountWinsOverTheRecordedOne()
     {
         Run(incoming: @"CORP\other", new() { ["JAS_SVCACCOUNT_X64"] = Recorded })[Account].Should().Be(@"CORP\other");
     }
@@ -52,13 +52,13 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    public void With_nothing_recorded_and_nothing_passed_the_default_applies(string? incoming)
+    public void WithNothingRecordedAndNothingPassedTheDefaultApplies(string? incoming)
     {
         Run(incoming, [])[Account].Should().Be(Default);
     }
 
     [Fact]
-    public void The_property_has_no_table_default_that_would_read_as_passed()
+    public void ThePropertyHasNoTableDefaultThatWouldReadAsPassed()
     {
         var property = RepoFiles.Installer("Package.wxs").Descendants(Wix + "Property").Single(p => Id(p) == Account);
 
@@ -68,7 +68,7 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     }
 
     [Fact]
-    public void Every_package_records_the_account_beside_the_install_locations()
+    public void EveryPackageRecordsTheAccountBesideTheInstallLocations()
     {
         var key = RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "Component")
             .Single(c => Id(c) == "InstallLocationRegistry").Element(Wix + "RegistryKey")!;
@@ -80,7 +80,7 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     }
 
     [Fact]
-    public void Every_package_searches_all_three_architecture_keys_in_their_own_view()
+    public void EveryPackageSearchesAllThreeArchitectureKeysInTheirOwnView()
     {
         var location = RepoFiles.Installer("InstallLocation.wxs");
 
@@ -98,7 +98,7 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     }
 
     [Fact]
-    public void The_recovery_runs_in_both_sequences_for_every_package_before_the_default()
+    public void TheRecoveryRunsInBothSequencesForEveryPackageBeforeTheDefault()
     {
         var rows = RecoveryRows();
 
@@ -132,7 +132,7 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     [InlineData(@"nt service\Jenkins", null, true, false, false)]
     [InlineData(@"NT AUTHORITY\NetworkService", null, true, false, false)]
     [InlineData("LocalSystem", null, true, false, false)]
-    public void An_upgrade_from_a_version_that_deletes_the_service_needs_the_password_before_anything_is_removed(
+    public void AnUpgradeFromAVersionThatDeletesTheServiceNeedsThePasswordBeforeAnythingIsRemoved(
         string recorded, string? password, bool upgrade, bool kept, bool refused)
     {
         var props = Run(incoming: null, new() { ["JAS_SVCACCOUNT_X64"] = recorded });
@@ -163,7 +163,7 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     }
 
     [Fact]
-    public void Every_package_marks_and_searches_the_kept_service_in_all_three_keys()
+    public void EveryPackageMarksAndSearchesTheKeptServiceInAllThreeKeys()
     {
         var location = RepoFiles.Installer("InstallLocation.wxs");
         location.Descendants(Wix + "Component").Single(c => Id(c) == "InstallLocationRegistry")
@@ -182,7 +182,7 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     }
 
     [Fact]
-    public void The_missing_password_gate_runs_in_both_sequences_right_after_the_account_is_recovered()
+    public void TheMissingPasswordGateRunsInBothSequencesRightAfterTheAccountIsRecovered()
     {
         var chain = PasswordFlagChain();
         ((string?)chain[0].Attribute("After")).Should().Be(RecoveryRows()[^1].Attribute("Action")!.Value);
@@ -217,7 +217,7 @@ public class InstallerServiceAccountRecoveryAuthoringTests
     [InlineData("WIX_UPGRADE_DETECTED", Recorded, null, Recorded, null)]
     [InlineData("WIX_UPGRADE_DETECTED", Recorded, null, @"corp\JENKINS-AGENT$", null)]
     [InlineData(null, null, @"CORP\svc", @"CORP\other", null)]
-    public void A_failed_install_that_changed_the_account_gives_the_data_folder_back_to_the_previous_one(
+    public void AFailedInstallThatChangedTheAccountGivesTheDataFolderBackToThePreviousOne(
         string? state, string? recorded, string? serviceLogon, string account, string? givenBack)
     {
         var props = new Dictionary<string, string>(StringComparer.Ordinal) { [Account] = account };
@@ -269,11 +269,14 @@ public class InstallerServiceAccountRecoveryAuthoringTests
             .Attribute("After")!.Value.Should().Be("RollbackGrantDataAccess", "in the rollback script before the grant runs");
     }
 
-    // FlagAccountNeedsPassword, FlagServiceKept, FlagMissingServicePassword: each After the one before.
+    private static readonly string[] PasswordFlags =
+        ["FlagAccountNeedsPassword", "FlagServiceKept", "FlagMissingServicePassword"];
+
+    // The password flags' rows: each After the one before.
     private static List<XElement> PasswordFlagChain()
     {
         var rows = RepoFiles.Installer("InstallLocation.wxs").Descendants(Wix + "SetProperty").ToList();
-        var chain = new[] { "FlagAccountNeedsPassword", "FlagServiceKept", "FlagMissingServicePassword" }
+        var chain = PasswordFlags
             .Select(a => rows.Single(s => (string?)s.Attribute("Action") == a))
             .ToList();
         for (var i = 1; i < chain.Count; i++)

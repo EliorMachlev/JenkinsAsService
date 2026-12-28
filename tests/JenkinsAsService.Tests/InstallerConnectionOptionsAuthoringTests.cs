@@ -47,7 +47,7 @@ public class InstallerConnectionOptionsAuthoringTests
             .Data.Split('=', 2)[1].Split(';').Select(s => s.Trim()).ToList();
 
     [Fact]
-    public void The_properties_are_secure_only_the_switches_have_a_default_and_the_password_is_hidden()
+    public void ThePropertiesAreSecureOnlyTheSwitchesHaveADefaultAndThePasswordIsHidden()
     {
         var package = Package();
         foreach (var name in Settings.Append(Password))
@@ -67,7 +67,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     [Fact]
-    public void The_merges_run_on_a_fresh_install_in_one_chain_before_SetDataDir()
+    public void TheMergesRunOnAFreshInstallInOneChainBeforeSetDataDir()
     {
         var rows = Package().Descendants(Wix + "Custom").ToList();
         XElement Row(string action) => rows.Single(c => (string?)c.Attribute("Action") == action);
@@ -85,7 +85,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     [Fact]
-    public void Every_property_is_quoted_and_only_the_password_action_hides_its_target()
+    public void EveryPropertyIsQuotedAndOnlyThePasswordActionHidesItsTarget()
     {
         var commands = string.Join(" ", Actions.Append("WriteNetwork3").Select(InstallerVerificationAuthoringTests.Command));
         foreach (var name in Settings.Append(Password))
@@ -104,7 +104,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     [Fact]
-    public void Direct_and_its_identity_travel_on_the_same_merge()
+    public void DirectAndItsIdentityTravelOnTheSameMerge()
     {
         // update-secret refuses one without the other, so splitting them would fail every direct install.
         var command = InstallerVerificationAuthoringTests.Command("WriteAdvanced8");
@@ -112,7 +112,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     [Fact]
-    public void The_command_lines_map_the_properties_to_the_settings()
+    public void TheCommandLinesMapThePropertiesToTheSettings()
     {
         var identity = AgentConnectionOptionsTests.RsaIdentity();
         var values = new Dictionary<string, string>
@@ -152,7 +152,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     [Fact]
-    public void A_jnlp_url_reaches_the_config_on_its_own()
+    public void AJnlpUrlReachesTheConfigOnItsOwn()
     {
         var eight = Parse("WriteAdvanced8", new Dictionary<string, string>
         {
@@ -165,7 +165,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     [Fact]
-    public void An_untouched_install_applies_nothing_and_leaves_the_switches_off()
+    public void AnUntouchedInstallAppliesNothingAndLeavesTheSwitchesOff()
     {
         var empty = new Dictionary<string, string>();
 
@@ -200,7 +200,7 @@ public class InstallerConnectionOptionsAuthoringTests
     [InlineData("JENKINS_LOGGING_CONFIG")]
     [InlineData("JENKINS_BASIC_AUTH_USER")]
     [InlineData(Password)]
-    public void A_quote_or_a_trailing_backslash_is_refused_at_launch(string property)
+    public void AQuoteOrATrailingBackslashIsRefusedAtLaunch(string property)
     {
         Package().Descendants(Wix + "Launch").Select(l => (string)l.Attribute("Condition")!)
             .Should().Contain(c => c.StartsWith("Installed OR NOT (", StringComparison.Ordinal)
@@ -209,7 +209,7 @@ public class InstallerConnectionOptionsAuthoringTests
     }
 
     [Fact]
-    public void The_bundle_forwards_the_settings_and_keeps_the_password_secret()
+    public void TheBundleForwardsTheSettingsAndKeepsThePasswordSecret()
     {
         Forwarded("JasForwardedSettings").Should().Contain(Settings).And.NotContain(Password);
         Forwarded("JasForwardedSecrets").Should().Contain(Password);

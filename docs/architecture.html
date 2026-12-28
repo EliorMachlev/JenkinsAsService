@@ -171,12 +171,12 @@ C:\ProgramData\JenkinsAsService\   # Writable data folder (Folders:Data)
       <li><code>RedirectStandardOutput</code> + <code>RedirectStandardError</code> with async event handlers</li>
       <li><code>OutputDataReceived</code> / <code>ErrorDataReceived</code> &rarr; <code>ParseAgentOutput()</code>:
         <ul>
-          <li><code>INFO: ...</code> &rarr; <code>LogInformation</code></li>
-          <li><code>WARNING: ...</code> &rarr; <code>LogWarning</code></li>
-          <li><code>SEVERE: ...</code> &rarr; <code>LogError</code></li>
+          <li><code>INFO: ...</code> &rarr; <code>Information</code></li>
+          <li><code>WARNING: ...</code> &rarr; <code>Warning</code></li>
+          <li><code>SEVERE: ...</code> &rarr; <code>Error</code></li>
           <li>The JVM writes the level in its own locale, so the German, Japanese and Simplified Chinese names (<code>WARNUNG:</code>, <code>SCHWERWIEGEND:</code>, <code>&#x8b66;&#x544a;:</code>, <code>&#x91cd;&#x5927;:</code>, <code>&#x4e25;&#x91cd;:</code>, &hellip;) route the same way (<code>JavaLogLevel</code>; OpenJDK 21 translates the levels for those three locales only)</li>
-          <li>The date/class header line of a two-line <code>java.util.logging</code> record (<code>JavaLogHeader</code>) &rarr; <code>LogDebug</code>, and with debug off it is neither redacted nor logged</li>
-          <li>Everything else, such as stack-trace lines &rarr; <code>LogInformation</code> (or <code>LogDebug</code> while debug logging is on, which follows a live <code>Logging:Level</code> change)</li>
+          <li>The date/class header line of a two-line <code>java.util.logging</code> record (<code>JavaLogHeader</code>) &rarr; <code>Debug</code>, and with debug off it is neither redacted nor logged</li>
+          <li>Everything else, such as stack-trace lines &rarr; <code>Information</code> (or <code>Debug</code> while debug logging is on, which follows a live <code>Logging:Level</code> change)</li>
         </ul>
       </li>
     </ul>

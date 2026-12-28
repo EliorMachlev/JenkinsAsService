@@ -9,7 +9,7 @@ namespace JenkinsAsService.Tests;
 public class ServiceAclTests
 {
     [Fact]
-    public void A_protected_file_grants_SYSTEM_Administrators_and_the_principal_and_inherits_nothing()
+    public void AProtectedFileGrantsSYSTEMAdministratorsAndThePrincipalAndInheritsNothing()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -32,7 +32,7 @@ public class ServiceAclTests
     }
 
     [Fact]
-    public void A_protected_folder_without_a_principal_grants_only_SYSTEM_and_Administrators_to_everything_in_it()
+    public void AProtectedFolderWithoutAPrincipalGrantsOnlySYSTEMAndAdministratorsToEverythingInIt()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -51,7 +51,7 @@ public class ServiceAclTests
     }
 
     [Fact]
-    public void SYSTEM_and_Administrators_are_privileged_and_ordinary_users_are_not()
+    public void SYSTEMAndAdministratorsArePrivilegedAndOrdinaryUsersAreNot()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -71,7 +71,7 @@ public class ServiceAclTests
     [InlineData(typeof(IOException), true)]
     [InlineData(typeof(InvalidOperationException), false)]
     [InlineData(typeof(ArgumentException), false)]
-    public void Only_ACL_failures_are_ACL_exceptions(Type type, bool expected)
+    public void OnlyACLFailuresAreACLExceptions(Type type, bool expected)
     {
         if (!OperatingSystem.IsWindows() && type.Namespace is "System.Security.Principal" or "System.Security.AccessControl")
         {

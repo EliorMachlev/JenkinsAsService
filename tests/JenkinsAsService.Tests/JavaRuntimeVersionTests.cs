@@ -19,7 +19,7 @@ public class JavaRuntimeVersionTests
     [InlineData("abc", null)]
     [InlineData("0", null)]
     [InlineData("1.", null)]
-    public void ParseMajor_reads_both_version_schemes(string? version, int? major)
+    public void ParseMajorReadsBothVersionSchemes(string? version, int? major)
     {
         JavaRuntimeVersion.ParseMajor(version).Should().Be(major);
     }
@@ -36,18 +36,18 @@ public class JavaRuntimeVersionTests
     [InlineData("1.8.0_392-b08", 8, 392)]
     [InlineData("1.8.0", 8, 0)]
     [InlineData("17.0.x", 17, 0)]
-    public void ParseVersion_reads_the_feature_and_update_numbers(string version, int feature, int update) =>
+    public void ParseVersionReadsTheFeatureAndUpdateNumbers(string version, int feature, int update) =>
         JavaRuntimeVersion.ParseVersion(version).Should().Be(new JavaVersion(feature, update));
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("abc")]
-    public void ParseVersion_is_null_where_ParseMajor_is(string? version) =>
+    public void ParseVersionIsNullWhereParseMajorIs(string? version) =>
         JavaRuntimeVersion.ParseVersion(version).Should().BeNull();
 
     [Fact]
-    public void DetectVersion_reads_the_same_release_file_as_Detect()
+    public void DetectVersionReadsTheSameReleaseFileAsDetect()
     {
         const string java = @"C:\jdk\bin\java.exe";
         string? Read(string path) => path == Path.Join(@"C:\jdk", "release") ? "JAVA_VERSION=\"21.0.9\"\n" : null;
@@ -58,7 +58,7 @@ public class JavaRuntimeVersionTests
     }
 
     [Fact]
-    public void ParseReleaseFile_reads_JAVA_VERSION_and_ignores_similar_keys()
+    public void ParseReleaseFileReadsJAVAVERSIONAndIgnoresSimilarKeys()
     {
         // The real layout of a Temurin 17 release file, CRLF and all; JAVA_VERSION_DATE must not be mistaken for it.
         const string release = "IMPLEMENTOR=\"Eclipse Adoptium\"\r\nJAVA_RUNTIME_VERSION=\"17.0.9+9\"\r\n" +
@@ -70,7 +70,7 @@ public class JavaRuntimeVersionTests
     }
 
     [Fact]
-    public void Detect_looks_beside_bin_then_one_level_up_for_a_jdk8_jre()
+    public void DetectLooksBesideBinThenOneLevelUpForAJdk8Jre()
     {
         var read = new List<string>();
         string? Reader(string path)
@@ -84,7 +84,7 @@ public class JavaRuntimeVersionTests
     }
 
     [Fact]
-    public void Detect_is_null_when_nothing_can_be_read()
+    public void DetectIsNullWhenNothingCanBeRead()
     {
         JavaRuntimeVersion.Detect(@"C:\nowhere\bin\java.exe", _ => null).Should().BeNull();
         JavaRuntimeVersion.Detect(@"C:\nowhere\bin\java.exe", _ => "garbage").Should().BeNull();
@@ -96,7 +96,7 @@ public class JavaRuntimeVersionTests
     }
 
     [Fact]
-    public void Detect_reads_a_real_release_file_and_tolerates_a_missing_one()
+    public void DetectReadsARealReleaseFileAndToleratesAMissingOne()
     {
         var home = Path.Combine(Path.GetTempPath(), "JAS_Jdk_" + Guid.NewGuid().ToString("N")[..8]);
         var bin = Path.Combine(home, "bin");

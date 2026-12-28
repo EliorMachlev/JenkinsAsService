@@ -15,7 +15,7 @@ public class CertificateThumbprintValidatorTests
     [InlineData(null, "")]
     [InlineData("", "")]
     [InlineData("   ", "")]
-    public void Normalize_strips_separators_and_uppercases(string? input, string expected)
+    public void NormalizeStripsSeparatorsAndUppercases(string? input, string expected)
     {
         CertificateThumbprintValidator.Normalize(input).Should().Be(expected);
     }
@@ -30,7 +30,7 @@ public class CertificateThumbprintValidatorTests
     [InlineData("01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef")]
     [InlineData("01 23 45 67 89 AB CD EF 01-23-45-67-89-AB-CD-EF 0123456789ABCDEF 0123456789ABCDEF")]
     [InlineData("\u200E" + Sha256)] // the invisible mark a copy from the certificate dialog carries
-    public void An_empty_or_sha256_thumbprint_is_valid(string? thumbprint)
+    public void AnEmptyOrSha256ThumbprintIsValid(string? thumbprint)
     {
         CertificateThumbprintValidator.IsValid(thumbprint).Should().BeTrue();
     }
@@ -43,13 +43,13 @@ public class CertificateThumbprintValidatorTests
     [InlineData("O123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF")] // letter O for zero
     [InlineData(":")]
     [InlineData("sha256:" + Sha256)]
-    public void Anything_else_is_invalid(string thumbprint)
+    public void AnythingElseIsInvalid(string thumbprint)
     {
         CertificateThumbprintValidator.IsValid(thumbprint).Should().BeFalse();
     }
 
     [Fact]
-    public void A_malformed_thumbprint_fails_startup_naming_the_setting_not_the_value()
+    public void AMalformedThumbprintFailsStartupNamingTheSettingNotTheValue()
     {
         var settings = TestSettings.Valid();
         settings.ControllerCertThumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
@@ -62,7 +62,7 @@ public class CertificateThumbprintValidatorTests
     }
 
     [Fact]
-    public void A_sha256_thumbprint_passes_startup_validation()
+    public void ASha256ThumbprintPassesStartupValidation()
     {
         var settings = TestSettings.Valid();
         settings.ControllerCertThumbprint = Sha256.ToLowerInvariant();
@@ -71,7 +71,7 @@ public class CertificateThumbprintValidatorTests
     }
 
     [Fact]
-    public void Matches_returns_true_for_correct_sha256_thumbprint()
+    public void MatchesReturnsTrueForCorrectSha256Thumbprint()
     {
         using var cert = TestCertificates.SelfSigned("jenkins-test");
         var thumbprint = cert.GetCertHashString(HashAlgorithmName.SHA256);
@@ -80,7 +80,7 @@ public class CertificateThumbprintValidatorTests
     }
 
     [Fact]
-    public void Matches_is_case_and_separator_insensitive()
+    public void MatchesIsCaseAndSeparatorInsensitive()
     {
         using var cert = TestCertificates.SelfSigned("jenkins-test");
         var thumbprint = cert.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant();
@@ -91,7 +91,7 @@ public class CertificateThumbprintValidatorTests
     }
 
     [Fact]
-    public void Matches_returns_false_for_wrong_thumbprint()
+    public void MatchesReturnsFalseForWrongThumbprint()
     {
         using var cert = TestCertificates.SelfSigned("jenkins-test");
 
@@ -99,13 +99,13 @@ public class CertificateThumbprintValidatorTests
     }
 
     [Fact]
-    public void Matches_returns_false_for_null_certificate()
+    public void MatchesReturnsFalseForNullCertificate()
     {
         CertificateThumbprintValidator.Matches(null, "ABCDEF").Should().BeFalse();
     }
 
     [Fact]
-    public void Matches_returns_false_when_expected_is_empty()
+    public void MatchesReturnsFalseWhenExpectedIsEmpty()
     {
         using var cert = TestCertificates.SelfSigned("jenkins-test");
 

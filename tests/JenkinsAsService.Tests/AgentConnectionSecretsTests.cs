@@ -11,7 +11,7 @@ public class AgentConnectionSecretsTests
     public AgentConnectionSecretsTests() => _resolver.Resolve(Arg.Any<ServiceSettings>()).Returns("agent-secret-value");
 
     [Fact]
-    public void Without_user_names_or_headers_only_the_agent_secret_is_resolved()
+    public void WithoutUserNamesOrHeadersOnlyTheAgentSecretIsResolved()
     {
         var secrets = AgentConnectionSecrets.Resolve(new ServiceSettings(), _resolver);
 
@@ -25,7 +25,7 @@ public class AgentConnectionSecretsTests
     }
 
     [Fact]
-    public void Every_secret_and_each_credential_pair_is_redacted()
+    public void EverySecretAndEachCredentialPairIsRedacted()
     {
         var settings = new ServiceSettings();
         settings.Proxy.Username = "pxuser";
@@ -53,7 +53,7 @@ public class AgentConnectionSecretsTests
     [InlineData(nameof(ProtectedSetting.ProxyPassword), "badévalue")]
     [InlineData(nameof(ProtectedSetting.HttpPassword), "bad\nvalue")]
     [InlineData(nameof(ProtectedSetting.WebSocketHeaders), "no-equals-sign-in-bad-value")]
-    public void An_unusable_decrypted_value_is_refused_without_echoing_it(string settingName, string value)
+    public void AnUnusableDecryptedValueIsRefusedWithoutEchoingIt(string settingName, string value)
     {
         var setting = (ProtectedSetting)typeof(ProtectedSetting).GetProperty(settingName)!.GetValue(null)!;
         var settings = new ServiceSettings();

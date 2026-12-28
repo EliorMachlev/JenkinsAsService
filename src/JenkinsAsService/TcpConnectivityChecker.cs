@@ -21,7 +21,7 @@ public sealed class TcpConnectivityChecker : IConnectivityChecker
     /// </summary>
     public async Task Check(string host, int port, int timeoutMs, CancellationToken ct)
     {
-        _logger.LogDebug("Testing TCP connectivity to {Host}:{Port} (timeout {Timeout}ms per address)", host, port, timeoutMs);
+        _logger.TestingConnectivity(host, port, timeoutMs);
 
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         IPAddress[] addresses;
@@ -56,8 +56,7 @@ public sealed class TcpConnectivityChecker : IConnectivityChecker
         }
 
         stopwatch.Stop();
-        _logger.LogInformation("Jenkins reachable at {Host}:{Port} ({LatencyMs}ms)",
-            host, port, stopwatch.ElapsedMilliseconds);
+        _logger.JenkinsReachable(host, port, stopwatch.ElapsedMilliseconds);
     }
 
     /// <summary>Why no address answered; <see cref="TimedOut"/> when every attempt ran out of time.</summary>
@@ -108,11 +107,11 @@ public sealed class TcpConnectivityChecker : IConnectivityChecker
     {
         if (timedOutAfterMs is { } timeout)
         {
-            _logger.LogWarning("Connectivity test to {Host}:{Port} timed out after {Timeout}ms", host, port, timeout);
+            _logger.ConnectivityTimedOut(host, port, timeout);
             return new InvalidOperationException($"Cannot reach Jenkins at '{host}' on port {port} (timed out after {timeout}ms)");
         }
 
-        _logger.LogWarning("Connectivity test to {Host}:{Port} failed: {Reason}", host, port, reason);
+        _logger.ConnectivityFailed(host, port, reason);
         return new InvalidOperationException($"Cannot reach Jenkins at '{host}' on port {port}: {reason}");
     }
 }

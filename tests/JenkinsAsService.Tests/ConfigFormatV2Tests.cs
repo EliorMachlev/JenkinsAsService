@@ -23,7 +23,7 @@ public class ConfigFormatV2Tests
     [InlineData("1d", 86_400_000)]
     [InlineData(" 10M ", 600_000)]
     [InlineData("0", 0)]
-    public void A_duration_is_a_whole_number_with_a_unit(string text, long milliseconds)
+    public void ADurationIsAWholeNumberWithAUnit(string text, long milliseconds)
     {
         Duration.TryParse(text, out var duration).Should().BeTrue();
         duration.TotalMilliseconds.Should().Be(milliseconds);
@@ -38,7 +38,7 @@ public class ConfigFormatV2Tests
     [InlineData("")]
     [InlineData(null)]
     [InlineData("999999999999d")]
-    public void A_duration_without_a_unit_or_out_of_range_is_refused(string? text) =>
+    public void ADurationWithoutAUnitOrOutOfRangeIsRefused(string? text) =>
         Duration.TryParse(text, out _).Should().BeFalse();
 
     [Theory]
@@ -47,7 +47,7 @@ public class ConfigFormatV2Tests
     [InlineData(1_500, "1500ms")]
     [InlineData(86_400_000, "1d")]
     [InlineData(0, "0")]
-    public void A_duration_is_written_in_its_shortest_exact_form(long milliseconds, string text) =>
+    public void ADurationIsWrittenInItsShortestExactForm(long milliseconds, string text) =>
         Duration.FromMilliseconds(milliseconds).ToString().Should().Be(text);
 
     [Theory]
@@ -59,7 +59,7 @@ public class ConfigFormatV2Tests
     [InlineData("plain:env:not-a-name", SecretMode.Unprotected, DpapiScope.Machine, "env:not-a-name")]
     [InlineData("bare-secret", SecretMode.Unprotected, DpapiScope.Machine, "bare-secret")]
     [InlineData("", SecretMode.Unprotected, DpapiScope.Machine, "")]
-    public void A_stored_secret_says_how_it_is_protected(string stored, SecretMode mode, DpapiScope scope, string payload)
+    public void AStoredSecretSaysHowItIsProtected(string stored, SecretMode mode, DpapiScope scope, string payload)
     {
         var reference = SecretReference.Parse(stored);
 
@@ -70,18 +70,18 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void Plaintext_that_looks_like_a_scheme_is_kept_from_being_read_as_one()
+    public void PlaintextThatLooksLikeASchemeIsKeptFromBeingReadAsOne()
     {
         SecretReference.Format(SecretMode.Unprotected, DpapiScope.Machine, "tpm:x").Should().Be("plain:tpm:x");
         SecretReference.Format(SecretMode.Unprotected, DpapiScope.Machine, "x").Should().Be("x");
     }
 
     [Fact]
-    public void A_secret_reference_never_prints_its_payload() =>
+    public void ASecretReferenceNeverPrintsItsPayload() =>
         SecretReference.Parse("plain:SENTINEL").ToString().Should().NotContain("SENTINEL");
 
     [Fact]
-    public void Null_and_missing_keys_flatten_to_nothing_so_the_release_default_applies()
+    public void NullAndMissingKeysFlattenToNothingSoTheReleaseDefaultApplies()
     {
         var root = JenkinsConfigFile.Parse("""
             { "$schema": "x", "Version": 2, "Url": "https://j:8443", "Secret": null,
@@ -98,7 +98,7 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void A_key_set_twice_in_another_case_is_refused()
+    public void AKeySetTwiceInAnotherCaseIsRefused()
     {
         var root = JenkinsConfigFile.Parse("""{ "Version": 2, "Proxy": { "Url": "a:1", "url": "b:2" } }""", out _);
 
@@ -108,11 +108,11 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void A_file_that_is_not_an_object_is_refused() =>
+    public void AFileThatIsNotAnObjectIsRefused() =>
         ((Action)(() => JenkinsConfigFile.Parse("[]", out _))).Should().Throw<JsonException>();
 
     [Fact]
-    public void Release_defaults_are_removed_and_opt_outs_kept()
+    public void ReleaseDefaultsAreRemovedAndOptOutsKept()
     {
         var root = JsonNode.Parse("""
             { "Version": 2, "Proxy": { "ForAgent": true, "PassCredentials": false },
@@ -129,7 +129,7 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void A_version_1_file_is_upgraded_to_the_version_2_layout()
+    public void AVersion1FileIsUpgradedToTheVersion2Layout()
     {
         var root = JenkinsConfigFile.Parse("""
             { "Jenkins": {
@@ -164,7 +164,7 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void A_version_1_file_whose_secret_mode_names_none_is_refused_rather_than_guessed()
+    public void AVersion1FileWhoseSecretModeNamesNoneIsRefusedRatherThanGuessed()
     {
         var act = () => JenkinsConfigFile.Parse("""{"Jenkins":{"Secret":{"Value":"AQAA","Mode":"Dpapy"}}}""", out _);
 
@@ -172,7 +172,7 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void A_version_2_file_is_not_taken_for_version_1() =>
+    public void AVersion2FileIsNotTakenForVersion1() =>
         ConfigFormatUpgrade.IsVersion1(JsonNode.Parse("""{"Version":2,"Jenkins":{}}""")!.AsObject()).Should().BeFalse();
 
     [Theory]
@@ -181,7 +181,7 @@ public class ConfigFormatV2Tests
     [InlineData("""{"Version":1,"Jenkins":{"Connection":{"Url":"https://ci:8443"}}}""", "*declares format version 1*")]
     [InlineData("""{"Version":"two"}""", "*Version that is not a number*")]
     [InlineData("""{"Version":2.5}""", "*Version that is not a number*")]
-    public void A_file_declaring_a_format_this_release_does_not_read_is_refused(string json, string message)
+    public void AFileDeclaringAFormatThisReleaseDoesNotReadIsRefused(string json, string message)
     {
         var act = () => JenkinsConfigFile.Parse(json, out _);
 
@@ -195,7 +195,7 @@ public class ConfigFormatV2Tests
     [InlineData("""{"Url":"https://ci:8443"}""", false)]
     [InlineData("""{"Version":null,"Jenkins":{"Connection":{"Url":"https://ci:8443"}}}""", true)]
     [InlineData("""{"Jenkins":{"Connection":{"Url":"https://ci:8443"}}}""", true)]
-    public void Version_2_files_and_files_declaring_none_are_read(string json, bool upgraded)
+    public void Version2FilesAndFilesDeclaringNoneAreRead(string json, bool upgraded)
     {
         var root = JenkinsConfigFile.Parse(json, out var wasUpgraded);
 
@@ -209,7 +209,7 @@ public class ConfigFormatV2Tests
             .Build().GetSection(ConfigKeys.Section));
 
     [Fact]
-    public void A_key_no_setting_has_is_reported_at_its_full_path()
+    public void AKeyNoSettingHasIsReportedAtItsFullPath()
     {
         UnknownKeysIn("""
             {"$schema":"x","Version":2,"Urll":"https://ci","Proxy":{"Ur1":"http://p:3128"},"Url":{"Host":"ci"},
@@ -221,7 +221,7 @@ public class ConfigFormatV2Tests
         new ConfigurationBuilder().AddInMemoryCollection(values).Build().GetSection(ConfigKeys.Section);
 
     [Fact]
-    public void A_version_1_key_outside_the_file_is_warned_about_with_its_new_key_not_refused()
+    public void AVersion1KeyOutsideTheFileIsWarnedAboutWithItsNewKeyNotRefused()
     {
         // As a Jenkins__ variable reaches the configuration: the MSI upgrade rewrites the file only (#190).
         var file = new Dictionary<string, string?> { ["Jenkins:Version"] = "2", ["Jenkins:Url"] = "https://ci" };
@@ -245,7 +245,7 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void A_version_1_key_in_the_file_is_still_refused()
+    public void AVersion1KeyInTheFileIsStillRefused()
     {
         var file = new Dictionary<string, string?> { ["Jenkins:Connection:Proxy"] = "http://proxy:3128" };
 
@@ -262,11 +262,11 @@ public class ConfigFormatV2Tests
     [InlineData("Remoting:SocketTimeoutMs", "Remoting:SocketTimeout")]
     [InlineData("Proxy:Ur1", null)]
     [InlineData("Connection:Nope", null)]
-    public void Version1Target_follows_the_upgrade(string key, string? target) =>
+    public void Version1TargetFollowsTheUpgrade(string key, string? target) =>
         ConfigFormatUpgrade.Version1Target(key).Should().Be(target);
 
     [Fact]
-    public void Every_setting_of_the_release_is_a_known_key()
+    public void EverySettingOfTheReleaseIsAKnownKey()
     {
         UnknownKeysIn(ConfigSchema.Serialize(new ServiceSettings()).ToJsonString()).Should().BeEmpty();
         UnknownKeysIn("""
@@ -277,7 +277,7 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void The_provider_reports_an_unread_format_as_a_parse_error()
+    public void TheProviderReportsAnUnreadFormatAsAParseError()
     {
         // Program catches the provider's InvalidDataException around this FormatException and fails the start with it.
         var act = () => new JenkinsConfigProvider(new JenkinsConfigSource())
@@ -287,7 +287,7 @@ public class ConfigFormatV2Tests
     }
 
     [Fact]
-    public void A_file_that_cannot_be_read_fails_the_build_as_the_type_Program_catches()
+    public void AFileThatCannotBeReadFailsTheBuildAsTheTypeProgramCatches()
     {
         // Program's boot read catches InvalidDataException (the file provider's wrapper) and logs its inner message.
         var dir = Directory.CreateTempSubdirectory("jas-v2-").FullName;
@@ -314,7 +314,7 @@ public class ConfigFormatV2Tests
     [InlineData("off", null, null)]
     [InlineData("windows-root", null, "Windows-ROOT")]
     [InlineData("PKCS12", null, "PKCS12")]
-    public void The_trust_store_type_defaults_by_whether_a_CA_certificate_is_set(string? type, string? ca, string? effective)
+    public void TheTrustStoreTypeDefaultsByWhetherACACertificateIsSet(string? type, string? ca, string? effective)
     {
         var settings = new ServiceSettings { CaCertificate = ca ?? "" };
         settings.TrustStore.Type = type;
@@ -326,6 +326,6 @@ public class ConfigFormatV2Tests
     [Theory]
     [InlineData("JKS-ish")]
     [InlineData("true")]
-    public void An_unknown_trust_store_type_is_refused(string type) =>
+    public void AnUnknownTrustStoreTypeIsRefused(string type) =>
         TrustStoreSettings.IsValidType(type).Should().BeFalse();
 }

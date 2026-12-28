@@ -15,7 +15,7 @@ public class TcpConnectivityCheckerTests
     private static Task Hang(CancellationToken ct) => Task.Delay(Timeout.Infinite, ct);
 
     [Fact]
-    public async Task An_address_that_never_answers_does_not_use_up_the_next_ones_time()
+    public async Task AnAddressThatNeverAnswersDoesNotUseUpTheNextOnesTime()
     {
         var tried = new List<IPAddress>();
         var failure = await TcpConnectivityChecker.ConnectToAny([First, Second], 8443, 200, (endpoint, ct) =>
@@ -29,7 +29,7 @@ public class TcpConnectivityCheckerTests
     }
 
     [Fact]
-    public async Task Every_address_timing_out_is_reported_as_a_timeout()
+    public async Task EveryAddressTimingOutIsReportedAsATimeout()
     {
         var failure = await TcpConnectivityChecker.ConnectToAny([First, Second], 8443, 50,
             (_, ct) => Hang(ct), CancellationToken.None);
@@ -38,7 +38,7 @@ public class TcpConnectivityCheckerTests
     }
 
     [Fact]
-    public async Task A_refusal_is_reported_over_a_timeout()
+    public async Task ARefusalIsReportedOverATimeout()
     {
         var refusal = new SocketException((int)SocketError.ConnectionRefused);
         var failure = await TcpConnectivityChecker.ConnectToAny([First, Second], 8443, 50,
@@ -49,7 +49,7 @@ public class TcpConnectivityCheckerTests
     }
 
     [Fact]
-    public async Task The_first_address_that_answers_ends_the_search()
+    public async Task TheFirstAddressThatAnswersEndsTheSearch()
     {
         var tried = new List<IPAddress>();
         var failure = await TcpConnectivityChecker.ConnectToAny([First, Second], 8443, 200, (endpoint, _) =>
@@ -63,7 +63,7 @@ public class TcpConnectivityCheckerTests
     }
 
     [Fact]
-    public async Task A_stop_is_not_mistaken_for_a_timeout()
+    public async Task AStopIsNotMistakenForATimeout()
     {
         using var stop = new CancellationTokenSource(50);
 
@@ -74,7 +74,7 @@ public class TcpConnectivityCheckerTests
     }
 
     [Fact]
-    public async Task A_listening_loopback_port_is_reachable()
+    public async Task AListeningLoopbackPortIsReachable()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -94,7 +94,7 @@ public class TcpConnectivityCheckerTests
     }
 
     [Fact]
-    public async Task A_closed_loopback_port_is_unreachable_naming_the_host_and_port()
+    public async Task AClosedLoopbackPortIsUnreachableNamingTheHostAndPort()
     {
         var port = TestVerifiers.ClosedLoopbackPort();
         var checker = new TcpConnectivityChecker(NullLogger<TcpConnectivityChecker>.Instance);

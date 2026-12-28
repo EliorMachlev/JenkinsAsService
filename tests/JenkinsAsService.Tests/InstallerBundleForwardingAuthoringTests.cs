@@ -37,7 +37,7 @@ public class InstallerBundleForwardingAuthoringTests
         InstallerFiles.SelectMany(f => RepoFiles.Installer(f).Descendants(Wix + element));
 
     [Fact]
-    public void Every_secure_property_is_forwarded_by_the_bundle()
+    public void EverySecurePropertyIsForwardedByTheBundle()
     {
         var forwarded = Forwarded("JasForwardedSettings").Concat(Forwarded("JasForwardedSecrets")).ToHashSet();
         var secure = All("Property").Where(p => (string?)p.Attribute("Secure") == "yes").Select(p => Id(p)!)
@@ -48,7 +48,7 @@ public class InstallerBundleForwardingAuthoringTests
     }
 
     [Fact]
-    public void Every_hidden_property_and_only_those_is_forwarded_as_a_secret()
+    public void EveryHiddenPropertyAndOnlyThoseIsForwardedAsASecret()
     {
         // A Hidden property forwarded as a plain setting would be written to the bundle log and its registry-backed
         // variable store; JENKINS_SSH_KEY (#113) is a public key, but is handled as a secret like the rest.
@@ -60,7 +60,7 @@ public class InstallerBundleForwardingAuthoringTests
     }
 
     [Fact]
-    public void Every_forwarded_name_is_an_installer_property_or_folder()
+    public void EveryForwardedNameIsAnInstallerPropertyOrFolder()
     {
         var known = All("Property").Concat(All("Directory")).Select(Id).ToHashSet();
 
@@ -69,7 +69,7 @@ public class InstallerBundleForwardingAuthoringTests
     }
 
     [Fact]
-    public void Every_forwarded_setting_keeps_its_default_when_it_arrives_empty()
+    public void EveryForwardedSettingKeepsItsDefaultWhenItArrivesEmpty()
     {
         var properties = Package().Descendants(Wix + "Property").ToDictionary(p => Id(p)!);
         var restores = Package().Descendants(Wix + "SetProperty").Where(s => (string?)s.Attribute("Action") is null)
@@ -95,7 +95,7 @@ public class InstallerBundleForwardingAuthoringTests
     [Theory]
     [InlineData("JENKINS_VIA_FILE")]
     [InlineData("JENKINS_SANITIZE_ENV")]
-    public void A_default_on_protection_forwarded_empty_takes_the_release_default(string name)
+    public void ADefaultOnProtectionForwardedEmptyTakesTheReleaseDefault(string name)
     {
         var restore = Package().Descendants(Wix + "SetProperty").Single(s => Id(s) == name);
         var props = new Dictionary<string, string?> { [name] = "" };
@@ -117,7 +117,7 @@ public class InstallerBundleForwardingAuthoringTests
     [Theory]
     [InlineData("JENKINS_VIA_FILE")]
     [InlineData("JENKINS_SANITIZE_ENV")]
-    public void A_default_on_protection_is_not_a_checkbox_property(string name)
+    public void ADefaultOnProtectionIsNotACheckboxProperty(string name)
     {
         Dialogs().Descendants(Wix + "Control").Where(c => (string?)c.Attribute("Type") == "CheckBox")
             .Should().NotContain(c => (string?)c.Attribute("Property") == name,
@@ -125,7 +125,7 @@ public class InstallerBundleForwardingAuthoringTests
     }
 
     [Fact]
-    public void Each_protection_is_a_default_on_off_list()
+    public void EachProtectionIsADefaultOnOffList()
     {
         foreach (var (dialog, choice, _) in Choices)
         {
@@ -143,7 +143,7 @@ public class InstallerBundleForwardingAuthoringTests
     [InlineData("TRUE", "On")]
     [InlineData("false", "Off")]
     [InlineData("False", "Off")]
-    public void The_lists_start_from_the_incoming_property(string? incoming, string shown)
+    public void TheListsStartFromTheIncomingProperty(string? incoming, string shown)
     {
         foreach (var (_, choice, property) in Choices)
         {
@@ -156,7 +156,7 @@ public class InstallerBundleForwardingAuthoringTests
     [InlineData("Default")]
     [InlineData("On")]
     [InlineData("Off")]
-    public void Next_writes_default_true_or_false_which_update_secret_reads_back(string shown)
+    public void NextWritesDefaultTrueOrFalseWhichUpdateSecretReadsBack(string shown)
     {
         var props = new Dictionary<string, string?>
         {
@@ -183,7 +183,7 @@ public class InstallerBundleForwardingAuthoringTests
     [Theory]
     [InlineData("SecurityOptionsDlg", "JENKINS_VIA_FILE")]
     [InlineData("AdvancedOptionsDlg", "JENKINS_SANITIZE_ENV")]
-    public void Next_writes_the_property_before_it_leaves_the_page(string dialog, string property)
+    public void NextWritesThePropertyBeforeItLeavesThePage(string dialog, string property)
     {
         var publishes = Next(dialog).ToList();
         var leave = publishes.Single(p => (string?)p.Attribute("Event") == "NewDialog");
@@ -196,7 +196,7 @@ public class InstallerBundleForwardingAuthoringTests
     [InlineData("Default", true)]
     [InlineData("On", true)]
     [InlineData("Off", false)]
-    public void The_allowed_env_field_follows_the_sanitize_list(string shown, bool enabled)
+    public void TheAllowedEnvFieldFollowsTheSanitizeList(string shown, bool enabled)
     {
         var page = Dialogs().Descendants(Wix + "Dialog").Single(d => Id(d) == "AdvancedOptionsDlg");
         var props = new Dictionary<string, string?> { ["JAS_SANITIZE_ENV_CHOICE"] = shown };
