@@ -1,5 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Buffers;
+
 namespace JenkinsAsService;
 
 /// <summary>
@@ -279,11 +281,12 @@ internal static class ServiceSettingsValidator
     // The characters Jenkins refuses in a node name (Jenkins.checkGoodName). '@' also matters to remoting itself:
     // a -name argument starting with it is read as a file of arguments.
     private const string AgentNameForbidden = "?*/\\%!@#$^&|<>[]:;";
+    private static readonly SearchValues<char> AgentNameForbiddenChars = SearchValues.Create(AgentNameForbidden);
 
     /// <summary>Whether <paramref name="name"/> is empty (the computer name is used) or a name Jenkins accepts.</summary>
     internal static bool IsValidAgentName(string? name) =>
         string.IsNullOrWhiteSpace(name)
-        || (name.Trim().AsSpan().IndexOfAny(AgentNameForbidden) < 0 && !name.Any(char.IsControl));
+        || (!name.AsSpan().Trim().ContainsAny(AgentNameForbiddenChars) && !name.Any(char.IsControl));
 
     // Remoting:LogFile and Remoting:LoggingConfig (#125): file paths, with the agent folders' path rule.
     private static void ValidateAgentLogging(ServiceSettings agent)

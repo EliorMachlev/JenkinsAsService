@@ -9,3 +9,12 @@ trim_trailing_whitespace = true
 [*.cs]
 indent_style = space
 indent_size = 4
+
+# Rules of the recommended analyzer set that the service passes (#210). The whole set replaces this list once logging
+# passes it too (#211).
+[src/JenkinsAsService/**.cs]
+dotnet_diagnostic.CA1305.severity = warning
+dotnet_diagnostic.CA1826.severity = warning
+dotnet_diagnostic.CA1859.severity = warning
+dotnet_diagnostic.CA1863.severity = warning
+dotnet_diagnostic.CA1870.severity = warning

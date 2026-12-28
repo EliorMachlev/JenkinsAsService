@@ -256,7 +256,7 @@ internal static class AgentPidFile
     // process. Null only when no process has the PID. One that runs but cannot be opened that way is returned not
     // held: its identity may still read (StartTime opens its own query-only handle) and its image name always does
     // (from the system's process list), which tells a reused PID from the agent; it is never killed.
-    private static ILeftoverProcess? Open(int id)
+    private static SystemLeftoverProcess? Open(int id)
     {
         Process process;
         try
