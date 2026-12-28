@@ -172,6 +172,7 @@
         </ul>
       </li>
       <li><strong>Tool:</strong> <a href="https://github.com/github/codeql-action">github/codeql-action</a></li>
+      <li><strong>Pull requests:</strong> the PR&rsquo;s head commit is scanned and the results are attached to it, as with <a href="#semgrep">Semgrep</a></li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code> or <code>Preview</code>, weekly schedule (Tuesdays 16:35 UTC), <code>workflow_dispatch</code></li>
       <li><strong>Output:</strong> SARIF uploaded to GitHub Security &rarr; Code scanning results (one entry per language)</li>
     </ul>
@@ -181,7 +182,7 @@
       <li><strong>Purpose:</strong> Static analysis of PowerShell code (full ruleset)</li>
       <li><strong>Implementation:</strong> Direct <code>pwsh</code> <code>run:</code> step &mdash; no action wrapper, no external modules. <code>PSScriptAnalyzer</code> is pre-installed on the <code>ubuntu-24.04</code> runner; SARIF 2.1.0 output is serialised inline in PowerShell using <code>ConvertTo-Json</code> and written to <code>results.sarif</code>, then uploaded via <code>github/codeql-action/upload-sarif</code>.</li>
       <li><strong>Trigger:</strong> Push/PR to <code>main</code> or <code>Preview</code>, Sundays at 23:23 UTC, <code>workflow_dispatch</code> (manual)</li>
-      <li><strong>Output:</strong> SARIF uploaded to GitHub Security &rarr; Code scanning results (category: <code>psscriptanalyzer</code>)</li>
+      <li><strong>Output:</strong> SARIF uploaded to GitHub Security &rarr; Code scanning results (category: <code>psscriptanalyzer</code>), on a PR&rsquo;s head commit</li>
       <li><strong>Note:</strong> Replaces the unmaintained <code>microsoft/action-psscriptanalyzer</code> (last updated 2023; Microsoft&rsquo;s <code>ConvertToSARIF</code> repo archived June 2026). No PSGallery dependency required.</li>
     </ul>
 
@@ -237,7 +238,7 @@
       <li><strong>Trigger:</strong> Push/PR to <code>main</code> or <code>Preview</code>, weekly schedule (Saturdays 23:28 UTC), <code>workflow_dispatch</code></li>
       <li><strong>Tool:</strong> <a href="https://github.com/aquasecurity/trivy-action">aquasecurity/trivy-action</a></li>
       <li><strong>Databases:</strong> NVD + GitHub Advisory + OSV</li>
-      <li><strong>Output:</strong> SARIF uploaded to GitHub Security tab</li>
+      <li><strong>Output:</strong> SARIF uploaded to GitHub Security tab, on a PR&rsquo;s head commit</li>
       <li><strong>Pattern:</strong> Calls <code>trivy-reusable.yml</code> via <code>uses: ./.github/workflows/trivy-reusable.yml</code></li>
       <li><strong>Filename:</strong> the workflow is still called <code>osv-scanner.yml</code> for history &mdash; it declares <code>name: Trivy</code> and runs Trivy, which covers the OSV database among others. Nothing invokes the standalone OSV-Scanner.</li>
     </ul>
@@ -272,7 +273,7 @@
     <ul>
       <li><strong>Purpose:</strong> security audit of the workflows and local actions: template injection, over-broad permissions, credentials a checkout leaves behind, cache poisoning, unpinned or impostor actions, actions with known vulnerabilities</li>
       <li><strong>Tool:</strong> <a href="https://github.com/zizmorcore/zizmor">zizmor</a>, installed with <code>pip install --require-hashes -r .github/zizmor/requirements.txt</code>; runs online with the job&rsquo;s read token, which the impostor-commit and known-vulnerable-actions audits need</li>
-      <li><strong>Trigger:</strong> Push to <code>main</code>, <code>Preview</code> or PR (every PR runs it; the job skips on others) touching <code>.github/workflows</code>, <code>.github/actions</code> or <code>.github/zizmor</code>; Mondays at 07:20 UTC; <code>workflow_dispatch</code></li>
+      <li><strong>Trigger:</strong> Every PR to <code>main</code> or <code>Preview</code>, whatever it changes (the branch rulesets wait for its code-scanning results); push to <code>main</code> or <code>Preview</code> touching <code>.github/workflows</code>, <code>.github/actions</code>, <code>.github/zizmor</code> or <code>.github/python-version</code>; Mondays at 07:20 UTC; <code>workflow_dispatch</code></li>
       <li><strong>Output:</strong> every finding goes to code scanning (category <code>zizmor</code>, on the PR&rsquo;s head commit); zizmor runs with <code>--persona=auditor</code>, and any finding, of any severity or confidence, fails the job unless <a href="https://github.com/EliorMachlev/JenkinsAsService/blob/main/EXCEPTIONS.md"><code>EXCEPTIONS.md</code></a> lists it</li>
     </ul>
 
