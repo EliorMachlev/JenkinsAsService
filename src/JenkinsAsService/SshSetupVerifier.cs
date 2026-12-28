@@ -73,16 +73,7 @@ internal static class SshSetupVerifier
                     + "sets it.");
         }
 
-        if (effective is null && !host.RunsAsSystem && NeedsSystemToResolveGroups(effectiveError))
-        {
-            // Measured on a GitHub windows-latest runner: an elevated administrator gets "ga_init, unable to resolve
-            // user", while the same command run by the MSI as SYSTEM passes. A hand re-run (key rotation) is not a
-            // failed setup for that; the block was already checked with sshd -t.
-            log($"Warning: sshd -T could not resolve the groups of {options.Account.MatchPattern} for sshd_config's Match Group "
-                + "lines, which needs SYSTEM (an S4U logon), so the effective-config check was skipped. The installer runs it "
-                + $"as SYSTEM. ({effectiveError})");
-        }
-        else if (effective is null)
+        if (effective is null)
         {
             Fail($"sshd -T could not show the effective config for {options.Account.MatchPattern}: {effectiveError}");
         }

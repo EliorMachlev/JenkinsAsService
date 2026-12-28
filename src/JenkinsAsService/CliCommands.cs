@@ -30,6 +30,7 @@ internal static class CliCommands
             [ServiceSnapshotCommand.Name] = args => ServiceSnapshotCommand.Run(args),
             [SetupSshCommand.Name] = SetupSshCommand.Run,
             [RemoveSshCommand.Name] = RemoveSshCommand.Run,
+            [SshdConfigReportCommand.Name] = SshdConfigReportCommand.Run,
         };
 
     /// <summary>

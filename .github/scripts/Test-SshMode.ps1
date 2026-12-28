@@ -486,8 +486,14 @@ Assert-That ($rerun.Output -match 'sshd answers on .*: SSH-2\.0-') "verification
 Assert-That ($rerun.Output.Contains("java.exe found: $javaExe")) 'verification finds java.exe'
 Assert-That ($rerun.Output -match 'SSH agent ready') 'setup-ssh reports the agent ready'
 Assert-That ($rerun.Output -notmatch '(?m)^Error:') 'no check failed'
-# This run is an elevated administrator, not SYSTEM: sshd -T cannot resolve the account's groups here.
-Assert-That ($rerun.Output -match 'Warning: sshd -T could not resolve the groups of jenkins') 'outside SYSTEM the effective-config check is a warning'
+# This run is an elevated administrator, not SYSTEM: sshd -T cannot resolve the account's groups here, so setup-ssh runs
+# it as SYSTEM through a task of its own, which must be gone afterwards.
+Assert-That ($rerun.Output -match 'running it through a one-time scheduled task') 'outside SYSTEM the effective-config check runs as SYSTEM'
+Assert-That ($rerun.Output -notmatch 'sshd -T could not') 'the effective-config check passed'
+$leftTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'JenkinsAsService sshd check*' })
+Assert-That ($leftTasks.Count -eq 0) "setup-ssh leaves no scheduled task behind ($($leftTasks.TaskName -join ', '))"
+$badPipe = Invoke-Tool -FilePath $exe -Arguments @('sshd-config-report', '--pipe', 'other', '--user', $account)
+Assert-That ($badPipe.ExitCode -eq 1) "sshd-config-report refuses a pipe that is not setup-ssh's (exit $($badPipe.ExitCode))"
 
 $badJava = Invoke-Tool -FilePath $exe -Arguments @('setup-ssh', '--key-file', $publicKeyFile, '--shell', 'keep', '--java-path', $env:SystemRoot)
 Assert-That ($badJava.ExitCode -eq 1) "setup-ssh fails for a --java-path without java.exe (exit $($badJava.ExitCode))"

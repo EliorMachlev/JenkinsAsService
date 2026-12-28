@@ -1593,17 +1593,45 @@ public sealed class SshSetupTests
     private const string GroupLookupError = "exit code 255. ga_init, unable to resolve user jenkins";
 
     [Fact]
-    public void AGroupLookupFailureOutsideSYSTEMIsAWarningAndTheOtherChecksStillRun()
+    public void AGroupLookupFailureOutsideSYSTEMRunsTheCheckAsSYSTEM()
     {
         var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = false };
         var log = new List<string>();
 
         SshSetup.Apply(Verified(), host, log.Add).Should().BeTrue();
 
-        log.Should().Contain(l => l.StartsWith("Warning: sshd -T could not resolve the groups of jenkins", StringComparison.Ordinal)
-            && l.Contains("ga_init", StringComparison.Ordinal));
-        log.Should().NotContain(l => l.StartsWith("Error:", StringComparison.Ordinal));
-        host.Probes.Should().Equal(("127.0.0.1", 22));
+        host.Calls.Should().ContainSingle(c => c == "EffectiveConfigAsSystem jenkins");
+        log.Should().NotContain(l => l.StartsWith("Error:", StringComparison.Ordinal)
+            || l.Contains("sshd -T could not", StringComparison.Ordinal));
+        host.Probes.Should().Equal(("::1", 22));
+    }
+
+    [Fact]
+    public void AProblemFoundByTheCheckRunAsSYSTEMFailsTheSetup()
+    {
+        var host = new FakeSshHost
+        {
+            EffectiveError = GroupLookupError,
+            RunsAsSystem = false,
+            Effective = "port 22\npubkeyauthentication yes\npasswordauthentication yes\nauthenticationmethods any\n"
+                + "authorizedkeysfile .ssh/authorized_keys\n",
+        };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.StartsWith("Error: sshd's effective config for jenkins", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ACheckThatCannotRunAsSYSTEMFailsTheSetup()
+    {
+        var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = false, AsSystemError = "no task." };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain("Error: sshd -T could not show the effective config for jenkins: as SYSTEM: no task.");
     }
 
     [Fact]
@@ -1614,6 +1642,8 @@ public sealed class SshSetupTests
 
         SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
 
+        host.Calls.Should().NotContain(c => c.StartsWith("EffectiveConfigAsSystem", StringComparison.Ordinal));
+
         log.Should().Contain(l => l.Contains("sshd -T could not show the effective config for jenkins: " + GroupLookupError, StringComparison.Ordinal));
     }
 
@@ -1623,6 +1653,8 @@ public sealed class SshSetupTests
         var host = new FakeSshHost { EffectiveError = "exit code 255. bad", RunsAsSystem = false };
 
         SshSetup.Apply(Verified(), host, _ => { }).Should().BeFalse();
+
+        host.Calls.Should().NotContain(c => c.StartsWith("EffectiveConfigAsSystem", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -1987,11 +2019,21 @@ public sealed class SshSetupTests
         public string? EffectiveConfig(string configPath, string user, out string? error)
         {
             error = EffectiveError;
-            if (EffectiveError is not null)
-            {
-                return null;
-            }
+            return EffectiveError is null ? Settings(configPath) : null;
+        }
 
+        /// <summary>Why the check run as SYSTEM fails; null when it answers.</summary>
+        public string? AsSystemError { get; set; }
+
+        public string? EffectiveConfigAsSystem(string user, out string? error)
+        {
+            Calls.Add($"EffectiveConfigAsSystem {user}");
+            error = AsSystemError;
+            return AsSystemError is null ? Settings(System.IO.Path.Join(ConfigDirectory, SshSetup.SshdConfigFileName)) : null;
+        }
+
+        private string Settings(string configPath)
+        {
             if (Effective is not null)
             {
                 return Effective;

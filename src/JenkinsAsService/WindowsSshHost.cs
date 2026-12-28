@@ -220,8 +220,11 @@ internal sealed class WindowsSshHost : ISshHost
         }
     }
 
-    /// <summary>The reason a folder with these attributes and security is not safe to write into, or null.</summary>
-    internal static string? DirectoryProblem(FileAttributes attributes, DirectorySecurity security)
+    /// <summary>
+    /// The reason a folder (or file) with these attributes and security is not safe to write into, or run, as SYSTEM;
+    /// or null.
+    /// </summary>
+    internal static string? DirectoryProblem(FileAttributes attributes, FileSystemSecurity security)
     {
         if (attributes.HasFlag(FileAttributes.ReparsePoint))
         {
@@ -464,6 +467,8 @@ internal sealed class WindowsSshHost : ISshHost
         error = exit == 0 ? null : $"exit code {exit}. {LastLines(output)}";
         return exit == 0 ? output : null;
     }
+
+    public string? EffectiveConfigAsSystem(string user, out string? error) => SshdSystemCheck.Run(user, out error);
 
     public bool RunsAsSystem
     {
