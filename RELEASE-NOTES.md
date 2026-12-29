@@ -10,7 +10,9 @@ left out.
 
 ## Unreleased
 
-## 1.16
+## 1.16.1
+
+1.16 was tagged but never published; this is the first release with these changes.
 
 - **Configuration format version 2 (#190).** `appsettings.json` is now sparse root-level keys
   (`Url`, `Secret`, `Proxy:Url`, ...): a missing or `null` key takes the release default. A version 1
