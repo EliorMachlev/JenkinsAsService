@@ -1131,6 +1131,35 @@ public sealed class SshSetupTests
         }
     }
 
+    // 0x100004 lets users create a folder in a drive's root, and 0x1301bf is Modify.
+    [Theory]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x100004;;;AU)(A;OICIIO;0x1301bf;;;AU)", true, null)]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)", true, null)]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)", false, "S-1-5-11 may write")]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;BU)", true, "S-1-5-32-545 may write")]
+    [InlineData("O:BUD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", false, "owned by S-1-5-32-545")]
+    public void AFolderAboveIsRefusedOnlyWhenSomeoneElseCouldReplaceWhatItHolds(string sddl, bool isRoot, string? problem)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var security = new System.Security.AccessControl.DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm(sddl);
+
+        var found = WindowsSshHost.AncestorProblem(FileAttributes.Directory, security, isRoot);
+
+        if (problem is null)
+        {
+            found.Should().BeNull();
+        }
+        else
+        {
+            found.Should().Contain(problem);
+        }
+    }
+
     [Fact]
     public void TheSshFolderCheckRejectsALink()
     {
@@ -1593,17 +1622,45 @@ public sealed class SshSetupTests
     private const string GroupLookupError = "exit code 255. ga_init, unable to resolve user jenkins";
 
     [Fact]
-    public void AGroupLookupFailureOutsideSYSTEMIsAWarningAndTheOtherChecksStillRun()
+    public void AGroupLookupFailureOutsideSYSTEMRunsTheCheckAsSYSTEM()
     {
         var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = false };
         var log = new List<string>();
 
         SshSetup.Apply(Verified(), host, log.Add).Should().BeTrue();
 
-        log.Should().Contain(l => l.StartsWith("Warning: sshd -T could not resolve the groups of jenkins", StringComparison.Ordinal)
-            && l.Contains("ga_init", StringComparison.Ordinal));
-        log.Should().NotContain(l => l.StartsWith("Error:", StringComparison.Ordinal));
-        host.Probes.Should().Equal(("127.0.0.1", 22));
+        host.Calls.Should().ContainSingle(c => c == "EffectiveConfigAsSystem jenkins");
+        log.Should().NotContain(l => l.StartsWith("Error:", StringComparison.Ordinal)
+            || l.Contains("sshd -T could not", StringComparison.Ordinal));
+        host.Probes.Should().Equal(("::1", 22));
+    }
+
+    [Fact]
+    public void AProblemFoundByTheCheckRunAsSYSTEMFailsTheSetup()
+    {
+        var host = new FakeSshHost
+        {
+            EffectiveError = GroupLookupError,
+            RunsAsSystem = false,
+            Effective = "port 22\npubkeyauthentication yes\npasswordauthentication yes\nauthenticationmethods any\n"
+                + "authorizedkeysfile .ssh/authorized_keys\n",
+        };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain(l => l.StartsWith("Error: sshd's effective config for jenkins", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ACheckThatCannotRunAsSYSTEMFailsTheSetup()
+    {
+        var host = new FakeSshHost { EffectiveError = GroupLookupError, RunsAsSystem = false, AsSystemError = "no task." };
+        var log = new List<string>();
+
+        SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
+
+        log.Should().Contain("Error: sshd -T could not show the effective config for jenkins: as SYSTEM: no task.");
     }
 
     [Fact]
@@ -1614,6 +1671,8 @@ public sealed class SshSetupTests
 
         SshSetup.Apply(Verified(), host, log.Add).Should().BeFalse();
 
+        host.Calls.Should().NotContain(c => c.StartsWith("EffectiveConfigAsSystem", StringComparison.Ordinal));
+
         log.Should().Contain(l => l.Contains("sshd -T could not show the effective config for jenkins: " + GroupLookupError, StringComparison.Ordinal));
     }
 
@@ -1623,6 +1682,8 @@ public sealed class SshSetupTests
         var host = new FakeSshHost { EffectiveError = "exit code 255. bad", RunsAsSystem = false };
 
         SshSetup.Apply(Verified(), host, _ => { }).Should().BeFalse();
+
+        host.Calls.Should().NotContain(c => c.StartsWith("EffectiveConfigAsSystem", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -1987,11 +2048,21 @@ public sealed class SshSetupTests
         public string? EffectiveConfig(string configPath, string user, out string? error)
         {
             error = EffectiveError;
-            if (EffectiveError is not null)
-            {
-                return null;
-            }
+            return EffectiveError is null ? Settings(configPath) : null;
+        }
 
+        /// <summary>Why the check run as SYSTEM fails; null when it answers.</summary>
+        public string? AsSystemError { get; set; }
+
+        public string? EffectiveConfigAsSystem(string user, out string? error)
+        {
+            Calls.Add($"EffectiveConfigAsSystem {user}");
+            error = AsSystemError;
+            return AsSystemError is null ? Settings(System.IO.Path.Join(ConfigDirectory, SshSetup.SshdConfigFileName)) : null;
+        }
+
+        private string Settings(string configPath)
+        {
             if (Effective is not null)
             {
                 return Effective;

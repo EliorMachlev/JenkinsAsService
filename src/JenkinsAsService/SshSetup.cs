@@ -141,8 +141,16 @@ internal static class SshSetup
         }
 
         // The ports from sshd itself where it can say (it follows ListenAddress host:port and Include), so the rule
-        // opens what sshd listens on; sshd_config's global section otherwise (a group lookup only SYSTEM may make).
+        // opens what sshd listens on; sshd_config's global section otherwise.
         var effective = host.EffectiveConfig(configPath, options.Account.MatchPattern, out var effectiveError);
+        if (effective is null && !host.RunsAsSystem && SshSetupVerifier.NeedsSystemToResolveGroups(effectiveError))
+        {
+            // An elevated administrator gets "ga_init, unable to resolve user" where SYSTEM (the installer) does not.
+            log("sshd -T needs SYSTEM to look up the account's groups; running it through a one-time scheduled task.");
+            effective = host.EffectiveConfigAsSystem(options.Account.MatchPattern, out effectiveError);
+            effectiveError = effective is null ? $"as SYSTEM: {effectiveError}" : null;
+        }
+
         var ports = effective is not null && SshEffectiveConfig.Parse(effective).ListenPorts() is { Count: > 0 } listening
             ? listening
             : SshdConfigEditor.ConfiguredPorts(updated);
@@ -988,6 +996,12 @@ internal interface ISshHost
     /// logon as that user, or null with sshd's message in <paramref name="error"/>.
     /// </summary>
     string? EffectiveConfig(string configPath, string user, out string? error);
+
+    /// <summary>
+    /// <see cref="EffectiveConfig"/> of <see cref="ConfigDirectory"/>'s sshd_config, run as SYSTEM for an elevated
+    /// administrator (<see cref="SshdSystemCheck"/>).
+    /// </summary>
+    string? EffectiveConfigAsSystem(string user, out string? error);
 
     /// <summary>
     /// True when this process runs as LocalSystem. <c>sshd -T</c> resolves an account's groups (for sshd_config's

@@ -10,6 +10,12 @@ left out.
 
 ## Unreleased
 
+- **`setup-ssh` run by hand checks `sshd`'s effective configuration (#212).** It used to skip that check with a
+  warning outside SYSTEM. It now runs it as SYSTEM through a one-time scheduled task, deleted afterwards, and
+  exits 1 when the check fails or cannot run: Task Scheduler is unavailable, or someone other than SYSTEM and
+  Administrators can change `JenkinsAsService.exe` or a folder above it, or the path holds a `%` or `$(`. A failed
+  run puts the previous keys, `sshd_config` and firewall rules back.
+
 ## 1.16
 
 - **Configuration format version 2 (#190).** `appsettings.json` is now sparse root-level keys
