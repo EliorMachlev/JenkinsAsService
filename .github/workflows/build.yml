@@ -746,6 +746,18 @@ jobs:
           -Msi (Get-Item pkg/msi/x64-baseline/*.msi).FullName
           -Server Fresh
 
+      # For an OpenSSH Server install that failed or hung: these show whether Windows Update or the servicing did.
+      # Uploaded with the MSI logs. A problem in here must not hide the real failure or stop the upload.
+      - name: Collect the Windows servicing logs on failure
+        if: failure() || cancelled()
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $logs = (New-Item -ItemType Directory -Path msi-logs/servicing -Force).FullName
+          Copy-Item "$env:SystemRoot/Logs/CBS/CBS.log", "$env:SystemRoot/Logs/DISM/dism.log" -Destination $logs -ErrorAction Continue
+          Get-WindowsUpdateLog -LogPath (Join-Path $logs 'WindowsUpdate.log') | Out-Null
+
       - name: Upload MSI logs on failure
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
