@@ -1,0 +1,27 @@
+name: Remove the ignored files
+description: >-
+  Deletes from the checkout the files whose changes skip the calling job (the `ignore` list given to
+  changed-paths.yml). The job then proves that it does not need them: a build step or a test that starts
+  reading one fails on the pull request that adds it, instead of being skipped later when the file changes.
+
+inputs:
+  files:
+    description: Newline-separated file paths. Empty (changed-paths.yml failed) removes nothing.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Remove the ignored files
+      shell: pwsh
+      # Through env, never as an expression inside run: see the publish action.
+      env:
+        IGNORED_FILES: ${{ inputs.files }}
+      run: |
+        foreach ($line in $env:IGNORED_FILES -split "`n") {
+          $file = $line.Trim()
+          if ($file -and (Test-Path -LiteralPath $file)) {
+            Remove-Item -LiteralPath $file
+            Write-Output "removed $file"
+          }
+        }

@@ -47,8 +47,42 @@ env:
   NEXT_BUNDLE_VERSION: 1.0.4
 
 jobs:
+  # The Windows jobs below skip on a pull request that changes nothing but these files (a skipped job passes a
+  # required check). See changed-paths.yml. List a file only if no build step, test or script here reads it:
+  # docs/installation.html is missing because a test does. The remove-ignored action deletes these files
+  # before each job starts its work, so a wrong entry fails the job that reads it.
+  changes:
+    name: Changed paths
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      ignore: |
+        CLAUDE.md
+        CODE_OF_CONDUCT.md
+        CONTRIBUTING.md
+        EXCEPTIONS.md
+        PRIVACY.md
+        README.md
+        RELEASE-NOTES.md
+        Security.md
+        docs/.well-known/security.txt
+        docs/api-reference.html
+        docs/architecture.html
+        docs/ci-cd.html
+        docs/configuration.html
+        docs/index.html
+        docs/main.js
+        docs/overview.html
+        docs/search-index.json
+        docs/styles.css
+        docs/troubleshooting.html
+
   build:
     name: Build & Test
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -61,6 +95,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
 
       # The SDK comes from global.json, exactly, never a floating 10.0.x. The lock file records the implicit
       # Microsoft.NET.ILLink.Tasks reference (PublishSingleFile + RuntimeIdentifiers), whose version is the
@@ -199,6 +238,8 @@ jobs:
   # which is why the upgrade path stayed on the "not verified" list release after release.
   msi-lifecycle:
     name: MSI Install / Upgrade / Uninstall / Arch Migration
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -211,6 +252,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -422,7 +468,10 @@ jobs:
     name: ARM64 Install / Upgrade / Migration
     runs-on: windows-11-arm
     timeout-minutes: 45
-    needs: msi-lifecycle
+    needs: [ changes, msi-lifecycle ]
+    # Runs whenever msi-lifecycle passed, so it skips with it. Not the default success(), which is also false when
+    # `changes` failed: msi-lifecycle would run then and this job would be skipped, which counts as passed.
+    if: ${{ !cancelled() && needs.msi-lifecycle.result == 'success' }}
     steps:
       # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
       - name: Harden the runner
@@ -433,6 +482,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
 
       # No setup-dotnet: nothing here compiles. The suites drive msiexec and the bundle .exe and read the
       # results out of the registry, the filesystem and SCM - all of which Windows PowerShell provides.
@@ -502,6 +556,8 @@ jobs:
   # a local account, a firewall rule), and the capability install alone can take minutes.
   ssh-verification:
     name: SSH verification
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -514,6 +570,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

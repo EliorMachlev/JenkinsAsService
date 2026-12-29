@@ -8,18 +8,31 @@ name: Changed paths
 # Callers gate on `!cancelled() && (needs.<id>.result != 'success' || needs.<id>.outputs.changed == 'true')`,
 # so if this job fails the check runs anyway instead of being skipped (fail towards checking).
 # Any event other than a pull request (push, schedule, manual) counts as changed.
+#
+# Give `paths` (the files that matter: the check skips unless one changed) or `ignore` (the files that do
+# not: the check skips only if nothing else changed). `ignore` is for checks that depend on nearly the whole
+# repository, where a file missing from the list must cause a needless run, never a missed one.
 
 on:
   workflow_call:
     inputs:
       paths:
         description: Newline-separated fnmatch patterns (`*` also matches `/`, so `docs/**` is every file under docs/).
-        required: true
+        required: false
+        default: ''
+        type: string
+      ignore:
+        description: Newline-separated file paths, compared exactly. Use instead of `paths`, not with it.
+        required: false
+        default: ''
         type: string
     outputs:
       changed:
         description: "'true' when the event is not a pull request or one of its files matches."
         value: ${{ jobs.match.outputs.changed }}
+      ignore:
+        description: The `ignore` input, for the remove-ignored action.
+        value: ${{ inputs.ignore }}
 
 permissions:
   contents: read
@@ -57,6 +70,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
           PATTERNS: ${{ inputs.paths }}
+          IGNORED: ${{ inputs.ignore }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           if [ "$EVENT" != pull_request ]; then
@@ -69,8 +83,9 @@ jobs:
           python3 -I - "$RUNNER_TEMP/files.txt" <<'PYEOF' >> "$GITHUB_OUTPUT"
           import fnmatch, os, sys
           patterns = [p.strip() for p in os.environ["PATTERNS"].splitlines() if p.strip()]
-          if not patterns:
-              sys.exit("no patterns given")
+          ignored = {p.strip() for p in os.environ["IGNORED"].splitlines() if p.strip()}
+          if bool(patterns) == bool(ignored):
+              sys.exit("give either paths or ignore")
           with open(sys.argv[1], encoding="utf-8") as f:
               rows = [line.rstrip("\n").split("\t", 1) for line in f if line.strip()]
           files = [name for _, name in rows]
@@ -82,7 +97,10 @@ jobs:
               print(f"only {listed} of {expected} changed files listed: run the check", file=sys.stderr)
               print("changed=true")
               sys.exit(0)
-          hits = [f for f in files if any(fnmatch.fnmatchcase(f, p) for p in patterns)]
+          if ignored:
+              hits = [f for f in files if f not in ignored]
+          else:
+              hits = [f for f in files if any(fnmatch.fnmatchcase(f, p) for p in patterns)]
           for f in hits:
               print(f"matches: {f}", file=sys.stderr)
           print(f"{len(hits)} of {len(files)} changed file(s) match", file=sys.stderr)
