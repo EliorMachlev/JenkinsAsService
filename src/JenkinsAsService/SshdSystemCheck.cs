@@ -24,7 +24,9 @@ namespace JenkinsAsService;
 /// <item>The verb gives up every privilege but <see cref="Privileges"/> before it starts sshd. The task cannot do that
 /// itself: Task Scheduler refuses RequiredPrivileges for SYSTEM.</item>
 /// <item>The task never overwrites one of the same name, can be read and changed by SYSTEM and Administrators only,
-/// and is stopped and deleted whatever happens. If this process dies first, Windows ends the task at <see cref="TimeLimit"/> and deletes it after <see cref="Expiry"/>.</item>
+/// and is stopped and deleted however the check ends. A failed deletion is reported as an error. If that happens, or
+/// this process dies first, Windows ends the task at <see cref="TimeLimit"/> and deletes it once it expires,
+/// <see cref="Expiry"/> after it was registered.</item>
 /// </list>
 /// </summary>
 internal static class SshdSystemCheck
