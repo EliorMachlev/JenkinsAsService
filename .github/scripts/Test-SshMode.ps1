@@ -37,6 +37,9 @@
     'PSAvoidUsingWriteHost', '', Justification = 'Intentional CI transcript output')]
 param(
     [Parameter(Mandatory)][string]$Msi,
+    # Fresh: OpenSSH Server is removed first, so the MSI installs it (minutes). Existing: the image's server stays, and
+    # the rollback cases 1b and 1c run too. CI runs both, side by side.
+    [ValidateSet('Fresh', 'Existing')][string]$Server = 'Fresh',
     # Where to put the controller's key pair and known_hosts file; RUNNER_TEMP on CI.
     [string]$WorkFolder = (Join-Path ($env:RUNNER_TEMP ?? [IO.Path]::GetTempPath()) 'jas-ssh')
 )
@@ -217,10 +220,13 @@ function Invoke-MsiSql {
 Write-Host '=== 0. Machine and controller key ==='
 $capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
 Write-Host "  OpenSSH Server on the runner image: $($capability.State)"
-if ($capability.State -eq 'Installed') {
+if ($Server -eq 'Existing' -and $capability.State -ne 'Installed') {
+    throw 'The runner image has no OpenSSH Server; the existing-server run cannot start.'
+}
+if ($Server -eq 'Fresh' -and $capability.State -eq 'Installed') {
     # The image ships OpenSSH Server. Removed (with %ProgramData%\ssh) so that the run covers what a fresh machine
     # sees: setup-ssh installing the capability, making the folder ahead of sshd, and remove-ssh removing it again.
-    # The case of a server that was there before (and stays) is left to the unit tests.
+    # The case of a server that was there before (and stays) is the Existing run.
     Write-Host '  Removing it, and its folder, so the run starts from a machine without OpenSSH Server...'
     $removeStart = Get-Date
     Stop-Service -Name sshd -Force -ErrorAction SilentlyContinue
@@ -286,105 +292,108 @@ if ($events.Count -gt 0) {
 }
 
 # --------------------------------------------------------------------------------------------------
-# 1a fails before setup-ssh writes anything, so it cannot show that a rollback undoes the writes. This one fails
-# after them: the port is held (exclusively, on IPv4 and IPv6) by this script, so sshd cannot bind it and its restart
-# fails once the account, the keys file and the sshd_config block are in place. setup-ssh puts its own snapshot back
-# and RollbackSetupSsh then puts back the one SnapshotSsh took before the install.
-Write-Host "`n=== 1b. A failure after setup-ssh's writes rolls them back ==="
-$heldPort = 2299
-$holder = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetworkV6, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
-try {
-    $holder.DualMode = $true
-    $holder.ExclusiveAddressUse = $true
-    $holder.Bind([Net.IPEndPoint]::new([Net.IPAddress]::IPv6Any, $heldPort))
-    $holder.Listen(1)
-    # sshd writes its stock sshd_config on its first start, which 1a may not have reached.
-    $configBefore = if (Test-Path $sshdConfig) { Get-Content -Path $sshdConfig -Raw } else { $null }
-    $log = Get-MsiLogPath -Name 'install-ssh-port-taken'
-    $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
-        -Arguments (@('/i', $Msi) + $sshProperties + @("JENKINS_SSH_PORT=$heldPort", '/quiet', '/norestart', '/l*v', $log))
-}
-finally { $holder.Dispose() }
-Assert-That (-not (Test-InstallerSuccess -ExitCode $code)) "the install fails (exit $code)"
-Assert-That ((Get-Content -Path $log -Raw) -match 'SetupSsh returned actual error code 1') "the failing action is SetupSsh (see $log)"
-Assert-That ($null -ne (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) "setup-ssh got past its account step ($account exists; rollback keeps it)"
-Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
-Assert-That (-not (Test-BlockPresent)) 'rollback removed the agent block from sshd_config'
-if ($null -ne $configBefore) {
-    Assert-That ((Get-Content -Path $sshdConfig -Raw) -eq $configBefore) 'rollback put sshd_config back as it was'
-}
-Assert-That ((Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $heldPort\s*$") "rollback removed Port $heldPort"
-Assert-That (-not (Test-Path $keysFile)) 'rollback removed the keys file'
-Assert-That (-not (Test-FirewallRule)) 'rollback left no firewall rule'
-Assert-That ((Get-Content -Path $log -Raw) -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded (see $log)"
-$left = @(Get-SnapshotCopy)
-Assert-That ($left.Count -eq 0) ('rollback left no snapshot copies' + $(if ($left.Count) { ": $($left -join ', ')" }))
-
-# --------------------------------------------------------------------------------------------------
-# 1b's failure is inside setup-ssh, which puts its own snapshot back before RollbackSetupSsh runs, so it passes even
-# with that action broken. Here setup-ssh succeeds and the transaction fails afterwards: a copy of the package gets a
-# deferred action after SetupSsh that exits 3 when the firewall rule, the keys file and the sshd_config block are all
-# in place (proof setup-ssh made them) and 1 otherwise. Only RollbackSetupSsh can then take them away.
-Write-Host "`n=== 1c. A failure after SetupSsh succeeded: MSI rollback undoes it ==="
-$failingMsi = Join-Path $WorkFolder 'failing-after-setup-ssh.msi'
-Copy-Item -LiteralPath $Msi -Destination $failingMsi -Force
-$cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
-$probe = "/d /c netsh advfirewall firewall show rule name=`"$firewallRule`" >nul && if exist `"$keysFile`" " +
-    "(findstr /c:`"$blockMarker`" `"$sshdConfig`" >nul && exit 3) & exit 1"
-$installer = New-Object -ComObject WindowsInstaller.Installer
-$database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @([string]$failingMsi, [int]1))
-try {
-    $sequence = @(Invoke-MsiSql -Installer $installer -Database $database -Sql 'SELECT Action, Sequence FROM InstallExecuteSequence')
-    $after = ($sequence | Where-Object Action -EQ 'SetupSsh').Sequence
-    $finalize = ($sequence | Where-Object Action -EQ 'InstallFinalize').Sequence
-    $taken = @($sequence.Sequence)
-    $slot = ($finalize - 1)..($after + 1) | Where-Object { $_ -notin $taken } | Select-Object -First 1
-    if ($null -eq $slot) { throw "No free InstallExecuteSequence number between SetupSsh ($after) and InstallFinalize ($finalize)." }
-    # Type 50 (an exe named by a property) + 1024 (deferred) + 2048 (as SYSTEM, like SetupSsh).
-    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO Property (Property, Value) VALUES (?, ?)' -Values @('JasTestCmd', [string]$cmdExe) | Out-Null
-    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO CustomAction (Action, Type, Source, Target) VALUES (?, ?, ?, ?)' `
-        -Values @('JasTestFail', [int]3122, 'JasTestCmd', [string]$probe) | Out-Null
-    Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO InstallExecuteSequence (Action, Condition, Sequence) VALUES (?, ?, ?)' `
-        -Values @('JasTestFail', 'NOT Installed', [int]$slot) | Out-Null
-    $database.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $database, $null) | Out-Null
-}
-finally {
-    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
-    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
-    $database = $installer = $null
-    # Fetched rows are COM objects too; until they are collected the database stays open and msiexec gets a sharing
-    # violation (1619).
-    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
-}
-$deadline = (Get-Date).AddSeconds(30)
-while ($true) {
-    try { [IO.File]::Open($failingMsi, 'Open', 'Read', 'None').Dispose(); break }
-    catch [IO.IOException] {
-        if ((Get-Date) -gt $deadline) { throw "$failingMsi is still open after editing it: $($_.Exception.Message)" }
-        Start-Sleep -Milliseconds 500
+# Existing only: these two do not depend on who installed the server, and the Fresh run is long enough without them.
+if ($Server -eq 'Existing') {
+    # 1a fails before setup-ssh writes anything, so it cannot show that a rollback undoes the writes. This one fails
+    # after them: the port is held (exclusively, on IPv4 and IPv6) by this script, so sshd cannot bind it and its restart
+    # fails once the account, the keys file and the sshd_config block are in place. setup-ssh puts its own snapshot back
+    # and RollbackSetupSsh then puts back the one SnapshotSsh took before the install.
+    Write-Host "`n=== 1b. A failure after setup-ssh's writes rolls them back ==="
+    $heldPort = 2299
+    $holder = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetworkV6, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+    try {
+        $holder.DualMode = $true
+        $holder.ExclusiveAddressUse = $true
+        $holder.Bind([Net.IPEndPoint]::new([Net.IPAddress]::IPv6Any, $heldPort))
+        $holder.Listen(1)
+        # sshd writes its stock sshd_config on its first start, which 1a may not have reached.
+        $configBefore = if (Test-Path $sshdConfig) { Get-Content -Path $sshdConfig -Raw } else { $null }
+        $log = Get-MsiLogPath -Name 'install-ssh-port-taken'
+        $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
+            -Arguments (@('/i', $Msi) + $sshProperties + @("JENKINS_SSH_PORT=$heldPort", '/quiet', '/norestart', '/l*v', $log))
     }
+    finally { $holder.Dispose() }
+    Assert-That (-not (Test-InstallerSuccess -ExitCode $code)) "the install fails (exit $code)"
+    Assert-That ((Get-Content -Path $log -Raw) -match 'SetupSsh returned actual error code 1') "the failing action is SetupSsh (see $log)"
+    Assert-That ($null -ne (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) "setup-ssh got past its account step ($account exists; rollback keeps it)"
+    Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
+    Assert-That (-not (Test-BlockPresent)) 'rollback removed the agent block from sshd_config'
+    if ($null -ne $configBefore) {
+        Assert-That ((Get-Content -Path $sshdConfig -Raw) -eq $configBefore) 'rollback put sshd_config back as it was'
+    }
+    Assert-That (-not (Test-Path $sshdConfig) -or (Get-Content -Path $sshdConfig -Raw) -notmatch "(?m)^Port $heldPort\s*$") "rollback removed Port $heldPort"
+    Assert-That (-not (Test-Path $keysFile)) 'rollback removed the keys file'
+    Assert-That (-not (Test-FirewallRule)) 'rollback left no firewall rule'
+    Assert-That ((Get-Content -Path $log -Raw) -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded (see $log)"
+    $left = @(Get-SnapshotCopy)
+    Assert-That ($left.Count -eq 0) ('rollback left no snapshot copies' + $(if ($left.Count) { ": $($left -join ', ')" }))
+
+    # --------------------------------------------------------------------------------------------------
+    # 1b's failure is inside setup-ssh, which puts its own snapshot back before RollbackSetupSsh runs, so it passes even
+    # with that action broken. Here setup-ssh succeeds and the transaction fails afterwards: a copy of the package gets a
+    # deferred action after SetupSsh that exits 3 when the firewall rule, the keys file and the sshd_config block are all
+    # in place (proof setup-ssh made them) and 1 otherwise. Only RollbackSetupSsh can then take them away.
+    Write-Host "`n=== 1c. A failure after SetupSsh succeeded: MSI rollback undoes it ==="
+    $failingMsi = Join-Path $WorkFolder 'failing-after-setup-ssh.msi'
+    Copy-Item -LiteralPath $Msi -Destination $failingMsi -Force
+    $cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $probe = "/d /c netsh advfirewall firewall show rule name=`"$firewallRule`" >nul && if exist `"$keysFile`" " +
+        "(findstr /c:`"$blockMarker`" `"$sshdConfig`" >nul && exit 3) & exit 1"
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @([string]$failingMsi, [int]1))
+    try {
+        $sequence = @(Invoke-MsiSql -Installer $installer -Database $database -Sql 'SELECT Action, Sequence FROM InstallExecuteSequence')
+        $after = ($sequence | Where-Object Action -EQ 'SetupSsh').Sequence
+        $finalize = ($sequence | Where-Object Action -EQ 'InstallFinalize').Sequence
+        $taken = @($sequence.Sequence)
+        $slot = ($finalize - 1)..($after + 1) | Where-Object { $_ -notin $taken } | Select-Object -First 1
+        if ($null -eq $slot) { throw "No free InstallExecuteSequence number between SetupSsh ($after) and InstallFinalize ($finalize)." }
+        # Type 50 (an exe named by a property) + 1024 (deferred) + 2048 (as SYSTEM, like SetupSsh).
+        Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO Property (Property, Value) VALUES (?, ?)' -Values @('JasTestCmd', [string]$cmdExe) | Out-Null
+        Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO CustomAction (Action, Type, Source, Target) VALUES (?, ?, ?, ?)' `
+            -Values @('JasTestFail', [int]3122, 'JasTestCmd', [string]$probe) | Out-Null
+        Invoke-MsiSql -Installer $installer -Database $database -Sql 'INSERT INTO InstallExecuteSequence (Action, Condition, Sequence) VALUES (?, ?, ?)' `
+            -Values @('JasTestFail', 'NOT Installed', [int]$slot) | Out-Null
+        $database.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $database, $null) | Out-Null
+    }
+    finally {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
+        $database = $installer = $null
+        # Fetched rows are COM objects too; until they are collected the database stays open and msiexec gets a sharing
+        # violation (1619).
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+    }
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($true) {
+        try { [IO.File]::Open($failingMsi, 'Open', 'Read', 'None').Dispose(); break }
+        catch [IO.IOException] {
+            if ((Get-Date) -gt $deadline) { throw "$failingMsi is still open after editing it: $($_.Exception.Message)" }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    Write-Host "  JasTestFail at sequence $slot (SetupSsh $after, InstallFinalize $finalize)"
+    $configBefore = if (Test-Path $sshdConfig) { Get-Content -Path $sshdConfig -Raw } else { $null }
+    $log = Get-MsiLogPath -Name 'install-ssh-fail-after-setup'
+    $code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
+        -Arguments (@('/i', $failingMsi) + $sshProperties + @('/quiet', '/norestart', '/l*v', $log))
+    $logText = Get-Content -Path $log -Raw
+    Assert-That ($code -eq 1603) "the install fails with 1603 (exit $code)"
+    Assert-That ($logText -match 'CustomActionSchedule\(Action=SetupSsh,') "SetupSsh ran (see $log)"
+    Assert-That ($logText -notmatch 'SetupSsh returned actual error code') "SetupSsh succeeded (see $log)"
+    Assert-That ($logText -match 'JasTestFail returned actual error code 3') "setup-ssh had made the rule, the keys file and the block when the later action failed (see $log)"
+    Assert-That ($logText -match 'CustomActionRollback\(Action=RollbackSetupSsh,') "RollbackSetupSsh ran (see $log)"
+    Assert-That ($logText -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded: it is Return=ignore, so only the log shows a failure (see $log)"
+    Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
+    Assert-That (-not (Test-BlockPresent)) 'MSI rollback removed the agent block from sshd_config'
+    if ($null -ne $configBefore) {
+        Assert-That ((Get-Content -Path $sshdConfig -Raw) -eq $configBefore) 'MSI rollback put sshd_config back as it was'
+    }
+    Assert-That (-not (Test-Path $keysFile)) 'MSI rollback removed the keys file'
+    Assert-That (-not (Test-FirewallRule)) 'MSI rollback removed the firewall rule'
+    $left = @(Get-SnapshotCopy)
+    Assert-That ($left.Count -eq 0) ('no snapshot copies are left' + $(if ($left.Count) { ": $($left -join ', ')" }))
 }
-Write-Host "  JasTestFail at sequence $slot (SetupSsh $after, InstallFinalize $finalize)"
-$configBefore = if (Test-Path $sshdConfig) { Get-Content -Path $sshdConfig -Raw } else { $null }
-$log = Get-MsiLogPath -Name 'install-ssh-fail-after-setup'
-$code = Invoke-InstallerProcess -FilePath 'msiexec.exe' -TimeoutSeconds $installTimeoutSeconds -LogPath $log `
-    -Arguments (@('/i', $failingMsi) + $sshProperties + @('/quiet', '/norestart', '/l*v', $log))
-$logText = Get-Content -Path $log -Raw
-Assert-That ($code -eq 1603) "the install fails with 1603 (exit $code)"
-Assert-That ($logText -match 'CustomActionSchedule\(Action=SetupSsh,') "SetupSsh ran (see $log)"
-Assert-That ($logText -notmatch 'SetupSsh returned actual error code') "SetupSsh succeeded (see $log)"
-Assert-That ($logText -match 'JasTestFail returned actual error code 3') "setup-ssh had made the rule, the keys file and the block when the later action failed (see $log)"
-Assert-That ($logText -match 'CustomActionRollback\(Action=RollbackSetupSsh,') "RollbackSetupSsh ran (see $log)"
-Assert-That ($logText -notmatch 'RollbackSetupSsh returned actual error code') "RollbackSetupSsh succeeded: it is Return=ignore, so only the log shows a failure (see $log)"
-Assert-That (-not (Test-ProductInstalled)) 'the product is not installed'
-Assert-That (-not (Test-BlockPresent)) 'MSI rollback removed the agent block from sshd_config'
-if ($null -ne $configBefore) {
-    Assert-That ((Get-Content -Path $sshdConfig -Raw) -eq $configBefore) 'MSI rollback put sshd_config back as it was'
-}
-Assert-That (-not (Test-Path $keysFile)) 'MSI rollback removed the keys file'
-Assert-That (-not (Test-FirewallRule)) 'MSI rollback removed the firewall rule'
-$left = @(Get-SnapshotCopy)
-Assert-That ($left.Count -eq 0) ('no snapshot copies are left' + $(if ($left.Count) { ": $($left -join ', ')" }))
 
 # --------------------------------------------------------------------------------------------------
 Write-Host "`n=== 1. Fresh Ssh-mode install ==="

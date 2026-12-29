@@ -14,8 +14,8 @@ concurrency:
 permissions:
   contents: read
 
-# The version ladder, in one place - and workflow-level rather than job-level because TWO jobs now consume it
-# (msi-lifecycle and msi-lifecycle-arm64), and a per-job copy is precisely the drift these values exist to
+# The version ladder, in one place - and workflow-level rather than job-level because several jobs consume it
+# (the package and bundle jobs), and a per-job copy is precisely the drift these values exist to
 # prevent: the arm64 job would install a baseline the x64 job had already moved past, and every assertion
 # would still pass. The ORDER is the load-bearing part, and every rung depends on the one below it:
 #   BASELINE  -> installed first by the lifecycle suites, and the "from" side of the migration gate
@@ -46,6 +46,15 @@ env:
   # a stable release does, so the switch back is between equal versions.
   NEXT_BUNDLE_VERSION: 1.0.4
 
+# Each package is built ONCE per run, by the three package jobs, and every other job takes it from them:
+#
+#   build                                     (unit tests; needs no package)
+#   package-x64, package-x86, package-arm64
+#     -> package-checks, msi-lifecycle, msi-lifecycle-arm64, ssh-verification, ssh-existing-server
+#     -> bundle -> bundle-x64, bundle-arm64
+#
+# A job that needs packages runs even if building them failed, and then fails in get-packages. It must not be skipped:
+# a skipped job counts as passed for a required check. So every one of them carries the same `if:`, never the default.
 jobs:
   # The Windows jobs below skip on a pull request into Preview that changes nothing but these files (a skipped job
   # passes a required check). See changed-paths.yml. List a file only if no build step, test or script here reads it:
@@ -133,62 +142,162 @@ jobs:
           path: sbom/bom.json
           if-no-files-found: error
 
-      - name: Publish x64
-        uses: $/.github/actions/publish
+  # The packages every job below installs or inspects, one job per architecture so that they build side by side. The
+  # shipped flags (the publish action): what the suites install must be the binary users get, not a cheaper
+  # approximation of it.
+  #
+  # Three jobs and not a matrix: a skipped matrix job reports its name unexpanded, so a required check on
+  # `Package (x64)` would wait forever on a pull request that skips it. And each job has its own artifact-id output.
+  package-x64:
+    name: Package (x64)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.package.outputs.artifact-id }}
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          runtime: win-x64
-          output: publish/x64/
-          build-record: build-records/win-x64.json
+          egress-policy: audit
 
-      - name: Publish x86
-        uses: $/.github/actions/publish
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          runtime: win-x86
-          output: publish/x86/
-          build-record: build-records/win-x86.json
+          persist-credentials: false
 
-      # Cross-compiled from the x64 runner, ReadyToRun included - crossgen2 targets win-arm64 from an x64
-      # host, so no ARM64 runner is needed to BUILD the native package. Running it is another matter; see the
-      # note on the arm64 coverage gap in the msi-lifecycle job below.
-      - name: Publish arm64
-        uses: $/.github/actions/publish
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
         with:
-          runtime: win-arm64
-          output: publish/arm64/
-          build-record: build-records/win-arm64.json
+          files: ${{ needs.changes.outputs.ignore }}
 
-      - name: Build MSI x64
-        uses: $/.github/actions/build-msi
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          publish-dir: ../../publish/x64/
-          platform: x64
-          version: 0.0.0
-          output: msi/x64/
+          global-json-file: global.json  # exact SDK; see the build job
 
-      - name: Build MSI x86
-        uses: $/.github/actions/build-msi
+      - name: Package x64
+        id: package
+        uses: $/.github/actions/package
         with:
-          publish-dir: ../../publish/x86/
-          platform: x86
-          version: 0.0.0
-          output: msi/x86/
+          architecture: x64
+          baseline-version: ${{ env.BASELINE_VERSION }}
+          bundle-version: ${{ env.BUNDLE_VERSION }}
 
-      - name: Build MSI arm64
-        uses: $/.github/actions/build-msi
+  # The other side of the x64 <-> x86 migration gate, and the 32-bit package the bundle embeds.
+  package-x86:
+    name: Package (x86)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.package.outputs.artifact-id }}
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
-          publish-dir: ../../publish/arm64/
-          platform: arm64
-          version: 0.0.0
-          output: msi/arm64/
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json  # exact SDK; see the build job
+
+      - name: Package x86
+        id: package
+        uses: $/.github/actions/package
+        with:
+          architecture: x86
+          baseline-version: ${{ env.X86_VERSION }}
+          bundle-version: ${{ env.BUNDLE_VERSION }}
+
+  # Cross-compiled from the x64 runner, ReadyToRun included: crossgen2 targets win-arm64 from an x64 host, so no
+  # ARM64 runner is needed to BUILD the native package. msi-lifecycle-arm64 and bundle-arm64 install it.
+  package-arm64:
+    name: Package (arm64)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.package.outputs.artifact-id }}
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json  # exact SDK; see the build job
+
+      - name: Package arm64
+        id: package
+        uses: $/.github/actions/package
+        with:
+          architecture: arm64
+          baseline-version: ${{ env.BASELINE_VERSION }}
+          bundle-version: ${{ env.BUNDLE_VERSION }}
+
+  # The checks that read the packages without installing them, and the release's SBOM set.
+  package-checks:
+    name: Package checks & SBOMs
+    needs: [ changes, package-x64, package-x86, package-arm64 ]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
+
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
+        with:
+          artifact-ids: ${{ needs.package-x64.outputs.artifact-id }},${{ needs.package-x86.outputs.artifact-id }},${{ needs.package-arm64.outputs.artifact-id }}
 
       # build.yml mirrors the release steps, so it mirrors the guard too.
       - name: Verify each MSI targets its own architecture
         shell: pwsh
         run: >-
           .github/scripts/Test-MsiPlatform.ps1
-          -X64Msi (Get-Item msi/x64/*.msi).FullName
-          -X86Msi (Get-Item msi/x86/*.msi).FullName
-          -Arm64Msi (Get-Item msi/arm64/*.msi).FullName
+          -X64Msi (Get-Item pkg/msi/x64-bundle/*.msi).FullName
+          -X86Msi (Get-Item pkg/msi/x86-bundle/*.msi).FullName
+          -Arm64Msi (Get-Item pkg/msi/arm64-bundle/*.msi).FullName
 
       # The wizard's check-before-Next DLL, run out of the packages this x64 host can execute (the arm64 one runs
       # in msi-lifecycle-arm64). Nothing else exercises it: /quiet installs never press Next.
@@ -196,7 +305,7 @@ jobs:
         shell: pwsh
         run: >-
           .github/scripts/Test-WizardCheck.ps1
-          -Msi (Get-Item msi/x64/*.msi).FullName, (Get-Item msi/x86/*.msi).FullName
+          -Msi (Get-Item pkg/msi/x64-bundle/*.msi).FullName, (Get-Item pkg/msi/x86-bundle/*.msi).FullName
 
       - name: Test the SBOM scripts
         run: |
@@ -210,9 +319,10 @@ jobs:
       # renames them; the 7z holds what the release's does.
       - name: Stage the files the SBOMs describe
         run: |
+          Copy-Item pkg/build-records -Destination . -Recurse  # where make_sboms.py reads them
           foreach ($arch in 'x64', 'x86', 'arm64') {
-            Copy-Item msi/$arch/JenkinsAsService.Installer.msi "JenkinsAsService_0.0.0_${arch}.msi"
-            7z a -t7z -mx=1 "JenkinsAsService_0.0.0_${arch}.7z" ./publish/$arch/JenkinsAsService.exe ./publish/$arch/appsettings.json
+            Copy-Item pkg/msi/$arch-bundle/JenkinsAsService.Installer.msi "JenkinsAsService_0.0.0_${arch}.msi"
+            7z a -t7z -mx=1 "JenkinsAsService_0.0.0_${arch}.7z" ./pkg/publish/$arch/JenkinsAsService.exe ./pkg/publish/$arch/appsettings.json
             if ($LASTEXITCODE -ne 0) { throw "7z failed for $arch" }
           }
 
@@ -233,15 +343,16 @@ jobs:
             JenkinsAsService_0.0.0_*.json
             build-records/*.json
 
-  # Installs the MSI for real. The reconcile logic is unit-tested, but custom-action SEQUENCING under
-  # WIX_UPGRADE_DETECTED only happens during an actual in-place upgrade — previously a manual-verify step,
-  # which is why the upgrade path stayed on the "not verified" list release after release.
-  msi-lifecycle:
-    name: MSI Install / Upgrade / Uninstall / Arch Migration
-    needs: changes
+  # The single .exe that embeds all three MSIs, at the SAME version: one that outranks the x86 baseline the bundle suite
+  # installs (see the ladder above). This is the rung whose ordering matters most and is easiest to get wrong.
+  bundle:
+    name: Build the bundles
+    needs: [ changes, package-x64, package-x86, package-arm64 ]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
       - name: Harden the runner
@@ -263,96 +374,17 @@ jobs:
         with:
           global-json-file: global.json  # exact SDK; see the build job
 
-      # Same flags as the shipped artifact: this job installs and runs the binary, so it must exercise the
-      # one users actually get, not a cheaper approximation of it.
-      - name: Publish x64
-        uses: $/.github/actions/publish
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
         with:
-          runtime: win-x64
-          output: publish/x64/
-
-      # The "from" side of both the lifecycle upgrade and the refused migration. The build-msi action derives
-      # a per-version intermediate directory, which is what keeps the several x64 builds in this job from
-      # collapsing into one copied package — see the action for why that matters.
-      - name: Build MSI x64 ${{ env.BASELINE_VERSION }}
-        uses: $/.github/actions/build-msi
-        with:
-          publish-dir: ../../publish/x64/
-          platform: x64
-          version: ${{ env.BASELINE_VERSION }}
-          output: msi/v1/
-
-      # The x64 <-> x86 migration gate needs a real package of the OTHER architecture: the two share an
-      # UpgradeCode, so nothing short of actually installing one over the other exercises it.
-      - name: Publish x86
-        uses: $/.github/actions/publish
-        with:
-          runtime: win-x86
-          output: publish/x86/
-
-      # Higher than the baseline the migration test installs, so it is an upgrade (matching versions would make
-      # msiexec reconfigure instead, and every assertion would pass without a migration happening).
-      - name: Build MSI x86 ${{ env.X86_VERSION }}
-        uses: $/.github/actions/build-msi
-        with:
-          publish-dir: ../../publish/x86/
-          platform: x86
-          version: ${{ env.X86_VERSION }}
-          output: msi/x86/
-
-      # The bundle embeds ALL THREE architectures at the SAME version — a dedicated set rather than reusing an
-      # earlier x64 build, because that version has to outrank the x86 baseline the bundle test installs (see
-      # the ladder above). This is the rung whose ordering matters most and is easiest to get wrong.
-      - name: Build MSI x64 ${{ env.BUNDLE_VERSION }}
-        uses: $/.github/actions/build-msi
-        with:
-          publish-dir: ../../publish/x64/
-          platform: x64
-          version: ${{ env.BUNDLE_VERSION }}
-          output: msi/bundle-x64/
-
-      - name: Build MSI x86 ${{ env.BUNDLE_VERSION }}
-        uses: $/.github/actions/build-msi
-        with:
-          publish-dir: ../../publish/x86/
-          platform: x86
-          version: ${{ env.BUNDLE_VERSION }}
-          output: msi/bundle-x86/
-
-      # The arm64 payload. Nothing in THIS job installs it - the runner is x64 - but msi-lifecycle-arm64
-      # does, from the artifact uploaded at the end of this job. Built here rather than there so one job
-      # builds every package and the ARM64 runner installs exactly what was verified, not a second build.
-      - name: Publish arm64
-        uses: $/.github/actions/publish
-        with:
-          runtime: win-arm64
-          output: publish/arm64/
-
-      - name: Build MSI arm64 ${{ env.BUNDLE_VERSION }}
-        uses: $/.github/actions/build-msi
-        with:
-          publish-dir: ../../publish/arm64/
-          platform: arm64
-          version: ${{ env.BUNDLE_VERSION }}
-          output: msi/bundle-arm64/
-
-      # The "from" side of the ARM64 job's own lifecycle run. Built here rather than on the ARM64 runner for
-      # the same reason everything else is: one place builds packages, so the artifacts that job installs are
-      # the ones this job verified, not a second set built with a second set of flags.
-      - name: Build MSI arm64 ${{ env.BASELINE_VERSION }}
-        uses: $/.github/actions/build-msi
-        with:
-          publish-dir: ../../publish/arm64/
-          platform: arm64
-          version: ${{ env.BASELINE_VERSION }}
-          output: msi/arm64-baseline/
+          artifact-ids: ${{ needs.package-x64.outputs.artifact-id }},${{ needs.package-x86.outputs.artifact-id }},${{ needs.package-arm64.outputs.artifact-id }}
 
       - name: Build bundle ${{ env.BUNDLE_VERSION }}
         uses: $/.github/actions/build-bundle
         with:
-          x64-msi: ../../msi/bundle-x64/JenkinsAsService.Installer.msi
-          x86-msi: ../../msi/bundle-x86/JenkinsAsService.Installer.msi
-          arm64-msi: ../../msi/bundle-arm64/JenkinsAsService.Installer.msi
+          x64-msi: ../../pkg/msi/x64-bundle/JenkinsAsService.Installer.msi
+          x86-msi: ../../pkg/msi/x86-bundle/JenkinsAsService.Installer.msi
+          arm64-msi: ../../pkg/msi/arm64-bundle/JenkinsAsService.Installer.msi
           version: ${{ env.BUNDLE_VERSION }}
           output: bundle/
 
@@ -361,9 +393,9 @@ jobs:
       - name: Build preview bundle ${{ env.NEXT_BUNDLE_VERSION }}
         uses: $/.github/actions/build-bundle
         with:
-          x64-msi: ../../msi/bundle-x64/JenkinsAsService.Installer.msi
-          x86-msi: ../../msi/bundle-x86/JenkinsAsService.Installer.msi
-          arm64-msi: ../../msi/bundle-arm64/JenkinsAsService.Installer.msi
+          x64-msi: ../../pkg/msi/x64-bundle/JenkinsAsService.Installer.msi
+          x86-msi: ../../pkg/msi/x86-bundle/JenkinsAsService.Installer.msi
+          arm64-msi: ../../pkg/msi/arm64-bundle/JenkinsAsService.Installer.msi
           version: ${{ env.NEXT_BUNDLE_VERSION }}
           output: bundle-preview/
           preview: 'true'
@@ -371,17 +403,54 @@ jobs:
       - name: Build next stable bundle ${{ env.NEXT_BUNDLE_VERSION }}
         uses: $/.github/actions/build-bundle
         with:
-          x64-msi: ../../msi/bundle-x64/JenkinsAsService.Installer.msi
-          x86-msi: ../../msi/bundle-x86/JenkinsAsService.Installer.msi
-          arm64-msi: ../../msi/bundle-arm64/JenkinsAsService.Installer.msi
+          x64-msi: ../../pkg/msi/x64-bundle/JenkinsAsService.Installer.msi
+          x86-msi: ../../pkg/msi/x86-bundle/JenkinsAsService.Installer.msi
+          arm64-msi: ../../pkg/msi/arm64-bundle/JenkinsAsService.Installer.msi
           version: ${{ env.NEXT_BUNDLE_VERSION }}
           output: bundle-next/
 
-      # Every package exists by this point, so the three real-install suites run back to back. They install
-      # the SAME product on the SAME machine, so they cannot be split across parallel jobs without either
-      # rebuilding every package per job or shipping them between jobs as artifacts - both of which cost more
-      # than the serialization saves. Each ends by uninstalling, and the order is fixed.
-      #
+      - name: Upload the bundles
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundles
+          if-no-files-found: error
+          retention-days: 1  # as in the package action
+          compression-level: 0
+          path: bundle*/*.exe
+
+  # Installs the MSI for real. The reconcile logic is unit-tested, but custom-action SEQUENCING under
+  # WIX_UPGRADE_DETECTED only happens during an actual in-place upgrade - previously a manual-verify step,
+  # which is why the upgrade path stayed on the "not verified" list release after release.
+  #
+  # It builds nothing, like every install job below: no SDK, no restore, only the packages of the jobs above.
+  msi-lifecycle:
+    name: MSI Install / Upgrade / Uninstall / Arch Migration
+    needs: [ changes, package-x64, package-x86 ]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
+
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
+        with:
+          artifact-ids: ${{ needs.package-x64.outputs.artifact-id }},${{ needs.package-x86.outputs.artifact-id }}
+
       # The upgrade target is the bundle's x64 package: any x64 package above the baseline does, and that one
       # already exists.
       - name: Install, upgrade, uninstall
@@ -390,8 +459,8 @@ jobs:
         timeout-minutes: 12
         run: >-
           .github/scripts/Test-MsiLifecycle.ps1
-          -V1Msi (Get-Item msi/v1/*.msi).FullName
-          -V2Msi (Get-Item msi/bundle-x64/*.msi).FullName
+          -V1Msi (Get-Item pkg/msi/x64-baseline/*.msi).FullName
+          -V2Msi (Get-Item pkg/msi/x64-bundle/*.msi).FullName
 
       # Runs after the lifecycle suite, which ends with an uninstall - both suites install the same product,
       # so they must not overlap.
@@ -406,30 +475,9 @@ jobs:
         timeout-minutes: 12
         run: >-
           .github/scripts/Test-MsiArchMigration.ps1
-          -X64BaselineMsi (Get-Item msi/v1/*.msi).FullName
-          -X86Msi (Get-Item msi/x86/*.msi).FullName
-          -X64TargetMsi (Get-Item msi/bundle-x64/*.msi).FullName
-
-      # Runs last: like the two suites above it installs the same product, so they must not overlap. This is
-      # the one that proves an architecture migration does not trip the MSI's purge and destroy the config.
-      #
-      # This runner is x64, so it proves the chain picks x64 and NOT arm64 - the NEGATIVE half of the
-      # NativeMachine condition, and the half that fails silently: were NativeMachine undefined or
-      # misspelled, an ARM64 machine would just keep getting the emulated x64 package forever, which installs
-      # and runs. The positive half is asserted by msi-lifecycle-arm64 below, on real ARM64 silicon.
-      - name: Bundle migrates an x86 install to x64
-        shell: pwsh
-        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
-        timeout-minutes: 12
-        run: >-
-          .github/scripts/Test-Bundle.ps1
-          -BaselineMsi (Get-Item msi/x86/*.msi).FullName
-          -BaselineArchitecture x86
-          -ExpectedArchitecture x64
-          -BundleExe (Get-Item bundle/*.exe).FullName
-          -BundleVersion $env:BUNDLE_VERSION
-          -PreviewBundleExe (Get-Item bundle-preview/*.exe).FullName
-          -NextStableBundleExe (Get-Item bundle-next/*.exe).FullName
+          -X64BaselineMsi (Get-Item pkg/msi/x64-baseline/*.msi).FullName
+          -X86Msi (Get-Item pkg/msi/x86-baseline/*.msi).FullName
+          -X64TargetMsi (Get-Item pkg/msi/x64-bundle/*.msi).FullName
 
       - name: Upload MSI logs on failure
         if: failure() || cancelled()
@@ -439,39 +487,18 @@ jobs:
           path: msi-logs/
           if-no-files-found: warn
 
-      # Everything the ARM64 job installs. Uploaded even when the suites above failed, because an arm64-only
-      # regression is exactly the kind this job cannot see - and because these packages are built here on
-      # purpose: an ARM64 runner cross-compiling its own x64 payload would be a second, unverified build.
-      - name: Upload packages for the ARM64 job
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: arm64-suite-packages
-          path: |
-            msi/v1/
-            msi/arm64-baseline/
-            msi/bundle-arm64/
-            bundle/
-          if-no-files-found: error
-
-  # Everything above runs on x64 silicon, which can build the arm64 package but cannot answer the only
-  # question that matters about it: does it install, and does the bundle CHOOSE it? The chain decides from
-  # Burn's NativeMachine - the silicon, not the emulation - so an x64 runner can only ever exercise the
-  # NEGATIVE half of that condition. This job supplies the positive half on real ARM64 hardware.
+  # Proves that an architecture migration does not trip the MSI's purge and destroy the config.
   #
-  # It builds nothing. The packages come from msi-lifecycle as artifacts, so what installs here is byte-for-
-  # byte what that job's Test-MsiPlatform verified, rather than a second build made with a second set of
-  # flags on a different host architecture.
-  #
-  # windows-11-arm is GitHub-hosted and free for public repositories.
-  msi-lifecycle-arm64:
-    name: ARM64 Install / Upgrade / Migration
-    runs-on: windows-11-arm
-    timeout-minutes: 45
-    needs: [ changes, msi-lifecycle ]
-    # Runs whenever msi-lifecycle passed, so it skips with it. Not the default success(), which is also false when
-    # `changes` failed: msi-lifecycle would run then and this job would be skipped, which counts as passed.
-    if: ${{ !cancelled() && needs.msi-lifecycle.result == 'success' }}
+  # This runner is x64, so it proves the chain picks x64 and NOT arm64 - the NEGATIVE half of the
+  # NativeMachine condition, and the half that fails silently: were NativeMachine undefined or
+  # misspelled, an ARM64 machine would just keep getting the emulated x64 package forever, which installs
+  # and runs. The positive half is asserted by bundle-arm64 below, on real ARM64 silicon.
+  bundle-x64:
+    name: Bundle migration (x64)
+    needs: [ changes, package-x86, bundle ]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
       - name: Harden the runner
@@ -488,13 +515,64 @@ jobs:
         with:
           files: ${{ needs.changes.outputs.ignore }}
 
-      # No setup-dotnet: nothing here compiles. The suites drive msiexec and the bundle .exe and read the
-      # results out of the registry, the filesystem and SCM - all of which Windows PowerShell provides.
-      - name: Download packages built on the x64 job
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
         with:
-          name: arm64-suite-packages
-          path: pkg/
+          artifact-ids: ${{ needs.package-x86.outputs.artifact-id }},${{ needs.bundle.outputs.artifact-id }}
+
+      - name: Bundle migrates an x86 install to x64
+        shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        timeout-minutes: 12
+        run: >-
+          .github/scripts/Test-Bundle.ps1
+          -BaselineMsi (Get-Item pkg/msi/x86-baseline/*.msi).FullName
+          -BaselineArchitecture x86
+          -ExpectedArchitecture x64
+          -BundleExe (Get-Item pkg/bundle/*.exe).FullName
+          -BundleVersion $env:BUNDLE_VERSION
+          -PreviewBundleExe (Get-Item pkg/bundle-preview/*.exe).FullName
+          -NextStableBundleExe (Get-Item pkg/bundle-next/*.exe).FullName
+
+      - name: Upload MSI logs on failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi-logs-bundle
+          path: msi-logs/
+          if-no-files-found: warn
+
+  # The x64 runner can build the arm64 package but cannot answer the question that matters about it: does it
+  # install? This job and bundle-arm64 answer it on real ARM64 hardware. (The migration is in bundle-arm64; this job
+  # keeps its name because the rulesets require it by name.)
+  #
+  # windows-11-arm is GitHub-hosted and free for public repositories.
+  msi-lifecycle-arm64:
+    name: ARM64 Install / Upgrade / Migration
+    needs: [ changes, package-x64, package-arm64 ]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
+
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
+        with:
+          artifact-ids: ${{ needs.package-x64.outputs.artifact-id }},${{ needs.package-arm64.outputs.artifact-id }}
 
       # Same suite as the x64 job, pointed at the arm64 packages: a native install, an in-place upgrade that
       # preserves the config and secret, and an uninstall that removes both trees. Nothing about it is
@@ -506,7 +584,7 @@ jobs:
         run: >-
           .github/scripts/Test-MsiLifecycle.ps1
           -V1Msi (Get-Item pkg/msi/arm64-baseline/*.msi).FullName
-          -V2Msi (Get-Item pkg/msi/bundle-arm64/*.msi).FullName
+          -V2Msi (Get-Item pkg/msi/arm64-bundle/*.msi).FullName
           -Platform arm64
 
       # The wizard's check-before-Next DLL on real ARM64: the native arm64 build, and the x64 one an emulated
@@ -516,7 +594,45 @@ jobs:
         timeout-minutes: 5
         run: >-
           .github/scripts/Test-WizardCheck.ps1
-          -Msi (Get-Item pkg/msi/bundle-arm64/*.msi).FullName, (Get-Item pkg/msi/v1/*.msi).FullName
+          -Msi (Get-Item pkg/msi/arm64-bundle/*.msi).FullName, (Get-Item pkg/msi/x64-baseline/*.msi).FullName
+
+      - name: Upload MSI logs on failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi-logs-arm64
+          path: msi-logs/
+          if-no-files-found: warn
+
+  # Does the bundle CHOOSE the arm64 package? The chain decides from Burn's NativeMachine - the silicon, not the
+  # emulation - so an x64 runner can only ever exercise the NEGATIVE half of that condition. This job supplies the
+  # positive half.
+  bundle-arm64:
+    name: Bundle migration (ARM64)
+    needs: [ changes, package-x64, bundle ]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
+
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
+        with:
+          artifact-ids: ${{ needs.package-x64.outputs.artifact-id }},${{ needs.bundle.outputs.artifact-id }}
 
       # THE test this job exists for. Every ARM64 machine that installed this product before there was an
       # arm64 package received the x64 one and has been running it emulated, so x64 -> arm64 is the migration
@@ -531,7 +647,7 @@ jobs:
         timeout-minutes: 12
         run: >-
           .github/scripts/Test-Bundle.ps1
-          -BaselineMsi (Get-Item pkg/msi/v1/*.msi).FullName
+          -BaselineMsi (Get-Item pkg/msi/x64-baseline/*.msi).FullName
           -BaselineArchitecture x64
           -ExpectedArchitecture arm64
           -BaselineInstallFolder 'C:\JenkinsArmMigration'
@@ -542,7 +658,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: msi-logs-arm64
+          name: msi-logs-bundle-arm64
           path: msi-logs/
           if-no-files-found: warn
 
@@ -552,11 +668,11 @@ jobs:
   # keys file, and that a controller can then log on with its key. The suite plays the controller itself with a
   # key pair it generates; the runner image's JAVA_HOME is the agent's Java.
   #
-  # Its own job, not a step of msi-lifecycle: it changes machine state the other suites never touch (sshd,
-  # a local account, a firewall rule), and the capability install alone can take minutes.
+  # The slowest job of the run: Windows takes 8 to 14 minutes to add the capability, whatever the package. So this job
+  # does only what needs a server the MSI installed, and ssh-existing-server runs the rest beside it.
   ssh-verification:
     name: SSH verification
-    needs: changes
+    needs: [ changes, package-x64 ]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 45
@@ -576,39 +692,92 @@ jobs:
         with:
           files: ${{ needs.changes.outputs.ignore }}
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
         with:
-          global-json-file: global.json  # exact SDK; see the build job
-
-      # The shipped flags, as in msi-lifecycle: this job installs and runs the binary.
-      - name: Publish x64
-        uses: $/.github/actions/publish
-        with:
-          runtime: win-x64
-          output: publish/x64/
-
-      - name: Build MSI x64 ${{ env.BASELINE_VERSION }}
-        uses: $/.github/actions/build-msi
-        with:
-          publish-dir: ../../publish/x64/
-          platform: x64
-          version: ${{ env.BASELINE_VERSION }}
-          output: msi/ssh/
+          artifact-ids: ${{ needs.package-x64.outputs.artifact-id }}
 
       - name: Ssh-mode install, controller logon, uninstall
         shell: pwsh
         # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
-        # Two installs may each wait on the OpenSSH Server capability download.
         timeout-minutes: 35
         run: >-
           .github/scripts/Test-SshMode.ps1
-          -Msi (Get-Item msi/ssh/*.msi).FullName
+          -Msi (Get-Item pkg/msi/x64-baseline/*.msi).FullName
+          -Server Fresh
+
+      # Where the minutes of the OpenSSH Server install go: Windows Update's search and download, or the servicing.
+      # A measurement, not a test, so it cannot fail the job.
+      - name: Collect the Windows servicing logs
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          New-Item -ItemType Directory -Path servicing-logs -Force | Out-Null
+          Copy-Item "$env:SystemRoot/Logs/CBS/CBS.log", "$env:SystemRoot/Logs/DISM/dism.log" -Destination servicing-logs
+          Get-WindowsUpdateLog -LogPath (Join-Path $PWD 'servicing-logs/WindowsUpdate.log') | Out-Null
+
+      - name: Upload the Windows servicing logs
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ssh-servicing-logs
+          path: servicing-logs/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload MSI logs on failure
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ssh-verification-logs
+          path: msi-logs/
+          if-no-files-found: warn
+
+  # The same suite on a machine that already has OpenSSH Server, as the runner image does: nothing is downloaded, and
+  # the uninstall must leave the server there. Also the two rollback cases that do not depend on who installed it.
+  ssh-existing-server:
+    name: SSH verification (existing server)
+    needs: [ changes, package-x64 ]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      # Audits outbound connections (Insights on step-security.io); block mode comes with an allow-list.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove the files that skip this job
+        uses: $/.github/actions/remove-ignored
+        with:
+          files: ${{ needs.changes.outputs.ignore }}
+
+      - name: Get the packages
+        uses: $/.github/actions/get-packages
+        with:
+          artifact-ids: ${{ needs.package-x64.outputs.artifact-id }}
+
+      - name: Ssh-mode install, controller logon, uninstall
+        shell: pwsh
+        # Its own limit, under the job's: a hang then fails this step and the log upload below still runs.
+        timeout-minutes: 15
+        run: >-
+          .github/scripts/Test-SshMode.ps1
+          -Msi (Get-Item pkg/msi/x64-baseline/*.msi).FullName
+          -Server Existing
+
+      - name: Upload MSI logs on failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ssh-existing-server-logs
           path: msi-logs/
           if-no-files-found: warn
