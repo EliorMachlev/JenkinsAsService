@@ -224,7 +224,10 @@ internal sealed class WindowsSshHost : ISshHost
     /// The reason a folder (or file) with these attributes and security is not safe to write into, or run, as SYSTEM;
     /// or null.
     /// </summary>
-    internal static string? DirectoryProblem(FileAttributes attributes, FileSystemSecurity security)
+    internal static string? DirectoryProblem(FileAttributes attributes, FileSystemSecurity security) =>
+        DirectoryProblem(attributes, security, WriteRights);
+
+    private static string? DirectoryProblem(FileAttributes attributes, FileSystemSecurity security, FileSystemRights refused)
     {
         if (attributes.HasFlag(FileAttributes.ReparsePoint))
         {
@@ -243,8 +246,8 @@ internal sealed class WindowsSshHost : ISshHost
             var inheritOnly = rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly);
 
             // CREATOR OWNER applies only to what is created inside, which SYSTEM and Administrators then own.
-            if (rule.AccessControlType != AccessControlType.Allow || (rule.FileSystemRights & WriteRights) == 0
-                || TrustedSids.Contains(sid) || (inheritOnly && sid == "S-1-3-0"))
+            if (rule.AccessControlType != AccessControlType.Allow || (rule.FileSystemRights & refused) == 0
+                || TrustedSids.Contains(sid) || (inheritOnly && (sid == "S-1-3-0" || refused != WriteRights)))
             {
                 continue;
             }
@@ -253,6 +256,18 @@ internal sealed class WindowsSshHost : ISshHost
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The reason a folder above one that passed <see cref="DirectoryProblem"/> lets someone else put another in its
+    /// place, or null. Creating a new entry beside it, which users may do in a drive's root, is not one;
+    /// nor is the right to delete the root itself (<paramref name="isRoot"/>), which Windows never does.
+    /// </summary>
+    internal static string? AncestorProblem(FileAttributes attributes, FileSystemSecurity security, bool isRoot)
+    {
+        const FileSystemRights replaceRights = FileSystemRights.DeleteSubdirectoriesAndFiles
+            | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        return DirectoryProblem(attributes, security, isRoot ? replaceRights : replaceRights | FileSystemRights.Delete);
     }
 
     public string? LocalUserSid(string user)

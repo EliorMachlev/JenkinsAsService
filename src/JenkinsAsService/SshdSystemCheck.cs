@@ -19,8 +19,8 @@ namespace JenkinsAsService;
 /// <list type="bullet">
 /// <item>Nothing touches the disk: the pipe has a random name, is created first or not at all, admits one client, and
 /// only SYSTEM may connect. The client gives this side no right to impersonate it.</item>
-/// <item>SYSTEM runs nothing a non-administrator could have replaced: this executable and its folder are checked
-/// first, and no shell or script is involved.</item>
+/// <item>SYSTEM runs nothing a non-administrator could have replaced: this executable and every folder above it are
+/// checked first, and no shell or script is involved. Nothing Task Scheduler would expand reaches the task.</item>
 /// <item>The verb gives up every privilege but <see cref="Privileges"/> before it starts sshd. The task cannot do that
 /// itself: Task Scheduler refuses RequiredPrivileges for SYSTEM.</item>
 /// <item>The task never overwrites one of the same name, can be read and changed by SYSTEM and Administrators only,
@@ -34,6 +34,7 @@ internal static class SshdSystemCheck
 
     private const int IdLength = 32;
     private static readonly SearchValues<char> LowercaseHex = SearchValues.Create("0123456789abcdef");
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private const int MaxReplyBytes = 1024 * 1024;
     private const string Succeeded = "OK";
     private const string Failed = "ERROR";
@@ -131,6 +132,30 @@ internal static class SshdSystemCheck
         user.Length > 0 && user[0] != '-' && user[^1] != '\\'
             && !user.Any(c => c is '"' or ',' or '=' || char.IsWhiteSpace(c) || char.IsControl(c));
 
+    /// <summary>
+    /// The name in hexadecimal (UTF-8), for the task's command line: Task Scheduler expands <c>%name%</c> and
+    /// <c>$(Arg0)</c> there, and an account name may hold either.
+    /// </summary>
+    internal static string EncodeUser(string user) => Convert.ToHexString(Encoding.UTF8.GetBytes(user));
+
+    /// <summary>The name <see cref="EncodeUser"/> encoded, or null when it is not one <see cref="IsUser"/> accepts.</summary>
+    internal static string? DecodeUser(string encoded)
+    {
+        try
+        {
+            var user = StrictUtf8.GetString(Convert.FromHexString(encoded));
+            return IsUser(user) ? user : null;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>True for a path Task Scheduler runs as it is written, with nothing in it to expand.</summary>
+    internal static bool IsLiteralPath(string path) =>
+        !path.Contains('%', StringComparison.Ordinal) && !path.Contains("$(", StringComparison.Ordinal);
+
     /// <summary>The task's definition. <paramref name="now"/> is UTC.</summary>
     internal static string TaskXml(string executable, string pipeName, string user, DateTime now)
     {
@@ -171,7 +196,7 @@ internal static class SshdSystemCheck
                 new XElement(ns + "Exec",
                     new XElement(ns + "Command", $"\"{executable}\""),
                     new XElement(ns + "Arguments",
-                        $"{SshdConfigReportCommand.Name} {SshdConfigReportCommand.PipeOption} {pipeName} {SshdConfigReportCommand.UserOption} \"{user}\"")))).ToString();
+                        $"{SshdConfigReportCommand.Name} {SshdConfigReportCommand.PipeOption} {pipeName} {SshdConfigReportCommand.UserOption} {EncodeUser(user)}")))).ToString();
     }
 
     // The same rule as for %ProgramData%\ssh: a file or folder someone else can write is not run as SYSTEM.
@@ -182,16 +207,29 @@ internal static class SshdSystemCheck
             return "this program's own path is not known.";
         }
 
+        // The checks below read the path as it is written; Task Scheduler would run what it expands to.
+        if (!IsLiteralPath(executable))
+        {
+            return $"{executable} holds a % or $( that Task Scheduler would expand. Install to a folder without them.";
+        }
+
         const AccessControlSections sections = AccessControlSections.Owner | AccessControlSections.Access;
         try
         {
             var file = new FileInfo(executable);
             var directory = new DirectoryInfo(folder);
-            foreach (var (path, problem) in new[]
+            var checks = new List<(string Path, string? Problem)>
             {
                 (folder, WindowsSshHost.DirectoryProblem(directory.Attributes, directory.GetAccessControl(sections))),
                 (executable, WindowsSshHost.DirectoryProblem(file.Attributes, file.GetAccessControl(sections))),
-            })
+            };
+            for (var above = directory.Parent; above is not null; above = above.Parent)
+            {
+                checks.Add((above.FullName, WindowsSshHost.AncestorProblem(above.Attributes, above.GetAccessControl(sections),
+                    isRoot: above.Parent is null)));
+            }
+
+            foreach (var (path, problem) in checks)
             {
                 if (problem is not null)
                 {

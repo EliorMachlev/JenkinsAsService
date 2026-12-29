@@ -70,7 +70,7 @@ public class SshdSystemCheckTests
         Value(task, "UserId").Should().Be("S-1-5-18");
         task.Descendants(Ns + "RequiredPrivileges").Should().BeEmpty("Task Scheduler refuses them for SYSTEM");
         Value(task, "Command").Should().Be("\"C:\\Program Files\\R&D\\JenkinsAsService.exe\"");
-        Value(task, "Arguments").Should().Be($"sshd-config-report --pipe {PipeName} --user \"corp\\jenkins\"");
+        Value(task, "Arguments").Should().Be($"sshd-config-report --pipe {PipeName} --user {SshdSystemCheck.EncodeUser("corp\\jenkins")}");
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public class SshdSystemCheckTests
     [Fact]
     public void TheVerbTakesWhatTheTaskPasses()
     {
-        SshdConfigReportCommand.ParseArguments(["sshd-config-report", "--pipe", PipeName, "--user", "corp\\jenkins"])
+        SshdConfigReportCommand.ParseArguments(["sshd-config-report", "--pipe", PipeName, "--user", SshdSystemCheck.EncodeUser("corp\\jenkins")])
             .Should().Be((PipeName, "corp\\jenkins", null));
     }
 
@@ -96,10 +96,33 @@ public class SshdSystemCheckTests
     [InlineData("sshd-config-report")]
     [InlineData("sshd-config-report", "--pipe", "other", "--user", "jenkins")]
     [InlineData("sshd-config-report", "--pipe", PipeName)]
-    [InlineData("sshd-config-report", "--pipe", PipeName, "--user", "a,host=x")]
-    [InlineData("sshd-config-report", "--pipe", PipeName, "--user", "jenkins", "--config", "x")]
+    [InlineData("sshd-config-report", "--pipe", PipeName, "--user", "612C686F73743D78")] // a,host=x
+    [InlineData("sshd-config-report", "--pipe", PipeName, "--user", "6A656E6B696E73", "--config", "x")]
+    [InlineData("sshd-config-report", "--pipe", PipeName, "--user", "jenkins")] // not hexadecimal
+    [InlineData("sshd-config-report", "--pipe", PipeName, "--user", "FF")] // not UTF-8
     public void TheVerbRefusesAnythingElse(params string[] args) =>
         SshdConfigReportCommand.ParseArguments(args).Error.Should().StartWith("Error: ");
+
+    [Theory]
+    [InlineData("svc%os%")]
+    [InlineData("svc$(Arg0)")]
+    [InlineData("corp\\j\u00f6rg")]
+    public void TheAccountReachesTheVerbWithNothingToExpand(string user)
+    {
+        var task = XElement.Parse(SshdSystemCheck.TaskXml(@"C:\x\JenkinsAsService.exe", PipeName, user, Now));
+        var arguments = Value(task, "Arguments");
+
+        SshdSystemCheck.IsLiteralPath(arguments).Should().BeTrue();
+        SshdConfigReportCommand.ParseArguments(arguments.Split(' ')).Should().Be((PipeName, user, null));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Program Files (x86)\J$\JenkinsAsService.exe", true)]
+    [InlineData(@"C:\Apps\%OS%\JenkinsAsService.exe", false)]
+    [InlineData(@"C:\Apps\100%\JenkinsAsService.exe", false)]
+    [InlineData(@"C:\Apps\$(Arg0)\JenkinsAsService.exe", false)]
+    public void APathTaskSchedulerWouldExpandIsNotLiteral(string path, bool expected) =>
+        SshdSystemCheck.IsLiteralPath(path).Should().Be(expected);
 
     private static XElement Task(string executable) =>
         XElement.Parse(SshdSystemCheck.TaskXml(executable, PipeName, "corp\\jenkins", Now));

@@ -1131,6 +1131,29 @@ public sealed class SshSetupTests
         }
     }
 
+    // 0x100004 lets users create a folder in a drive's root, and 0x1301bf is Modify.
+    [Theory]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x100004;;;AU)(A;OICIIO;0x1301bf;;;AU)", true, null)]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)", true, null)]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)", false, "S-1-5-11 may write")]
+    [InlineData("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;BU)", true, "S-1-5-32-545 may write")]
+    [InlineData("O:BUD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", false, "owned by S-1-5-32-545")]
+    public void AFolderAboveIsRefusedOnlyWhenSomeoneElseCouldReplaceWhatItHolds(string sddl, bool isRoot, string? problem)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var security = new System.Security.AccessControl.DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm(sddl);
+
+        var found = WindowsSshHost.AncestorProblem(FileAttributes.Directory, security, isRoot);
+
+        (found ?? string.Empty).Should().Contain(problem ?? string.Empty);
+        (found is null).Should().Be(problem is null);
+    }
+
     [Fact]
     public void TheSshFolderCheckRejectsALink()
     {

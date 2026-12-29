@@ -16,14 +16,14 @@ internal static class SshdConfigReportCommand
     internal const string UserOption = "--user";
 
     private const string UsageText = """
-        Usage: JenkinsAsService sshd-config-report --pipe <name> --user <account>
+        Usage: JenkinsAsService sshd-config-report --pipe <name> --user <hex>
 
         Sends sshd's effective configuration for an account to the setup-ssh run that is waiting for it. Changes
         nothing. setup-ssh starts it as SYSTEM; there is no reason to run it by hand.
 
         Options:
           --pipe <name>           The waiting run's pipe
-          --user <account>        The account, as in sshd_config's Match User
+          --user <hex>            The account, as in sshd_config's Match User, in hexadecimal UTF-8
           --help                  Show this help
         """;
 
@@ -71,9 +71,9 @@ internal static class SshdConfigReportCommand
         }
 
         var pipe = values.GetValueOrDefault(PipeOption, string.Empty);
-        var user = values.GetValueOrDefault(UserOption, string.Empty);
-        return (pipe, user, !SshdSystemCheck.IsPipeName(pipe) ? $"Error: {PipeOption} is not the name of a setup-ssh check."
-            : !SshdSystemCheck.IsUser(user) ? $"Error: {UserOption} is not a usable account name."
+        var user = SshdSystemCheck.DecodeUser(values.GetValueOrDefault(UserOption, string.Empty));
+        return (pipe, user ?? string.Empty, !SshdSystemCheck.IsPipeName(pipe) ? $"Error: {PipeOption} is not the name of a setup-ssh check."
+            : user is null ? $"Error: {UserOption} is not a usable account name."
             : null);
     }
 }
