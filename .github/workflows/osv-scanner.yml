@@ -18,9 +18,143 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The release binary, checked against the SHA-256 pinned here before it is unpacked: a moved tag or a
+  # replaced asset fails the job. pinned-tools.yml checks for a new release weekly;
+  # python3 -I .github/scripts/pinned_tools.py --apply bumps both lines.
+  TRIVY_RELEASE: 0.77.0
+  TRIVY_ASSET_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+
+# Every run: step runs as `bash --noprofile --norc -eo pipefail {0}`: a failure anywhere in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  # Two jobs, so that nothing which reads a pull request's files can also write: this one scans and holds a read-only
+  # token, the one below uploads and checks nothing out.
+  #
+  # Not a reusable workflow: any workflow could call that, a privileged one too, and it would then check out a pull
+  # request's code there (CodeQL's actions/untrusted-checkout). The name is from when it was one: the rulesets
+  # require the check `trivy / trivy`.
   trivy:
-    uses: $/.github/workflows/trivy-reusable.yml
+    name: trivy / trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write  # the called job uploads its SARIF
+    outputs:
+      artifact-id: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the list
+      # covers the release download, the artifact upload, and the vulnerability DB and checks (mirror.gcr.io, ghcr.io
+      # fallback). A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          disable-telemetry: true
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            mirror.gcr.io:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+
+      # A PR's head commit, not GitHub's test merge, which GitHub rebuilds (see semgrep.yml).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # Not aquasecurity/trivy-action: that is two more third-party actions in the job, and it keeps the scanner and its
+      # database in the actions cache, where another run could replace them.
+      - name: Install Trivy
+        run: |
+          tgz="trivy_${TRIVY_RELEASE}_Linux-64bit.tar.gz"
+          for attempt in 1 2 3 4 5; do
+            gh release download "v$TRIVY_RELEASE" -R aquasecurity/trivy -p "$tgz" -D "$RUNNER_TEMP" --clobber && break
+            [ "$attempt" = 5 ] && exit 1
+            echo "download failed (attempt $attempt)"; sleep $((attempt * 10))
+          done
+          echo "$TRIVY_ASSET_SHA256  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/bin" "$RUNNER_TEMP/scan"
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP/bin" trivy
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # Run from an empty folder: Trivy reads trivy.yaml from the current one, so a pull request could otherwise turn
+      # the scan off with a file of its own. The exceptions are per advisory, per file and expiring; each one is listed
+      # in EXCEPTIONS.md. misconfig checks the Dockerfile; it is off by default. The npm packages here are all dev
+      # dependencies. No call home: the version check and telemetry go to check.trivy.dev, which the egress list leaves
+      # out.
+      - name: Run Trivy
+        working-directory: ${{ runner.temp }}/scan
+        run: >-
+          "$RUNNER_TEMP/bin/trivy" filesystem
+          --scanners vuln,secret,misconfig
+          --include-dev-deps
+          --ignorefile "$GITHUB_WORKSPACE/.trivyignore.yaml"
+          --skip-version-check
+          --disable-telemetry
+          --no-progress
+          --format sarif
+          --output trivy-results.sarif
+          "$GITHUB_WORKSPACE"
+
+      - name: Keep the results for the upload
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-results
+          path: ${{ runner.temp }}/scan/trivy-results.sarif
+          if-no-files-found: error
+          retention-days: 1
+
+  # If the scan fails this is skipped: `trivy / trivy` has failed then, and the required `Trivy` result is missing.
+  upload:
+    name: Upload the Trivy results
+    needs: trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: write  # upload the SARIF
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io): the job only talks to GitHub and
+      # its artifact storage.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          disable-telemetry: true
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+
+      # By the id the scan job reported, not by name.
+      - name: Get the results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.trivy.outputs.artifact-id }}
+          path: results/
+          merge-multiple: true
+          digest-mismatch: error
+
+      # On a PR's head commit, the one scanned. The category is the one from before the job was split, so that alerts
+      # keep their history and a pull request is compared with its base branch.
+      - name: Upload SARIF results
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: results/trivy-results.sarif
+          category: .github/workflows/osv-scanner.yml:trivy
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          sha: ${{ github.event.pull_request.head.sha || '' }}

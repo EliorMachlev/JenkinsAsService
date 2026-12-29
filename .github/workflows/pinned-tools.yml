@@ -1,6 +1,6 @@
 name: Pinned tools
-# The tools pinned by hand (the gitleaks and trivy versions the actions download, the TruffleHog release
-# archive and the SBOM tools, with their SHA-256) and .github/python-version have no Dependabot ecosystem. Every Monday this runs
+# The tools pinned by hand (the gitleaks version its action downloads, the trivy and TruffleHog release
+# archives and the SBOM tools, with their SHA-256) and .github/python-version have no Dependabot ecosystem. Every Monday this runs
 # .github/scripts/pinned_tools.py, which lists the releases past the 7-day cooldown dependabot.yml gives
 # every ecosystem, and opens the issue "Update pinned tools" (or comments on it if already open) with the
 # list and the command to apply it, and fails; once nothing is outdated it closes the issue. A tool the
@@ -50,7 +50,7 @@ jobs:
         .github/scripts/test_pinned_tools.py
         .github/workflows/pinned-tools.yml
         .github/workflows/gitleaks.yml
-        .github/workflows/trivy-reusable.yml
+        .github/workflows/osv-scanner.yml
         .github/workflows/trufflehog.yml
         .github/actions/sboms/action.yml
         .github/python-version
