@@ -5,6 +5,9 @@ on:
     branches: [ "main", "Preview" ]
   pull_request:
     branches: [ "main", "Preview" ]
+  # The fresh OpenSSH Server install depends on Windows Update and the runner image, which change without a commit.
+  schedule:
+    - cron: '17 5 * * 3'
 
 # A newer push to the same PR supersedes a run still going; runs on main always finish.
 concurrency:
@@ -55,6 +58,7 @@ env:
 #
 # A job that needs packages runs even if building them failed, and then fails in get-packages. It must not be skipped:
 # a skipped job counts as passed for a required check. So every one of them carries the same `if:`, never the default.
+# Only ssh-verification differs: it asks changes-ssh instead of changes.
 jobs:
   # The Windows jobs below skip on a pull request into Preview that changes nothing but these files (a skipped job
   # passes a required check). See changed-paths.yml. List a file only if no build step, test or script here reads it:
@@ -87,6 +91,42 @@ jobs:
         docs/search-index.json
         docs/styles.css
         docs/troubleshooting.html
+
+  # ssh-verification waits for Windows to install OpenSSH Server, about twice as long as any other job here. So on a
+  # pull request into Preview it runs only if one of these files changed: the SSH setup and the code it calls, the
+  # package, and what builds and tests them. It always runs on a pull request into main, on a push and weekly, so a
+  # file missing here is caught after the merge into Preview, before main. ssh-existing-server runs the same suite,
+  # without the install, whenever the other jobs run.
+  changes-ssh:
+    name: Changed paths (fresh SSH)
+    uses: $/.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read      # list the pull request's files
+    with:
+      paths: |
+        .github/actions/**
+        .github/scripts/MsiTestHelpers.psm1
+        .github/scripts/Test-SshMode.ps1
+        .github/workflows/build.yml
+        .github/workflows/changed-paths.yml
+        Directory.Build.props
+        Directory.Packages.props
+        global.json
+        nuget.config
+        src/JenkinsAsService.Installer/**
+        src/JenkinsAsService.WizardCheck/**
+        src/JenkinsAsService/*.csproj
+        src/JenkinsAsService/*Ssh*
+        src/JenkinsAsService/AccountSid.cs
+        src/JenkinsAsService/Cli*.cs
+        src/JenkinsAsService/EventLogSourceInstaller.cs
+        src/JenkinsAsService/Program.cs
+        src/JenkinsAsService/SecurityPrivileges.cs
+        src/JenkinsAsService/ServiceAcl.cs
+        src/JenkinsAsService/UpdateSecretOptions.cs
+        src/JenkinsAsService/packages.lock.json
+        src/Signing.targets
 
   build:
     name: Build & Test
@@ -672,8 +712,8 @@ jobs:
   # does only what needs a server the MSI installed, and ssh-existing-server runs the rest beside it.
   ssh-verification:
     name: SSH verification
-    needs: [ changes, package-x64 ]
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changed == 'true') }}
+    needs: [ changes, changes-ssh, package-x64 ]
+    if: ${{ !cancelled() && (needs.changes-ssh.result != 'success' || needs.changes-ssh.outputs.changed == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -705,28 +745,6 @@ jobs:
           .github/scripts/Test-SshMode.ps1
           -Msi (Get-Item pkg/msi/x64-baseline/*.msi).FullName
           -Server Fresh
-
-      # Where the minutes of the OpenSSH Server install go: Windows Update's search and download, or the servicing.
-      # A measurement, not a test, so it cannot fail the job.
-      - name: Collect the Windows servicing logs
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        shell: pwsh
-        timeout-minutes: 5
-        run: |
-          New-Item -ItemType Directory -Path servicing-logs -Force | Out-Null
-          Copy-Item "$env:SystemRoot/Logs/CBS/CBS.log", "$env:SystemRoot/Logs/DISM/dism.log" -Destination servicing-logs
-          Get-WindowsUpdateLog -LogPath (Join-Path $PWD 'servicing-logs/WindowsUpdate.log') | Out-Null
-
-      - name: Upload the Windows servicing logs
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ssh-servicing-logs
-          path: servicing-logs/
-          if-no-files-found: warn
-          retention-days: 7
 
       - name: Upload MSI logs on failure
         if: failure() || cancelled()
