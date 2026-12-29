@@ -47,8 +47,8 @@ env:
   NEXT_BUNDLE_VERSION: 1.0.4
 
 jobs:
-  # The Windows jobs below skip on a pull request that changes nothing but these files (a skipped job passes a
-  # required check). See changed-paths.yml. List a file only if no build step, test or script here reads it:
+  # The Windows jobs below skip on a pull request into Preview that changes nothing but these files (a skipped job
+  # passes a required check). See changed-paths.yml. List a file only if no build step, test or script here reads it:
   # docs/installation.html is missing because a test does. The remove-ignored action deletes these files
   # before each job starts its work, so a wrong entry fails the job that reads it.
   changes:

@@ -7,7 +7,8 @@ name: Changed paths
 #
 # Callers gate on `!cancelled() && (needs.<id>.result != 'success' || needs.<id>.outputs.changed == 'true')`,
 # so if this job fails the check runs anyway instead of being skipped (fail towards checking).
-# Any event other than a pull request (push, schedule, manual) counts as changed.
+# Any event other than a pull request (push, schedule, manual) counts as changed. So does every pull request
+# into main, whatever it changes: nothing is skipped on the way from Preview to main.
 #
 # Give `paths` (the files that matter: the check skips unless one changed) or `ignore` (the files that do
 # not: the check skips only if nothing else changed). `ignore` is for checks that depend on nearly the whole
@@ -28,7 +29,7 @@ on:
         type: string
     outputs:
       changed:
-        description: "'true' when the event is not a pull request or one of its files matches."
+        description: "'true' when the event is not a pull request, it is one into main, or one of its files matches."
         value: ${{ jobs.match.outputs.changed }}
       ignore:
         description: The `ignore` input, for the remove-ignored action.
@@ -69,12 +70,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           PATTERNS: ${{ inputs.paths }}
           IGNORED: ${{ inputs.ignore }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           if [ "$EVENT" != pull_request ]; then
             echo "Not a pull request ($EVENT): run the check."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$BASE_REF" = main ]; then
+            echo "A pull request into main: run the check."
             echo "changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
