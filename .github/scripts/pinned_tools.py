@@ -1,7 +1,7 @@
 """List or apply updates to the scanner binaries pinned by hand in the workflows.
 
-Dependabot has no ecosystem for these pins (the gitleaks and trivy binaries the actions download, the
-TruffleHog release archive, and the SBOM tools), so this does its job for them: for each tool it finds the newest
+Dependabot has no ecosystem for these pins (the gitleaks binary its action downloads, the
+trivy and TruffleHog release archives, and the SBOM tools), so this does its job for them: for each tool it finds the newest
 stable GitHub release that is at least COOLDOWN_DAYS old (the cooldown .github/dependabot.yml gives
 every ecosystem), and, where the workflow also pins a SHA-256, the digest of the asset it downloads.
 
@@ -49,7 +49,7 @@ class Tool:
     path: str  # workflow file, relative to the repository root
     version_key: str  # the YAML key holding the version (WHOLE_FILE: the file is nothing but the version)
     repo: str  # GitHub owner/name
-    value_prefix: str = ""  # written before the version in the file ("v" for trivy's v0.77.0)
+    value_prefix: str = ""  # written before the version in the file (e.g. "v" for v1.2.3)
     tag_prefix: str = "v"  # release tag = tag_prefix + version
     tag_pattern: str | None = None  # instead of tag_prefix: a regex for the whole tag, group 1 = version
     sha_key: str | None = None  # the YAML key holding the asset's SHA-256, if the workflow pins one
@@ -59,7 +59,15 @@ class Tool:
 
 TOOLS = [
     Tool("gitleaks", ".github/workflows/gitleaks.yml", "GITLEAKS_VERSION", "gitleaks/gitleaks"),
-    Tool("trivy", ".github/workflows/osv-scanner.yml", "version", "aquasecurity/trivy", value_prefix="v"),
+    Tool(
+        "trivy",
+        ".github/workflows/osv-scanner.yml",
+        "TRIVY_RELEASE",
+        "aquasecurity/trivy",
+        sha_key="TRIVY_ASSET_SHA256",
+        asset="trivy_{v}_Linux-64bit.tar.gz",
+        checksums="trivy_{v}_checksums.txt",
+    ),
     Tool(
         "trufflehog",
         ".github/workflows/trufflehog.yml",
