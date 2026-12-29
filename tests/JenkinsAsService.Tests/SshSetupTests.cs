@@ -1150,8 +1150,14 @@ public sealed class SshSetupTests
 
         var found = WindowsSshHost.AncestorProblem(FileAttributes.Directory, security, isRoot);
 
-        (found ?? string.Empty).Should().Contain(problem ?? string.Empty);
-        (found is null).Should().Be(problem is null);
+        if (problem is null)
+        {
+            found.Should().BeNull();
+        }
+        else
+        {
+            found.Should().Contain(problem);
+        }
     }
 
     [Fact]
