@@ -59,7 +59,7 @@ class Tool:
 
 TOOLS = [
     Tool("gitleaks", ".github/workflows/gitleaks.yml", "GITLEAKS_VERSION", "gitleaks/gitleaks"),
-    Tool("trivy", ".github/workflows/trivy-reusable.yml", "version", "aquasecurity/trivy", value_prefix="v"),
+    Tool("trivy", ".github/workflows/osv-scanner.yml", "version", "aquasecurity/trivy", value_prefix="v"),
     Tool(
         "trufflehog",
         ".github/workflows/trufflehog.yml",

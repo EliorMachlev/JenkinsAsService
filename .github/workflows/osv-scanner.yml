@@ -18,9 +18,74 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # A PR's results go on its head commit, not GitHub's test merge, which GitHub rebuilds (see semgrep.yml).
+  SARIF_REF: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+  SARIF_SHA: ${{ github.event.pull_request.head.sha || '' }}
+
 jobs:
+  # One workflow, not a reusable one: any workflow could call that, a privileged one too, and it would then check
+  # out a pull request's code there (CodeQL's actions/untrusted-checkout). The name is from when it was reusable:
+  # the rulesets require the check `trivy / trivy`. The job id is part of the code scanning category.
   trivy:
-    uses: $/.github/workflows/trivy-reusable.yml
+    name: trivy / trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write  # the called job uploads its SARIF
+      security-events: write  # upload the SARIF
+    steps:
+      # Blocks every outbound connection not listed (Insights on step-security.io). Beyond GitHub itself the
+      # list covers the trivy binary (get.trivy.dev when it is not cached), the actions cache, and the vulnerability DB (mirror.gcr.io, ghcr.io fallback). A blocked host fails the step and is named in the job summary.
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          disable-telemetry: true
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            get.trivy.dev:443
+            mirror.gcr.io:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        # No call home: the version check and telemetry go to check.trivy.dev, which the egress list leaves out.
+        env:
+          TRIVY_SKIP_VERSION_CHECK: "true"
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_INCLUDE_DEV_DEPS: "true" # the npm packages here are all dev dependencies
+        with:
+          # The action's own default binary is v0.70.0; pin the scanner itself to the latest release rather
+          # than "latest", which resolves at run time and so is exactly the unpinned download the SHA pins
+          # exist to avoid. Not tracked by Dependabot: pinned-tools.yml checks it weekly; drop this line once
+          # the action's default catches up.
+          version: v0.77.0
+          # Per-advisory, per-file, expiring exceptions; each one is listed in EXCEPTIONS.md. The action
+          # hands a single .yaml file to trivy as TRIVY_IGNOREFILE (YAML ignore files are not auto-loaded).
+          trivyignores: .trivyignore.yaml
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig # misconfig checks the Dockerfile; it is off by default
+          format: sarif
+          output: trivy-results.sarif
+
+      - name: Upload SARIF results
+        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-results.sarif
+          ref: ${{ env.SARIF_REF }}
+          sha: ${{ env.SARIF_SHA }}

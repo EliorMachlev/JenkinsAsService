@@ -50,7 +50,7 @@ jobs:
         .github/scripts/test_pinned_tools.py
         .github/workflows/pinned-tools.yml
         .github/workflows/gitleaks.yml
-        .github/workflows/trivy-reusable.yml
+        .github/workflows/osv-scanner.yml
         .github/workflows/trufflehog.yml
         .github/actions/sboms/action.yml
         .github/python-version

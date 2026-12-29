@@ -60,7 +60,7 @@ updates:
         update-types: ["version-update:semver-major"]
 
   # Workflows plus the local composite actions under .github/actions, which Dependabot only scans when
-  # their directories are listed. Not covered by any ecosystem: the trivy binary (trivy-reusable.yml),
+  # their directories are listed. Not covered by any ecosystem: the trivy binary (osv-scanner.yml),
   # the gitleaks binary (gitleaks.yml) and the TruffleHog archive (trufflehog.yml), which pinned-tools.yml
   # checks weekly with the same cooldown. Semgrep is the pip entry below.
   - package-ecosystem: github-actions

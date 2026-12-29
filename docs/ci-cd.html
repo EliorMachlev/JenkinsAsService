@@ -248,13 +248,8 @@
       <li><strong>Tool:</strong> <a href="https://github.com/aquasecurity/trivy-action">aquasecurity/trivy-action</a></li>
       <li><strong>Databases:</strong> NVD + GitHub Advisory + OSV</li>
       <li><strong>Output:</strong> SARIF uploaded to GitHub Security tab, on a PR&rsquo;s head commit</li>
-      <li><strong>Pattern:</strong> Calls <code>trivy-reusable.yml</code> via <code>uses: ./.github/workflows/trivy-reusable.yml</code></li>
       <li><strong>Filename:</strong> the workflow is still called <code>osv-scanner.yml</code> for history &mdash; it declares <code>name: Trivy</code> and runs Trivy, which covers the OSV database among others. Nothing invokes the standalone OSV-Scanner.</li>
-    </ul>
-
-    <h3 id="trivy-reusable-workflow">Trivy &mdash; Reusable Workflow (<code>.github/workflows/trivy-reusable.yml</code>)</h3>
-    <ul>
-      <li><strong>Trigger:</strong> <code>workflow_call</code> with inputs <code>scan-type</code> (default: <code>fs</code>) and <code>scan-ref</code> (default: <code>.</code>)</li>
+      <li><strong>Check name:</strong> <code>trivy / trivy</code>, from when the scan was a reusable workflow; the rulesets require it by that name. It is one no longer, because any workflow could call it, a privileged one too, and would then check out a pull request&rsquo;s code (CodeQL <code>actions/untrusted-checkout</code>).</li>
       <li><strong>Steps:</strong> checkout &rarr; trivy &rarr; upload-sarif (<code>if: always()</code>)</li>
       <li><strong>Scanner version:</strong> the trivy binary is pinned with the action&rsquo;s <code>version</code> input rather than left at the action&rsquo;s older default; checked weekly by <a href="#pinned-tools">Pinned tools</a></li>
       <li><strong>Exceptions:</strong> <code>.trivyignore.yaml</code>, passed with the action&rsquo;s <code>trivyignores</code> input: one entry per advisory id, restricted to one file with <code>paths</code>, with a <code>statement</code> and an <code>expired_at</code> date after which the finding is reported again. Each entry is recorded in <code>EXCEPTIONS.md</code>.</li>
@@ -346,7 +341,7 @@
 
     <h3 id="pinned-tools">Pinned tools (<code>.github/workflows/pinned-tools.yml</code>)</h3>
     <ul>
-      <li><strong>Purpose:</strong> Dependabot for the scanner pins no ecosystem covers: <code>GITLEAKS_VERSION</code> (<code>gitleaks.yml</code>), the trivy <code>version</code> input (<code>trivy-reusable.yml</code>), and <code>TRUFFLEHOG_VERSION</code> with <code>TRUFFLEHOG_SHA256</code> (<code>trufflehog.yml</code>). It also reports a new Python minor version for <code>.github/python-version</code>, the one file that sets the Python the pip-installed tools run on (patch releases come with the runner image)</li>
+      <li><strong>Purpose:</strong> Dependabot for the scanner pins no ecosystem covers: <code>GITLEAKS_VERSION</code> (<code>gitleaks.yml</code>), the trivy <code>version</code> input (<code>osv-scanner.yml</code>), and <code>TRUFFLEHOG_VERSION</code> with <code>TRUFFLEHOG_SHA256</code> (<code>trufflehog.yml</code>). It also reports a new Python minor version for <code>.github/python-version</code>, the one file that sets the Python the pip-installed tools run on (patch releases come with the runner image)</li>
       <li><strong>Rule:</strong> <code>.github/scripts/pinned_tools.py</code> finds each tool&rsquo;s newest stable GitHub release at least 7 days old (the cooldown <code>dependabot.yml</code> gives every ecosystem). A pinned SHA-256 comes from the digest GitHub records for the asset or, failing that, from the project&rsquo;s own checksums file; when both exist they must match; a release with neither fails that tool rather than trusting a hash of the download. It never downgrades</li>
       <li><strong>Trigger:</strong> Mondays at 05:23 UTC and <code>workflow_dispatch</code>; on a pull request that touches a pin or the script, only the offline tests run, which also check that every pin the script names is still in its workflow, exactly once</li>
       <li><strong>Output:</strong> a newer release opens (or comments on) the issue <em>Update pinned tools</em> and fails the run; the next run with nothing outdated closes it. Only that job holds <code>issues: write</code>. It cannot commit the bump: the rulesets refuse any push made with <code>GITHUB_TOKEN</code>, so the maintainer runs <code>python3 -I .github/scripts/pinned_tools.py --apply</code> on a branch and opens a pull request, whose scans show what the new scanner version finds</li>
