@@ -465,11 +465,13 @@ jobs:
           name: signed
           path: .
 
+      # Not named release-notes.md: Windows ignores case, so that would overwrite the checked-out
+      # RELEASE-NOTES.md and keep its name, which the publish job (Linux) would not find.
       - name: Release notes
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          python -I .github/scripts/release_notes.py $env:VERSION release-notes.md
+          python -I .github/scripts/release_notes.py $env:VERSION release-body.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Rename installer files
@@ -639,7 +641,7 @@ jobs:
             FINGERPRINT.txt
             release-signing-key.pem
             release-allowed-signers.txt
-            release-notes.md
+            release-body.md
 
 
   # Signs build provenance for every asset (Sigstore, recorded in GitHub's attestation store) and publishes
@@ -795,7 +797,7 @@ jobs:
 
       # gh is on the runner, so no third-party action holds the write token. --verify-tag: the tag exists
       # by now (step above), so the release cannot create an unsigned one. Every asset the package job
-      # uploaded is published, with the signature and the provenance file, nothing else; release-notes.md
+      # uploaded is published, with the signature and the provenance file, nothing else; release-body.md
       # (not an asset) goes above the generated notes.
       - name: Create GitHub Release
         env:
@@ -805,6 +807,6 @@ jobs:
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           shopt -s failglob
-          gh release create "$TAG" --verify-tag --prerelease="$PRERELEASE" --generate-notes --notes-file assets/release-notes.md \
+          gh release create "$TAG" --verify-tag --prerelease="$PRERELEASE" --generate-notes --notes-file assets/release-body.md \
             assets/JenkinsAsService_* assets/SHA256SUMS assets/FINGERPRINT.txt \
             assets/release-signing-key.pem assets/release-allowed-signers.txt
