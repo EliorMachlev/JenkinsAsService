@@ -1,0 +1,33 @@
+name: Get this run's packages
+description: >-
+  Downloads artifacts of the current run into pkg/, by id and not by name. An id names one immutable upload, handed
+  over as an output of the job that made it, so another job cannot put different files in its place by uploading
+  under the same name. The download must also match the SHA-256 digest recorded at upload.
+
+inputs:
+  artifact-ids:
+    description: >-
+      Comma-separated artifact ids. A missing one is an error: the job that should have built it failed, and
+      download-artifact would take an empty list to mean every artifact of the run.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the artifact ids
+      shell: pwsh
+      # Through env, never as an expression inside run: see the publish action.
+      env:
+        ARTIFACT_IDS: ${{ inputs.artifact-ids }}
+      run: |
+        if ($env:ARTIFACT_IDS -cnotmatch '\A[0-9]+(,[0-9]+)*\z') {
+          throw "A package this job needs was not built (artifact ids: '$env:ARTIFACT_IDS'). See the Package and bundle jobs."
+        }
+
+    - name: Download the packages
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ inputs.artifact-ids }}
+        path: pkg/
+        merge-multiple: true
+        digest-mismatch: error

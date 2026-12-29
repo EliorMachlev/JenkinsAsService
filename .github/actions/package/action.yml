@@ -1,0 +1,78 @@
+name: Package one architecture
+description: >-
+  Publishes the executable for one architecture, builds its two MSIs from it and uploads everything as one
+  artifact. build.yml calls it once per architecture, and every later job installs or inspects those packages, so
+  a run builds each package once and tests the bytes it built. release.yml does not use it: a release builds
+  its own packages in one job and takes nothing from another.
+
+inputs:
+  architecture:
+    description: x64, x86 or arm64.
+    required: true
+  baseline-version:
+    description: Version of the package the suites install first (msi/<architecture>-baseline/).
+    required: true
+  bundle-version:
+    description: Version of the package the bundle embeds and the suites upgrade to (msi/<architecture>-bundle/).
+    required: true
+
+outputs:
+  artifact-id:
+    description: The uploaded artifact's id, for the get-packages action.
+    value: ${{ steps.upload.outputs.artifact-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Publish
+      uses: $/.github/actions/publish
+      with:
+        runtime: win-${{ inputs.architecture }}
+        output: publish/${{ inputs.architecture }}/
+        build-record: build-records/win-${{ inputs.architecture }}.json
+
+    - name: Build the baseline MSI
+      uses: $/.github/actions/build-msi
+      with:
+        publish-dir: ../../publish/${{ inputs.architecture }}/
+        platform: ${{ inputs.architecture }}
+        version: ${{ inputs.baseline-version }}
+        output: msi/${{ inputs.architecture }}-baseline/
+
+    - name: Build the bundle's MSI
+      uses: $/.github/actions/build-msi
+      with:
+        publish-dir: ../../publish/${{ inputs.architecture }}/
+        platform: ${{ inputs.architecture }}
+        version: ${{ inputs.bundle-version }}
+        output: msi/${{ inputs.architecture }}-bundle/
+
+    # upload-artifact only fails when NO file matches, so a missing one is caught here.
+    - name: Check that every file is there
+      shell: pwsh
+      # Through env, never as an expression inside run: see the publish action.
+      env:
+        ARCHITECTURE: ${{ inputs.architecture }}
+      run: |
+        foreach ($file in "publish/$env:ARCHITECTURE/JenkinsAsService.exe", "publish/$env:ARCHITECTURE/appsettings.json",
+          "build-records/win-$env:ARCHITECTURE.json", "msi/$env:ARCHITECTURE-baseline/JenkinsAsService.Installer.msi",
+          "msi/$env:ARCHITECTURE-bundle/JenkinsAsService.Installer.msi") {
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "$file was not built." }
+        }
+
+    # Unsigned test builds on a public repository: one day, long enough to re-run a failed job.
+    # Stored, not compressed: the executable and the MSIs' cabinets already are.
+    - name: Upload the packages
+      id: upload
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: packages-${{ inputs.architecture }}
+        if-no-files-found: error
+        retention-days: 1
+        compression-level: 0
+        path: |
+          publish/${{ inputs.architecture }}/JenkinsAsService.exe
+          publish/${{ inputs.architecture }}/appsettings.json
+          build-records/win-${{ inputs.architecture }}.json
+          msi/${{ inputs.architecture }}-baseline/JenkinsAsService.Installer.msi
+          msi/${{ inputs.architecture }}-bundle/JenkinsAsService.Installer.msi
