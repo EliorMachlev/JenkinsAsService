@@ -175,6 +175,16 @@ public sealed class JavaReportTests : IDisposable
     }
 
     [Fact]
+    public async Task TheReportsJavaEndsWithTheService()
+    {
+        var launcher = new FakeAgentProcessLauncher();
+
+        await Run(launcher, Agent(), TimeSpan.FromMilliseconds(1));
+
+        launcher.LastLimits.Should().Be(AgentJobLimits.None with { EndWithService = true });
+    }
+
+    [Fact]
     public async Task AnEarlierReportThatStaysIsOneWarningAndNoJavaRuns()
     {
         var launcher = new FakeAgentProcessLauncher();

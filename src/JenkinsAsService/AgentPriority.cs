@@ -55,6 +55,12 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     /// <summary>No limit: the job holds the tree for the graceful stop only.</summary>
     public static AgentJobLimits None { get; } = new(AgentPriority.Normal, 0, 0);
 
+    /// <summary>
+    /// True when Windows ends the job's processes once this service is gone, a crash included. Never for the agent:
+    /// see <see cref="AgentJobObject"/>.
+    /// </summary>
+    public bool EndWithService { get; init; }
+
     /// <summary>True when at least one limit is set.</summary>
     public bool Any => Priority != AgentPriority.Normal || MemoryLimitMb > 0 || CpuRatePercent > 0;
 

@@ -90,7 +90,9 @@ internal static class JavaReport
             // Concurrent: the reader threads can still deliver a line after the exit is reported.
             var flags = new ConcurrentQueue<string>();
             var settings = new ConcurrentQueue<string>();
-            using var java = launcher.Start(StartInfo(agent), flags.Enqueue, onErrorLine: settings.Enqueue);
+            // The timeout below is lost if this service crashes; Windows then ends java.exe, which could hold a debug port.
+            using var java = launcher.Start(StartInfo(agent), flags.Enqueue,
+                AgentJobLimits.None with { EndWithService = true }, settings.Enqueue);
             try
             {
                 await java.Exited.WaitAsync(timeout, cancellationToken);

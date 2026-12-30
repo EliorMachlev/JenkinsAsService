@@ -16,7 +16,8 @@ namespace JenkinsAsService;
 /// and, when the stop timeout runs out, terminate them.
 /// </para>
 /// <para>
-/// Deliberately <b>not</b> <c>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</c>: closing the handle (disposing the agent
+/// Deliberately <b>not</b> <c>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</c> for the agent (only a helper started with
+/// <see cref="AgentJobLimits.EndWithService"/> gets it): closing the handle (disposing the agent
 /// after a crash, or this service dying) leaves the processes alone, exactly as before the job existed, so
 /// nothing changes outside a deliberate stop. <c>JOB_OBJECT_LIMIT_BREAKAWAY_OK</c> is set so a build tool that
 /// asks to leave the job with <c>CREATE_BREAKAWAY_FROM_JOB</c> still can - without it that CreateProcess fails
@@ -59,7 +60,7 @@ internal sealed class AgentJobObject : IDisposable
             return null;
         }
 
-        // The breakaway flag alone, then each limit on top of it, so a refused limit never costs the graceful stop
+        // The flags alone, then each limit on top of them, so a refused limit never costs the graceful stop
         // its job, nor the other limit.
         if (!ApplyExtendedLimits(limits, set => SetExtendedLimits(job, set), out var basicError, out limitError))
         {
@@ -109,7 +110,8 @@ internal sealed class AgentJobObject : IDisposable
 
     /// <summary>
     /// Sets the job's extended limits through <paramref name="trySet"/>, which applies one whole limit set and
-    /// returns null, or why Windows refused it. First the breakaway flag alone: false, with <paramref name="error"/>,
+    /// returns null, or why Windows refused it. First the flags alone (breakaway, and
+    /// kill-on-close if asked for): false, with <paramref name="error"/>,
     /// when even that is refused. Then <c>Limits:Priority</c> and <c>Limits:MemoryMb</c> one at a time,
     /// each call carrying what was accepted before it (a set replaces the job's limits), so a refused priority does
     /// not cost the memory cap or the reverse. After a refusal the accepted set is applied again, in case the failed
@@ -119,7 +121,7 @@ internal sealed class AgentJobObject : IDisposable
         out string? error, out string? limitError)
     {
         limitError = null;
-        var applied = AgentJobLimits.None;
+        var applied = AgentJobLimits.None with { EndWithService = limits.EndWithService };
         error = trySet(applied);
         if (error is not null)
         {
@@ -166,6 +168,11 @@ internal sealed class AgentJobObject : IDisposable
     private static NativeMethods.JobObjectExtendedLimitInformation ExtendedLimits(AgentJobLimits limits)
     {
         var flags = NativeMethods.JobObjectLimitBreakawayOk;
+        if (limits.EndWithService)
+        {
+            flags |= NativeMethods.JobObjectLimitKillOnJobClose;
+        }
+
         uint priorityClass = 0;
         if (limits.Priority != AgentPriority.Normal)
         {
@@ -315,6 +322,7 @@ internal sealed class AgentJobObject : IDisposable
         internal const uint JobObjectLimitPriorityClass = 0x00000020;
         internal const uint JobObjectLimitJobMemory = 0x00000200;
         internal const uint JobObjectLimitBreakawayOk = 0x00000800;
+        internal const uint JobObjectLimitKillOnJobClose = 0x00002000;
         internal const uint JobObjectCpuRateControlEnable = 0x1;
         internal const uint JobObjectCpuRateControlHardCap = 0x4;
         internal const uint IdlePriorityClass = 0x00000040;
