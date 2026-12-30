@@ -145,7 +145,7 @@ internal static partial class LogMessages
 
     // ─── JavaReport ───
 
-    [LoggerMessage(LogLevel.Information, "The Java report was written to {Path}. It can hold secrets from JVM options: do not send it to monitoring.")]
+    [LoggerMessage(LogLevel.Information, "The Java report was written to {Path}. It can hold secrets from JVM options: do not send it to monitoring. It is deleted when Logging:Level is no longer Verbose.")]
     internal static partial void JavaReportWritten(this ILogger logger, string path);
 
     [LoggerMessage(LogLevel.Warning, "The Java report could not be made: {Reason}. The agent is started without it.")]

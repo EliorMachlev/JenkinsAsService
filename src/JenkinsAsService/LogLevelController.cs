@@ -1,5 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Serilog.Core;
 using Serilog.Events;
@@ -25,15 +26,18 @@ internal sealed class LogLevelController : IHostedService, IDisposable
     internal static readonly LoggingLevelSwitch Switch = new(LogEventLevel.Information);
 
     private readonly IConfiguration _configuration;
+    private readonly ServiceSettings _settings; // as at start: where this run's JVM report is
     private readonly ILogger<LogLevelController> _logger;
     private IDisposable? _subscription;
     private string? _reportedProblems;
 
     // The configuration, not IOptionsMonitor: on a reload with a mistyped value anywhere in the file the monitor's
     // binder throws inside the file watcher's callback, where nobody sees it, and the level change is dropped.
-    public LogLevelController(IConfiguration configuration, ILogger<LogLevelController> logger)
+    public LogLevelController(IConfiguration configuration, IOptions<ServiceSettings> settings,
+        ILogger<LogLevelController> logger)
     {
         _configuration = configuration;
+        _settings = settings.Value;
         _logger = logger;
     }
 
@@ -75,7 +79,13 @@ internal sealed class LogLevelController : IHostedService, IDisposable
             return;
         }
 
-        Apply(LoggingSettings.IsDebug(_configuration.GetValue<ServiceLogLevel>(levelKey)), initial);
+        var level = _configuration.GetValue<ServiceLogLevel>(levelKey);
+        if (level != ServiceLogLevel.Verbose)
+        {
+            JavaReport.DeleteFinished(_settings);
+        }
+
+        Apply(LoggingSettings.IsDebug(level), initial);
     }
 
     private void Apply(bool debugMode, bool initial)

@@ -20,7 +20,8 @@ namespace JenkinsAsService;
 /// </summary>
 internal static class JavaReport
 {
-    /// <summary>The report in the data folder, replaced by the next one. Not <c>.log</c>: a collector of <c>*.log</c>
+    /// <summary>The report in the data folder, replaced by the next one and deleted once the level is no longer
+    /// <c>Verbose</c> (<see cref="DeleteFinished"/>). Not <c>.log</c>: a collector of <c>*.log</c>
     /// must not pick it up.</summary>
     internal const string FileName = "jvm-report.txt";
 
@@ -33,6 +34,39 @@ internal static class JavaReport
     private const string JarOption = "-jar";
 
     private static readonly string[] ReportOptions = ["-XX:+PrintFlagsFinal", "-XshowSettings:all", "-version"];
+
+    /// <summary>
+    /// Deletes the report: at another level the look into the JVM is over, and the file can hold secrets. Never throws.
+    /// <paramref name="settings"/> are the running service's, so a data folder changed in the file since is not touched.
+    /// </summary>
+    internal static void DeleteFinished(ServiceSettings settings)
+    {
+        try
+        {
+            // A relative folder would resolve against the working folder (System32 for a service): not ours.
+            if (DataPaths.DataDirectoryProblem(settings.Folders.Data) is not null)
+            {
+                return;
+            }
+
+            var dataDirectory = DataPaths.ComputeDataDirectory(settings.Folders.Data);
+            var path = Path.Join(dataDirectory, FileName);
+            if (!IsInput(settings.CaCertificate) && !IsInput(settings.Remoting.LoggingConfig))
+            {
+                AgentSecretFile.Delete(path);
+            }
+
+            // A configured file of that name is an administrator's: the worker refuses the start over it.
+            bool IsInput(string? value) =>
+                AgentDirectories.Resolve(dataDirectory, value) is { } input && PathRules.SamePath(input, path);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException
+                                       or UnauthorizedAccessException or NotSupportedException
+                                       or System.Security.SecurityException)
+        {
+            // A folder that cannot be worked out holds no report; validation names the problem.
+        }
+    }
 
     /// <summary>The report's launch, from the <paramref name="agent"/>'s: its java.exe, JVM options and environment.</summary>
     internal static ProcessStartInfo StartInfo(ProcessStartInfo agent)

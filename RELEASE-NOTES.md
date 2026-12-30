@@ -16,6 +16,7 @@ left out.
 - **New `Logging:Level` value `Verbose` (#190)**: `Debug`, plus what the agent's JVM runs with, written once
   per service start to `jvm-report.txt` in the data folder: every JVM flag (`-XX:+PrintFlagsFinal`) and the JVM's settings (`-XshowSettings:all`).
   Only the service's own secrets are hidden in it, so keep that file out of log monitoring.
+  It is deleted when the level is no longer `Verbose`.
 
 ## 1.16.1
 
