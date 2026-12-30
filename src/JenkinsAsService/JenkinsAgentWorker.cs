@@ -608,8 +608,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames),
-    // nor inside the service-only folder (agent.pid, which start-up reads and deletes; only the service writes there).
+    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames) or
+    // the JVM report, which replaces what is at its name, nor inside the service-only folder (agent.pid, which start-up reads and deletes; only the service writes there).
     private void RefuseLaunchFileInputs(string dataDir)
     {
         var serviceFolder = PathRules.Normalize(DataPaths.ServiceFolderPath(dataDir));
@@ -620,10 +620,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
                  })
         {
             var path = AgentDirectories.Resolve(dataDir, value);
-            if (AgentSecretFile.LaunchFileAt(dataDir, path) is { } name)
+            var name = AgentSecretFile.LaunchFileAt(dataDir, path)
+                ?? (path is not null && PathRules.SamePath(path, Path.Join(dataDir, JavaReport.FileName)) ? JavaReport.FileName : null);
+            if (name is not null)
             {
                 throw new InvalidOperationException(
-                    $"'{setting}' names {name}, a file the service writes for each agent launch and deletes; " +
+                    $"'{setting}' names {name}, a file the service itself writes and replaces; " +
                     "choose another file.");
             }
 

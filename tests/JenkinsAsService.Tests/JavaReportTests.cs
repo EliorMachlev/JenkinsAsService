@@ -97,13 +97,14 @@ public sealed class JavaReportTests : IDisposable
     {
         var log = Path.Join(_folder, "gc.log");
         File.WriteAllText(log, "last run\nPLANTED\n");
-        var agent = Agent("-Xlog:gc:file=gc.log:none:filecount=1");
+        // Two options for one file: it is kept once.
+        var agent = Agent("-Xlog:gc:file=gc.log:none:filecount=1", "-Xlog:safepoint:file=gc.log");
         agent.WorkingDirectory = _folder;
 
         await JavaReport.RunAsync(new Java([], [], onStart: () => File.WriteAllText(log, "report")), agent, _folder, [Planted],
             _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
-        Report.Should().EndWith(["last run", "*****"]);
+        Report.Should().EndWith(["last run", "*****"]).And.ContainSingle(l => l == "last run");
     }
 
     [Fact]

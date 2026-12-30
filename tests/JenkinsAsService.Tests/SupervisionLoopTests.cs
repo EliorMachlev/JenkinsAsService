@@ -1106,6 +1106,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [Theory]
     [InlineData(ConfigKeys.Remoting.LoggingConfigPath, AgentSecretFile.WebSocketHeadersFileName)]
     [InlineData(ConfigKeys.CaCertificate, AgentSecretFile.CertificateArgsFileName)]
+    [InlineData(ConfigKeys.CaCertificate, JavaReport.FileName)]
     public async Task AnInputNamingALaunchFileStopsTheServiceBeforeItIsDeleted(string setting, string launchFile)
     {
         var path = Path.Combine(_dataDir, launchFile);

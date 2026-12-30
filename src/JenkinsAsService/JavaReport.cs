@@ -8,10 +8,11 @@ using System.Text;
 namespace JenkinsAsService;
 
 /// <summary>
-/// What the agent's JVM runs with, written to <see cref="FileName"/> once per service start when <c>Logging:Level</c> is <c>Verbose</c> (#190):
-/// every JVM flag (<c>-XX:+PrintFlagsFinal</c>) and the JVM's own settings (<c>-XshowSettings:all</c>). Both print and
-/// exit, so they come from a java.exe of their own, given the agent's JVM options and environment. It is gone before the
-/// agent starts: the two never share a port, a log file or the machine's memory.
+/// What the agent's JVM runs with, written to <see cref="FileName"/> once per service start when <c>Logging:Level</c>
+/// is <c>Verbose</c> (#190): every JVM flag (<c>-XX:+PrintFlagsFinal</c>) and the JVM's own settings
+/// (<c>-XshowSettings:all</c>). Both print and exit, so they come from a java.exe of their own, given the agent's JVM
+/// options and environment. It is gone before the agent starts: the two never share a port, a log file or the
+/// machine's memory.
 /// <para>
 /// The lines are written as the JVM prints them, so nothing a later JDK adds goes missing. Only the service's own secrets
 /// are redacted; what an administrator puts in a JVM option is shown. So the report has a file of its own, readable as
@@ -131,7 +132,8 @@ internal static class JavaReport
     private static string EarlierJvmLogs(ProcessStartInfo agent, IReadOnlyList<string> secretPatterns)
     {
         var kept = new StringBuilder();
-        foreach (var file in agent.ArgumentList.TakeWhile(a => a != JarOption).Select(LogFileIn).OfType<string>())
+        foreach (var file in agent.ArgumentList.TakeWhile(a => a != JarOption).Select(LogFileIn)
+                     .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var log = Path.Combine(Path.GetFullPath(agent.WorkingDirectory), file);
             if (!File.Exists(log))
