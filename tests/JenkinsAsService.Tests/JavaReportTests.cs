@@ -49,23 +49,6 @@ public class JavaReportTests
         _logger.Entries.Should().OnlyContain(e => e.Level == LogLevel.Debug);
     }
 
-    [Theory]
-    [InlineData("JAVA_TOOL_OPTIONS", "-Xmx1g -agentlib:jdwp=transport=dt_socket,address=5005")]
-    [InlineData("JAVA_TOOL_OPTIONS", "-agent'lib':jdwp=address=5005")]
-    [InlineData("JDK_JAVA_OPTIONS", "@C:\\PLANTED.args")]
-    [InlineData("_JAVA_OPTIONS", "\"-Xlog:gc:file=PLANTED\"")]
-    public async Task AVariableWithAnOptionThatCouldDisturbTheAgentIsLeftOutAndNamed(string name, string value)
-    {
-        var agent = Agent();
-        agent.Environment[name] = value;
-        var java = new Java([], []);
-
-        await Run(java, agent);
-
-        java.StartInfo!.Environment.Should().NotContainKey(name);
-        _logger.Messages.Should().Equal($"Java: the report was made without these agent JVM options: {name}");
-    }
-
     [Fact]
     public async Task AServiceSecretIsRedactedWhereverItAppears()
     {
@@ -82,35 +65,13 @@ public class JavaReportTests
         agent.Environment.Clear();
         agent.Environment["KEPT"] = "yes";
 
-        var report = JavaReport.StartInfo(agent, out var leftOut);
+        var report = JavaReport.StartInfo(agent);
 
         report.FileName.Should().Be("java.exe");
         report.WorkingDirectory.Should().Be("work");
         report.ArgumentList.Should().Equal("-Xmx1g", "--add-opens", "java.base/java.lang=ALL-UNNAMED",
             "-XX:+PrintFlagsFinal", "-XshowSettings:all", "-version");
         report.Environment.Should().ContainSingle().Which.Key.Should().Be("KEPT");
-        leftOut.Should().BeEmpty();
-    }
-
-    [Theory]
-    [InlineData("@C:\\data\\PLANTED.args")]
-    [InlineData("-javaagent:C:\\a.jar=PLANTED")]
-    [InlineData("-agentlib:jdwp=PLANTED")]
-    [InlineData("-Xlog:gc:file=PLANTED")]
-    [InlineData("-Xloggc:PLANTED")]
-    [InlineData("-Dcom.sun.management.jmxremote.port=PLANTED")]
-    [InlineData("-XX:OnOutOfMemoryError=PLANTED")]
-    [InlineData("-XX:StartFlightRecording=filename=PLANTED")]
-    [InlineData("-XX:ArchiveClassesAtExit=PLANTED")]
-    [InlineData("-XX:VMOptionsFile=PLANTED")]
-    public async Task AnOptionThatCouldDisturbTheAgentIsLeftOutAndNamed(string option)
-    {
-        var java = new Java([], []);
-
-        await Run(java, Agent("-Xmx1g", option));
-
-        java.StartInfo!.ArgumentList.Should().NotContain(option).And.Contain("-Xmx1g");
-        _logger.Messages.Should().Equal($"Java: the report was made without these agent JVM options: {option}");
     }
 
     [Fact]
@@ -119,7 +80,7 @@ public class JavaReportTests
         await Run(new Java([], ["Unrecognized VM option 'PLANTED'"], exitCode: 1), Agent());
 
         _logger.Entries.Should().ContainSingle().Which.Should().Be((LogLevel.Warning,
-            "The Java report could not be made: java.exe exited with code 1. The agent is not affected."));
+            "The Java report could not be made: java.exe exited with code 1. The agent is started without it."));
     }
 
     [Fact]
@@ -150,12 +111,9 @@ public class JavaReportTests
     // Prints what it was given and exits.
     private sealed class Java(string[] output, string[] errors, int exitCode = 0) : IAgentProcessLauncher
     {
-        public ProcessStartInfo? StartInfo { get; private set; }
-
         public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
             Action<string>? onErrorLine = null)
         {
-            StartInfo = startInfo;
             Array.ForEach(output, onOutputLine);
             Array.ForEach(errors, onErrorLine ?? onOutputLine);
             var process = new FakeAgentProcess();

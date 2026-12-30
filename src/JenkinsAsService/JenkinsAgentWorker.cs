@@ -57,7 +57,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private AgentCommandLine _commandLine = null!;
     private string[] _secretPatterns = [];
     private AgentJvmPlan _jvmPlan = new([], false, []);
-    private bool _javaReportStarted;
+    private bool _javaReportMade;
     private string? _caCertificatePath;
     private readonly LoadedCaCertificate? _preloadedCaCertificate;
     private string? _remotingLogFile;
@@ -887,10 +887,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     // ─── Agent Process ──────────────────────────────────────────────────────
 
-    private IAgentProcess StartAgentProcess()
+    private async Task<IAgentProcess> StartAgentProcess(CancellationToken ct)
     {
         _folders.EnsureStartingFolder();
         var psi = _commandLine.Build(_effectiveMethod);
+
+        // Once per service run, and over before the agent starts.
+        if (_settings.Logging.Level == ServiceLogLevel.Verbose && !_javaReportMade)
+        {
+            _javaReportMade = true;
+            await JavaReport.RunAsync(_launcher, psi, _secretPatterns, _logger, JavaReport.Timeout, ct);
+            ct.ThrowIfCancellationRequested();
+        }
+
         _currentRunReachedStability = false;
         _trustFailureSeen = false;
         _stdoutRecord.Reset(); // the last run's FINE record must not hide this run's start-up errors
@@ -913,13 +922,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         // The agent is up: now the old temp trees can go, without anything waiting for it (C3). Once per run.
         _ = _folders.StartBackgroundCleanup(_cleanupToken);
-
-        // Once per run too, and only now, so the agent never waits for it.
-        if (_settings.Logging.Level == ServiceLogLevel.Verbose && !_javaReportStarted)
-        {
-            _javaReportStarted = true;
-            _ = JavaReport.RunAsync(_launcher, psi, _secretPatterns, _logger, JavaReport.Timeout, _cleanupToken);
-        }
 
         return agent;
     }
@@ -1323,7 +1325,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             await _jarDownloader.Download(new Uri(_settings.Url), _agentDir, ct);
             // Logged from the local: a stop may clear or dispose the field meanwhile.
-            var started = StartAgentProcess();
+            var started = await StartAgentProcess(ct);
             _agent = started;
 
             // The first successful start is the initial launch; subsequent ones are restarts (metric).

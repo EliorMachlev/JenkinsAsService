@@ -148,10 +148,7 @@ internal static partial class LogMessages
     [LoggerMessage(LogLevel.Debug, "Java: {Line}")]
     internal static partial void JavaReportLine(this ILogger logger, string line);
 
-    [LoggerMessage(LogLevel.Debug, "Java: the report was made without these agent JVM options: {Options}")]
-    internal static partial void JavaReportLeftOut(this ILogger logger, string options);
-
-    [LoggerMessage(LogLevel.Warning, "The Java report could not be made: {Reason}. The agent is not affected.")]
+    [LoggerMessage(LogLevel.Warning, "The Java report could not be made: {Reason}. The agent is started without it.")]
     internal static partial void JavaReportFailed(this ILogger logger, string reason);
 
     // ─── JenkinsAgentWorker ───

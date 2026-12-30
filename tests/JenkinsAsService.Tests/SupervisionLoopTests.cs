@@ -1378,7 +1378,7 @@ public sealed class SupervisionLoopTests : IDisposable
     [InlineData(ServiceLogLevel.Debug, 0)]
     public async Task OnlyVerboseMakesTheJavaReportOncePerRun(ServiceLogLevel level, int reports)
     {
-        // The report is the second launch at Verbose; whichever processes are agents, each dies at once.
+        // At Verbose the report is the first launch; whichever processes are agents, each dies at once.
         _launcher.Enqueue(ExitedProcess(), ExitedProcess(), ExitedProcess());
         var logger = new CapturingLogger<JenkinsAgentWorker>();
         var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Logging.Level = level);
@@ -1391,6 +1391,41 @@ public sealed class SupervisionLoopTests : IDisposable
         // The exited stand-in for the report has exit code 1.
         logger.Messages.Count(m => m.StartsWith("The Java report could not be made", StringComparison.Ordinal))
             .Should().Be(reports);
+    }
+
+    [Fact]
+    public async Task TheAgentStartsOnlyAfterTheJavaReportIsOver()
+    {
+        var report = new FakeAgentProcess();
+        _launcher.Enqueue(report);
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.Level = ServiceLogLevel.Verbose);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        _launcher.StartCount.Should().Be(1);
+        _launcher.LastStartInfo!.ArgumentList.Should().EndWith("-version");
+
+        report.SignalExit(0);
+        await WaitUntil(() => _launcher.StartCount == 2);
+        _launcher.LastStartInfo!.ArgumentList.Should().Contain("-jar");
+
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task AStopDuringTheJavaReportKillsItAndStartsNoAgent()
+    {
+        var report = new FakeAgentProcess();
+        _launcher.Enqueue(report);
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.Logging.Level = ServiceLogLevel.Verbose);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        await StopQuietly(worker);
+
+        report.WasKilled.Should().BeTrue();
+        _launcher.StartCount.Should().Be(1);
     }
 
     [Fact]
