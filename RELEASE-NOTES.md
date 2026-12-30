@@ -18,6 +18,9 @@ left out.
   per service start to `jvm.startup.report` in the data folder: every JVM flag (`-XX:+PrintFlagsFinal`) and the JVM's settings (`-XshowSettings:all`).
   Only the service's own secrets are hidden in it, so keep that file out of log monitoring.
   It is deleted when the level is no longer `Verbose`.
+- **A debugger on the agent's JVM is refused**: with `-agentlib:jdwp`, `-Xrunjdwp` or `-agentpath:` naming its
+  file in `Jvm:Arguments`, or in a Java option variable passed to the agent (`JAVA_TOOL_OPTIONS`,
+  `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`), the service no longer starts. Remove the option before upgrading.
 
 ## 1.16.1
 

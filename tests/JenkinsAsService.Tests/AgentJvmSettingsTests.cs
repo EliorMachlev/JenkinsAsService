@@ -111,6 +111,64 @@ public sealed class AgentJvmSettingsTests : IDisposable
         ((Action)(() => ServiceSettingsValidator.Validate(TestSettings.Valid()))).Should().NotThrow();
     }
 
+    // ─── Debugger ────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:5005")]
+    [InlineData("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005")]
+    [InlineData("-agentlib:JDWP=transport=dt_socket,server=y")]
+    [InlineData("-Xrunjdwp:transport=dt_socket,server=y")]
+    [InlineData(@"-agentpath:C:\jdk\bin\jdwp.dll=transport=dt_socket,server=y")]
+    public void ADebuggerInTheJvmArgumentsFailsStartup(string option)
+    {
+        var settings = TestSettings.Valid();
+        settings.Jvm.Arguments = ["-Xmx512m", option];
+
+        ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("Jvm:Arguments").And.NotContain(option);
+    }
+
+    [Theory]
+    [InlineData("-agentlib:hprof")]
+    [InlineData(@"-agentpath:C:\jdwp\profiler.dll=file=jdwp.txt")]
+    [InlineData("-Dnote=-agentlib:jdwp")]
+    [InlineData("-javaagent:C:\\tools\\monitor.jar")]
+    public void OtherAgentsAreNotTakenForADebugger(string option)
+    {
+        var settings = TestSettings.Valid();
+        settings.Jvm.Arguments = [option];
+
+        ((Action)(() => ServiceSettingsValidator.Validate(settings))).Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData("JAVA_TOOL_OPTIONS", false, null, true)]
+    [InlineData("_JAVA_OPTIONS", true, "_java_options", true)]
+    [InlineData("JDK_JAVA_OPTIONS", false, null, true)]
+    [InlineData("JAVA_TOOL_OPTIONS", true, null, false)]
+    [InlineData("MAVEN_OPTS", false, null, false)]
+    public void ADebuggerInAVariableIsRefusedOnlyWhenTheAgentsJavaWouldReadIt(
+        string name, bool sanitize, string? allowed, bool refused)
+    {
+        var settings = TestSettings.Valid();
+        settings.Environment.Sanitize = sanitize;
+        settings.Environment.Allowed = allowed is null ? [] : [allowed];
+        var environment = new Dictionary<string, string?> { [name] = "-Xmx1g '-agentlib:jdwp=server=y,suspend=y'" };
+
+        var act = () => ServiceSettingsValidator.RefuseDebuggerInEnvironment(settings, environment);
+
+        if (refused)
+        {
+            act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(name);
+        }
+        else
+        {
+            act.Should().NotThrow();
+        }
+
+        environment.Should().ContainKey(name);
+    }
+
     // ─── Config writer ───────────────────────────────────────────────────────
 
     [Fact]

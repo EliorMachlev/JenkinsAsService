@@ -215,6 +215,36 @@ internal static partial class AgentJvmOptions
         return null;
     }
 
+    /// <summary>The environment variables a JVM or the <c>java</c> launcher reads options from.</summary>
+    internal static readonly IReadOnlyList<string> OptionVariables = ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"];
+
+    private const string DebuggerLibrary = "jdwp";
+
+    /// <summary>
+    /// Whether <paramref name="option"/> loads the JVM's debug agent (JDWP): <c>-agentlib:jdwp</c>, <c>-Xrunjdwp</c>, or
+    /// <c>-agentpath:</c> with its file. Any case: Windows finds <c>jdwp.dll</c> under any. The options inside an
+    /// <c>@file</c> or a <c>-XX:Flags</c>/<c>-XX:VMOptionsFile</c> file are not read.
+    /// </summary>
+    internal static bool LoadsDebugger(string option)
+    {
+        foreach (var prefix in new[] { "-agentlib:", "-Xrun" })
+        {
+            if (option.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return option.AsSpan(prefix.Length).StartsWith(DebuggerLibrary, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        const string pathPrefix = "-agentpath:";
+        if (!option.StartsWith(pathPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var library = option[pathPrefix.Length..].Split('=', 2)[0];
+        return library[(library.LastIndexOfAny(['\\', '/']) + 1)..].Contains(DebuggerLibrary, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// The value of the last <c>-D</c><paramref name="property"/> in <paramref name="arguments"/> (the JVM keeps the
     /// last of repeated properties): empty for a bare <c>-Dname</c> or <c>-Dname=</c>, null when there is none.

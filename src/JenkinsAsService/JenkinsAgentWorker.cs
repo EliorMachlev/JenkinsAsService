@@ -438,6 +438,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void ValidateSettings(CancellationToken cancellationToken = default)
     {
         ServiceSettingsValidator.Validate(_settings);
+        ServiceSettingsValidator.RefuseDebuggerInEnvironment(_settings, new ProcessStartInfo().Environment);
 
         var uri = new Uri(_settings.Url);
         if (uri.Scheme != Uri.UriSchemeHttps)
