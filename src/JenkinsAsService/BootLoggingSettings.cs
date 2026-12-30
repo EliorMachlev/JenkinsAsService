@@ -17,8 +17,8 @@ internal sealed record BootLoggingSettings(bool DebugMode, bool CompactLog, int 
     /// <summary>Reads the three values from the <c>Jenkins</c> section, each unusable one as its default.</summary>
     internal static BootLoggingSettings Read(IConfiguration jenkinsSection)
     {
-        var debugMode = ReadOrDefault(jenkinsSection, ConfigKeys.Logging.LevelPath, ServiceLogLevel.Information)
-            == ServiceLogLevel.Debug;
+        var debugMode = LoggingSettings.IsDebug(
+            ReadOrDefault(jenkinsSection, ConfigKeys.Logging.LevelPath, ServiceLogLevel.Information));
         var compactLog = ReadOrDefault(jenkinsSection, ConfigKeys.Logging.CompactPath, false);
         var retainedLogs = ReadOrDefault(jenkinsSection, ConfigKeys.Logging.RetainedPath,
             LoggingSettings.DefaultRetained);

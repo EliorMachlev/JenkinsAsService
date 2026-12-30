@@ -26,7 +26,7 @@ public class ConfigValueTypesTests
     [InlineData("Jenkins:Service:StopTimeout", "10", "'Service:StopTimeout' must be " + Duration.Format + ".")]
     [InlineData("Jenkins:JarUpdate:CheckEvery", "2w", "'JarUpdate:CheckEvery' must be " + Duration.Format + ".")]
     [InlineData("Jenkins:Logging:Compact", "yes", "'Logging:Compact' must be true or false.")]
-    [InlineData("Jenkins:Logging:Level", "Verbose", "'Logging:Level' must be one of Information, Debug.")]
+    [InlineData("Jenkins:Logging:Level", "Trace", "'Logging:Level' must be one of Information, Debug, Verbose.")]
     [InlineData("Jenkins:Inbound:Method", "5", "'Inbound:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Jenkins:Inbound:Method", "Carrier-Pigeon", "'Inbound:Method' must be one of Auto, WebSocket, Https.")]
     [InlineData("Jenkins:Inbound:Method", "1", "'Inbound:Method' must be one of Auto, WebSocket, Https.")]
@@ -182,6 +182,7 @@ public class ConfigValueTypesTests
         { "Jenkins:Logging:Compact", "" },
         { "Jenkins:Logging:Level", "debug" },
         { "Jenkins:Logging:Level", "Verbose" },
+        { "Jenkins:Logging:Level", "Trace" },
         { "Jenkins:Inbound:Method", "auto" },
         { "Jenkins:Inbound:Method", "5" },
         { "Jenkins:Inbound:Method", "1" },

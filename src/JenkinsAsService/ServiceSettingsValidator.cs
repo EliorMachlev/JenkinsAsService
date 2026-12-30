@@ -82,15 +82,55 @@ internal static class ServiceSettingsValidator
                 $"'{ConfigKeys.Jvm.EncodingPath}' must be {AgentJvmOptions.EncodingFormat}. Use Off for the JVM default.");
         }
 
+        if (AgentArgumentParser.Parse(settings.Jvm.Arguments).Any(a => AgentJvmOptions.LoadsDebugger(a.Trim())))
+        {
+            throw new InvalidOperationException(DebuggerProblem(ConfigKeys.Jvm.ArgumentsPath));
+        }
+
         ValidateRemoting(settings);
         ValidateTrustStore(settings.EffectiveTrustStore);
         ValidateConnectionOptions(settings);
         ValidateAgentLogging(settings);
+        RefuseServiceFileInputs(settings, DataPaths.ComputeDataDirectory(settings.Folders.Data));
         ValidateResourceLimits(settings);
         ValidateJarUpdate(settings);
         ValidateRemotingProperties(settings.Remoting);
         ValidateServiceSettings(settings);
     }
+
+    /// <summary>
+    /// Refuses a debugger in a variable Java reads options from, when the agent would be given that variable
+    /// (<c>Environment:Sanitize</c> off, or named in <c>Environment:Allowed</c>). Not part of <see cref="Validate"/>:
+    /// <c>update-secret</c> runs that in the operator's environment, not the service's.
+    /// </summary>
+    /// <param name="settings">The settings that decide what the agent is given.</param>
+    /// <param name="serviceEnvironment">The service's own environment; not changed.</param>
+    internal static void RefuseDebuggerInEnvironment(ServiceSettings settings, IEnumerable<KeyValuePair<string, string?>> serviceEnvironment)
+    {
+        var passed = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in serviceEnvironment)
+        {
+            passed[name] = value;
+        }
+
+        if (settings.Environment.Sanitize)
+        {
+            EnvironmentSanitizer.Apply(passed, settings.Environment.Allowed);
+        }
+
+        foreach (var name in AgentJvmOptions.OptionVariables)
+        {
+            if (passed.TryGetValue(name, out var value)
+                && AgentArgumentParser.Parse(value?.Replace('\'', '"')).Any(AgentJvmOptions.LoadsDebugger))
+            {
+                throw new InvalidOperationException(DebuggerProblem($"environment variable {name}"));
+            }
+        }
+    }
+
+    private static string DebuggerProblem(string source) =>
+        $"'{source}' attaches a debugger to the agent (jdwp), which lets whoever connects run code as the service " +
+        "account. Remove that option.";
 
     // What both modes read besides the data folder: the service's stop timeout, recovery and log retention.
     private static void ValidateServiceSettings(ServiceSettings settings)
@@ -299,6 +339,39 @@ internal static class ServiceSettingsValidator
         if (!AgentDirectories.IsValid(agent.Remoting.LoggingConfig))
         {
             throw new InvalidOperationException(FileRule(ConfigKeys.Remoting.LoggingConfigPath, "remoting-logging.properties"));
+        }
+    }
+
+    /// <summary>
+    /// Refuses a configured input that is one of the files deleted around each launch
+    /// (<see cref="AgentSecretFile.LaunchFileNames"/>) or the JVM report, which replaces what is at its name, or that is
+    /// inside the service-only folder (agent.pid, which start-up reads and deletes; only the service writes there).
+    /// </summary>
+    internal static void RefuseServiceFileInputs(ServiceSettings settings, string dataDir)
+    {
+        var serviceFolder = PathRules.Normalize(DataPaths.ServiceFolderPath(dataDir));
+        foreach (var (setting, value) in new[]
+                 {
+                     (ConfigKeys.Remoting.LoggingConfigPath, settings.Remoting.LoggingConfig),
+                     (ConfigKeys.CaCertificate, settings.CaCertificate),
+                 })
+        {
+            var path = AgentDirectories.Resolve(dataDir, value);
+            var name = AgentSecretFile.LaunchFileAt(dataDir, path)
+                ?? (path is not null && PathRules.SamePath(path, Path.Join(dataDir, JavaReport.FileName)) ? JavaReport.FileName : null);
+            if (name is not null)
+            {
+                throw new InvalidOperationException(
+                    $"'{setting}' names {name}, a file the service itself writes and replaces; " +
+                    "choose another file.");
+            }
+
+            if (path is not null && PathRules.IsStrictlyInside(PathRules.Normalize(path), serviceFolder))
+            {
+                throw new InvalidOperationException(
+                    $"'{setting}' is inside {serviceFolder}, the folder the service keeps to itself; choose a file " +
+                    "in another folder.");
+            }
         }
     }
 

@@ -773,7 +773,8 @@
                 {
                   "enum": [
                     "Information",
-                    "Debug"
+                    "Debug",
+                    "Verbose"
                   ]
                 },
                 {

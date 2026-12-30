@@ -162,6 +162,13 @@ try
         }
     }
 
+    // Only a configuration that passed: a refused value is reported by name, never echoed. Skipped as well when the
+    // host runs just to report the failure.
+    if (!exitStatus.Failed)
+    {
+        LogEffectiveSettings(host);
+    }
+
     await host.RunAsync();
     Environment.ExitCode = exitStatus.ExitCode;
 }
@@ -505,6 +512,7 @@ static void RegisterCoreServices(HostApplicationBuilder builder, ISecretResolver
     builder.Services.AddSingleton<ISecretResolver>(secretResolver);
     builder.Services.AddSingleton<IAgentProcessLauncher, AgentProcessLauncher>();
     builder.Services.AddSingleton<ServiceExitStatus>();
+    builder.Services.AddSingleton<JavaReportFile>();
     builder.Services.AddHostedService<LogLevelController>();
     builder.Services.AddHostedService<JenkinsAgentWorker>();
 
@@ -530,6 +538,7 @@ static void RegisterSshModeServices(HostApplicationBuilder builder)
 {
     builder.Services.AddSingleton<ISshServerProbe, WindowsSshServerProbe>();
     builder.Services.AddSingleton<ServiceExitStatus>();
+    builder.Services.AddSingleton<JavaReportFile>();
     builder.Services.AddHostedService<LogLevelController>();
     builder.Services.AddHostedService<SshHealthWorker>();
 
@@ -586,6 +595,14 @@ static void LogProxySelection(ProxyMode mode, Uri? address, bool authenticated)
         default:
             break; // ProxyMode.System — the inherited proxy is not ours to describe.
     }
+}
+
+// What this start runs with: the values that were set, and at Debug the defaults too.
+static void LogEffectiveSettings(IHost host)
+{
+    var section = host.Services.GetRequiredService<IConfiguration>().GetSection(ConfigSectionName);
+    var settings = host.Services.GetRequiredService<IOptions<ServiceSettings>>().Value;
+    EffectiveSettingsLog.Write(Log.Logger, settings, section);
 }
 
 static bool ValidateBoundSettings(IHost host, string basePath)

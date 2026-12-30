@@ -689,6 +689,20 @@ public sealed class AgentConnectionOptionsTests : IDisposable
     }
 
     [Fact]
+    public void EndingWithTheServiceIsKeptInEveryLimitSetAndNeverAskedForTheAgent()
+    {
+        var calls = new List<AgentJobLimits>();
+        AgentJobObject.ApplyExtendedLimits(new AgentJobLimits(AgentPriority.Idle, 512, 0) { EndWithService = true }, set =>
+        {
+            calls.Add(set);
+            return null;
+        }, out _, out _).Should().BeTrue();
+
+        calls.Should().HaveCount(3).And.OnlyContain(set => set.EndWithService);
+        AgentJobLimits.From(new ServiceSettings()).EndWithService.Should().BeFalse();
+    }
+
+    [Fact]
     public void APeakNearTheCapCountsAsReachingIt()
     {
         var limits = new AgentJobLimits(AgentPriority.Normal, 100, 0);

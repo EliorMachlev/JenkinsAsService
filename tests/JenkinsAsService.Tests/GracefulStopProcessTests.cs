@@ -189,6 +189,41 @@ public sealed class GracefulStopProcessTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAProcessStartedToEndWithTheServiceDiesWhenItsJobIsClosed(bool endWithService)
+    {
+        // Windows closes the job handle of a service that died; disposing closes it the same way.
+        var startInfo = new ProcessStartInfo("ping")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        startInfo.ArgumentList.Add("-t");
+        startInfo.ArgumentList.Add("127.0.0.1");
+        var child = new AgentProcessLauncher().Start(startInfo, _ => { },
+            AgentJobLimits.None with { EndWithService = endWithService });
+        using var ping = Process.GetProcessById(child.Id);
+        try
+        {
+            child.Dispose();
+
+            ping.WaitForExit(endWithService ? Generous : TimeSpan.FromSeconds(1)).Should().Be(endWithService);
+        }
+        finally
+        {
+            if (!ping.HasExited)
+            {
+                ping.Kill();
+            }
+
+            await ping.WaitForExitAsync(TestContext.Current.CancellationToken);
+        }
+    }
+
     [Fact]
     public async Task SignallingAProcessThatHasExitedReportsSuccessWithoutSending()
     {

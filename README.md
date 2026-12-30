@@ -190,7 +190,7 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 | `Proxy:PassCredentials` | No | `false` | Opt-in: also hand the proxy credentials to the agent JVM (off the process table, but a JVM system property) |
 | `Environment:Sanitize` | No | `true` | Launch the agent with a deny-by-default environment (curated allow-list only) |
 | `Environment:Allowed` | No | *(empty)* | Extra env var names (`;`/`,`-separated) to pass through when sanitizing |
-| `Logging:Level` | No | `false` | Verbose Java agent output in logs. **Applied live** — no service restart needed |
+| `Logging:Level` | No | `Information` | `Debug` for verbose Java agent output in logs, `Verbose` to also write the JVM's flags and settings to `jvm.startup.report` at start. **Applied live** — no service restart needed |
 | `Logging:Compact` | No | `false` | CLEF JSON output (`agent.clef`) instead of human-readable (`agent.log`) |
 | `Logging:Retained` | No | `3` | Number of rolled log files to keep. Oldest are permanently deleted. |
 | `Recovery:MaxRetries` | No | `0` | Max consecutive agent *crashes* before the service stops itself for SCM recovery. Unreachable-controller retries don't count. `0` = infinite |

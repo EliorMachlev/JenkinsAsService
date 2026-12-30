@@ -57,6 +57,35 @@
 
     <pre data-lang="powershell"><code>Get-Content 'C:\ProgramData\JenkinsAsService\agent.log' -Tail 50 -Wait</code></pre>
 
+    <h3 id="settings-in-effect">Settings in Effect</h3>
+
+    <p><code>appsettings.json</code> holds only what was set, so at each start the service logs the settings that were set (in the file, or by an environment variable), one line per setting under its group. With <code>Logging:Level</code> at <code>Debug</code> when the service starts, it logs every setting's effective value, marked <code>(set)</code> or <code>(default)</code>:</p>
+
+    <pre data-lang="text"><code>Settings: [Proxy]
+Settings:   Url=http://proxy.corp:3128 (set)
+Settings:   Password=***** [Dpapi] (set)
+Settings: [Limits]
+Settings:   MemoryMb=8192 (set)
+Settings:   CpuPercent=0 (default)</code></pre>
+
+    <p>A secret setting shows only how it is protected, and URLs are shown without credentials or query. <code>Jvm:Arguments</code> and <code>Remoting:Arguments</code> are only counted (<code>[2 shown at Debug]</code>); at <code>Debug</code> they are shown as set, a password in them included. Everything else is shown as it was set. With <code>Logging:Compact</code> the lines go to <code>agent.clef</code>, with <code>Group</code>, <code>Setting</code>, <code>Value</code> and <code>Origin</code> as separate fields. They are not written when the configuration is refused: the error names the setting instead.</p>
+
+    <h3 id="jvm-report">JVM Flags and Settings</h3>
+
+    <p>With <code>Logging:Level</code> at <code>Verbose</code> when the service starts, it also writes what the agent's JVM runs with to <code>jvm.startup.report</code> in the data folder, once, before the first agent start: every JVM flag with its origin (<code>-XX:+PrintFlagsFinal</code>) and the JVM's own settings (<code>-XshowSettings:all</code>). That is about 600 lines; the next report replaces the file, and it is deleted when <code>Logging:Level</code> is no longer <code>Verbose</code>: at once if the service is running, otherwise at its next start. If another program has it open, the service logs a warning and you delete it yourself; a start at <code>Verbose</code> then makes no new report. The service log only names it. <code>Verbose</code> is otherwise the same as <code>Debug</code>.</p>
+
+    <pre data-lang="text"><code>VM settings:
+    Max. Heap Size: 300.00M
+Property settings:
+    java.version = 21.0.13
+[Global flags]
+   size_t MaxHeapSize = 314572800    {product} {command line}
+     bool UseG1GC     = true         {product} {ergonomic}</code></pre>
+
+    <p>The report comes from a <code>java.exe</code> of its own, run with the agent's JVM options and environment. It exits before the agent starts, so only one runs at a time; that delays the first agent start by about a second. One that takes over 30 seconds is killed, and Windows ends it if the service crashes. A file that a JVM option writes, such as a GC log (<code>-Xlog:...:file=</code>) or a flight recording (<code>-XX:StartFlightRecording:filename=</code>), is rotated or replaced by that run, as it can be at any agent start: copy it before you restart at <code>Verbose</code> if you need it. The lines are written as Java prints them, with only the service's own secrets (the agent secret, the proxy and HTTP passwords, the WebSocket header values) replaced by <code>*****</code>. A password you pass in a JVM option or in <code>JAVA_TOOL_OPTIONS</code> is therefore readable in the report. If the report fails, the service logs one warning and starts the agent all the same.</p>
+
+    <p><strong>Do not add <code>jvm.startup.report</code> to log monitoring.</strong> It can hold secrets from JVM options, and it is large. Only SYSTEM, Administrators and the service account can read it. Set <code>Logging:Level</code> back when you are done, which deletes it; copy it first if you want to keep it.</p>
+
     <h3 id="log-rotation">Log Rotation</h3>
 
     <p>Serilog handles log rotation automatically:</p>
@@ -229,18 +258,18 @@
 
     <p>If the agent repeatedly dies and recovers:</p>
     <ul>
-      <li>Enable <code>Logging:Level: true</code> for detailed Java output</li>
+      <li>Set <code>Logging:Level</code> to <code>Debug</code> for detailed Java output</li>
       <li>Look for patterns in <code>agent.log</code> &mdash; the watchdog logs exit codes before each restart</li>
       <li>Common causes: Java OOM (increase heap via <code>Remoting:Arguments</code>), Jenkins controller restarts, network drops</li>
     </ul>
 
     <h2 id="debug-mode">Debug Mode</h2>
 
-    <p>Set <code>Logging:Level</code> to <code>true</code> in <code>appsettings.json</code> to enable verbose Java agent output in the log file. This captures all Java stdout/stderr including remoting/JNLP handshake details.</p>
+    <p>Set <code>Logging:Level</code> to <code>Debug</code> in <code>appsettings.json</code> to enable verbose Java agent output in the log file. This captures all Java stdout/stderr including remoting/JNLP handshake details.</p>
 
     <div class="callout callout-tip">
       <div class="callout-title">No restart needed &mdash; that is the point</div>
-      <p>Save the file and the level changes within a second or two; the service logs <em>&ldquo;Logging:Level changed to true &mdash; log level is now Debug. No restart required.&rdquo;</em> at Warning, so the change is visible in the log and the Event Log with a timestamp.</p>
+      <p>Save the file and the level changes within a second or two; the service logs <em>&ldquo;Logging:Level changed &mdash; log level is now Debug. No restart required.&rdquo;</em> at Warning, so the change is visible in the log and the Event Log with a timestamp.</p>
       <p>Restarting to enable debug logging would kill the agent and destroy the state you were trying to observe &mdash; and on a build node, drop a running build. Everything else in the config is still read at startup only. See <a href="configuration.html#live-debug">Configuration &rarr; Live debug logging</a>.</p>
     </div>
 

@@ -143,6 +143,17 @@ internal static partial class LogMessages
         $"{ConfigKeys.Logging.LevelPath} changed — log level is now {{Level}}. No restart required.")]
     internal static partial void LogLevelChanged(this ILogger logger, LogEventLevel level);
 
+    // ─── JavaReport ───
+
+    [LoggerMessage(LogLevel.Information, "The Java report was written to {Path}. It can hold secrets from JVM options: do not send it to monitoring. It is deleted when Logging:Level is no longer Verbose.")]
+    internal static partial void JavaReportWritten(this ILogger logger, string path);
+
+    [LoggerMessage(LogLevel.Warning, "The Java report {Path} could not be deleted; another program may have it open. It can hold secrets from JVM options: close that program and delete the file.")]
+    internal static partial void JavaReportNotDeleted(this ILogger logger, string path);
+
+    [LoggerMessage(LogLevel.Warning, "The Java report could not be made: {Reason}. The agent is started without it.")]
+    internal static partial void JavaReportFailed(this ILogger logger, string reason);
+
     // ─── JenkinsAgentWorker ───
 
     [LoggerMessage(LogLevel.Warning,

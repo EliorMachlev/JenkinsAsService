@@ -57,6 +57,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private AgentCommandLine _commandLine = null!;
     private string[] _secretPatterns = [];
     private AgentJvmPlan _jvmPlan = new([], false, []);
+    private bool _javaReportMade;
     private string? _caCertificatePath;
     private readonly LoadedCaCertificate? _preloadedCaCertificate;
     private string? _remotingLogFile;
@@ -146,6 +147,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // Test seam: runs after StopAsync's kill and before base.StopAsync cancels the supervision loop.
     internal Action? OnStopKilledForTests { get; set; }
 
+    private readonly JavaReportFile _javaReportFile;
     private readonly Meter _meter;
     private readonly Counter<long> _restartCounter;
     private readonly Counter<long> _severeEventCounter;
@@ -159,8 +161,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         IAgentProcessLauncher launcher,
         IHostApplicationLifetime lifetime,
         ServiceExitStatus exitStatus,
-        LoadedCaCertificate? preloadedCaCertificate = null)
+        LoadedCaCertificate? preloadedCaCertificate = null,
+        JavaReportFile? javaReportFile = null)
     {
+        _javaReportFile = javaReportFile ?? new JavaReportFile();
         _preloadedCaCertificate = preloadedCaCertificate;
         _logger = logger;
         _settings = settings.Value;
@@ -277,7 +281,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             var dataDir = DataPaths.ComputeDataDirectory(_settings.Folders.Data);
-            RefuseLaunchFileInputs(dataDir);
+            ServiceSettingsValidator.RefuseServiceFileInputs(_settings, dataDir);
             foreach (var name in AgentSecretFile.LaunchFileNames)
             {
                 AgentSecretFile.Delete(Path.Join(dataDir, name));
@@ -434,6 +438,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void ValidateSettings(CancellationToken cancellationToken = default)
     {
         ServiceSettingsValidator.Validate(_settings);
+        ServiceSettingsValidator.RefuseDebuggerInEnvironment(_settings, new ProcessStartInfo().Environment);
 
         var uri = new Uri(_settings.Url);
         if (uri.Scheme != Uri.UriSchemeHttps)
@@ -479,9 +484,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _logger.SecretResolved(SecretReference.Parse(_settings.Secret).Mode);
 
         var dataDir = DataPaths.ResolveDataDirectory(_settings.Folders.Data);
-        // Before _dataDir is set: the launch-file clean-up on the way out deletes by name in it, and must not take
-        // a configured input with it.
-        RefuseLaunchFileInputs(dataDir);
+        // Set only after ValidateSettings refused a configured input at a launch file's name: the clean-up on the way
+        // out deletes by name in this folder.
         _dataDir = dataDir;
         _agentDir = DataPaths.ResolveAgentDirectory(_dataDir);
         // With FailIfWorkDirIsMissing a missing work folder is what the operator asked to be told about, so it is
@@ -607,34 +611,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
     }
 
-    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames),
-    // nor inside the service-only folder (agent.pid, which start-up reads and deletes; only the service writes there).
-    private void RefuseLaunchFileInputs(string dataDir)
-    {
-        var serviceFolder = PathRules.Normalize(DataPaths.ServiceFolderPath(dataDir));
-        foreach (var (setting, value) in new[]
-                 {
-                     (ConfigKeys.Remoting.LoggingConfigPath, _settings.Remoting.LoggingConfig),
-                     (ConfigKeys.CaCertificate, _settings.CaCertificate),
-                 })
-        {
-            var path = AgentDirectories.Resolve(dataDir, value);
-            if (AgentSecretFile.LaunchFileAt(dataDir, path) is { } name)
-            {
-                throw new InvalidOperationException(
-                    $"'{setting}' names {name}, a file the service writes for each agent launch and deletes; " +
-                    "choose another file.");
-            }
-
-            if (path is not null && PathRules.IsStrictlyInside(PathRules.Normalize(path), serviceFolder))
-            {
-                throw new InvalidOperationException(
-                    $"'{setting}' is inside {serviceFolder}, the folder the service keeps to itself; choose a file " +
-                    "in another folder.");
-            }
-        }
-    }
-
     // The folders the remoting log may not be in (FolderClash): the agent.jar cache, remoting's jar cache wherever
     // it is (configured, overridden in Remoting:Arguments, or remoting's default under the internal folder) and
     // the heap-dump folder and the service-only folder.
@@ -689,6 +665,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             var inputs = AgentSecretFile.LaunchFileNames
                 .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
                 .Append((ConfigKeys.Remoting.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, remoting.LoggingConfig)))
+                .Append((JavaReport.FileName, Path.Join(_dataDir, JavaReport.FileName)))
                 .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
                 .Append((ConfigKeys.CaCertificate, AgentDirectories.Resolve(_dataDir, _settings.CaCertificate)));
             if (RemotingLog.InputClash(_remotingLogFile, inputs) is { } clash)
@@ -886,10 +863,20 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     // ─── Agent Process ──────────────────────────────────────────────────────
 
-    private IAgentProcess StartAgentProcess()
+    private async Task<IAgentProcess> StartAgentProcess(CancellationToken ct)
     {
         _folders.EnsureStartingFolder();
         var psi = _commandLine.Build(_effectiveMethod);
+
+        // Once per service run, and over before the agent starts.
+        if (_settings.Logging.Level == ServiceLogLevel.Verbose && !_javaReportMade)
+        {
+            _javaReportMade = true;
+            await JavaReport.RunAsync(_launcher, psi, _javaReportFile, _dataDir, _secretPatterns, _logger,
+                JavaReport.Timeout, ct);
+            ct.ThrowIfCancellationRequested();
+        }
+
         _currentRunReachedStability = false;
         _trustFailureSeen = false;
         _stdoutRecord.Reset(); // the last run's FINE record must not hide this run's start-up errors
@@ -1315,7 +1302,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             await _jarDownloader.Download(new Uri(_settings.Url), _agentDir, ct);
             // Logged from the local: a stop may clear or dispose the field meanwhile.
-            var started = StartAgentProcess();
+            var started = await StartAgentProcess(ct);
             _agent = started;
 
             // The first successful start is the initial launch; subsequent ones are restarts (metric).
