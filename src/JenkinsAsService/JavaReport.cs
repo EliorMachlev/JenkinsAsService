@@ -23,7 +23,7 @@ internal static class JavaReport
     /// <summary>The report in the data folder, replaced by the next one and deleted once the level is no longer
     /// <c>Verbose</c> (<see cref="JavaReportFile"/>). Not <c>.log</c>: a collector of <c>*.log</c>
     /// must not pick it up.</summary>
-    internal const string FileName = "jvm-report.txt";
+    internal const string FileName = "jvm.startup.report";
 
     /// <summary>How long java.exe may take before it is killed: a <c>-version</c> run takes about a second.</summary>
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
