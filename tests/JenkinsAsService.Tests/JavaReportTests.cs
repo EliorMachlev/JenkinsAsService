@@ -121,8 +121,10 @@ public sealed class JavaReportTests : IDisposable
         _logger.Entries.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ALevelChangedWhileJavaRunsLeavesNoReport()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the next start makes the next report
+    public async Task ALevelChangedWhileJavaRunsLeavesNoReport(bool verboseAgain)
     {
         var java = new FakeAgentProcess();
         var launcher = new FakeAgentProcessLauncher();
@@ -131,6 +133,11 @@ public sealed class JavaReportTests : IDisposable
         launcher.StartCount.Should().Be(1);
 
         _file.Delete(Settings, _logger);
+        if (verboseAgain)
+        {
+            _file.Want();
+        }
+
         java.SignalExit(0);
         await run;
 
@@ -153,14 +160,41 @@ public sealed class JavaReportTests : IDisposable
     }
 
     [Fact]
-    public void AReportThatCannotBeDeletedIsOneWarning()
+    public async Task AReportThatCannotBeDeletedIsOneWarning()
+    {
+        var path = await WithAReportThatStays(() =>
+        {
+            _file.Delete(Settings, _logger);
+            _file.Delete(Settings, _logger);
+            return Task.CompletedTask;
+        });
+
+        var warning = _logger.Entries.Should().ContainSingle().Which;
+        warning.Level.Should().Be(LogLevel.Warning);
+        warning.Message.Should().Contain(path).And.Contain("could not be deleted");
+    }
+
+    [Fact]
+    public async Task AnEarlierReportThatStaysIsOneWarningAndNoJavaRuns()
+    {
+        var launcher = new FakeAgentProcessLauncher();
+
+        var path = await WithAReportThatStays(() => Run(launcher, Agent()));
+
+        launcher.StartCount.Should().Be(0);
+        var warning = _logger.Entries.Should().ContainSingle().Which;
+        warning.Level.Should().Be(LogLevel.Warning);
+        warning.Message.Should().Contain(path).And.Contain("from an earlier start");
+    }
+
+    private async Task<string> WithAReportThatStays(Func<Task> act)
     {
         var path = Path.Join(_folder, JavaReport.FileName);
-        File.WriteAllText(path, "a report");
+        await File.WriteAllTextAsync(path, "a report");
         if (OperatingSystem.IsWindows())
         {
-            using var open = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            DeleteTwice();
+            await using var open = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await act();
         }
         else
         {
@@ -169,7 +203,7 @@ public sealed class JavaReportTests : IDisposable
             File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             try
             {
-                DeleteTwice();
+                await act();
             }
             finally
             {
@@ -177,15 +211,7 @@ public sealed class JavaReportTests : IDisposable
             }
         }
 
-        var warning = _logger.Entries.Should().ContainSingle().Which;
-        warning.Level.Should().Be(LogLevel.Warning);
-        warning.Message.Should().Contain(path).And.Contain("could not be deleted");
-
-        void DeleteTwice()
-        {
-            _file.Delete(Settings, _logger);
-            _file.Delete(Settings, _logger);
-        }
+        return path;
     }
 
     // Prints what it was given and exits.

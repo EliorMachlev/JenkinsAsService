@@ -71,7 +71,7 @@ internal static class JavaReport
         JavaReportFile file, string dataDirectory, IReadOnlyList<string> secretPatterns, ILogger logger, TimeSpan timeout,
         CancellationToken cancellationToken)
     {
-        if (!file.Wanted)
+        if (file.Begin() is not { } begun)
         {
             return; // the level was changed while the controller could not be reached
         }
@@ -79,7 +79,13 @@ internal static class JavaReport
         try
         {
             // If this one fails, an earlier start's must not pass for it.
-            AgentSecretFile.Delete(Path.Join(dataDirectory, FileName));
+            var earlier = Path.Join(dataDirectory, FileName);
+            AgentSecretFile.Delete(earlier);
+            if (File.Exists(earlier))
+            {
+                logger.JavaReportFailed($"{earlier} is from an earlier start and could not be deleted; another program may have it open");
+                return;
+            }
 
             // Concurrent: the reader threads can still deliver a line after the exit is reported.
             var flags = new ConcurrentQueue<string>();
@@ -109,7 +115,7 @@ internal static class JavaReport
                 report.AppendLine(SecretRedactor.Redact(line.TrimEnd(), secretPatterns));
             }
 
-            if (file.Write(dataDirectory, report.ToString()) is { } path)
+            if (file.Write(begun, dataDirectory, report.ToString()) is { } path)
             {
                 logger.JavaReportWritten(path);
             }

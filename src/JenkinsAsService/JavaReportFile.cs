@@ -12,16 +12,14 @@ public sealed class JavaReportFile
     private readonly Lock _lock = new();
     private bool _wanted = true; // the worker asks for a report only when it started at Verbose
     private bool _leftReported;
+    private int _deletes;
 
-    /// <summary>False once the level was changed from <c>Verbose</c>.</summary>
-    internal bool Wanted
+    /// <summary>What <see cref="Write"/> needs to write a report started now, or null when none is wanted.</summary>
+    internal int? Begin()
     {
-        get
+        lock (_lock)
         {
-            lock (_lock)
-            {
-                return _wanted;
-            }
+            return _wanted ? _deletes : null;
         }
     }
 
@@ -34,12 +32,15 @@ public sealed class JavaReportFile
         }
     }
 
-    /// <summary>Writes the report and returns its path, or null when it is no longer wanted.</summary>
-    internal string? Write(string dataDirectory, string report)
+    /// <summary>
+    /// Writes the report <see cref="Begin"/> returned <paramref name="begun"/> for and returns its path, or null when
+    /// the level left <c>Verbose</c> since, even if it is <c>Verbose</c> again: that waits for the next start.
+    /// </summary>
+    internal string? Write(int begun, string dataDirectory, string report)
     {
         lock (_lock)
         {
-            return _wanted ? AgentSecretFile.Write(dataDirectory, JavaReport.FileName, report) : null;
+            return begun == _deletes ? AgentSecretFile.Write(dataDirectory, JavaReport.FileName, report) : null;
         }
     }
 
@@ -53,6 +54,7 @@ public sealed class JavaReportFile
         lock (_lock)
         {
             _wanted = false;
+            _deletes++;
             var left = DeleteIn(settings);
             if (left is not null && !_leftReported)
             {
