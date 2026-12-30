@@ -23,6 +23,12 @@ internal static class JavaReport
     // A kill takes effect a moment later; bounded, so a java.exe that cannot be killed does not hold up the agent.
     private static readonly TimeSpan KillWait = TimeSpan.FromSeconds(5);
 
+    /// <summary>How much of the end of an earlier JVM log is logged: a longer one would push out the service's own log.</summary>
+    internal const int JvmLogTailBytes = 1024 * 1024;
+
+    private const string LogOption = "-Xlog:";
+    private const string GcLogOption = "-Xloggc:";
+    private const string LogFileKey = "file=";
     private const string JarOption = "-jar";
 
     private static readonly string[] ReportOptions = ["-XX:+PrintFlagsFinal", "-XshowSettings:all", "-version"];
@@ -64,6 +70,9 @@ internal static class JavaReport
     {
         try
         {
+            // A log that cannot be read stops the report, not the agent.
+            LogEarlierJvmLogs(agent, secretPatterns, logger);
+
             // Concurrent: the reader threads can still deliver a line after the exit is reported.
             var flags = new ConcurrentQueue<string>();
             var settings = new ConcurrentQueue<string>();
@@ -103,5 +112,67 @@ internal static class JavaReport
         {
             logger.JavaReportFailed(ex.Message);
         }
+    }
+
+    // Every java.exe rotates or overwrites the log files its options name, so the report's would cost the previous
+    // agent run its log. Its lines go to the service log first.
+    private static void LogEarlierJvmLogs(ProcessStartInfo agent, IReadOnlyList<string> secretPatterns, ILogger logger)
+    {
+        foreach (var file in agent.ArgumentList.TakeWhile(a => a != JarOption).Select(LogFileIn).OfType<string>())
+        {
+            var log = Path.Combine(Path.GetFullPath(agent.WorkingDirectory), file);
+            if (!File.Exists(log))
+            {
+                continue; // no earlier run, stdout or stderr, or a name with %p or %t, which no other run reuses
+            }
+
+            using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var skipped = Math.Max(stream.Length - JvmLogTailBytes, 0);
+            stream.Position = skipped;
+            using var reader = new StreamReader(stream);
+            if (skipped > 0)
+            {
+                reader.ReadLine(); // the rest of a line cut in two
+            }
+
+            logger.EarlierJvmLog(log, skipped);
+            while (reader.ReadLine() is { } line)
+            {
+                logger.EarlierJvmLogLine(SecretRedactor.Redact(line, secretPatterns));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The output a JVM logging option names (<c>-Xlog:what:output:decorators:options</c>, <c>-Xloggc:file</c>), or
+    /// null. The colon of a drive letter does not end it.
+    /// </summary>
+    internal static string? LogFileIn(string option)
+    {
+        if (option.StartsWith(GcLogOption, StringComparison.Ordinal))
+        {
+            return option[GcLogOption.Length..].Trim('"');
+        }
+
+        if (!option.StartsWith(LogOption, StringComparison.Ordinal)
+            || option.IndexOf(':', LogOption.Length) is not (>= 0 and var what))
+        {
+            return null;
+        }
+
+        var output = option[(what + 1)..];
+        if (output.StartsWith(LogFileKey, StringComparison.Ordinal))
+        {
+            output = output[LogFileKey.Length..];
+        }
+
+        if (output.StartsWith('"'))
+        {
+            return output[1..].Split('"')[0];
+        }
+
+        var drive = output.Length > 2 && output[1] == ':' && output[2] is ('\\' or '/') ? 2 : 0;
+        var end = output.IndexOf(':', drive);
+        return end < 0 ? output : output[..end];
     }
 }

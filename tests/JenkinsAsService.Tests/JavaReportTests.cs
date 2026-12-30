@@ -9,9 +9,13 @@ namespace JenkinsAsService.Tests;
 /// <summary>
 /// The JVM report of <c>Logging:Level</c> <c>Verbose</c> (#190): the JVM's own lines, less the service's secrets.
 /// </summary>
-public class JavaReportTests
+public sealed class JavaReportTests : IDisposable
 {
     private const string Planted = "PLANTED";
+
+    private readonly string _folder = Directory.CreateTempSubdirectory("java-report-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     private readonly CapturingLogger<JavaReportTests> _logger = new();
 
@@ -74,6 +78,59 @@ public class JavaReportTests
         report.Environment.Should().ContainSingle().Which.Key.Should().Be("KEPT");
     }
 
+    [Theory]
+    [InlineData("-Xlog:gc", null)]
+    [InlineData("-Xlog:gc*,safepoint:file=gc.log:none:filecount=1", "gc.log")]
+    [InlineData("-Xlog:gc:gc.log", "gc.log")]
+    [InlineData("-Xlog::file=gc.log", "gc.log")]
+    [InlineData("-Xlog:gc:file=C:\\logs\\gc.log:time", "C:\\logs\\gc.log")]
+    [InlineData("-Xlog:gc:file=\"C:\\my logs\\gc.log\":time", "C:\\my logs\\gc.log")]
+    [InlineData("-Xloggc:C:\\logs\\gc.log", "C:\\logs\\gc.log")]
+    [InlineData("-Xmx1g", null)]
+    public void TheFileOfAJvmLoggingOptionIsFound(string option, string? file) =>
+        JavaReport.LogFileIn(option).Should().Be(file);
+
+    [Fact]
+    public async Task TheEarlierJvmLogIsLoggedBeforeJavaReplacesIt()
+    {
+        var log = Path.Join(_folder, "gc.log");
+        File.WriteAllText(log, "last run\nPLANTED\n");
+        var agent = Agent("-Xlog:gc:file=gc.log:none:filecount=1");
+        agent.WorkingDirectory = _folder;
+
+        await JavaReport.RunAsync(new Java([], [], onStart: () => File.WriteAllText(log, "report")), agent, [Planted],
+            _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        _logger.Messages.Should().HaveCount(3).And.EndWith(["Earlier JVM log: last run", "Earlier JVM log: *****"]);
+    }
+
+    [Fact]
+    public async Task OnlyTheEndOfALongJvmLogIsLoggedFromAWholeLine()
+    {
+        File.WriteAllText(Path.Join(_folder, "gc.log"),
+            "first\n" + new string('x', JavaReport.JvmLogTailBytes) + "\nlast\n");
+        var agent = Agent("-Xloggc:gc.log");
+        agent.WorkingDirectory = _folder;
+
+        await Run(new Java([], []), agent);
+
+        _logger.Messages.Should().HaveCount(2).And.EndWith("Earlier JVM log: last");
+    }
+
+    [Fact]
+    public async Task AJvmLogThatCannotBeReadStopsTheReport()
+    {
+        using var held = new FileStream(Path.Join(_folder, "gc.log"), FileMode.Create, FileAccess.Write, FileShare.None);
+        var agent = Agent("-Xloggc:gc.log");
+        agent.WorkingDirectory = _folder;
+        var launcher = new FakeAgentProcessLauncher();
+
+        await Run(launcher, agent);
+
+        launcher.StartCount.Should().Be(0);
+        _logger.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
+    }
+
     [Fact]
     public async Task AFailedRunIsOneWarningThatQuotesNothing()
     {
@@ -109,11 +166,12 @@ public class JavaReportTests
     }
 
     // Prints what it was given and exits.
-    private sealed class Java(string[] output, string[] errors, int exitCode = 0) : IAgentProcessLauncher
+    private sealed class Java(string[] output, string[] errors, int exitCode = 0, Action? onStart = null) : IAgentProcessLauncher
     {
         public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
             Action<string>? onErrorLine = null)
         {
+            onStart?.Invoke();
             Array.ForEach(output, onOutputLine);
             Array.ForEach(errors, onErrorLine ?? onOutputLine);
             var process = new FakeAgentProcess();

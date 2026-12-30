@@ -145,6 +145,12 @@ internal static partial class LogMessages
 
     // ─── JavaReport ───
 
+    [LoggerMessage(LogLevel.Debug, "Earlier JVM log {Log}, which the Java report's java.exe would replace (first {Skipped} bytes left out):")]
+    internal static partial void EarlierJvmLog(this ILogger logger, string log, long skipped);
+
+    [LoggerMessage(LogLevel.Debug, "Earlier JVM log: {Line}")]
+    internal static partial void EarlierJvmLogLine(this ILogger logger, string line);
+
     [LoggerMessage(LogLevel.Debug, "Java: {Line}")]
     internal static partial void JavaReportLine(this ILogger logger, string line);
 
