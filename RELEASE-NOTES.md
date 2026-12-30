@@ -21,6 +21,8 @@ left out.
 - **A debugger on the agent's JVM is refused**: with `-agentlib:jdwp`, `-Xrunjdwp` or `-agentpath:` naming its
   file in `Jvm:Arguments`, or in a Java option variable passed to the agent (`JAVA_TOOL_OPTIONS`,
   `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`), the service no longer starts. Remove the option before upgrading.
+  Do not count on this check: it knows only today's options, and a later Java may change them or add others,
+  which the service will not catch until it is updated. We advise against debugging a production agent this way.
 
 ## 1.16.1
 

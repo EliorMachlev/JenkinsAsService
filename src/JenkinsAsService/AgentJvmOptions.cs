@@ -224,6 +224,7 @@ internal static partial class AgentJvmOptions
     /// Whether <paramref name="option"/> loads the JVM's debug agent (JDWP): <c>-agentlib:jdwp</c>, <c>-Xrunjdwp</c>, or
     /// <c>-agentpath:</c> with its file. Any case: Windows finds <c>jdwp.dll</c> under any. The options inside an
     /// <c>@file</c> or a <c>-XX:Flags</c>/<c>-XX:VMOptionsFile</c> file are not read.
+    /// A guard against today's options, not a guarantee: a JDK that renames them or adds another needs an update here.
     /// </summary>
     internal static bool LoadsDebugger(string option)
     {
