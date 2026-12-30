@@ -19,6 +19,8 @@ public sealed class JavaReportTests : IDisposable
 
     private readonly CapturingLogger<JavaReportTests> _logger = new();
 
+    private string[] Report => File.ReadAllLines(Path.Join(_folder, JavaReport.FileName));
+
     private static ProcessStartInfo Agent(params string[] jvmOptions)
     {
         var agent = new ProcessStartInfo("java.exe") { WorkingDirectory = "work" };
@@ -31,35 +33,35 @@ public sealed class JavaReportTests : IDisposable
     }
 
     private Task Run(IAgentProcessLauncher launcher, ProcessStartInfo agent, TimeSpan? timeout = null) =>
-        JavaReport.RunAsync(launcher, agent, [], _logger, timeout ?? TimeSpan.FromSeconds(30),
+        JavaReport.RunAsync(launcher, agent, _folder, [], _logger, timeout ?? TimeSpan.FromSeconds(30),
             TestContext.Current.CancellationToken);
 
     [Fact]
-    public async Task EveryLineIsLoggedAsTheJvmPrintsItSettingsFirst()
+    public async Task EveryLineIsWrittenAsTheJvmPrintsItSettingsFirst()
     {
         string[] settings = ["Property settings:", "    my.name = given by an option", "", "A heading of a later JDK:", "    new = 1"];
         string[] flags = ["[Global flags]", "ccstrlist OnError   = a command   {product} {command line}", "a new form of flag"];
 
         await Run(new Java(flags, settings), Agent());
 
-        _logger.Messages.Should().Equal(
-            "Java: Property settings:",
-            "Java:     my.name = given by an option",
-            "Java: A heading of a later JDK:",
-            "Java:     new = 1",
-            "Java: [Global flags]",
-            "Java: ccstrlist OnError   = a command   {product} {command line}",
-            "Java: a new form of flag");
-        _logger.Entries.Should().OnlyContain(e => e.Level == LogLevel.Debug);
+        Report.Should().Equal(
+            "Property settings:",
+            "    my.name = given by an option",
+            "A heading of a later JDK:",
+            "    new = 1",
+            "[Global flags]",
+            "ccstrlist OnError   = a command   {product} {command line}",
+            "a new form of flag");
+        _logger.Entries.Should().ContainSingle("the service log only names the file").Which.Message.Should().Contain(JavaReport.FileName);
     }
 
     [Fact]
     public async Task AServiceSecretIsRedactedWhereverItAppears()
     {
         await JavaReport.RunAsync(new Java([], ["Property settings:", "    java.home = C:\\PLANTED\\jdk"]), Agent(),
-            [Planted], _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            _folder, [Planted], _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
-        _logger.Messages.Should().Contain("Java:     java.home = C:\\*****\\jdk");
+        Report.Should().Contain("    java.home = C:\\*****\\jdk");
     }
 
     [Fact]
@@ -91,21 +93,21 @@ public sealed class JavaReportTests : IDisposable
         JavaReport.LogFileIn(option).Should().Be(file);
 
     [Fact]
-    public async Task TheEarlierJvmLogIsLoggedBeforeJavaReplacesIt()
+    public async Task TheEarlierJvmLogIsKeptBeforeJavaReplacesIt()
     {
         var log = Path.Join(_folder, "gc.log");
         File.WriteAllText(log, "last run\nPLANTED\n");
         var agent = Agent("-Xlog:gc:file=gc.log:none:filecount=1");
         agent.WorkingDirectory = _folder;
 
-        await JavaReport.RunAsync(new Java([], [], onStart: () => File.WriteAllText(log, "report")), agent, [Planted],
+        await JavaReport.RunAsync(new Java([], [], onStart: () => File.WriteAllText(log, "report")), agent, _folder, [Planted],
             _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
-        _logger.Messages.Should().HaveCount(3).And.EndWith(["Earlier JVM log: last run", "Earlier JVM log: *****"]);
+        Report.Should().EndWith(["last run", "*****"]);
     }
 
     [Fact]
-    public async Task OnlyTheEndOfALongJvmLogIsLoggedFromAWholeLine()
+    public async Task OnlyTheEndOfALongJvmLogIsKeptFromAWholeLine()
     {
         File.WriteAllText(Path.Join(_folder, "gc.log"),
             "first\n" + new string('x', JavaReport.JvmLogTailBytes) + "\nlast\n");
@@ -114,7 +116,19 @@ public sealed class JavaReportTests : IDisposable
 
         await Run(new Java([], []), agent);
 
-        _logger.Messages.Should().HaveCount(2).And.EndWith("Earlier JVM log: last");
+        Report.Should().HaveCount(3).And.EndWith("last");
+    }
+
+    [Fact]
+    public async Task TheEarlierJvmLogIsKeptWhenJavaFails()
+    {
+        File.WriteAllText(Path.Join(_folder, "gc.log"), "last run\n");
+        var agent = Agent("-Xloggc:gc.log");
+        agent.WorkingDirectory = _folder;
+
+        await Run(new Java([], [], exitCode: 1), agent);
+
+        Report.Should().EndWith("last run");
     }
 
     [Fact]
@@ -156,7 +170,7 @@ public sealed class JavaReportTests : IDisposable
     {
         var launcher = new FakeAgentProcessLauncher();
         using var stopping = new CancellationTokenSource();
-        var run = JavaReport.RunAsync(launcher, Agent(), [], _logger, TimeSpan.FromSeconds(30), stopping.Token);
+        var run = JavaReport.RunAsync(launcher, Agent(), _folder, [], _logger, TimeSpan.FromSeconds(30), stopping.Token);
 
         await stopping.CancelAsync();
         await run;

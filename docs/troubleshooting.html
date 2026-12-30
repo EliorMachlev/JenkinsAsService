@@ -72,17 +72,19 @@ Settings:   CpuPercent=0 (default)</code></pre>
 
     <h3 id="jvm-report">JVM Flags and Settings</h3>
 
-    <p>With <code>Logging:Level</code> at <code>Verbose</code> when the service starts, it also logs what the agent's JVM runs with, once, before the first agent start: every JVM flag with its origin (<code>-XX:+PrintFlagsFinal</code>) and the JVM's own settings (<code>-XshowSettings:all</code>). That is about 600 lines, so set it back afterwards. <code>Verbose</code> is otherwise the same as <code>Debug</code>.</p>
+    <p>With <code>Logging:Level</code> at <code>Verbose</code> when the service starts, it also writes what the agent's JVM runs with to <code>jvm-report.txt</code> in the data folder, once, before the first agent start: every JVM flag with its origin (<code>-XX:+PrintFlagsFinal</code>) and the JVM's own settings (<code>-XshowSettings:all</code>). That is about 600 lines; the next report replaces the file. The service log only names it. <code>Verbose</code> is otherwise the same as <code>Debug</code>.</p>
 
-    <pre data-lang="text"><code>Java: VM settings:
-Java:     Max. Heap Size: 300.00M
-Java: Property settings:
-Java:     java.version = 21.0.13
-Java: [Global flags]
-Java:    size_t MaxHeapSize = 314572800    {product} {command line}
-Java:      bool UseG1GC     = true         {product} {ergonomic}</code></pre>
+    <pre data-lang="text"><code>VM settings:
+    Max. Heap Size: 300.00M
+Property settings:
+    java.version = 21.0.13
+[Global flags]
+   size_t MaxHeapSize = 314572800    {product} {command line}
+     bool UseG1GC     = true         {product} {ergonomic}</code></pre>
 
-    <p>The report comes from a <code>java.exe</code> of its own, run with the agent's JVM options and environment. It exits before the agent starts, so only one runs at a time; that delays the first agent start by about a second. One that takes over 30 seconds is killed. If <code>Jvm:Arguments</code> sets a JVM log file (<code>-Xlog:...:file=</code> or <code>-Xloggc:</code>), the report's <code>java.exe</code> would rotate or overwrite it, so the service first writes that file's lines (its last 1 MB) to the service log, as <code>Earlier JVM log: ...</code>. A log file set in <code>JAVA_TOOL_OPTIONS</code> or an argument file is not covered. The lines are logged as Java prints them, with only the service's own secrets (the agent secret, the proxy and HTTP passwords, the WebSocket header values) replaced by <code>*****</code>. A password you pass in a JVM option or in <code>JAVA_TOOL_OPTIONS</code> is therefore readable in the log. If the report fails, the service logs one warning and starts the agent all the same.</p>
+    <p>The report comes from a <code>java.exe</code> of its own, run with the agent's JVM options and environment. It exits before the agent starts, so only one runs at a time; that delays the first agent start by about a second. One that takes over 30 seconds is killed. If <code>Jvm:Arguments</code> sets a JVM log file (<code>-Xlog:...:file=</code> or <code>-Xloggc:</code>), the report's <code>java.exe</code> would rotate or overwrite it, so the service first copies the last 1 MB of that file to the end of the report. A log file set in <code>JAVA_TOOL_OPTIONS</code> or an argument file is not covered. The lines are written as Java prints them, with only the service's own secrets (the agent secret, the proxy and HTTP passwords, the WebSocket header values) replaced by <code>*****</code>. A password you pass in a JVM option or in <code>JAVA_TOOL_OPTIONS</code> is therefore readable in the report. If the report fails, the service logs one warning and starts the agent all the same.</p>
+
+    <p><strong>Do not add <code>jvm-report.txt</code> to log monitoring.</strong> It can hold secrets from JVM options, and it is large. Only SYSTEM, Administrators and the service account can read it. Delete it when you are done.</p>
 
     <h3 id="log-rotation">Log Rotation</h3>
 

@@ -145,14 +145,8 @@ internal static partial class LogMessages
 
     // ─── JavaReport ───
 
-    [LoggerMessage(LogLevel.Debug, "Earlier JVM log {Log}, which the Java report's java.exe would replace (first {Skipped} bytes left out):")]
-    internal static partial void EarlierJvmLog(this ILogger logger, string log, long skipped);
-
-    [LoggerMessage(LogLevel.Debug, "Earlier JVM log: {Line}")]
-    internal static partial void EarlierJvmLogLine(this ILogger logger, string line);
-
-    [LoggerMessage(LogLevel.Debug, "Java: {Line}")]
-    internal static partial void JavaReportLine(this ILogger logger, string line);
+    [LoggerMessage(LogLevel.Information, "The Java report was written to {Path}. It can hold secrets from JVM options: do not send it to monitoring.")]
+    internal static partial void JavaReportWritten(this ILogger logger, string path);
 
     [LoggerMessage(LogLevel.Warning, "The Java report could not be made: {Reason}. The agent is started without it.")]
     internal static partial void JavaReportFailed(this ILogger logger, string reason);

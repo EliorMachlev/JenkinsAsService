@@ -690,6 +690,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             var inputs = AgentSecretFile.LaunchFileNames
                 .Select(name => ("the launch file " + name, (string?)Path.Join(_dataDir, name)))
                 .Append((ConfigKeys.Remoting.LoggingConfigPath, AgentDirectories.Resolve(_dataDir, remoting.LoggingConfig)))
+                .Append((JavaReport.FileName, Path.Join(_dataDir, JavaReport.FileName)))
                 .Append((RemotingLog.DebugConfigFileName, Path.Join(_dataDir, RemotingLog.DebugConfigFileName)))
                 .Append((ConfigKeys.CaCertificate, AgentDirectories.Resolve(_dataDir, _settings.CaCertificate)));
             if (RemotingLog.InputClash(_remotingLogFile, inputs) is { } clash)
@@ -896,7 +897,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (_settings.Logging.Level == ServiceLogLevel.Verbose && !_javaReportMade)
         {
             _javaReportMade = true;
-            await JavaReport.RunAsync(_launcher, psi, _secretPatterns, _logger, JavaReport.Timeout, ct);
+            await JavaReport.RunAsync(_launcher, psi, _dataDir, _secretPatterns, _logger, JavaReport.Timeout, ct);
             ct.ThrowIfCancellationRequested();
         }
 

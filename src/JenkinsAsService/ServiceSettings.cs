@@ -587,7 +587,7 @@ public enum ServiceLogLevel
     /// <summary>Verbose service and Java agent output; applied live, without a restart.</summary>
     Debug,
 
-    /// <summary><see cref="Debug"/>, plus the agent JVM's flags and settings once per start (<see cref="JavaReport"/>).</summary>
+    /// <summary><see cref="Debug"/>, plus the agent JVM's flags and settings in a file of their own once per start (<see cref="JavaReport"/>).</summary>
     Verbose,
 }
 

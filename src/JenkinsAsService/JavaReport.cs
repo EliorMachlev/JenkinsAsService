@@ -2,28 +2,35 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
 
 namespace JenkinsAsService;
 
 /// <summary>
-/// What the agent's JVM runs with, logged once per service start when <c>Logging:Level</c> is <c>Verbose</c> (#190):
+/// What the agent's JVM runs with, written to <see cref="FileName"/> once per service start when <c>Logging:Level</c> is <c>Verbose</c> (#190):
 /// every JVM flag (<c>-XX:+PrintFlagsFinal</c>) and the JVM's own settings (<c>-XshowSettings:all</c>). Both print and
 /// exit, so they come from a java.exe of their own, given the agent's JVM options and environment. It is gone before the
 /// agent starts: the two never share a port, a log file or the machine's memory.
 /// <para>
-/// The lines are logged as the JVM prints them, so nothing a later JDK adds goes missing. Only the service's own secrets
-/// are redacted, as in all agent output; what an administrator puts in a JVM option is shown.
+/// The lines are written as the JVM prints them, so nothing a later JDK adds goes missing. Only the service's own secrets
+/// are redacted; what an administrator puts in a JVM option is shown. So the report has a file of its own, readable as
+/// the launch files are, and never goes through the service log, which may be sent to a monitoring system.
 /// </para>
 /// </summary>
 internal static class JavaReport
 {
+    /// <summary>The report in the data folder, replaced by the next one. Not <c>.log</c>: a collector of <c>*.log</c>
+    /// must not pick it up.</summary>
+    internal const string FileName = "jvm-report.txt";
+
     /// <summary>How long java.exe may take before it is killed: a <c>-version</c> run takes about a second.</summary>
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
     // A kill takes effect a moment later; bounded, so a java.exe that cannot be killed does not hold up the agent.
     private static readonly TimeSpan KillWait = TimeSpan.FromSeconds(5);
 
-    /// <summary>How much of the end of an earlier JVM log is logged: a longer one would push out the service's own log.</summary>
+    /// <summary>How much of the end of an earlier JVM log is kept: the JVM does not have to limit its size.</summary>
     internal const int JvmLogTailBytes = 1024 * 1024;
 
     private const string LogOption = "-Xlog:";
@@ -62,16 +69,18 @@ internal static class JavaReport
     }
 
     /// <summary>
-    /// Runs java.exe, logs its report at Debug and returns once it has exited or been killed. Never throws: a report
+    /// Runs java.exe, writes its report and returns once it has exited or been killed. Never throws: a report
     /// that fails is a warning.
     /// </summary>
     internal static async Task RunAsync(IAgentProcessLauncher launcher, ProcessStartInfo agent,
-        IReadOnlyList<string> secretPatterns, ILogger logger, TimeSpan timeout, CancellationToken cancellationToken)
+        string dataDirectory, IReadOnlyList<string> secretPatterns, ILogger logger, TimeSpan timeout,
+        CancellationToken cancellationToken)
     {
         try
         {
-            // A log that cannot be read stops the report, not the agent.
-            LogEarlierJvmLogs(agent, secretPatterns, logger);
+            // On disk before java.exe can replace those logs. One that cannot be kept stops the report, not the agent.
+            var earlierLogs = EarlierJvmLogs(agent, secretPatterns);
+            AgentSecretFile.Write(dataDirectory, FileName, earlierLogs);
 
             // Concurrent: the reader threads can still deliver a line after the exit is reported.
             var flags = new ConcurrentQueue<string>();
@@ -95,10 +104,13 @@ internal static class JavaReport
                 return;
             }
 
+            var report = new StringBuilder();
             foreach (var line in settings.Concat(flags).Where(l => !string.IsNullOrWhiteSpace(l)))
             {
-                logger.JavaReportLine(SecretRedactor.Redact(line.TrimEnd(), secretPatterns));
+                report.AppendLine(SecretRedactor.Redact(line.TrimEnd(), secretPatterns));
             }
+
+            logger.JavaReportWritten(AgentSecretFile.Write(dataDirectory, FileName, report.Append(earlierLogs).ToString()));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -115,9 +127,10 @@ internal static class JavaReport
     }
 
     // Every java.exe rotates or overwrites the log files its options name, so the report's would cost the previous
-    // agent run its log. Its lines go to the service log first.
-    private static void LogEarlierJvmLogs(ProcessStartInfo agent, IReadOnlyList<string> secretPatterns, ILogger logger)
+    // agent run its log. Its lines are kept in the report.
+    private static string EarlierJvmLogs(ProcessStartInfo agent, IReadOnlyList<string> secretPatterns)
     {
+        var kept = new StringBuilder();
         foreach (var file in agent.ArgumentList.TakeWhile(a => a != JarOption).Select(LogFileIn).OfType<string>())
         {
             var log = Path.Combine(Path.GetFullPath(agent.WorkingDirectory), file);
@@ -135,12 +148,14 @@ internal static class JavaReport
                 reader.ReadLine(); // the rest of a line cut in two
             }
 
-            logger.EarlierJvmLog(log, skipped);
+            kept.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"Earlier JVM log {log} (first {skipped} bytes left out):");
             while (reader.ReadLine() is { } line)
             {
-                logger.EarlierJvmLogLine(SecretRedactor.Redact(line, secretPatterns));
+                kept.AppendLine(SecretRedactor.Redact(line, secretPatterns));
             }
         }
+
+        return kept.ToString();
     }
 
     /// <summary>
