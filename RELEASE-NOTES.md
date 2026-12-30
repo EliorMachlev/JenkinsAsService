@@ -10,6 +10,14 @@ left out.
 
 ## Unreleased
 
+- **The log lists the settings that were set at each service start (#190)**, one line per setting under
+  its group. With `Logging:Level` at `Debug` it lists the defaults too. Secrets show only how they are
+  protected, and the values of `Jvm:Arguments` and `Remoting:Arguments` are hidden, except plain `-X`
+  options such as `-Xmx1g`.
+- **New `Logging:Level` value `Verbose` (#190)**: `Debug`, plus what the agent's JVM runs with, logged once
+  per service start: every JVM flag (`-XX:+PrintFlagsFinal`) and the JVM's settings (`-XshowSettings:all`).
+  Values given by an option that can hold text are hidden.
+
 ## 1.16.1
 
 1.16 was tagged but never published; this is the first release with these changes.

@@ -57,6 +57,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private AgentCommandLine _commandLine = null!;
     private string[] _secretPatterns = [];
     private AgentJvmPlan _jvmPlan = new([], false, []);
+    private bool _javaReportStarted;
     private string? _caCertificatePath;
     private readonly LoadedCaCertificate? _preloadedCaCertificate;
     private string? _remotingLogFile;
@@ -912,6 +913,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         // The agent is up: now the old temp trees can go, without anything waiting for it (C3). Once per run.
         _ = _folders.StartBackgroundCleanup(_cleanupToken);
+
+        // Once per run too, and only now, so the agent never waits for it.
+        if (_settings.Logging.Level == ServiceLogLevel.Verbose && !_javaReportStarted)
+        {
+            _javaReportStarted = true;
+            _ = JavaReport.RunAsync(_launcher, psi, _secretPatterns, _logger, JavaReport.Timeout, _cleanupToken);
+        }
 
         return agent;
     }

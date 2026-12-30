@@ -86,7 +86,7 @@
           <tr><td><code>Folders.Data</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty resolves to <code>%ProgramData%\JenkinsAsService</code></td></tr>
           <tr><td><code>Environment.Sanitize</code></td><td><code>bool</code></td><td><code>true</code></td><td>Deny-by-default environment for the agent child</td></tr>
           <tr><td><code>Environment.Allowed</code></td><td><code>string[]</code></td><td><code>[]</code></td><td>Extra names, case-insensitive</td></tr>
-          <tr><td><code>Logging.Level</code></td><td><code>ServiceLogLevel</code></td><td><code>Information</code></td><td><code>Information</code> / <code>Debug</code>; re-read while running via <a href="#loglevelcontroller"><code>LogLevelController</code></a></td></tr>
+          <tr><td><code>Logging.Level</code></td><td><code>ServiceLogLevel</code></td><td><code>Information</code></td><td><code>Information</code> / <code>Debug</code> / <code>Verbose</code>; re-read while running via <a href="#loglevelcontroller"><code>LogLevelController</code></a></td></tr>
           <tr><td><code>Logging.Compact</code></td><td><code>bool</code></td><td><code>false</code></td><td>CLEF JSON (<code>agent.clef</code>) instead of <code>agent.log</code></td></tr>
           <tr><td><code>Logging.Retained</code></td><td><code>int</code></td><td><code>3</code></td><td>Rolled files kept; oldest permanently deleted</td></tr>
           <tr><td><code>Recovery.MaxRetries</code></td><td><code>int</code></td><td><code>0</code></td><td>Consecutive <em>crashes</em> before give-up; <code>0</code> = infinite</td></tr>

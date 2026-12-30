@@ -75,7 +75,7 @@ internal sealed class LogLevelController : IHostedService, IDisposable
             return;
         }
 
-        Apply(_configuration.GetValue<ServiceLogLevel>(levelKey) == ServiceLogLevel.Debug, initial);
+        Apply(LoggingSettings.IsDebug(_configuration.GetValue<ServiceLogLevel>(levelKey)), initial);
     }
 
     private void Apply(bool debugMode, bool initial)

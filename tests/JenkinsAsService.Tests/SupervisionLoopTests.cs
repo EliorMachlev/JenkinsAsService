@@ -1373,6 +1373,26 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Theory]
+    [InlineData(ServiceLogLevel.Verbose, 1)]
+    [InlineData(ServiceLogLevel.Debug, 0)]
+    public async Task OnlyVerboseMakesTheJavaReportOncePerRun(ServiceLogLevel level, int reports)
+    {
+        // The report is the second launch at Verbose; whichever processes are agents, each dies at once.
+        _launcher.Enqueue(ExitedProcess(), ExitedProcess(), ExitedProcess());
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => s.Logging.Level = level);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 4);
+        await StopQuietly(worker);
+
+        // The exited stand-in for the report has exit code 1.
+        logger.Messages.Count(m => m.StartsWith("The Java report could not be made", StringComparison.Ordinal))
+            .Should().Be(reports);
+    }
+
     [Fact]
     public async Task DebugModeReplacesALinkAtTheGeneratedConfigPathWithoutWritingThroughIt()
     {

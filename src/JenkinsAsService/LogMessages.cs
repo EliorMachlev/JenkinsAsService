@@ -143,6 +143,20 @@ internal static partial class LogMessages
         $"{ConfigKeys.Logging.LevelPath} changed — log level is now {{Level}}. No restart required.")]
     internal static partial void LogLevelChanged(this ILogger logger, LogEventLevel level);
 
+    // ─── JavaReport ───
+
+    [LoggerMessage(LogLevel.Debug, "Java: [{Group}]")]
+    internal static partial void JavaReportGroup(this ILogger logger, string group);
+
+    [LoggerMessage(LogLevel.Debug, "Java:   {Entry}")]
+    internal static partial void JavaReportEntry(this ILogger logger, string entry);
+
+    [LoggerMessage(LogLevel.Debug, "Java: the report was made without these agent JVM options: {Options}")]
+    internal static partial void JavaReportLeftOut(this ILogger logger, string options);
+
+    [LoggerMessage(LogLevel.Warning, "The Java report could not be made: {Reason}. The agent is not affected.")]
+    internal static partial void JavaReportFailed(this ILogger logger, string reason);
+
     // ─── JenkinsAgentWorker ───
 
     [LoggerMessage(LogLevel.Warning,

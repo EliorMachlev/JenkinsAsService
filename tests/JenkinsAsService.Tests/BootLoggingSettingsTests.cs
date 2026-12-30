@@ -31,6 +31,10 @@ public class BootLoggingSettingsTests
     }
 
     [Fact]
+    public void VerboseIsDebugAndMore() =>
+        BootLoggingSettings.Read(Section((ConfigKeys.Logging.LevelPath, "Verbose"))).DebugMode.Should().BeTrue();
+
+    [Fact]
     public void AbsentValuesTakeTheirDefaults()
     {
         BootLoggingSettings.Read(Section())

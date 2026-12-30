@@ -586,12 +586,16 @@ public enum ServiceLogLevel
 
     /// <summary>Verbose service and Java agent output; applied live, without a restart.</summary>
     Debug,
+
+    /// <summary><see cref="Debug"/>, plus the agent JVM's flags and settings once per start (<see cref="JavaReport"/>).</summary>
+    Verbose,
 }
 
 /// <summary>Logging output options (<c>Logging</c>).</summary>
 public sealed class LoggingSettings
 {
-    /// <summary><c>Information</c> (default) or <c>Debug</c> (verbose service and agent output). Applied live.</summary>
+    /// <summary><c>Information</c> (default), <c>Debug</c> (verbose service and agent output) or <c>Verbose</c>
+    /// (<c>Debug</c> plus the agent JVM's flags and settings, at start). Applied live, except that report.</summary>
     public ServiceLogLevel Level { get; set; } = ServiceLogLevel.Information;
 
     /// <summary>Use compact JSON format for log file (Serilog CompactJsonFormatter). Default: false.</summary>
@@ -606,7 +610,10 @@ public sealed class LoggingSettings
     /// <summary>What <see cref="Retained"/> accepts, in the validator's and <c>update-secret</c>'s messages.</summary>
     internal const string RetainedFormat = "a whole number of at least 1";
 
-    internal bool DebugMode => Level == ServiceLogLevel.Debug;
+    internal bool DebugMode => IsDebug(Level);
+
+    /// <summary>Whether <paramref name="level"/> writes Debug lines: every level but the default.</summary>
+    internal static bool IsDebug(ServiceLogLevel level) => level >= ServiceLogLevel.Debug;
 
     /// <summary>
     /// At least one file: Serilog's file sink throws for zero or less while the logger is being built, before

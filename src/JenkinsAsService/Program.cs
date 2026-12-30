@@ -162,6 +162,13 @@ try
         }
     }
 
+    // Only a configuration that passed: a refused value is reported by name, never echoed. Skipped as well when the
+    // host runs just to report the failure.
+    if (!exitStatus.Failed)
+    {
+        LogEffectiveSettings(host);
+    }
+
     await host.RunAsync();
     Environment.ExitCode = exitStatus.ExitCode;
 }
@@ -586,6 +593,14 @@ static void LogProxySelection(ProxyMode mode, Uri? address, bool authenticated)
         default:
             break; // ProxyMode.System — the inherited proxy is not ours to describe.
     }
+}
+
+// What this start runs with: the values that were set, and at Debug the defaults too.
+static void LogEffectiveSettings(IHost host)
+{
+    var section = host.Services.GetRequiredService<IConfiguration>().GetSection(ConfigSectionName);
+    var settings = host.Services.GetRequiredService<IOptions<ServiceSettings>>().Value;
+    EffectiveSettingsLog.Write(Log.Logger, settings, section);
 }
 
 static bool ValidateBoundSettings(IHost host, string basePath)

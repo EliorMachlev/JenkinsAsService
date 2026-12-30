@@ -20,6 +20,7 @@ public sealed class LogLevelControllerTests
     [Theory]
     [InlineData("""{"Version":2,"Logging":{"Level":"Debug"}}""", LogEventLevel.Debug)]
     [InlineData("""{"Version":2,"Logging":{"Level":"debug"}}""", LogEventLevel.Debug)]
+    [InlineData("""{"Version":2,"Logging":{"Level":"Verbose"}}""", LogEventLevel.Debug)]
     [InlineData("""{"Version":2,"Logging":{"Level":"Information"}}""", LogEventLevel.Information)]
     [InlineData("""{"Version":2,"Logging":{"Level":null}}""", LogEventLevel.Information)]
     [InlineData("""{"Version":2}""", LogEventLevel.Information)]
