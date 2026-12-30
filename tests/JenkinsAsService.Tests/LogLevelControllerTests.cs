@@ -40,7 +40,7 @@ public sealed class LogLevelControllerTests : IDisposable
                 ? LogEventLevel.Information
                 : LogEventLevel.Debug;
             using var controller = new LogLevelController(Configuration(json),
-                Settings(), NullLogger<LogLevelController>.Instance);
+                Settings(), new JavaReportFile(), NullLogger<LogLevelController>.Instance);
 
             await controller.StartAsync(CancellationToken.None);
 
@@ -61,7 +61,7 @@ public sealed class LogLevelControllerTests : IDisposable
         {
             LogLevelController.Switch.MinimumLevel = LogEventLevel.Debug;
             using var controller = new LogLevelController(Configuration("""{"Version":2,"Logging":{"Level":"Loud"}}"""),
-                Settings(), NullLogger<LogLevelController>.Instance);
+                Settings(), new JavaReportFile(), NullLogger<LogLevelController>.Instance);
 
             await controller.StartAsync(CancellationToken.None);
 
@@ -87,7 +87,7 @@ public sealed class LogLevelControllerTests : IDisposable
         {
             // At a start...
             await File.WriteAllTextAsync(Report, "an earlier start's", TestContext.Current.CancellationToken);
-            using (var starting = new LogLevelController(Level(level), Settings(), NullLogger<LogLevelController>.Instance))
+            using (var starting = new LogLevelController(Level(level), Settings(), new JavaReportFile(), NullLogger<LogLevelController>.Instance))
             {
                 await starting.StartAsync(CancellationToken.None);
             }
@@ -96,7 +96,7 @@ public sealed class LogLevelControllerTests : IDisposable
 
             // ...and when the file changes under a running service.
             var configuration = Level("Verbose");
-            using var running = new LogLevelController(configuration, Settings(), NullLogger<LogLevelController>.Instance);
+            using var running = new LogLevelController(configuration, Settings(), new JavaReportFile(), NullLogger<LogLevelController>.Instance);
             await running.StartAsync(CancellationToken.None);
             await File.WriteAllTextAsync(Report, "this start's", TestContext.Current.CancellationToken);
 
@@ -116,7 +116,8 @@ public sealed class LogLevelControllerTests : IDisposable
     {
         File.WriteAllText(Report, "a certificate");
 
-        JavaReport.DeleteFinished(new ServiceSettings { Folders = { Data = _folder }, CaCertificate = JavaReport.FileName });
+        new JavaReportFile().Delete(
+            new ServiceSettings { Folders = { Data = _folder }, CaCertificate = JavaReport.FileName }, NullLogger.Instance);
 
         File.Exists(Report).Should().BeTrue();
     }

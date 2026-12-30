@@ -19,6 +19,10 @@ public sealed class JavaReportTests : IDisposable
 
     private readonly CapturingLogger<JavaReportTests> _logger = new();
 
+    private readonly JavaReportFile _file = new();
+
+    private ServiceSettings Settings => new() { Folders = { Data = _folder } };
+
     private string[] Report => File.ReadAllLines(Path.Join(_folder, JavaReport.FileName));
 
     private static ProcessStartInfo Agent(params string[] jvmOptions)
@@ -33,7 +37,7 @@ public sealed class JavaReportTests : IDisposable
     }
 
     private Task Run(IAgentProcessLauncher launcher, ProcessStartInfo agent, TimeSpan? timeout = null) =>
-        JavaReport.RunAsync(launcher, agent, _folder, [], _logger, timeout ?? TimeSpan.FromSeconds(30),
+        JavaReport.RunAsync(launcher, agent, _file, _folder, [], _logger, timeout ?? TimeSpan.FromSeconds(30),
             TestContext.Current.CancellationToken);
 
     [Fact]
@@ -59,7 +63,7 @@ public sealed class JavaReportTests : IDisposable
     public async Task AServiceSecretIsRedactedWhereverItAppears()
     {
         await JavaReport.RunAsync(new Java([], ["Property settings:", "    java.home = C:\\PLANTED\\jdk"]), Agent(),
-            _folder, [Planted], _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            _file, _folder, [Planted], _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         Report.Should().Contain("    java.home = C:\\*****\\jdk");
     }
@@ -108,13 +112,80 @@ public sealed class JavaReportTests : IDisposable
     {
         var launcher = new FakeAgentProcessLauncher();
         using var stopping = new CancellationTokenSource();
-        var run = JavaReport.RunAsync(launcher, Agent(), _folder, [], _logger, TimeSpan.FromSeconds(30), stopping.Token);
+        var run = JavaReport.RunAsync(launcher, Agent(), _file, _folder, [], _logger, TimeSpan.FromSeconds(30), stopping.Token);
 
         await stopping.CancelAsync();
         await run;
 
         launcher.Started.Should().ContainSingle().Which.WasKilled.Should().BeTrue();
         _logger.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ALevelChangedWhileJavaRunsLeavesNoReport()
+    {
+        var java = new FakeAgentProcess();
+        var launcher = new FakeAgentProcessLauncher();
+        launcher.Enqueue(java);
+        var run = Run(launcher, Agent());
+        launcher.StartCount.Should().Be(1);
+
+        _file.Delete(Settings, _logger);
+        java.SignalExit(0);
+        await run;
+
+        File.Exists(Path.Join(_folder, JavaReport.FileName)).Should().BeFalse();
+        _logger.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ALevelChangedBeforeTheReportStartsNoJavaAndVerboseAgainDoes()
+    {
+        var launcher = new FakeAgentProcessLauncher();
+        _file.Delete(Settings, _logger);
+
+        await Run(launcher, Agent());
+        launcher.StartCount.Should().Be(0);
+
+        _file.Want();
+        await Run(new Java([], ["Property settings:"]), Agent());
+        Report.Should().Equal("Property settings:");
+    }
+
+    [Fact]
+    public void AReportThatCannotBeDeletedIsOneWarning()
+    {
+        var path = Path.Join(_folder, JavaReport.FileName);
+        File.WriteAllText(path, "a report");
+        if (OperatingSystem.IsWindows())
+        {
+            using var open = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            DeleteTwice();
+        }
+        else
+        {
+            // An open file can be deleted here; one in a read-only folder cannot.
+            var mode = File.GetUnixFileMode(_folder);
+            File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                DeleteTwice();
+            }
+            finally
+            {
+                File.SetUnixFileMode(_folder, mode);
+            }
+        }
+
+        var warning = _logger.Entries.Should().ContainSingle().Which;
+        warning.Level.Should().Be(LogLevel.Warning);
+        warning.Message.Should().Contain(path).And.Contain("could not be deleted");
+
+        void DeleteTwice()
+        {
+            _file.Delete(Settings, _logger);
+            _file.Delete(Settings, _logger);
+        }
     }
 
     // Prints what it was given and exits.

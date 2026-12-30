@@ -512,6 +512,7 @@ static void RegisterCoreServices(HostApplicationBuilder builder, ISecretResolver
     builder.Services.AddSingleton<ISecretResolver>(secretResolver);
     builder.Services.AddSingleton<IAgentProcessLauncher, AgentProcessLauncher>();
     builder.Services.AddSingleton<ServiceExitStatus>();
+    builder.Services.AddSingleton<JavaReportFile>();
     builder.Services.AddHostedService<LogLevelController>();
     builder.Services.AddHostedService<JenkinsAgentWorker>();
 
@@ -537,6 +538,7 @@ static void RegisterSshModeServices(HostApplicationBuilder builder)
 {
     builder.Services.AddSingleton<ISshServerProbe, WindowsSshServerProbe>();
     builder.Services.AddSingleton<ServiceExitStatus>();
+    builder.Services.AddSingleton<JavaReportFile>();
     builder.Services.AddHostedService<LogLevelController>();
     builder.Services.AddHostedService<SshHealthWorker>();
 

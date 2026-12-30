@@ -72,7 +72,7 @@ Settings:   CpuPercent=0 (default)</code></pre>
 
     <h3 id="jvm-report">JVM Flags and Settings</h3>
 
-    <p>With <code>Logging:Level</code> at <code>Verbose</code> when the service starts, it also writes what the agent's JVM runs with to <code>jvm-report.txt</code> in the data folder, once, before the first agent start: every JVM flag with its origin (<code>-XX:+PrintFlagsFinal</code>) and the JVM's own settings (<code>-XshowSettings:all</code>). That is about 600 lines; the next report replaces the file, and it is deleted when <code>Logging:Level</code> is no longer <code>Verbose</code>: at once if the service is running, otherwise at its next start. The service log only names it. <code>Verbose</code> is otherwise the same as <code>Debug</code>.</p>
+    <p>With <code>Logging:Level</code> at <code>Verbose</code> when the service starts, it also writes what the agent's JVM runs with to <code>jvm-report.txt</code> in the data folder, once, before the first agent start: every JVM flag with its origin (<code>-XX:+PrintFlagsFinal</code>) and the JVM's own settings (<code>-XshowSettings:all</code>). That is about 600 lines; the next report replaces the file, and it is deleted when <code>Logging:Level</code> is no longer <code>Verbose</code>: at once if the service is running, otherwise at its next start. If another program has it open, the service logs a warning and you delete it yourself. The service log only names it. <code>Verbose</code> is otherwise the same as <code>Debug</code>.</p>
 
     <pre data-lang="text"><code>VM settings:
     Max. Heap Size: 300.00M

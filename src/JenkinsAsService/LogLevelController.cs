@@ -27,6 +27,7 @@ internal sealed class LogLevelController : IHostedService, IDisposable
 
     private readonly IConfiguration _configuration;
     private readonly ServiceSettings _settings; // as at start: where this run's JVM report is
+    private readonly JavaReportFile _javaReport;
     private readonly ILogger<LogLevelController> _logger;
     private IDisposable? _subscription;
     private string? _reportedProblems;
@@ -34,10 +35,11 @@ internal sealed class LogLevelController : IHostedService, IDisposable
     // The configuration, not IOptionsMonitor: on a reload with a mistyped value anywhere in the file the monitor's
     // binder throws inside the file watcher's callback, where nobody sees it, and the level change is dropped.
     public LogLevelController(IConfiguration configuration, IOptions<ServiceSettings> settings,
-        ILogger<LogLevelController> logger)
+        JavaReportFile javaReport, ILogger<LogLevelController> logger)
     {
         _configuration = configuration;
         _settings = settings.Value;
+        _javaReport = javaReport;
         _logger = logger;
     }
 
@@ -80,9 +82,13 @@ internal sealed class LogLevelController : IHostedService, IDisposable
         }
 
         var level = _configuration.GetValue<ServiceLogLevel>(levelKey);
-        if (level != ServiceLogLevel.Verbose)
+        if (level == ServiceLogLevel.Verbose)
         {
-            JavaReport.DeleteFinished(_settings);
+            _javaReport.Want();
+        }
+        else
+        {
+            _javaReport.Delete(_settings, _logger);
         }
 
         Apply(LoggingSettings.IsDebug(level), initial);

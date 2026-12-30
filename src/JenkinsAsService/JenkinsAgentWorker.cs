@@ -147,6 +147,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // Test seam: runs after StopAsync's kill and before base.StopAsync cancels the supervision loop.
     internal Action? OnStopKilledForTests { get; set; }
 
+    private readonly JavaReportFile _javaReportFile;
     private readonly Meter _meter;
     private readonly Counter<long> _restartCounter;
     private readonly Counter<long> _severeEventCounter;
@@ -160,8 +161,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         IAgentProcessLauncher launcher,
         IHostApplicationLifetime lifetime,
         ServiceExitStatus exitStatus,
-        LoadedCaCertificate? preloadedCaCertificate = null)
+        LoadedCaCertificate? preloadedCaCertificate = null,
+        JavaReportFile? javaReportFile = null)
     {
+        _javaReportFile = javaReportFile ?? new JavaReportFile();
         _preloadedCaCertificate = preloadedCaCertificate;
         _logger = logger;
         _settings = settings.Value;
@@ -899,7 +902,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (_settings.Logging.Level == ServiceLogLevel.Verbose && !_javaReportMade)
         {
             _javaReportMade = true;
-            await JavaReport.RunAsync(_launcher, psi, _dataDir, _secretPatterns, _logger, JavaReport.Timeout, ct);
+            await JavaReport.RunAsync(_launcher, psi, _javaReportFile, _dataDir, _secretPatterns, _logger,
+                JavaReport.Timeout, ct);
             ct.ThrowIfCancellationRequested();
         }
 
