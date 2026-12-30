@@ -1,7 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Serilog.Events;
 
@@ -11,11 +10,11 @@ namespace JenkinsAsService;
 /// Describes, for the log at each service start, every setting's effective value and whether it was set or is the
 /// release default (#190): the file is sparse, so it alone does not say what a machine runs with.
 /// <para>
-/// No credential is shown. A stored secret appears only as its protection; the values of JVM and remoting arguments,
-/// which can hold anything, are hidden unless they are plain <c>-X</c> options; URLs lose their userinfo and query.
+/// A stored secret appears only as its protection, and URLs lose their userinfo and query. Everything else is shown as
+/// it was set, the JVM and remoting arguments included.
 /// </para>
 /// </summary>
-internal static partial class EffectiveSettingsLog
+internal static class EffectiveSettingsLog
 {
     /// <summary>The group shown for the settings at the file's root.</summary>
     internal const string RootGroup = "General";
@@ -29,11 +28,6 @@ internal static partial class EffectiveSettingsLog
     private static readonly HashSet<string> Urls = new(StringComparer.Ordinal)
     {
         ConfigKeys.Url, ConfigKeys.Proxy.UrlPath, ConfigKeys.Inbound.JnlpUrlPath, ConfigKeys.Telemetry.OtlpEndpointPath,
-    };
-
-    private static readonly HashSet<string> ArgumentLists = new(StringComparer.Ordinal)
-    {
-        ConfigKeys.Jvm.ArgumentsPath, ConfigKeys.Remoting.ArgumentsPath,
     };
 
     /// <summary>One setting: its group and name, its value as it may be logged, and whether it was set.</summary>
@@ -98,8 +92,7 @@ internal static partial class EffectiveSettingsLog
     {
         if (value is JsonArray list)
         {
-            var items = list.Select(ConfigSchema.ScalarText);
-            return "[" + string.Join(", ", ArgumentLists.Contains(path) ? items.Select(Argument) : items) + "]";
+            return "[" + string.Join(", ", list.Select(ConfigSchema.ScalarText)) + "]";
         }
 
         var text = ConfigSchema.ScalarText(value);
@@ -131,22 +124,6 @@ internal static partial class EffectiveSettingsLog
         return end < 0 ? shown : shown[..(end + 1)] + SecretRedactor.Replacement;
     }
 
-    /// <summary>
-    /// An argument with its value hidden: <c>-Dname=*****</c>. A <c>-X</c> option is shown whole when it has no value
-    /// or a number or size for one; anything that is not an option (<c>-proxyCredentials</c>'s value) is hidden whole.
-    /// </summary>
-    internal static string Argument(string argument)
-    {
-        if (PlainJvmOption().IsMatch(argument))
-        {
-            return argument;
-        }
-
-        // Empty when it is not an option.
-        var name = OptionName().Match(argument).Value;
-        return name.Length > 0 && name.Length == argument.Length ? argument : name + SecretRedactor.Replacement;
-    }
-
     // A line break in a value would read as another log entry.
     private static string OneLine(string text) => string.Concat(text.Select(c => char.IsControl(c) ? ' ' : c));
 
@@ -160,12 +137,4 @@ internal static partial class EffectiveSettingsLog
             group[segments[^1]] = value;
         }
     }
-
-    [GeneratedRegex(@"^-X(m[nsx]|ss)[0-9]+[kKmMgGtT]?\z|^-XX:([+-][A-Za-z0-9]+|[A-Za-z0-9]+=[0-9.]+[kKmMgGtT]?)\z",
-        RegexOptions.CultureInvariant)]
-    private static partial Regex PlainJvmOption();
-
-    // Up to and including the first '=' or ':'; "-XX:Name=" keeps its name.
-    [GeneratedRegex(@"^-(XX:)?[A-Za-z0-9_.\-]+([=:]|\z)", RegexOptions.CultureInvariant)]
-    private static partial Regex OptionName();
 }

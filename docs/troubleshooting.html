@@ -68,21 +68,21 @@ Settings: [Limits]
 Settings:   MemoryMb=8192 (set)
 Settings:   CpuPercent=0 (default)</code></pre>
 
-    <p>A secret shows only how it is protected. In <code>Jvm:Arguments</code> and <code>Remoting:Arguments</code> the option names are shown and the values hidden (<code>-Dname=*****</code>), except for plain <code>-X</code> options such as <code>-Xmx1g</code>; URLs are shown without credentials or query. With <code>Logging:Compact</code> the lines go to <code>agent.clef</code>, with <code>Group</code>, <code>Setting</code>, <code>Value</code> and <code>Origin</code> as separate fields. They are not written when the configuration is refused: the error names the setting instead.</p>
+    <p>A secret setting shows only how it is protected, and URLs are shown without credentials or query. Everything else is shown as it was set, <code>Jvm:Arguments</code> and <code>Remoting:Arguments</code> included, so do not put a password in those. With <code>Logging:Compact</code> the lines go to <code>agent.clef</code>, with <code>Group</code>, <code>Setting</code>, <code>Value</code> and <code>Origin</code> as separate fields. They are not written when the configuration is refused: the error names the setting instead.</p>
 
     <h3 id="jvm-report">JVM Flags and Settings</h3>
 
     <p>With <code>Logging:Level</code> at <code>Verbose</code> when the service starts, it also logs what the agent's JVM runs with, once, after the first agent start: every JVM flag with its origin (<code>-XX:+PrintFlagsFinal</code>) and the JVM's own settings (<code>-XshowSettings:all</code>). That is about 600 lines, so set it back afterwards. <code>Verbose</code> is otherwise the same as <code>Debug</code>.</p>
 
-    <pre data-lang="text"><code>Java: [VM settings]
-Java:   Max. Heap Size: 300.00M
-Java: [Property settings]
-Java:   my.token=*****
-Java: [JVM flags]
-Java:   MaxHeapSize=314572800 (command line)
-Java:   UseG1GC=true (ergonomic)</code></pre>
+    <pre data-lang="text"><code>Java: VM settings:
+Java:     Max. Heap Size: 300.00M
+Java: Property settings:
+Java:     java.version = 21.0.13
+Java: [Global flags]
+Java:    size_t MaxHeapSize = 314572800    {product} {command line}
+Java:      bool UseG1GC     = true         {product} {ergonomic}</code></pre>
 
-    <p>The report comes from a second, short-lived <code>java.exe</code> with the agent's JVM options and environment; the agent does not wait for it. Options that could disturb the agent or run something (debug and Java agents, JMX ports, log and archive files, argument files, <code>-XX:OnOutOfMemoryError</code>) are left out of that run and named in the log. The value of a system property set by an option, and of a text flag that was changed, is hidden. If the report fails, the service logs one warning and the agent keeps running.</p>
+    <p>The report comes from a second, short-lived <code>java.exe</code> with the agent's JVM options and environment; the agent does not wait for it. Options that could disturb the agent or run something (debug and Java agents, JMX ports, log and archive files, argument files, <code>-XX:OnOutOfMemoryError</code>) are left out of that run and named in the log. The lines are logged as Java prints them, with only the service's own secrets (the agent secret, the proxy and HTTP passwords, the WebSocket header values) replaced by <code>*****</code>. A password you pass in a JVM option or in <code>JAVA_TOOL_OPTIONS</code> is therefore readable in the log. If the report fails, the service logs one warning and the agent keeps running.</p>
 
     <h3 id="log-rotation">Log Rotation</h3>
 

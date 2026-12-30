@@ -145,11 +145,8 @@ internal static partial class LogMessages
 
     // ─── JavaReport ───
 
-    [LoggerMessage(LogLevel.Debug, "Java: [{Group}]")]
-    internal static partial void JavaReportGroup(this ILogger logger, string group);
-
-    [LoggerMessage(LogLevel.Debug, "Java:   {Entry}")]
-    internal static partial void JavaReportEntry(this ILogger logger, string entry);
+    [LoggerMessage(LogLevel.Debug, "Java: {Line}")]
+    internal static partial void JavaReportLine(this ILogger logger, string line);
 
     [LoggerMessage(LogLevel.Debug, "Java: the report was made without these agent JVM options: {Options}")]
     internal static partial void JavaReportLeftOut(this ILogger logger, string options);

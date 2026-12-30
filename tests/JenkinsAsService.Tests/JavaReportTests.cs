@@ -7,51 +7,11 @@ using Microsoft.Extensions.Logging;
 namespace JenkinsAsService.Tests;
 
 /// <summary>
-/// The JVM report of <c>Logging:Level</c> <c>Verbose</c> (#190). The JVM prints the value of every option it was
-/// given, so most of these check what does not reach the log.
+/// The JVM report of <c>Logging:Level</c> <c>Verbose</c> (#190): the JVM's own lines, less the service's secrets.
 /// </summary>
 public class JavaReportTests
 {
     private const string Planted = "PLANTED";
-
-    // As Java 21 prints them, cut down.
-    private static readonly string[] Settings =
-    [
-        "NOTE: Picked up JAVA_TOOL_OPTIONS: -Dfrom.variable=PLANTED",
-        "VM settings:",
-        "    Max. Heap Size: 300.00M",
-        "",
-        "Property settings:",
-        "    foo.path = a",
-        "        PLANTED",
-        "    java.given = PLANTED",
-        "    java.library.path = /usr/lib64",
-        "        /lib64",
-        "    java.vendor.password = PLANTED",
-        "    java.version = 21.0.13.1",
-        "PLANTED, the second line of a value",
-        "        PLANTED, the third",
-        "    proxyCredentials = user:PLANTED",
-        "",
-        "Locale settings summary:",
-        "    default locale = English",
-        "",
-        "openjdk version \"21.0.13.1\" 2026-11-17",
-    ];
-
-    private static readonly string[] Flags =
-    [
-        "[Global flags]",
-        "    ccstr CompilationMode                          = default                      {product} {default}",
-        "    ccstr HeapDumpPath                             =                           {manageable} {default}",
-        "   size_t MaxHeapSize                              = 314572800                    {product} {command line}",
-        "ccstrlist OnOutOfMemoryError                       = echo PLANTED                 {product} {command line}",
-        "     bool UseG1GC                                  = true                         {product} {ergonomic}",
-        "   double Odd                                      = PLANTED                      {product} {default}",
-        "    uintx OldJava                                 := 42                                  {product}",
-        "     bool OldJavaDefault                           = false                               {product}",
-        "ccstrlist OldJavaText                             := PLANTED                             {product}",
-    ];
 
     private readonly CapturingLogger<JavaReportTests> _logger = new();
 
@@ -71,49 +31,22 @@ public class JavaReportTests
             TestContext.Current.CancellationToken);
 
     [Fact]
-    public async Task TheReportListsSettingsAndFlagsWithoutAnyValueAnOptionGave()
+    public async Task EveryLineIsLoggedAsTheJvmPrintsItSettingsFirst()
     {
-        await Run(new Java(Flags, Settings), Agent("-Djava.given=" + Planted));
+        string[] settings = ["Property settings:", "    my.name = given by an option", "", "A heading of a later JDK:", "    new = 1"];
+        string[] flags = ["[Global flags]", "ccstrlist OnError   = a command   {product} {command line}", "a new form of flag"];
+
+        await Run(new Java(flags, settings), Agent());
 
         _logger.Messages.Should().Equal(
-            "Java: [VM settings]",
-            "Java:   Max. Heap Size: 300.00M",
-            "Java: [Property settings]",
-            "Java:   foo.path=*****",
-            "Java:   java.given=*****",
-            "Java:   java.library.path=/usr/lib64",
-            "Java:     /lib64",
-            "Java:   java.vendor.password=*****",
-            "Java:   java.version=21.0.13.1",
-            "Java:   proxyCredentials=*****",
-            "Java: [Locale settings summary]",
-            "Java:   default locale = English",
-            "Java: [JVM flags]",
-            "Java:   CompilationMode=default (default)",
-            "Java:   HeapDumpPath= (default)",
-            "Java:   MaxHeapSize=314572800 (command line)",
-            "Java:   OnOutOfMemoryError=***** (command line)",
-            "Java:   UseG1GC=true (ergonomic)",
-            "Java:   OldJava=42 (changed)",
-            "Java:   OldJavaDefault=false (default)",
-            "Java:   OldJavaText=***** (changed)");
+            "Java: Property settings:",
+            "Java:     my.name = given by an option",
+            "Java: A heading of a later JDK:",
+            "Java:     new = 1",
+            "Java: [Global flags]",
+            "Java: ccstrlist OnError   = a command   {product} {command line}",
+            "Java: a new form of flag");
         _logger.Entries.Should().OnlyContain(e => e.Level == LogLevel.Debug);
-    }
-
-    // The JVM removes quotes anywhere in an option, the name included.
-    [Theory]
-    [InlineData("-Xmx1g -Djava.given=PLANTED")]
-    [InlineData("-Xmx1g \"-Djava.given=PLANTED\"")]
-    [InlineData("-D'java.given'=PLANTED")]
-    [InlineData("-Dja\"va.gi\"ven=PLANTED")]
-    public async Task APropertySetThroughAnEnvironmentVariableIsHidden(string options)
-    {
-        var agent = Agent();
-        agent.Environment["JAVA_TOOL_OPTIONS"] = options;
-
-        await Run(new Java([], ["Property settings:", "    java.given = PLANTED"]), agent);
-
-        _logger.Messages.Should().Equal("Java: [Property settings]", "Java:   java.given=*****");
     }
 
     [Theory]
@@ -139,7 +72,7 @@ public class JavaReportTests
         await JavaReport.RunAsync(new Java([], ["Property settings:", "    java.home = C:\\PLANTED\\jdk"]), Agent(),
             [Planted], _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
-        _logger.Messages.Should().Contain("Java:   java.home=C:\\*****\\jdk");
+        _logger.Messages.Should().Contain("Java:     java.home = C:\\*****\\jdk");
     }
 
     [Fact]
@@ -160,24 +93,24 @@ public class JavaReportTests
     }
 
     [Theory]
-    [InlineData("@C:\\data\\PLANTED.args", "@*****")]
-    [InlineData("-javaagent:C:\\a.jar=PLANTED", "-javaagent:*****")]
-    [InlineData("-agentlib:jdwp=PLANTED", "-agentlib:*****")]
-    [InlineData("-Xlog:gc:file=PLANTED", "-Xlog:*****")]
-    [InlineData("-Xloggc:PLANTED", "-Xloggc:*****")]
-    [InlineData("-Dcom.sun.management.jmxremote.port=PLANTED", "-Dcom.sun.management.jmxremote.port=*****")]
-    [InlineData("-XX:OnOutOfMemoryError=PLANTED", "-XX:OnOutOfMemoryError=*****")]
-    [InlineData("-XX:StartFlightRecording=filename=PLANTED", "-XX:StartFlightRecording=*****")]
-    [InlineData("-XX:ArchiveClassesAtExit=PLANTED", "-XX:ArchiveClassesAtExit=*****")]
-    [InlineData("-XX:VMOptionsFile=PLANTED", "-XX:VMOptionsFile=*****")]
-    public async Task AnOptionThatCouldDisturbTheAgentIsLeftOutAndNamed(string option, string shown)
+    [InlineData("@C:\\data\\PLANTED.args")]
+    [InlineData("-javaagent:C:\\a.jar=PLANTED")]
+    [InlineData("-agentlib:jdwp=PLANTED")]
+    [InlineData("-Xlog:gc:file=PLANTED")]
+    [InlineData("-Xloggc:PLANTED")]
+    [InlineData("-Dcom.sun.management.jmxremote.port=PLANTED")]
+    [InlineData("-XX:OnOutOfMemoryError=PLANTED")]
+    [InlineData("-XX:StartFlightRecording=filename=PLANTED")]
+    [InlineData("-XX:ArchiveClassesAtExit=PLANTED")]
+    [InlineData("-XX:VMOptionsFile=PLANTED")]
+    public async Task AnOptionThatCouldDisturbTheAgentIsLeftOutAndNamed(string option)
     {
         var java = new Java([], []);
 
         await Run(java, Agent("-Xmx1g", option));
 
         java.StartInfo!.ArgumentList.Should().NotContain(option).And.Contain("-Xmx1g");
-        _logger.Messages.Should().Equal($"Java: the report was made without these agent JVM options: {shown}");
+        _logger.Messages.Should().Equal($"Java: the report was made without these agent JVM options: {option}");
     }
 
     [Fact]

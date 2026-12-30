@@ -152,34 +152,18 @@ public class EffectiveSettingsLogTests
         settings["Proxy:Url"].Should().Be("https://host:8443/path?***** (set)");
     }
 
-    [Theory]
-    [InlineData("-Xmx512m", "-Xmx512m")]
-    [InlineData("-XX:+UseG1GC", "-XX:+UseG1GC")]
-    [InlineData("-XX:MaxRAMPercentage=50.0", "-XX:MaxRAMPercentage=50.0")]
-    [InlineData("-noCertificateCheck", "-noCertificateCheck")]
-    [InlineData("-XX:OnOutOfMemoryError=" + Sentinel, "-XX:OnOutOfMemoryError=*****")]
-    [InlineData("-Dhttp.proxyPassword=" + Sentinel, "-Dhttp.proxyPassword=*****")]
-    [InlineData("-javaagent:C:/a.jar=" + Sentinel, "-javaagent:*****")]
-    [InlineData("-Xmx512m\n" + Sentinel, "*****")]
-    [InlineData(Sentinel, "*****")]
-    [InlineData("user:" + Sentinel, "*****")]
-    [InlineData("-odd " + Sentinel, "*****")]
-    [InlineData("", "*****")]
-    public void AnArgumentKeepsItsNameAndLosesItsValue(string argument, string shown) =>
-        EffectiveSettingsLog.Argument(argument).Should().Be(shown);
-
     [Fact]
-    public void BothArgumentListsAreHidden()
+    public void ArgumentsAreShownAsTheyWereSet()
     {
-        var settings = Describe($$"""
+        var settings = Describe("""
             {
-              "Jvm": { "Arguments": ["-Xmx1g", "-Dpw={{Sentinel}}"] },
-              "Remoting": { "Arguments": ["-proxyCredentials", "user:{{Sentinel}}"] }
+              "Jvm": { "Arguments": ["-Xmx1g", "-Dname=value"] },
+              "Remoting": { "Arguments": ["-loggingConfig", "C:/log.properties"] }
             }
             """);
 
-        settings["Jvm:Arguments"].Should().Be("[-Xmx1g, -Dpw=*****] (set)");
-        settings["Remoting:Arguments"].Should().Be("[-proxyCredentials, *****] (set)");
+        settings["Jvm:Arguments"].Should().Be("[-Xmx1g, -Dname=value] (set)");
+        settings["Remoting:Arguments"].Should().Be("[-loggingConfig, C:/log.properties] (set)");
     }
 
     [Fact]
