@@ -281,7 +281,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             }
 
             var dataDir = DataPaths.ComputeDataDirectory(_settings.Folders.Data);
-            RefuseLaunchFileInputs(dataDir);
+            ServiceSettingsValidator.RefuseServiceFileInputs(_settings, dataDir);
             foreach (var name in AgentSecretFile.LaunchFileNames)
             {
                 AgentSecretFile.Delete(Path.Join(dataDir, name));
@@ -483,9 +483,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _logger.SecretResolved(SecretReference.Parse(_settings.Secret).Mode);
 
         var dataDir = DataPaths.ResolveDataDirectory(_settings.Folders.Data);
-        // Before _dataDir is set: the launch-file clean-up on the way out deletes by name in it, and must not take
-        // a configured input with it.
-        RefuseLaunchFileInputs(dataDir);
+        // Set only after ValidateSettings refused a configured input at a launch file's name: the clean-up on the way
+        // out deletes by name in this folder.
         _dataDir = dataDir;
         _agentDir = DataPaths.ResolveAgentDirectory(_dataDir);
         // With FailIfWorkDirIsMissing a missing work folder is what the operator asked to be told about, so it is
@@ -608,36 +607,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (extra)
         {
             _logger.ExtraCaCertificatesIgnored(ConfigKeys.CaCertificate);
-        }
-    }
-
-    // A configured input must not be one of the files deleted around each launch (AgentSecretFile.LaunchFileNames) or
-    // the JVM report, which replaces what is at its name, nor inside the service-only folder (agent.pid, which start-up reads and deletes; only the service writes there).
-    private void RefuseLaunchFileInputs(string dataDir)
-    {
-        var serviceFolder = PathRules.Normalize(DataPaths.ServiceFolderPath(dataDir));
-        foreach (var (setting, value) in new[]
-                 {
-                     (ConfigKeys.Remoting.LoggingConfigPath, _settings.Remoting.LoggingConfig),
-                     (ConfigKeys.CaCertificate, _settings.CaCertificate),
-                 })
-        {
-            var path = AgentDirectories.Resolve(dataDir, value);
-            var name = AgentSecretFile.LaunchFileAt(dataDir, path)
-                ?? (path is not null && PathRules.SamePath(path, Path.Join(dataDir, JavaReport.FileName)) ? JavaReport.FileName : null);
-            if (name is not null)
-            {
-                throw new InvalidOperationException(
-                    $"'{setting}' names {name}, a file the service itself writes and replaces; " +
-                    "choose another file.");
-            }
-
-            if (path is not null && PathRules.IsStrictlyInside(PathRules.Normalize(path), serviceFolder))
-            {
-                throw new InvalidOperationException(
-                    $"'{setting}' is inside {serviceFolder}, the folder the service keeps to itself; choose a file " +
-                    "in another folder.");
-            }
         }
     }
 

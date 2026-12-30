@@ -86,6 +86,7 @@ internal static class ServiceSettingsValidator
         ValidateTrustStore(settings.EffectiveTrustStore);
         ValidateConnectionOptions(settings);
         ValidateAgentLogging(settings);
+        RefuseServiceFileInputs(settings, DataPaths.ComputeDataDirectory(settings.Folders.Data));
         ValidateResourceLimits(settings);
         ValidateJarUpdate(settings);
         ValidateRemotingProperties(settings.Remoting);
@@ -299,6 +300,39 @@ internal static class ServiceSettingsValidator
         if (!AgentDirectories.IsValid(agent.Remoting.LoggingConfig))
         {
             throw new InvalidOperationException(FileRule(ConfigKeys.Remoting.LoggingConfigPath, "remoting-logging.properties"));
+        }
+    }
+
+    /// <summary>
+    /// Refuses a configured input that is one of the files deleted around each launch
+    /// (<see cref="AgentSecretFile.LaunchFileNames"/>) or the JVM report, which replaces what is at its name, or that is
+    /// inside the service-only folder (agent.pid, which start-up reads and deletes; only the service writes there).
+    /// </summary>
+    internal static void RefuseServiceFileInputs(ServiceSettings settings, string dataDir)
+    {
+        var serviceFolder = PathRules.Normalize(DataPaths.ServiceFolderPath(dataDir));
+        foreach (var (setting, value) in new[]
+                 {
+                     (ConfigKeys.Remoting.LoggingConfigPath, settings.Remoting.LoggingConfig),
+                     (ConfigKeys.CaCertificate, settings.CaCertificate),
+                 })
+        {
+            var path = AgentDirectories.Resolve(dataDir, value);
+            var name = AgentSecretFile.LaunchFileAt(dataDir, path)
+                ?? (path is not null && PathRules.SamePath(path, Path.Join(dataDir, JavaReport.FileName)) ? JavaReport.FileName : null);
+            if (name is not null)
+            {
+                throw new InvalidOperationException(
+                    $"'{setting}' names {name}, a file the service itself writes and replaces; " +
+                    "choose another file.");
+            }
+
+            if (path is not null && PathRules.IsStrictlyInside(PathRules.Normalize(path), serviceFolder))
+            {
+                throw new InvalidOperationException(
+                    $"'{setting}' is inside {serviceFolder}, the folder the service keeps to itself; choose a file " +
+                    "in another folder.");
+            }
         }
     }
 

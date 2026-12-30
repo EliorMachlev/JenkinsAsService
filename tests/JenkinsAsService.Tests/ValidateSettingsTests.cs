@@ -39,6 +39,23 @@ public class ValidateSettingsTests
     }
 
     [Theory]
+    [InlineData(JavaReport.FileName)]
+    [InlineData(AgentSecretFile.FileName)]
+    [InlineData(DataPaths.ServiceFolderName + "/ca.pem")]
+    public void AnInputAtAFileOfTheServiceIsRefusedBeforeTheSettingsAreLogged(string file)
+    {
+        var certificate = TestSettings.Valid();
+        certificate.CaCertificate = file;
+        var logging = TestSettings.Valid();
+        logging.Remoting.LoggingConfig = file;
+
+        ((Action)(() => ServiceSettingsValidator.Validate(certificate))).Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{ConfigKeys.CaCertificate}*");
+        ((Action)(() => ServiceSettingsValidator.Validate(logging))).Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{ConfigKeys.Remoting.LoggingConfigPath}*");
+    }
+
+    [Theory]
     [InlineData("http://jenkins:8080/computer/a/jenkins-agent.jnlp", true)]
     [InlineData(" HTTP://jenkins:8080/computer/a/jenkins-agent.jnlp ", true)]
     [InlineData("https://jenkins:8443/computer/a/jenkins-agent.jnlp", false)]
