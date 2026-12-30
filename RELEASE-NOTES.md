@@ -12,7 +12,8 @@ left out.
 
 - **The log lists the settings that were set at each service start (#190)**, one line per setting under
   its group. With `Logging:Level` at `Debug` it lists the defaults too. Secret settings show only how they
-  are protected. `Jvm:Arguments` and `Remoting:Arguments` are shown as set, so do not put a password in them.
+  are protected. `Jvm:Arguments` and `Remoting:Arguments` are only counted, and shown as set at `Debug`,
+  a password in them included.
 - **New `Logging:Level` value `Verbose` (#190)**: `Debug`, plus what the agent's JVM runs with, written once
   per service start to `jvm.startup.report` in the data folder: every JVM flag (`-XX:+PrintFlagsFinal`) and the JVM's settings (`-XshowSettings:all`).
   Only the service's own secrets are hidden in it, so keep that file out of log monitoring.

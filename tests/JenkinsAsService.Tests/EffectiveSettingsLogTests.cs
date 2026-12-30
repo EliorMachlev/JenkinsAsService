@@ -100,6 +100,16 @@ public class EffectiveSettingsLogTests
     }
 
     [Fact]
+    public void ABlankValueShowsWhatItMeans()
+    {
+        var settings = Describe("""{ "Jvm": { "Encoding": "" }, "ExternalDllExeProtection": "" }""");
+
+        settings["Jvm:Encoding"].Should().Be("Off (set)", "leaving it out is UTF-8");
+        settings["ExternalDllExeProtection"].Should().Be($"{ExternalDllExeProtectionMask.AllName} (default)");
+        Describe("{}")["Jvm:Encoding"].Should().Be("UTF-8 (default)");
+    }
+
+    [Fact]
     public void DefaultsThatDependOnTheMachineOrAnotherSettingAreResolved()
     {
         Describe("{}")["TrustStore:Type"].Should().Be("Windows-ROOT-Auto (default)");
@@ -164,6 +174,17 @@ public class EffectiveSettingsLogTests
 
         settings["Jvm:Arguments"].Should().Be("[-Xmx1g, -Dname=value] (set)");
         settings["Remoting:Arguments"].Should().Be("[-loggingConfig, C:/log.properties] (set)");
+    }
+
+    [Fact]
+    public void ArgumentsAreOnlyCountedAboveDebug()
+    {
+        const string Json = $$"""{ "Jvm": { "Arguments": ["-Xmx1g", "-Dpw={{Sentinel}}"] }, "Remoting": { "Arguments": ["{{Sentinel}}"] } }""";
+
+        Written(Json, LogEventLevel.Information).Should().Equal(
+            "Settings: [Jvm]", "Settings:   Arguments=[2 shown at Debug] (set)",
+            "Settings: [Remoting]", "Settings:   Arguments=[1 shown at Debug] (set)");
+        Written(Json, LogEventLevel.Debug).Should().Contain($"Settings:   Arguments=[-Xmx1g, -Dpw={Sentinel}] (set)");
     }
 
     [Fact]

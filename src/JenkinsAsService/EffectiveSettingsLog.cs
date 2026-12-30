@@ -11,7 +11,8 @@ namespace JenkinsAsService;
 /// release default (#190): the file is sparse, so it alone does not say what a machine runs with.
 /// <para>
 /// A stored secret appears only as its protection, and URLs lose their userinfo and query. Everything else is shown as
-/// it was set, the JVM and remoting arguments included.
+/// it was set. The JVM and remoting arguments, which may hold a credential, are only counted unless the log is at Debug,
+/// where the launch command shows them as well.
 /// </para>
 /// </summary>
 internal static class EffectiveSettingsLog
@@ -30,8 +31,14 @@ internal static class EffectiveSettingsLog
         ConfigKeys.Url, ConfigKeys.Proxy.UrlPath, ConfigKeys.Inbound.JnlpUrlPath, ConfigKeys.Telemetry.OtlpEndpointPath,
     };
 
-    /// <summary>One setting: its group and name, its value as it may be logged, and whether it was set.</summary>
-    internal readonly record struct Entry(string Group, string Setting, string Value, bool IsSet)
+    private static readonly HashSet<string> Arguments = new(StringComparer.Ordinal)
+    {
+        ConfigKeys.Jvm.ArgumentsPath, ConfigKeys.Remoting.ArgumentsPath,
+    };
+
+    /// <summary>One setting: its group and name, its value as it may be logged, whether it was set, and what stands for
+    /// the value above Debug, if anything does.</summary>
+    internal readonly record struct Entry(string Group, string Setting, string Value, bool IsSet, string? Brief = null)
     {
         internal string Origin => IsSet ? "set" : "default";
 
@@ -44,6 +51,7 @@ internal static class EffectiveSettingsLog
     /// </summary>
     internal static void Write(Serilog.ILogger log, ServiceSettings settings, IConfiguration section)
     {
+        var full = log.IsEnabled(LogEventLevel.Debug);
         foreach (var group in Describe(settings, section).GroupBy(e => e.Group))
         {
             log.Write(group.Max(e => e.Level), "Settings: [{Group}]", group.Key);
@@ -53,7 +61,7 @@ internal static class EffectiveSettingsLog
             foreach (var entry in group)
             {
                 groupLog.Write(entry.Level, "Settings:   {Setting}={Value} ({Origin})",
-                    entry.Setting, entry.Value, entry.Origin);
+                    entry.Setting, full ? entry.Value : entry.Brief ?? entry.Value, entry.Origin);
             }
         }
     }
@@ -70,6 +78,8 @@ internal static class EffectiveSettingsLog
         // Defaults that depend on the machine or on another setting, which the settings hold as "unset".
         SetIfBlank(root, ConfigKeys.AgentName, Environment.MachineName);
         SetIfBlank(root, ConfigKeys.Folders.DataPath, DataPaths.ComputeDataDirectory(null));
+        SetIfBlank(root, ConfigKeys.ExternalDllExeProtection, ExternalDllExeProtectionMask.AllName);
+        SetIfBlank(root, ConfigKeys.Jvm.EncodingPath, SettingValues.Off);
         SetIfBlank(root, ConfigKeys.TrustStore.TypePath,
             settings.EffectiveTrustStore.Type is { Length: > 0 } type ? type : TrustStoreSettings.DefaultType);
 
@@ -82,11 +92,14 @@ internal static class EffectiveSettingsLog
     }
 
     private static Entry Describe(IConfiguration section, string group, string setting, string path, JsonNode? value) =>
-        new(group, setting, OneLine(Shown(path, value)), IsSet(section.GetSection(path)));
+        new(group, setting, OneLine(Shown(path, value)), IsSet(path, section.GetSection(path)),
+            Arguments.Contains(path) && value is JsonArray { Count: > 0 } list ? $"[{list.Count} shown at Debug]" : null);
 
-    // A blank value is what leaving the key out means, and an empty list never reaches the configuration.
-    private static bool IsSet(IConfigurationSection setting) =>
-        !string.IsNullOrWhiteSpace(setting.Value) || setting.GetChildren().Any();
+    // A blank value is what leaving the key out means, and an empty list never reaches the configuration. Not so for
+    // Jvm:Encoding: blank is Off, and leaving it out is UTF-8.
+    private static bool IsSet(string path, IConfigurationSection setting) =>
+        !string.IsNullOrWhiteSpace(setting.Value) || setting.GetChildren().Any()
+        || (path == ConfigKeys.Jvm.EncodingPath && setting.Value is not null);
 
     private static string Shown(string path, JsonNode? value)
     {
