@@ -2,7 +2,6 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 
 namespace JenkinsAsService;
@@ -11,8 +10,8 @@ namespace JenkinsAsService;
 /// What the agent's JVM runs with, written to <see cref="FileName"/> once per service start when <c>Logging:Level</c>
 /// is <c>Verbose</c> (#190): every JVM flag (<c>-XX:+PrintFlagsFinal</c>) and the JVM's own settings
 /// (<c>-XshowSettings:all</c>). Both print and exit, so they come from a java.exe of their own, given the agent's JVM
-/// options and environment. It is gone before the agent starts: the two never share a port, a log file or the
-/// machine's memory.
+/// options and environment. It is gone before the agent starts: the two never share a port or the machine's memory.
+/// A file those options write (a GC log, a flight recording) is rotated or replaced once more, as each agent start does.
 /// <para>
 /// The lines are written as the JVM prints them, so nothing a later JDK adds goes missing. Only the service's own secrets
 /// are redacted; what an administrator puts in a JVM option is shown. So the report has a file of its own, readable as
@@ -31,12 +30,6 @@ internal static class JavaReport
     // A kill takes effect a moment later; bounded, so a java.exe that cannot be killed does not hold up the agent.
     private static readonly TimeSpan KillWait = TimeSpan.FromSeconds(5);
 
-    /// <summary>How much of the end of an earlier JVM log is kept: the JVM does not have to limit its size.</summary>
-    internal const int JvmLogTailBytes = 1024 * 1024;
-
-    private const string LogOption = "-Xlog:";
-    private const string GcLogOption = "-Xloggc:";
-    private const string LogFileKey = "file=";
     private const string JarOption = "-jar";
 
     private static readonly string[] ReportOptions = ["-XX:+PrintFlagsFinal", "-XshowSettings:all", "-version"];
@@ -79,9 +72,8 @@ internal static class JavaReport
     {
         try
         {
-            // On disk before java.exe can replace those logs. One that cannot be kept stops the report, not the agent.
-            var earlierLogs = EarlierJvmLogs(agent, secretPatterns);
-            AgentSecretFile.Write(dataDirectory, FileName, earlierLogs);
+            // If this one fails, an earlier start's must not pass for it.
+            AgentSecretFile.Delete(Path.Join(dataDirectory, FileName));
 
             // Concurrent: the reader threads can still deliver a line after the exit is reported.
             var flags = new ConcurrentQueue<string>();
@@ -111,7 +103,7 @@ internal static class JavaReport
                 report.AppendLine(SecretRedactor.Redact(line.TrimEnd(), secretPatterns));
             }
 
-            logger.JavaReportWritten(AgentSecretFile.Write(dataDirectory, FileName, report.Append(earlierLogs).ToString()));
+            logger.JavaReportWritten(AgentSecretFile.Write(dataDirectory, FileName, report.ToString()));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -125,71 +117,5 @@ internal static class JavaReport
         {
             logger.JavaReportFailed(ex.Message);
         }
-    }
-
-    // Every java.exe rotates or overwrites the log files its options name, so the report's would cost the previous
-    // agent run its log. Its lines are kept in the report.
-    private static string EarlierJvmLogs(ProcessStartInfo agent, IReadOnlyList<string> secretPatterns)
-    {
-        var kept = new StringBuilder();
-        foreach (var file in agent.ArgumentList.TakeWhile(a => a != JarOption).Select(LogFileIn)
-                     .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var log = Path.Combine(Path.GetFullPath(agent.WorkingDirectory), file);
-            if (!File.Exists(log))
-            {
-                continue; // no earlier run, stdout or stderr, or a name with %p or %t, which no other run reuses
-            }
-
-            using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var skipped = Math.Max(stream.Length - JvmLogTailBytes, 0);
-            stream.Position = skipped;
-            using var reader = new StreamReader(stream);
-            if (skipped > 0)
-            {
-                reader.ReadLine(); // the rest of a line cut in two
-            }
-
-            kept.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"Earlier JVM log {log} (first {skipped} bytes left out):");
-            while (reader.ReadLine() is { } line)
-            {
-                kept.AppendLine(SecretRedactor.Redact(line, secretPatterns));
-            }
-        }
-
-        return kept.ToString();
-    }
-
-    /// <summary>
-    /// The output a JVM logging option names (<c>-Xlog:what:output:decorators:options</c>, <c>-Xloggc:file</c>), or
-    /// null. The colon of a drive letter does not end it.
-    /// </summary>
-    internal static string? LogFileIn(string option)
-    {
-        if (option.StartsWith(GcLogOption, StringComparison.Ordinal))
-        {
-            return option[GcLogOption.Length..].Trim('"');
-        }
-
-        if (!option.StartsWith(LogOption, StringComparison.Ordinal)
-            || option.IndexOf(':', LogOption.Length) is not (>= 0 and var what))
-        {
-            return null;
-        }
-
-        var output = option[(what + 1)..];
-        if (output.StartsWith(LogFileKey, StringComparison.Ordinal))
-        {
-            output = output[LogFileKey.Length..];
-        }
-
-        if (output.StartsWith('"'))
-        {
-            return output[1..].Split('"')[0];
-        }
-
-        var drive = output.Length > 2 && output[1] == ':' && output[2] is ('\\' or '/') ? 2 : 0;
-        var end = output.IndexOf(':', drive);
-        return end < 0 ? output : output[..end];
     }
 }

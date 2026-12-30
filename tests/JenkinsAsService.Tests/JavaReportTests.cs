@@ -80,79 +80,16 @@ public sealed class JavaReportTests : IDisposable
         report.Environment.Should().ContainSingle().Which.Key.Should().Be("KEPT");
     }
 
-    [Theory]
-    [InlineData("-Xlog:gc", null)]
-    [InlineData("-Xlog:gc*,safepoint:file=gc.log:none:filecount=1", "gc.log")]
-    [InlineData("-Xlog:gc:gc.log", "gc.log")]
-    [InlineData("-Xlog::file=gc.log", "gc.log")]
-    [InlineData("-Xlog:gc:file=C:\\logs\\gc.log:time", "C:\\logs\\gc.log")]
-    [InlineData("-Xlog:gc:file=\"C:\\my logs\\gc.log\":time", "C:\\my logs\\gc.log")]
-    [InlineData("-Xloggc:C:\\logs\\gc.log", "C:\\logs\\gc.log")]
-    [InlineData("-Xmx1g", null)]
-    public void TheFileOfAJvmLoggingOptionIsFound(string option, string? file) =>
-        JavaReport.LogFileIn(option).Should().Be(file);
-
     [Fact]
-    public async Task TheEarlierJvmLogIsKeptBeforeJavaReplacesIt()
+    public async Task AFailedRunIsOneWarningThatQuotesNothingAndLeavesNoReport()
     {
-        var log = Path.Join(_folder, "gc.log");
-        File.WriteAllText(log, "last run\nPLANTED\n");
-        // Two options for one file: it is kept once.
-        var agent = Agent("-Xlog:gc:file=gc.log:none:filecount=1", "-Xlog:safepoint:file=gc.log");
-        agent.WorkingDirectory = _folder;
+        File.WriteAllText(Path.Join(_folder, JavaReport.FileName), "an earlier start's");
 
-        await JavaReport.RunAsync(new Java([], [], onStart: () => File.WriteAllText(log, "report")), agent, _folder, [Planted],
-            _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-
-        Report.Should().EndWith(["last run", "*****"]).And.ContainSingle(l => l == "last run");
-    }
-
-    [Fact]
-    public async Task OnlyTheEndOfALongJvmLogIsKeptFromAWholeLine()
-    {
-        File.WriteAllText(Path.Join(_folder, "gc.log"),
-            "first\n" + new string('x', JavaReport.JvmLogTailBytes) + "\nlast\n");
-        var agent = Agent("-Xloggc:gc.log");
-        agent.WorkingDirectory = _folder;
-
-        await Run(new Java([], []), agent);
-
-        Report.Should().HaveCount(3).And.EndWith("last");
-    }
-
-    [Fact]
-    public async Task TheEarlierJvmLogIsKeptWhenJavaFails()
-    {
-        File.WriteAllText(Path.Join(_folder, "gc.log"), "last run\n");
-        var agent = Agent("-Xloggc:gc.log");
-        agent.WorkingDirectory = _folder;
-
-        await Run(new Java([], [], exitCode: 1), agent);
-
-        Report.Should().EndWith("last run");
-    }
-
-    [Fact]
-    public async Task AJvmLogThatCannotBeReadStopsTheReport()
-    {
-        using var held = new FileStream(Path.Join(_folder, "gc.log"), FileMode.Create, FileAccess.Write, FileShare.None);
-        var agent = Agent("-Xloggc:gc.log");
-        agent.WorkingDirectory = _folder;
-        var launcher = new FakeAgentProcessLauncher();
-
-        await Run(launcher, agent);
-
-        launcher.StartCount.Should().Be(0);
-        _logger.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
-    }
-
-    [Fact]
-    public async Task AFailedRunIsOneWarningThatQuotesNothing()
-    {
         await Run(new Java([], ["Unrecognized VM option 'PLANTED'"], exitCode: 1), Agent());
 
         _logger.Entries.Should().ContainSingle().Which.Should().Be((LogLevel.Warning,
             "The Java report could not be made: java.exe exited with code 1. The agent is started without it."));
+        File.Exists(Path.Join(_folder, JavaReport.FileName)).Should().BeFalse();
     }
 
     [Fact]
@@ -181,12 +118,11 @@ public sealed class JavaReportTests : IDisposable
     }
 
     // Prints what it was given and exits.
-    private sealed class Java(string[] output, string[] errors, int exitCode = 0, Action? onStart = null) : IAgentProcessLauncher
+    private sealed class Java(string[] output, string[] errors, int exitCode = 0) : IAgentProcessLauncher
     {
         public IAgentProcess Start(ProcessStartInfo startInfo, Action<string> onOutputLine, AgentJobLimits? limits = null,
             Action<string>? onErrorLine = null)
         {
-            onStart?.Invoke();
             Array.ForEach(output, onOutputLine);
             Array.ForEach(errors, onErrorLine ?? onOutputLine);
             var process = new FakeAgentProcess();
