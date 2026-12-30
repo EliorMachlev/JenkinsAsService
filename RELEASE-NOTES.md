@@ -23,6 +23,11 @@ left out.
   `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`), the service no longer starts. Remove the option before upgrading.
   Do not count on this check: it knows only today's options, and a later Java may change them or add others,
   which the service will not catch until it is updated. We advise against debugging a production agent this way.
+- **New `Inbound:DirectProbe` (#191)**: how `Inbound:Direct` is checked before the agent starts. The check now
+  follows the agent's own route, through its HTTP proxy too, so a proxy that blocks the agent port is seen.
+  The default, `NativeThenAgent`, only warns when the check fails and starts the agent anyway; before, a failed
+  check held the agent back. Set `Native` to keep that. `Jvm` checks with a short run of `agent.jar` instead; the
+  controller may log a dropped connection, or a refused login from `JenkinsAsService-DirectProbe`, each time.
 
 ## 1.16.1
 

@@ -86,6 +86,12 @@ internal static partial class LogMessages
     [LoggerMessage(LogLevel.Warning, "Connectivity test to {Host}:{Port} timed out after {Timeout}ms")]
     internal static partial void ConnectivityTimedOut(this ILogger logger, string host, int port, int timeout);
 
+    [LoggerMessage(LogLevel.Debug, "Asking the proxy {ProxyHost}:{ProxyPort} for a connection to {Host}:{Port}")]
+    internal static partial void AskingProxy(this ILogger logger, string proxyHost, int proxyPort, string host, int port);
+
+    [LoggerMessage(LogLevel.Information, "The proxy {ProxyHost}:{ProxyPort} connects to {Host}:{Port}")]
+    internal static partial void ProxyConnects(this ILogger logger, string proxyHost, int proxyPort, string host, int port);
+
     [LoggerMessage(LogLevel.Warning, "Connectivity test to {Host}:{Port} failed: {Reason}")]
     internal static partial void ConnectivityFailed(this ILogger logger, string host, int port, string reason);
 
@@ -154,7 +160,24 @@ internal static partial class LogMessages
     [LoggerMessage(LogLevel.Warning, "The Java report could not be made: {Reason}. The agent is started without it.")]
     internal static partial void JavaReportFailed(this ILogger logger, string reason);
 
+    // ─── AgentProbe ───
+
+    [LoggerMessage(LogLevel.Debug, "Starting the agent's Java once to check that it reaches {Direct}")]
+    internal static partial void DirectProbeStarting(this ILogger logger, string direct);
+
+    [LoggerMessage(LogLevel.Information, "The agent's Java reaches {Direct}")]
+    internal static partial void DirectProbeConnected(this ILogger logger, string direct);
+
+    [LoggerMessage(LogLevel.Warning,
+        $"{ConfigKeys.Inbound.DirectProbePath}: the check with the agent's Java gave no result: {{Reason}}. The agent is started anyway.")]
+    internal static partial void DirectProbeInconclusive(this ILogger logger, string reason);
+
     // ─── JenkinsAgentWorker ───
+
+    [LoggerMessage(LogLevel.Warning,
+        $"{ConfigKeys.Inbound.DirectPath} did not pass the check: {{Reason}}. The agent is started anyway and tries for itself; "
+        + $"{ConfigKeys.Inbound.DirectProbePath} can hold it back instead.")]
+    internal static partial void DirectProbeFailed(this ILogger logger, string reason);
 
     [LoggerMessage(LogLevel.Warning,
         "Stopped the agent a previous run of this service left running ({Name}, PID {Pid}).")]

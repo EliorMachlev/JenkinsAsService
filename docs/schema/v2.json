@@ -262,6 +262,22 @@
                 }
               ]
             },
+            "DirectProbe": {
+              "description": "How Direct is checked before the agent starts: NativeThenAgent (the service checks; a failure is a warning and the agent tries for itself), Native (a failure holds the agent back), or Jvm (a short agent.jar run checks; a failure holds the agent back).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "NativeThenAgent",
+                    "Native",
+                    "Jvm"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "NativeThenAgent"
+            },
             "InstanceIdentity": {
               "description": "The controller's instance identity (base64 RSA public key).",
               "anyOf": [

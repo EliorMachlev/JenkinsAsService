@@ -181,6 +181,7 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 | `Proxy:Username` | No | *(empty)* | User name for an authenticating explicit proxy (with `Proxy:Password`) |
 | `Proxy:Password` | No | *(empty)* | Proxy password, protected like the agent secret (its own `scheme:value`); never logged |
 | `Secret` | Yes | — | JNLP secret as `scheme:value`: `dpapi:` / `dpapi-user:` (ciphertext), `tpm:` (ciphertext), `env:` (variable name), `credman:` (credential target), or plaintext (`plain:` or no scheme) |
+| `Inbound:DirectProbe` | No | `NativeThenAgent` | How `Inbound:Direct` is checked before the agent starts: `NativeThenAgent` (a failure is a warning), `Native` (a failure holds the agent back) or `Jvm` (a short `agent.jar` run; a failure holds the agent back) |
 | `Inbound:SecretViaFile` | No | `true` | Pass the secret as `-secret @<file>` (ACL-restricted) instead of inline, keeping it out of the process table |
 | `Jvm:Path` | No | `JAVA_HOME` | Path to JDK `bin` folder |
 | `Remoting:Arguments` | No | *(empty)* | Extra `java.exe` args (supports quoted values and escaped quotes) |

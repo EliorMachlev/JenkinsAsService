@@ -200,6 +200,9 @@ public sealed class InboundSettings
     /// </summary>
     public string Direct { get; set; } = "";
 
+    /// <summary>How <see cref="Direct"/> is checked before the agent is started. Unused without it.</summary>
+    public DirectProbe DirectProbe { get; set; } = DirectProbe.NativeThenAgent;
+
     /// <summary>The controller's instance identity (<c>-instanceIdentity</c>): its base64 RSA public key, from
     /// <c>/instance-identity/</c>. Required with <see cref="Direct"/> and only with it.</summary>
     public string InstanceIdentity { get; set; } = "";
@@ -225,6 +228,21 @@ public sealed class InboundSettings
     /// of the process table. Set <c>false</c> to pass the secret directly as a command-line argument.
     /// </summary>
     public bool SecretViaFile { get; set; } = true;
+}
+
+/// <summary>How <c>Inbound:Direct</c> is checked before each agent start (<c>Inbound:DirectProbe</c>).</summary>
+public enum DirectProbe
+{
+    /// <summary>The service connects by the agent's route (through its HTTP proxy, if it has one). A failure is a
+    /// warning and the agent is started anyway, to try for itself.</summary>
+    NativeThenAgent,
+
+    /// <summary>The same check, but the agent is not started until it passes.</summary>
+    Native,
+
+    /// <summary>A short run of <c>agent.jar</c> with the agent's own Java, options and environment connects under a
+    /// made-up name; the agent is not started until it can.</summary>
+    Jvm,
 }
 
 /// <summary>What the agent does on an out-of-memory error (<c>Jvm:OnOutOfMemory</c>).</summary>

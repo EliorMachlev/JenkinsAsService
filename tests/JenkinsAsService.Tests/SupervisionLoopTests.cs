@@ -1222,9 +1222,9 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, "proxy.corp", 3128)]
-    [InlineData(false, "agents.corp", 50000)]
-    public async Task ADirectEndpointIsProbedThroughTheProxyTheAgentIsGiven(bool forAgent, string host, int port)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADirectEndpointIsProbedThroughTheProxyTheAgentIsGiven(bool forAgent)
     {
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
@@ -1238,12 +1238,58 @@ public sealed class SupervisionLoopTests : IDisposable
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
 
-        await _connectivity.Received().Check(host, port, Arg.Any<int>(), Arg.Any<CancellationToken>());
-        if (forAgent)
+        await _connectivity.Received(forAgent ? 0 : 1)
+            .Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _connectivity.Received(forAgent ? 1 : 0).CheckThroughProxy("proxy.corp", 3128, null, "agents.corp", 50000,
+            Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+
+        await StopQuietly(worker);
+    }
+
+    private static void UseDirect(ServiceSettings s, DirectProbe probe)
+    {
+        s.Inbound.Direct = "agents.corp:50000";
+        s.Inbound.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+        s.Inbound.DirectProbe = probe;
+    }
+
+    [Theory]
+    [InlineData(DirectProbe.NativeThenAgent, "did not pass the check: endpoint down")]
+    [InlineData(DirectProbe.Native, "Jenkins unreachable")]
+    public async Task AFailedDirectProbeHoldsTheAgentBackOnlyWhenNative(DirectProbe probe, string expected)
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, probe));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => logger.Messages.Count(m => m.Contains(expected, StringComparison.Ordinal))
+            >= (probe == DirectProbe.Native ? 2 : 1));
+        if (probe == DirectProbe.NativeThenAgent)
         {
-            await _connectivity.DidNotReceive().Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await WaitUntil(() => _launcher.StartCount == 1);
         }
 
+        _launcher.StartCount.Should().Be(probe == DirectProbe.Native ? 0 : 1);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task TheJvmProbeRunsBeforeTheAgent()
+    {
+        var probe = ExitedProcess(); // shows nothing: a warning, and the agent starts
+        _launcher.Enqueue(probe, new FakeAgentProcess());
+        var worker = CreateWorker(maxRetries: 0, configure: s => UseDirect(s, DirectProbe.Jvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        probe.WasDisposed.Should().BeTrue();
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await _connectivity.DidNotReceive().Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>());
         await StopQuietly(worker);
     }
 

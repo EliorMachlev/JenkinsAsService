@@ -95,6 +95,6 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
         MemoryLimitMb > 0 && peakBytes >= MemoryLimitMb * 1024L * 1024L * 95 / 100;
 
     // "A, B or C".
-    private static string OrList(string[] names) =>
+    internal static string OrList(string[] names) =>
         names.Length < 2 ? string.Concat(names) : $"{string.Join(", ", names[..^1])} or {names[^1]}";
 }
