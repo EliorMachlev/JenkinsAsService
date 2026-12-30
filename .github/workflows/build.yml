@@ -708,7 +708,7 @@ jobs:
   # keys file, and that a controller can then log on with its key. The suite plays the controller itself with a
   # key pair it generates; the runner image's JAVA_HOME is the agent's Java.
   #
-  # The slowest job of the run: Windows takes 8 to 14 minutes to add the capability, whatever the package. So this job
+  # The slowest job of the run: Windows takes 8 to 15 minutes to add the capability, whatever the package. So this job
   # does only what needs a server the MSI installed, and ssh-existing-server runs the rest beside it.
   ssh-verification:
     name: SSH verification

@@ -73,8 +73,9 @@ $shellKey = 'HKLM:\SOFTWARE\OpenSSH'
 $openSsh = Join-Path $env:SystemRoot 'System32\OpenSSH'
 $sshExe = Join-Path $openSsh 'ssh.exe'
 $sshdExe = Join-Path $openSsh 'sshd.exe'
-# The OpenSSH Server capability may be installed from Windows Update by the first install, which takes minutes.
-$installTimeoutSeconds = 900
+# The first install may add the OpenSSH Server capability, which takes Windows 8 to 15 minutes. Keep this under the
+# step limit in build.yml (35 minutes), with room for the rest of the suite (about 5).
+$installTimeoutSeconds = 1500
 
 # Runs a native tool and returns its exit code and its stdout+stderr as one string. Stderr is data here (ssh -v,
 # java -version), so it must not trip $ErrorActionPreference. Empty arguments are real ones (ssh-keygen -N "").
