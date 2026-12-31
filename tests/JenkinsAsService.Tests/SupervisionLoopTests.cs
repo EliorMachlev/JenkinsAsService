@@ -750,7 +750,7 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _launcher.StartCount == 1);
 
         var args = _launcher.LastStartInfo!.ArgumentList.ToList();
-        var argFile = args.FindIndex(a => a.StartsWith('@') && a.EndsWith(AgentSecretFile.TrustStorePasswordFileName, StringComparison.Ordinal));
+        var argFile = args.FindIndex(a => a.StartsWith('@') && a.EndsWith(AgentSecretFile.TrustStoreArgsFileName, StringComparison.Ordinal));
         argFile.Should().BeInRange(0, args.IndexOf("-jar") - 1);
         args.Should().NotContain(a => a.Contains(sentinel, StringComparison.Ordinal), "the password never reaches the process table");
         var file = args[argFile][1..];

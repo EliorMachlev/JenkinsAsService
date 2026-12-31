@@ -24,7 +24,7 @@ internal static class AgentSecretFile
     internal const string ProxyCredentialsFileName = ".agent-proxy.args";
 
     /// <summary>The java argument file holding <c>-Djavax.net.ssl.trustStorePassword</c> (#231).</summary>
-    internal const string TrustStorePasswordFileName = ".agent-truststore.args";
+    internal const string TrustStoreArgsFileName = ".agent-truststore.args";
 
     /// <summary>
     /// The remoting argument file (<c>agent.jar @file</c>, expanded by its args4j parser) holding
@@ -51,7 +51,7 @@ internal static class AgentSecretFile
     /// start and stop (a crash or power loss skips the delete at stop).</summary>
     internal static readonly string[] LaunchFileNames =
         [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName,
-            ProbeCredentialsFileName, TrustStorePasswordFileName];
+            ProbeCredentialsFileName, TrustStoreArgsFileName];
 
     /// <summary>The launch file <paramref name="path"/> names in <paramref name="directory"/>, or null. A configured
     /// input that is one would be deleted (or overwritten) by the clean-up around each launch.</summary>

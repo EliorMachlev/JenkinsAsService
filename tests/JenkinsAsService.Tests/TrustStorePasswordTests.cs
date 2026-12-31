@@ -106,7 +106,7 @@ public sealed class TrustStorePasswordTests : IDisposable
     public void ATrustStoreFileTheServiceDeletesIsRefused()
     {
         var act = () => ServiceSettingsValidator.RefuseServiceFileInputs(
-            Settings("PKCS12", AgentSecretFile.TrustStorePasswordFileName), _dir);
+            Settings("PKCS12", AgentSecretFile.TrustStoreArgsFileName), _dir);
         act.Should().Throw<InvalidOperationException>().WithMessage("*TrustStore:Path*");
     }
 

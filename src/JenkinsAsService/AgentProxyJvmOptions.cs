@@ -56,7 +56,7 @@ internal static class AgentProxyJvmOptions
 {
     internal const string TrustStoreTypeName = "javax.net.ssl.trustStoreType";
     internal const string TrustStoreName = "javax.net.ssl.trustStore";
-    internal const string TrustStorePasswordName = "javax.net.ssl.trustStorePassword";
+    internal const string TrustStoreCredentialName = "javax.net.ssl.trustStorePassword";
 
     /// <summary>
     /// <c>NONE</c> tells JSSE there is no trust store <em>file</em>. Without it JSSE would still look for
@@ -102,7 +102,7 @@ internal static class AgentProxyJvmOptions
 
     private static readonly HashSet<string> TrustStoreOwned = new(StringComparer.Ordinal)
     {
-        TrustStoreName, TrustStoreTypeName, "javax.net.ssl.trustStoreProvider", TrustStorePasswordName,
+        TrustStoreName, TrustStoreTypeName, "javax.net.ssl.trustStoreProvider", TrustStoreCredentialName,
     };
 
     private static readonly HashSet<string> ProxyOwned = new(StringComparer.Ordinal)
@@ -639,9 +639,9 @@ internal static class AgentProxyJvmOptions
     internal static string ProxyCredentialsArgumentFile(string username, string password) =>
         PropertyArgumentFile(ProxyCredentialsName, $"{username}:{password}");
 
-    /// <summary>The same file for <c>TrustStore:Password</c>, as <see cref="TrustStorePasswordName"/>.</summary>
+    /// <summary>The same file for <c>TrustStore:Password</c>, as <see cref="TrustStoreCredentialName"/>.</summary>
     internal static string TrustStorePasswordArgumentFile(string password) =>
-        PropertyArgumentFile(TrustStorePasswordName, password);
+        PropertyArgumentFile(TrustStoreCredentialName, password);
 
     private static string PropertyArgumentFile(string name, string value)
     {

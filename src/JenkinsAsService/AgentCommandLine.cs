@@ -159,7 +159,7 @@ internal sealed class AgentCommandLine
 
         if (_inputs.JvmPlan.PassTrustStorePassword)
         {
-            psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.TrustStorePasswordFileName,
+            psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.TrustStoreArgsFileName,
                 AgentProxyJvmOptions.TrustStorePasswordArgumentFile(_secrets.TrustStorePassword)));
         }
 
