@@ -41,9 +41,9 @@ internal static class RemotingNoProxy
             return single.Equals(address);
         }
 
-        if (ParseSubnet(entry) is var (network, prefix))
+        if (ParseSubnet(entry) is { } subnet)
         {
-            return address is { AddressFamily: AddressFamily.InterNetwork } && InSubnet(ToNumber(address), ToNumber(network), prefix);
+            return address is { AddressFamily: AddressFamily.InterNetwork } && InSubnet(ToNumber(address), ToNumber(subnet.Network), subnet.Prefix);
         }
 
         return address is null && host.EndsWith(entry, StringComparison.Ordinal);
