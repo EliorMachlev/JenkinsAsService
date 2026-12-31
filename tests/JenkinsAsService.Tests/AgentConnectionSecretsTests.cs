@@ -52,6 +52,32 @@ public class AgentConnectionSecretsTests
     }
 
     [Theory]
+    [InlineData("-Djavax.net.ssl.trustStore=other.p12", false)]
+    [InlineData("-Djavax.net.ssl.trustStoreType=JKS", false)]
+    [InlineData("-Xmx1g", true)]
+    public void ATrustStoreThatJvmArgumentsReplacesHasNoPasswordToResolve(string jvmArguments, bool resolved)
+    {
+        var settings = new ServiceSettings
+        {
+            TrustStore = new() { Type = "PKCS12", Path = "ca.p12", Password = "stored" },
+            Jvm = { Arguments = [jvmArguments] },
+        };
+        _resolver.ResolveProtected(settings, ProtectedSetting.TrustStorePassword)
+            .Returns(_ => throw new InvalidOperationException("cannot be resolved"));
+
+        var act = () => AgentConnectionSecrets.Resolve(settings, _resolver);
+
+        if (resolved)
+        {
+            act.Should().Throw<InvalidOperationException>().WithMessage("cannot be resolved");
+        }
+        else
+        {
+            act.Should().NotThrow().Which.HasTrustStorePassword.Should().BeFalse();
+        }
+    }
+
+    [Theory]
     [InlineData(nameof(ProtectedSetting.ProxyPassword), "badévalue")]
     [InlineData(nameof(ProtectedSetting.HttpPassword), "bad\nvalue")]
     [InlineData(nameof(ProtectedSetting.TrustStorePassword), "bad\nvalue")]

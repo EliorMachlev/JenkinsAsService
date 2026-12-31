@@ -91,7 +91,9 @@ internal sealed class AgentConnectionSecrets
         }
 
         var trustStorePassword = "";
-        if (settings.EffectiveTrustStore.TakesPassword && !string.IsNullOrWhiteSpace(settings.TrustStore.Password))
+        // Not resolved when Jvm:Arguments replaces the trust store: an unused password must not stop the service.
+        if (settings.EffectiveTrustStore.TakesPassword && !string.IsNullOrWhiteSpace(settings.TrustStore.Password)
+            && !AgentProxyJvmOptions.TrustStoreOverridden(settings))
         {
             trustStorePassword = ResolvePassword(settings, resolver, ProtectedSetting.TrustStorePassword, TrustStoreRules.CheckPassword);
         }

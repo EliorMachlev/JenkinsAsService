@@ -199,7 +199,7 @@ internal static class AgentProxyJvmOptions
         var trustGroupDropped = false;
         foreach (var group in groups)
         {
-            var conflicts = group.OwnedNames.Where(userNames.Contains).Order(StringComparer.Ordinal).ToList();
+            var conflicts = Conflicts(group.OwnedNames, userNames);
             if (conflicts.Count > 0)
             {
                 warnings.Add(
@@ -628,6 +628,15 @@ internal static class AgentProxyJvmOptions
 
     private static HashSet<string> UserPropertyNames(IEnumerable<string> jvmArguments) =>
         new(jvmArguments.Select(PropertyName).OfType<string>(), StringComparer.Ordinal);
+
+    /// <summary>The names of a group that <c>Jvm:Arguments</c> sets itself; any one of them drops the whole group.</summary>
+    private static List<string> Conflicts(IReadOnlySet<string> ownedNames, HashSet<string> userNames) =>
+        ownedNames.Where(userNames.Contains).Order(StringComparer.Ordinal).ToList();
+
+    /// <summary>Whether <c>Jvm:Arguments</c> replaces the trust store flags, so that nothing of <c>TrustStore</c>
+    /// reaches Java.</summary>
+    internal static bool TrustStoreOverridden(ServiceSettings settings) =>
+        Conflicts(TrustStoreOwned, UserPropertyNames(AgentArgumentParser.Parse(settings.Jvm.Arguments))).Count > 0;
 
     // ─── Proxy credentials ─────────────────────────────────────────────────────
 

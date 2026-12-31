@@ -5,6 +5,7 @@ using FluentAssertions;
 namespace JenkinsAsService.Tests;
 
 /// <summary><c>TrustStore:Password</c> and the start-time check of <c>TrustStore:Path</c> (#231).</summary>
+[Collection(ConsoleCapture.Name)]
 public sealed class TrustStorePasswordTests : IDisposable
 {
     private const string Existing =

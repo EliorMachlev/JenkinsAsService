@@ -118,7 +118,8 @@ internal static class JavaReport
             var report = new StringBuilder();
             foreach (var line in settings.Concat(flags).Where(l => !string.IsNullOrWhiteSpace(l)))
             {
-                report.AppendLine(SecretRedactor.Redact(line.TrimEnd(), secretPatterns));
+                // Redacted before the trim: a secret that ends in a space matches only the whole line.
+                report.AppendLine(SecretRedactor.Redact(line, secretPatterns).TrimEnd());
             }
 
             if (file.Write(begun, dataDirectory, report.ToString()) is { } path)
