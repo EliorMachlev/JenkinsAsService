@@ -37,6 +37,9 @@ internal sealed partial class AgentDirectRoute
         ProxyCredentials = proxyCredentials;
     }
 
+    // No real option value: a command line cannot hold a NUL.
+    private const string PassedCredentialsMark = "\0";
+
     /// <summary>The HTTP proxy, or null when the agent connects straight.</summary>
     public string? ProxyHost { get; }
 
@@ -68,12 +71,14 @@ internal sealed partial class AgentDirectRoute
         Encoding charset, string workDirectory, IDictionary<string, string?> environment, string? passedCredentials,
         string host, int port, IWebProxy? machineProxy)
     {
-        // The pair is passed on the command line, so it wins over the variables the JVM reads before that.
+        // The pair is passed on the command line, so it wins over the variables the JVM reads before that. Only its
+        // place is marked among the options: the secret itself stays out of them.
         var properties = JavaLauncherOptions.Properties(passedCredentials is null
             ? jvmArguments
-            : jvmArguments.Prepend($"-D{AgentProxyJvmOptions.ProxyCredentialsName}={passedCredentials}"), environment, workDirectory);
+            : jvmArguments.Prepend($"-D{AgentProxyJvmOptions.ProxyCredentialsName}={PassedCredentialsMark}"), environment, workDirectory);
+        var fromJvm = properties.GetValueOrDefault(AgentProxyJvmOptions.ProxyCredentialsName);
         var credentials = RemotingCredentials(ExpandAtFiles(remotingArguments, workDirectory, charset))
-            ?? properties.GetValueOrDefault(AgentProxyJvmOptions.ProxyCredentialsName);
+            ?? (fromJvm == PassedCredentialsMark ? passedCredentials : fromJvm);
 
         // As the JDK's DefaultProxySelector: the bypass list is looked at only when a proxy host is set, never for the
         // machine's proxy. A SOCKS host rules the machine's proxy out, and remoting then ignores it.
