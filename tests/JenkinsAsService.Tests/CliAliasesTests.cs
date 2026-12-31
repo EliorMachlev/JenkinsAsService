@@ -134,6 +134,15 @@ public class CliAliasesTests
         UpdateSecretOptions.Aliases.All.Values.Should().NotContain(["--s", "--se", "--sec"]);
     }
 
+    [Fact]
+    public void TheTrustStorePasswordOptionsHaveNoShortAliasAndTakeNoneFromAnother()
+    {
+        UpdateSecretOptions.Aliases.All.Should().NotContainKeys("--trust-store-password", "--trust-store-password-env");
+        UpdateSecretOptions.Aliases.All.Values.Should().NotContain(["--tr", "--tru"]);
+        UpdateSecretOptions.Aliases.Resolve("--t").Should().Be("--thumbprint");
+        UpdateSecretOptions.ParseArgs([UpdateSecretCommand.Name, "--t", "a password"]).Should().BeNull();
+    }
+
     [Theory]
     [InlineData("--s")]
     [InlineData("--se")]

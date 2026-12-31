@@ -64,10 +64,14 @@ internal static class ProxyCredentialRules
     /// storing it would install a configuration that cannot run. Spaces inside a password are fine, and the
     /// value is never trimmed.
     /// </summary>
-    internal static string? CheckPassword(string password) =>
-        string.IsNullOrWhiteSpace(password) ? $"{PasswordSetting} must not be empty or only whitespace."
+    internal static string? CheckPassword(string password) => CheckArgumentFilePassword(PasswordSetting, password);
+
+    /// <summary><see cref="CheckPassword"/>'s rule for any password that reaches java.exe in its argument file:
+    /// <c>TrustStore:Password</c> travels the same way.</summary>
+    internal static string? CheckArgumentFilePassword(string setting, string password) =>
+        string.IsNullOrWhiteSpace(password) ? $"{setting} must not be empty or only whitespace."
         : IsPrintableAscii(password) ? null
-        : $"{PasswordSetting} must be printable ASCII.";
+        : $"{setting} must be printable ASCII.";
 
     private static bool IsPrintableAscii(string value) => value.All(c => c is >= ' ' and <= '~');
 }

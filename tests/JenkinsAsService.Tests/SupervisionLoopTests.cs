@@ -737,6 +737,45 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task TheTrustStorePasswordReachesTheAgentOnlyInAnArgumentFile()
+    {
+        const string sentinel = "S3ntinel-Tru5t-Pa55";
+        _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.TrustStorePassword).Returns(sentinel);
+        File.WriteAllText(Path.Join(_dataDir, "ca.p12"), "store");
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+            s.TrustStore = new() { Type = "PKCS12", Path = "ca.p12", Password = "stored" });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        var args = _launcher.LastStartInfo!.ArgumentList.ToList();
+        var argFile = args.FindIndex(a => a.StartsWith('@') && a.EndsWith(AgentSecretFile.TrustStorePasswordFileName, StringComparison.Ordinal));
+        argFile.Should().BeInRange(0, args.IndexOf("-jar") - 1);
+        args.Should().NotContain(a => a.Contains(sentinel, StringComparison.Ordinal), "the password never reaches the process table");
+        var file = args[argFile][1..];
+        File.ReadAllText(file).Should().Contain("-Djavax.net.ssl.trustStorePassword=" + sentinel);
+
+        await StopQuietly(worker);
+        File.Exists(file).Should().BeFalse("the argument file is deleted at shutdown");
+    }
+
+    [Fact]
+    public async Task AMissingTrustStoreFileStopsTheStart()
+    {
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+            s.TrustStore = new() { Type = "JKS", Path = "missing.jks" });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _lifetime.ReceivedCalls().Any());
+
+        _launcher.StartCount.Should().Be(0, "Java would trust its own cacerts instead, without an error");
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task WithoutTheOptInNoProxyCredentialsReachTheAgentCommandLine()
     {
         _secretResolver.ResolveProtected(Arg.Any<ServiceSettings>(), ProtectedSetting.ProxyPassword).Returns("S3ntinel-Pr0xy-Pa55");

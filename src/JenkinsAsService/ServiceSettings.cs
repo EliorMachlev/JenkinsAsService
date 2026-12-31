@@ -352,6 +352,13 @@ public sealed class TrustStoreSettings
     /// Windows type.</summary>
     public string Path { get; set; } = "";
 
+    /// <summary>
+    /// The password of the file store, or the PIN of a <c>PKCS11</c> token (#231): a secret as <c>scheme:value</c>,
+    /// protected like <c>Proxy:Password</c>. Java reads a password-protected <c>PKCS12</c> file without its password as
+    /// holding no certificates, with no error. Not used with a Windows type.
+    /// </summary>
+    public string Password { get; set; } = "";
+
     /// <summary>The Windows certificate-store types: read by SunMSCAPI, no file and no password
     /// (<see cref="Auto"/> is one of the two root stores).</summary>
     internal static readonly IReadOnlyList<string> WindowsTypes =
@@ -362,7 +369,9 @@ public sealed class TrustStoreSettings
 
     /// <summary>The file-based KeyStore types: need <see cref="Path"/>.</summary>
     internal static readonly IReadOnlyList<string> FileTypes =
-        ["PKCS12", "JKS", "CaseExactJKS", "DKS", "JCEKS", "BCFKS"];
+        [Pkcs12, "JKS", "CaseExactJKS", "DKS", "JCEKS", "BCFKS"];
+
+    internal const string Pkcs12 = "PKCS12";
 
     /// <summary>A hardware token configured in the JVM's security providers: no file.</summary>
     internal const string Pkcs11 = "PKCS11";
@@ -417,7 +426,7 @@ public sealed class TrustStoreSettings
     /// </summary>
     internal TrustStoreSettings For(string? caCertificate) =>
         string.IsNullOrWhiteSpace(Type) && !string.IsNullOrWhiteSpace(caCertificate)
-            ? new() { Type = SettingValues.Off, Path = Path }
+            ? new() { Type = SettingValues.Off, Path = Path, Password = Password }
             : this;
 
     /// <summary>Whether the type is one of the Windows certificate stores.</summary>
@@ -425,6 +434,9 @@ public sealed class TrustStoreSettings
 
     /// <summary>Whether the type reads a file (<see cref="Path"/>).</summary>
     internal bool IsFile => EffectiveType is { } type && FileTypes.Contains(type);
+
+    /// <summary>Whether the JVM opens the type with <see cref="Password"/>: a file store, or a PKCS11 token's PIN.</summary>
+    internal bool TakesPassword => IsFile || EffectiveType == Pkcs11;
 
     /// <summary>Whether the type is a store outside the agent's files (Windows or PKCS11): certificates added to
     /// it land in that store.</summary>

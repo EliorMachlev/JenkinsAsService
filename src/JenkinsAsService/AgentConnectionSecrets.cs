@@ -12,11 +12,12 @@ internal sealed class AgentConnectionSecrets
 {
     private AgentConnectionSecrets(
         ServiceSettings settings, string agentSecret, string proxyPassword, string httpPassword,
-        IReadOnlyList<KeyValuePair<string, string>> webSocketHeaders)
+        IReadOnlyList<KeyValuePair<string, string>> webSocketHeaders, string trustStorePassword)
     {
         AgentSecret = agentSecret;
         ProxyPassword = proxyPassword;
         HttpPassword = httpPassword;
+        TrustStorePassword = trustStorePassword;
         WebSocketHeaders = webSocketHeaders;
         ProxyCredentialPair = HasProxyCredentials ? $"{settings.Proxy.Username}:{proxyPassword}" : null;
         HttpCredentialPair = HasHttpCredentials ? $"{settings.HttpAuth.Username}:{httpPassword}" : null;
@@ -25,7 +26,7 @@ internal sealed class AgentConnectionSecrets
         // what a (Proxy-)Authorization header carries; each WebSocket header value on its own, as a server may echo
         // one back.
         RedactionPatterns = SecretRedactor.BuildPatternsForAll(
-            [agentSecret, proxyPassword, ProxyCredentialPair, httpPassword, HttpCredentialPair,
+            [agentSecret, proxyPassword, ProxyCredentialPair, httpPassword, HttpCredentialPair, trustStorePassword,
              .. webSocketHeaders.Select(h => h.Value)]);
     }
 
@@ -38,12 +39,17 @@ internal sealed class AgentConnectionSecrets
     /// <summary><c>HttpAuth:Password</c>, PLAINTEXT; empty without an HTTP user name.</summary>
     public string HttpPassword { get; }
 
+    /// <summary><c>TrustStore:Password</c>, PLAINTEXT; empty when unset or not read by the store's type.</summary>
+    public string TrustStorePassword { get; }
+
     /// <summary><c>Inbound:WebSocketHeaders</c>, parsed; the values are secrets.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> WebSocketHeaders { get; }
 
     public bool HasProxyCredentials => ProxyPassword.Length > 0;
 
     public bool HasHttpCredentials => HttpPassword.Length > 0;
+
+    public bool HasTrustStorePassword => TrustStorePassword.Length > 0;
 
     /// <summary><c>user:password</c> for the proxy, or null without proxy credentials.</summary>
     public string? ProxyCredentialPair { get; }
@@ -92,6 +98,16 @@ internal sealed class AgentConnectionSecrets
             }
         }
 
-        return new AgentConnectionSecrets(settings, agentSecret, proxyPassword, httpPassword, headers);
+        var trustStorePassword = "";
+        if (settings.EffectiveTrustStore.TakesPassword && !string.IsNullOrWhiteSpace(settings.TrustStore.Password))
+        {
+            trustStorePassword = resolver.ResolveProtected(settings, ProtectedSetting.TrustStorePassword);
+            if (TrustStoreRules.CheckPassword(trustStorePassword) is { } problem)
+            {
+                throw new InvalidOperationException(problem);
+            }
+        }
+
+        return new AgentConnectionSecrets(settings, agentSecret, proxyPassword, httpPassword, headers, trustStorePassword);
     }
 }

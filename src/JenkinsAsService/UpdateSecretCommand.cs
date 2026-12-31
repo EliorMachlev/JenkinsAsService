@@ -51,7 +51,8 @@ public static class UpdateSecretCommand
         }
 
         var parsed = ParseArgs(args);
-        if (parsed is null || !TryCheckSecretSources(parsed) || !TryResolveProxyPassword(parsed) || !TryResolveConnectionSecrets(parsed))
+        if (parsed is null || !TryCheckSecretSources(parsed) || !TryResolveProxyPassword(parsed) || !TryResolveConnectionSecrets(parsed)
+            || !TryResolveTrustStorePassword(parsed))
         {
             return 1;
         }

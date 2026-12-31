@@ -439,6 +439,17 @@
                   "type": "null"
                 }
               ]
+            },
+            "Password": {
+              "description": "The file's password, or a PKCS11 token's PIN. A secret as scheme:value: dpapi:, dpapi-user:, tpm:, credman:, env:, or plaintext (plain: or no scheme).",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         },

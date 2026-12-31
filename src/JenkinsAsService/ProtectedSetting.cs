@@ -44,8 +44,19 @@ public sealed record ProtectedSetting(string Key, string Path, string Environmen
         SuppliedValue = fields => fields.HttpPassword,
     };
 
+    /// <summary><c>TrustStore:Password</c> (#231).</summary>
+    public static ProtectedSetting TrustStorePassword { get; } = new(ConfigKeys.TrustStore.Password,
+        ConfigKeys.TrustStore.PasswordPath,
+        SecretStoreNames.TrustStorePasswordEnvironmentVariable, SecretStoreNames.TrustStorePasswordCredentialTarget,
+        "--trust-store-password-env")
+    {
+        StoredValue = settings => settings.TrustStore.Password,
+        SuppliedValue = fields => fields.TrustStorePassword,
+    };
+
     /// <summary>Every protected setting, in the order they are written and purged.</summary>
-    public static IReadOnlyList<ProtectedSetting> All { get; } = [ProxyPassword, WebSocketHeaders, HttpPassword];
+    public static IReadOnlyList<ProtectedSetting> All { get; } =
+        [ProxyPassword, WebSocketHeaders, HttpPassword, TrustStorePassword];
 
     /// <summary>The stored value of this setting (a <see cref="SecretReference"/>) in bound settings.</summary>
     public required Func<ServiceSettings, string> StoredValue { get; init; }

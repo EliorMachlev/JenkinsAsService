@@ -44,4 +44,10 @@ internal static class SecretStoreNames
 
     /// <summary>Credential Manager target holding <c>HttpAuth:Password</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
     internal const string HttpPasswordCredentialTarget = "JenkinsAsService/HttpPassword";
+
+    /// <summary>Machine environment variable holding <c>TrustStore:Password</c> under <see cref="SecretMode.EnvironmentVariable"/>.</summary>
+    internal const string TrustStorePasswordEnvironmentVariable = "JENKINS_TRUSTSTORE_PASSWORD";
+
+    /// <summary>Credential Manager target holding <c>TrustStore:Password</c> under <see cref="SecretMode.CredentialManager"/>.</summary>
+    internal const string TrustStorePasswordCredentialTarget = "JenkinsAsService/TrustStorePassword";
 }

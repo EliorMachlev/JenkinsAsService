@@ -1,7 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Globalization;
-using System.Text;
 
 namespace JenkinsAsService;
 
@@ -36,8 +35,13 @@ internal sealed record JvmPropertyGroup(string Setting, IReadOnlyList<JvmSystemP
 /// <param name="MachineStoreReachesAgent">The flags set <c>Windows-ROOT-LOCALMACHINE</c> as the agent's trust store:
 /// <c>Jvm:Arguments</c> did not set the trust-store properties itself. Only then can a trust failure be the machine
 /// store's (<see cref="TrustStoreFallback"/>).</param>
+/// <param name="TrustStoreFile">The trust-store file the flags name, or null: another type, or <c>Jvm:Arguments</c> sets
+/// the trust-store properties itself.</param>
+/// <param name="PassTrustStorePassword">True when <c>TrustStore:Password</c> is to be handed to the JVM, in an
+/// ACL-restricted java argument file.</param>
 internal sealed record AgentJvmPlan(IReadOnlyList<string> Arguments, bool PassProxyCredentials, IReadOnlyList<string> Warnings,
-    string? NoProxyHost = null, bool MachineStoreReachesAgent = false);
+    string? NoProxyHost = null, bool MachineStoreReachesAgent = false,
+    string? TrustStoreFile = null, bool PassTrustStorePassword = false);
 
 /// <summary>
 /// Turns the native agent settings (<c>TrustStore:Type</c>, <c>Proxy:ForAgent</c> with
@@ -52,6 +56,7 @@ internal static class AgentProxyJvmOptions
 {
     internal const string TrustStoreTypeName = "javax.net.ssl.trustStoreType";
     internal const string TrustStoreName = "javax.net.ssl.trustStore";
+    internal const string TrustStorePasswordName = "javax.net.ssl.trustStorePassword";
 
     /// <summary>
     /// <c>NONE</c> tells JSSE there is no trust store <em>file</em>. Without it JSSE would still look for
@@ -97,7 +102,7 @@ internal static class AgentProxyJvmOptions
 
     private static readonly HashSet<string> TrustStoreOwned = new(StringComparer.Ordinal)
     {
-        TrustStoreName, TrustStoreTypeName, "javax.net.ssl.trustStoreProvider", "javax.net.ssl.trustStorePassword",
+        TrustStoreName, TrustStoreTypeName, "javax.net.ssl.trustStoreProvider", TrustStorePasswordName,
     };
 
     private static readonly HashSet<string> ProxyOwned = new(StringComparer.Ordinal)
@@ -141,9 +146,10 @@ internal static class AgentProxyJvmOptions
     /// name and a resolved password exist; the values themselves never enter this class. <paramref name="java"/> is
     /// the agent's Java version (null when undetected), which resolves <c>Windows-ROOT-Auto</c>;
     /// <paramref name="trustStoreFellBack"/> says it has fallen back to the account's store (<see cref="TrustStoreFallback"/>).
+    /// <paramref name="hasTrustStorePassword"/> says whether <c>TrustStore:Password</c> resolved to a value.
     /// </summary>
     internal static AgentJvmPlan Build(ServiceSettings settings, bool hasProxyCredentials, string? dataDirectory = null,
-        JavaVersion? java = null, bool trustStoreFellBack = false)
+        JavaVersion? java = null, bool trustStoreFellBack = false, bool hasTrustStorePassword = false)
     {
         var warnings = new List<string>();
         var groups = new List<JvmPropertyGroup>();
@@ -223,7 +229,22 @@ internal static class AgentProxyJvmOptions
         var machineStoreReachesAgent = trustGroup is not null && !trustGroupDropped
             && settings.EffectiveTrustStore.JvmType(java, trustStoreFellBack) == TrustStoreSettings.MachineRoot;
 
-        return new AgentJvmPlan(arguments, passCredentials, warnings, noProxyHost, machineStoreReachesAgent);
+        var trustStoreReachesAgent = trustGroup is not null && !trustGroupDropped;
+        var trustStoreFile = trustStoreReachesAgent && settings.EffectiveTrustStore.IsFile
+            ? trustGroup!.Properties.Single(p => p.Name == TrustStoreName).Value
+            : null;
+        if (trustStoreFile is not null && !hasTrustStorePassword
+            && settings.EffectiveTrustStore.EffectiveType == TrustStoreSettings.Pkcs12)
+        {
+            // Not refused: a PKCS12 file can be written without a password.
+            warnings.Add(
+                $"{ConfigKeys.TrustStore.TypePath} {TrustStoreSettings.Pkcs12} has no {ConfigKeys.TrustStore.PasswordPath}. "
+                + "Java reads a password-protected PKCS12 file without its password as holding no certificates, and the "
+                + $"agent's TLS connections then fail. Set {ConfigKeys.TrustStore.PasswordPath} unless the file has no password.");
+        }
+
+        return new AgentJvmPlan(arguments, passCredentials, warnings, noProxyHost, machineStoreReachesAgent,
+            trustStoreFile, trustStoreReachesAgent && hasTrustStorePassword);
     }
 
     // ─── NO_PROXY (#119) ───────────────────────────────────────────────────────
@@ -616,10 +637,16 @@ internal static class AgentProxyJvmOptions
     /// launcher treats a backslash as an escape, so <c>\</c> and <c>"</c> are escaped. Control characters are
     /// refused by <see cref="ProxyCredentialRules"/> before this is reached.
     /// </summary>
-    internal static string ProxyCredentialsArgumentFile(string username, string password)
+    internal static string ProxyCredentialsArgumentFile(string username, string password) =>
+        PropertyArgumentFile(ProxyCredentialsName, $"{username}:{password}");
+
+    /// <summary>The same file for <c>TrustStore:Password</c>, as <see cref="TrustStorePasswordName"/>.</summary>
+    internal static string TrustStorePasswordArgumentFile(string password) =>
+        PropertyArgumentFile(TrustStorePasswordName, password);
+
+    private static string PropertyArgumentFile(string name, string value)
     {
-        var argument = new StringBuilder("-D").Append(ProxyCredentialsName).Append('=')
-            .Append(username).Append(':').Append(password).ToString();
+        var argument = $"-D{name}={value}";
         return "\"" + argument.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
     }
 }

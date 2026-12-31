@@ -111,9 +111,11 @@ internal static class ConfigKeys
         internal const string Name = "TrustStore";
         internal const string Type = "Type";
         internal const string Path = "Path";
+        internal const string Password = "Password";
 
         internal const string TypePath = Name + ":" + Type;
         internal const string PathPath = Name + ":" + Path;
+        internal const string PasswordPath = Name + ":" + Password;
     }
 
     /// <summary>Remoting's command-line options and its tuning knobs (JVM system properties of <c>agent.jar</c>).</summary>

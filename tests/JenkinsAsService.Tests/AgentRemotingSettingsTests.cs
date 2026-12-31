@@ -427,6 +427,7 @@ public sealed class AgentRemotingSettingsTests : IDisposable
     [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store-path", "default" })]
     [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--trust-store-path", "ca.p12" })]
     [InlineData("""{"Version":2,"TrustStore":{"Type":"JKS","Path":"ca.jks"}}""", new[] { "--trust-store", "Off" })]
+    [InlineData("""{"Version":2,"TrustStore":{"Type":"Windows-ROOT"}}""", new[] { "--trust-store-password", "pw" })]
     public void AMergeLeavingATrustStoreTheServiceRefusesWritesNothing(string existing, string[] options)
     {
         WriteJson(existing);

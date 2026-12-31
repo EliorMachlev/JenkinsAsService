@@ -8,7 +8,7 @@ namespace JenkinsAsService;
 /// <summary>
 /// Reads the value of a secret-bearing <c>update-secret</c> option from where the command line points: an
 /// environment variable (<c>--secret-env</c>, <c>--proxy-password-env</c>, <c>--websocket-headers-env</c>,
-/// <c>--basic-auth-password-env</c>) or a file (<c>--secret-file</c>, <c>--websocket-headers-file</c>).
+/// <c>--basic-auth-password-env</c>, <c>--trust-store-password-env</c>) or a file (<c>--secret-file</c>, <c>--websocket-headers-file</c>).
 /// <para>
 /// Every error names the option and why, never what was given: the variable's name or the file's path points at
 /// the secret, and IO exceptions embed the path, so only the exception's type is shown.

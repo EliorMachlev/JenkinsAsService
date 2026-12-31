@@ -209,7 +209,7 @@ internal static class UpdateSecretPreflight
                                || args.Fields.InstanceIdentity is not null || args.Fields.JnlpUrl is not null
                                || args.Fields.WebSocketHeaders is not null || args.Fields.HttpUsername is not null
                                || args.Fields.HttpPassword is not null || args.Fields.TrustStoreType is not null
-                               || args.Fields.TrustStorePath is not null;
+                               || args.Fields.TrustStorePath is not null || args.Fields.TrustStorePassword is not null;
         var judgesArguments = activatesInbound || args.Fields.CustomArguments is not null;
         if (!judgesProxy && !judgesConnection && !judgesArguments)
         {

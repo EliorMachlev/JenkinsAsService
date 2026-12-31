@@ -101,6 +101,9 @@ internal static class UpdateSecretOptions
         ("--connection-mode", (s, o, v) => s.Fields = s.Fields with { ConnectionMode = ParseOrFail(s, o, v, ParseConnectionMode) }),
         // TrustStore:Path (#189), the KeyStore file of a file-based --trust-store type.
         ("--trust-store-path", (s, o, v) => s.Fields = s.Fields with { TrustStorePath = ParsePathSetting(s, o, v, FileExpected) }),
+        // TrustStore:Password (#231), a secret: no short alias.
+        ("--trust-store-password", (s, o, v) => s.TrustStorePasswordArg = CheckedOrFail(s, o, NullIfBlank(v), TrustStoreRules.CheckPassword)),
+        ("--trust-store-password-env", (s, _, v) => s.TrustStorePasswordEnv = NullIfBlank(v)),
     ];
 
     internal static readonly (string Name, Action<ParseState> Apply)[] FlagOptions =
@@ -168,7 +171,8 @@ internal static class UpdateSecretOptions
     // option a help token in the value position is not a value (a URL, a mode, a path is never "--help"), so
     // `--url --help` still prints usage instead of writing "--help" as the URL and reporting success.
     internal static readonly HashSet<string> FreeFormValueOptions =
-        new(["--custom-args", "--secret", "--proxy-password", "--basic-auth-password"], StringComparer.Ordinal);
+        new(["--custom-args", "--secret", "--proxy-password", "--basic-auth-password", "--trust-store-password"],
+            StringComparer.Ordinal);
 
     private static readonly Dictionary<string, ValueHandler> ValueHandlers =
         ValueOptions.ToDictionary(o => o.Name, o => o.Apply, StringComparer.Ordinal);
@@ -196,17 +200,23 @@ internal static class UpdateSecretOptions
 
     // The secret inputs keep their full names only. Three options sharing one prefix made the short forms
     // (--s / --se / --sec) easy to swap, and the one carrying a plaintext secret is the last place to guess.
-    // The proxy and HTTP Basic passwords are secrets by the same reasoning.
+    // The proxy, HTTP Basic and trust store passwords are secrets by the same reasoning.
     private static bool IsSecretOption(string name) =>
         name.StartsWith("--secret", StringComparison.Ordinal) || name.StartsWith("--proxy-password", StringComparison.Ordinal)
-        || name.StartsWith("--basic-auth-password", StringComparison.Ordinal);
+        || name.StartsWith("--basic-auth-password", StringComparison.Ordinal)
+        || IsTrustStorePassword(name);
+
+    // No alias, but its prefixes are not reserved: --t has always been --thumbprint, which refuses a value that is not
+    // a thumbprint, and --tr / --tru belong to no option.
+    private static bool IsTrustStorePassword(string name) =>
+        name.StartsWith("--trust-store-password", StringComparison.Ordinal);
 
     // Long option -> short alias (--u for --url), allocated in table order. The --secret* options
     // are reserved but get no alias - see CliAliases.
     internal static readonly CliAliases Aliases = new(
         ValueOptions.Select(o => o.Name).Concat(FlagOptions.Select(o => o.Name)).Append("--help")
             .Where(name => !IsSecretOption(name) && name != DeferReachabilityOption && name != GrantConfigOption),
-        ValueOptions.Select(o => o.Name).Where(IsSecretOption).Append(RetiredMitigationsAlias),
+        ValueOptions.Select(o => o.Name).Where(name => IsSecretOption(name) && !IsTrustStorePassword(name)).Append(RetiredMitigationsAlias),
         ExplicitAliases);
 
     // --m was the alias of --mitigations, now --external-dll-exe-protection (--edep). Reserved, not reallocated: an
@@ -320,6 +330,10 @@ internal static class UpdateSecretOptions
                                                   else the service account's).
           --tsp, --trust-store-path <file>        TrustStore:Path - the KeyStore file of a file-based type (PKCS12,
                                                   JKS, ...); relative is under the data folder. "default" clears it.
+          --trust-store-password <value>          TrustStore:Password (plaintext), stored protected like the secret: the
+                                                  file's password, or a PKCS11 token's PIN. A protected PKCS12 file
+                                                  needs it. Clearing the path, or a type without a password, clears it.
+          --trust-store-password-env <var>        Read it from the named environment variable. No short alias.
           --ucp, --use-connection-proxy <bool>    Agent JVM gets proxy flags derived from Proxy:Url (true/false)
           --ppc, --pass-proxy-credentials <bool>  Also hand the proxy credentials to the agent JVM (default false). They
                                                   stay off the process table (java argument file) but become a JVM
@@ -453,14 +467,17 @@ internal static class UpdateSecretOptions
         /// <summary>--grant-config: re-grant the existing config (and its TPM key) to --service-account only.</summary>
         public bool GrantConfig;
 
-        // The raw inputs of the three protected settings. Each is checked and resolved ONCE, before any write path
-        // runs, into its PLAINTEXT member of Fields (ProxyPassword, WebSocketHeaders, HttpPassword).
+        // The raw inputs of the protected settings. Each is checked and resolved ONCE, before any write path
+        // runs, into its PLAINTEXT member of Fields (ProxyPassword, WebSocketHeaders, HttpPassword,
+        // TrustStorePassword).
         public string? ProxyPasswordArg;
         public string? ProxyPasswordEnv;
         public string? WebSocketHeadersFile;
         public string? WebSocketHeadersEnv;
         public string? HttpPasswordArg;
         public string? HttpPasswordEnv;
+        public string? TrustStorePasswordArg;
+        public string? TrustStorePasswordEnv;
 
         /// <summary>
         /// Set when an option was supplied with a value that could not be used. Parsing continues so the
@@ -1005,6 +1022,41 @@ internal static class UpdateSecretOptions
         }
 
         state.Fields = state.Fields with { HttpPassword = password ?? (state.Fields.HttpUsername is "" ? "" : null) };
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves <c>TrustStore:Password</c> (#231) into plaintext on <paramref name="state"/>. False (already reported)
+    /// on a conflict, an empty variable or a password the rules refuse. Clearing the path (<c>--trust-store-path
+    /// default</c>), or a move to a type that takes no password, clears a stored one unless a new one is supplied.
+    /// </summary>
+    internal static bool TryResolveTrustStorePassword(ParseState state)
+    {
+        if (state.TrustStorePasswordArg is not null && state.TrustStorePasswordEnv is not null)
+        {
+            Console.Error.WriteLine(SecretInput.MutuallyExclusive("--trust-store-password", "--trust-store-password-env"));
+            return false;
+        }
+
+        var password = state.TrustStorePasswordArg;
+        if (state.TrustStorePasswordEnv is { } variable)
+        {
+            // A blank one is refused by CheckPassword, with the rule.
+            if (!SecretInput.TryReadVariable("--trust-store-password-env", variable, refuseWhitespace: false, out password))
+            {
+                return false;
+            }
+
+            if (TrustStoreRules.CheckPassword(password) is { } problem)
+            {
+                Console.Error.WriteLine($"Error: --trust-store-password-env: {problem}");
+                return false;
+            }
+        }
+
+        var discarded = state.Fields.TrustStorePath is ""
+                        || (state.Fields.TrustStoreType is { } type && !new TrustStoreSettings { Type = type }.TakesPassword);
+        state.Fields = state.Fields with { TrustStorePassword = password ?? (discarded ? "" : null) };
         return true;
     }
 

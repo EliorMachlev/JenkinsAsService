@@ -215,6 +215,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ResolveJavaPath();
             // After the Java version is known: the default trust store (Windows-ROOT-Auto) depends on it.
             PlanJvmOptions();
+            if (_jvmPlan.TrustStoreFile is { } trustStoreFile)
+            {
+                TrustStoreRules.CheckFile(trustStoreFile);
+            }
+
             CheckArgumentFileCharset();
             _commandLine = CreateCommandLine();
 
@@ -582,6 +587,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 + $"argument file, which Java {_javaMajor} does not read). Use a newer Java, or turn the option off.");
         }
 
+        if (_jvmPlan.PassTrustStorePassword && _javaMajor is < 9)
+        {
+            throw new InvalidOperationException(
+                $"{ConfigKeys.TrustStore.PasswordPath} needs Java 9 or later (the password goes to the JVM in an "
+                + $"argument file, which Java {_javaMajor} does not read). Use a newer Java, or clear the setting.");
+        }
+
         if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
             _userJvmArguments, _settings.Jvm.EffectiveEncoding,
             [
@@ -749,7 +761,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private void PlanJvmOptions()
     {
         _jvmPlan = AgentProxyJvmOptions.Build(_settings, _secrets.HasProxyCredentials, _dataDir, _javaVersion,
-            _trustStoreFellBack);
+            _trustStoreFellBack, _secrets.HasTrustStorePassword);
         foreach (var warning in _jvmPlan.Warnings)
         {
             _logger.RelayedWarning(warning);
@@ -777,7 +789,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         if (!trustStore.IsAuto)
         {
-            return type;
+            return _jvmPlan.PassTrustStorePassword ? $"{type} (password passed via argument file)" : type;
         }
 
         if (_trustStoreFellBack)

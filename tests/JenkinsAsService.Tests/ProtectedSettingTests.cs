@@ -19,6 +19,7 @@ public class ProtectedSettingTests
         "ProxyPassword" => nameof(ConfigMergeFields.ProxyPassword),
         "InboundWebSocketHeaders" => nameof(ConfigMergeFields.WebSocketHeaders),
         "HttpAuthPassword" => nameof(ConfigMergeFields.HttpPassword),
+        "TrustStorePassword" => nameof(ConfigMergeFields.TrustStorePassword),
         var other => throw new InvalidOperationException("No merge field for " + other),
     };
 
