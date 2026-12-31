@@ -42,6 +42,11 @@ public class AgentDirectRouteTests
     [InlineData("0XC38", 3128)]
     [InlineData("#C38", 3128)]
     [InlineData("06070", 3128)]
+    [InlineData("٣١٢٨", 3128)]
+    [InlineData("0xＣ38", 3128)]
+    [InlineData("31²8", 80)]
+    [InlineData("2147483648", 80)]
+    [InlineData("-2147483649", 80)]
     [InlineData("08", 80)]
     [InlineData("0", 80)]
     [InlineData("0x", 80)]
@@ -55,6 +60,7 @@ public class AgentDirectRouteTests
     [Theory]
     [InlineData("-5")]
     [InlineData("70000")]
+    [InlineData("-2147483648")]
     public void APortOutOfRangeFailsAsInTheAgent(string value)
     {
         var resolve = () => Resolve(["-Dhttp.proxyHost=p", "-Dhttp.proxyPort=" + value]);

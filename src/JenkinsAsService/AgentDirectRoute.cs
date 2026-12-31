@@ -1,5 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -199,18 +200,27 @@ internal sealed partial class AgentDirectRoute
             _ => (10, digits),
         };
 
+        var limit = negative ? -(long)int.MinValue : int.MaxValue;
         long value = 0;
         foreach (var c in digits)
         {
-            var digit = "0123456789abcdef".IndexOf(char.ToLowerInvariant(c), StringComparison.Ordinal);
+            var digit = DigitOf(c);
             value = (value * radix) + digit;
-            if (digit < 0 || digit >= radix || value > int.MaxValue)
+            if (digit < 0 || digit >= radix || value > limit)
             {
                 return 0;
             }
         }
 
         return (int)(negative ? -value : value);
+    }
+
+    // Java's Character.digit: the decimal digits of any script, and Latin letters, also full-width ones. -1 if neither.
+    private static int DigitOf(char c)
+    {
+        const int fullWidthOffset = 'Ａ' - 'A';
+        var letter = char.ToLowerInvariant(c is >= 'Ａ' and <= 'ｚ' ? (char)(c - fullWidthOffset) : c);
+        return letter is >= 'a' and <= 'z' ? letter - 'a' + 10 : CharUnicodeInfo.GetDecimalDigitValue(c);
     }
 
     /// <summary>
