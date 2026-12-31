@@ -357,6 +357,18 @@ internal static partial class AgentJvmOptions
         return null;
     }
 
+    /// <summary>The JVM's default charset, given its <c>file.encoding</c> (null or empty when not set). An undetected JDK
+    /// counts as an old one. One .NET does not know is taken for UTF-8, as the JVM does with one it does not know.</summary>
+    internal static Encoding DefaultCharset(string? fileEncoding, int? javaMajor)
+    {
+        var utf8ByDefault = javaMajor >= AgentConnectionOptions.FirstJdkDefaultingToUtf8;
+        var platform = string.IsNullOrWhiteSpace(fileEncoding) ? !utf8ByDefault : utf8ByDefault && fileEncoding == "COMPAT";
+        return (platform
+                ? CodePagesEncodingProvider.Instance.GetEncoding(0) // Windows' ANSI code page; null elsewhere, or for UTF-8
+                : ResolveOutputEncoding(fileEncoding))
+            ?? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    }
+
     // Cp1252 -> windows-1252; underscores -> hyphens (UTF_16 -> UTF-16). Anything else is returned unchanged.
     private static string JavaAlias(string name)
     {

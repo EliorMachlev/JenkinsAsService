@@ -1,6 +1,7 @@
 // Copyright (c) 2024 All rights reserved
 
 using System.Net;
+using System.Text;
 using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
@@ -12,8 +13,9 @@ public class AgentDirectRouteTests
 
     private static AgentDirectRoute Resolve(string[] jvm, string[]? remoting = null, string? passed = null,
         string host = "agents.corp", IWebProxy? system = null, Dictionary<string, string?>? environment = null,
-        string workDirectory = "") =>
-        AgentDirectRoute.Resolve(jvm, remoting ?? [], workDirectory, environment ?? [], passed, host, 50000, system ?? new WebProxy());
+        string workDirectory = "", Encoding? charset = null) =>
+        AgentDirectRoute.Resolve(jvm, remoting ?? [], charset ?? Encoding.UTF8, workDirectory, environment ?? [], passed, host, 50000,
+            system ?? new WebProxy());
 
     [Fact]
     public void WithoutProxyFlagsTheAgentConnectsStraight() =>
@@ -33,6 +35,97 @@ public class AgentDirectRouteTests
     [InlineData("-Dhttp.proxyHost=p")]
     [InlineData("-Dhttp.proxyHost=p", "-Dhttp.proxyPort=none")]
     public void ThePortDefaultsTo80(params string[] jvm) => Resolve(jvm).ProxyPort.Should().Be(80);
+
+    [Theory]
+    [InlineData("+3128", 3128)]
+    [InlineData("0xC38", 3128)]
+    [InlineData("0XC38", 3128)]
+    [InlineData("#C38", 3128)]
+    [InlineData("06070", 3128)]
+    [InlineData("08", 80)]
+    [InlineData("0", 80)]
+    [InlineData("0x", 80)]
+    [InlineData(" 3128", 80)]
+    [InlineData("3128x", 80)]
+    [InlineData("+-3", 80)]
+    [InlineData("99999999999999999999", 80)]
+    public void ThePortIsReadAsJavaReadsIt(string value, int port) =>
+        Resolve(["-Dhttp.proxyHost=p", "-Dhttp.proxyPort=" + value]).ProxyPort.Should().Be(port);
+
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("70000")]
+    public void APortOutOfRangeFailsAsInTheAgent(string value)
+    {
+        var resolve = () => Resolve(["-Dhttp.proxyHost=p", "-Dhttp.proxyPort=" + value]);
+
+        resolve.Should().Throw<InvalidOperationException>().WithMessage($"*port {value}*out of range*");
+    }
+
+    [Theory]
+    [InlineData("JAVA_TOOL_OPTIONS", "svc:pw")]
+    [InlineData("JDK_JAVA_OPTIONS", "svc:pw")]
+    [InlineData("_JAVA_OPTIONS", "env:pw")]
+    public void ThePassedCredentialsRankAsTheCommandLine(string variable, string used) =>
+        Resolve(Proxied, passed: "svc:pw", environment: new() { [variable] = "-DproxyCredentials=env:pw" })
+            .ProxyCredentials.Should().Be(used);
+
+    // Remoting's matcher, not the JDK's: only one '*' counts, and an IPv6 address has no brackets.
+    [Theory]
+    [InlineData("*corp*", "agents.corp", false)]
+    [InlineData("*.corp", "AGENTS.corp", true)]
+    [InlineData("agents.*", "agents.corp", true)]
+    [InlineData("*", "agents.corp", true)]
+    [InlineData("other||agents.corp", "agents.corp", true)]
+    [InlineData("[fd00::1]", "fd00::1", false)]
+    [InlineData("fd00::1", "fd00::1", true)]
+    public void TheBypassOfTheVariableIsReadAsRemotingReadsIt(string entries, string host, bool straight) =>
+        (Resolve(["-Dhttp.nonProxyHosts=" + entries], host: host, environment: Env("http://env.corp:3128")).ProxyHost is null)
+            .Should().Be(straight);
+
+    [Fact]
+    public void AMachineProxyThatIsNotKnownIsNoVerdict()
+    {
+        var resolve = () => AgentDirectRoute.Resolve(["-Djava.net.useSystemProxies=true"], [], Encoding.UTF8, "",
+            new Dictionary<string, string?>(), null, "agents.corp", 50000, null);
+
+        resolve.Should().Throw<DirectRouteUnknownException>().WithMessage("*HTTP_PROXY, HTTPS_PROXY or ALL_PROXY*");
+    }
+
+    [Theory]
+    [InlineData("HTTP_PROXY", false)]
+    [InlineData("https_proxy", false)]
+    [InlineData("ALL_PROXY", false)]
+    [InlineData("NO_PROXY", true)]
+    public void TheServicesProxyVariablesHideTheMachineProxy(string set, bool known) =>
+        (AgentDirectRoute.MachineProxy(name => name == set ? "http://p:1" : null) is not null).Should().Be(known);
+
+    [Theory]
+    [InlineData(null, 21, "utf-8")]
+    [InlineData("windows-1252", 21, "windows-1252")]
+    [InlineData("Cp1252", 11, "windows-1252")]
+    [InlineData("no-such-charset", 21, "utf-8")]
+    public void AnArgumentFileIsReadInTheJvmsCharset(string? encoding, int java, string charset) =>
+        AgentDirectRoute.ArgumentFileCharset(encoding is null ? [] : ["-Dfile.encoding=" + encoding],
+            new Dictionary<string, string?>(), "", java).WebName.Should().Be(charset);
+
+    [Fact]
+    public void CredentialsInAnArgumentFileKeepTheirCharacters()
+    {
+        var latin = Encoding.Latin1;
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllLines(file, ["-proxyCredentials", "u:caf\u00e9"], latin);
+
+            Resolve(Proxied, ["@" + file], charset: latin).ProxyCredentials.Should().Be("u:caf\u00e9");
+            AgentDirectRoute.CredentialsInAtFile(["@" + file], "", latin).Should().Be("u:caf\u00e9");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 
     [Fact]
     public void TheLastOfARepeatedFlagWins() =>
@@ -192,7 +285,7 @@ public class AgentDirectRouteTests
     [InlineData("-proxyCredentials", "@missing.args")]
     [InlineData("@missing.args", null)]
     public void OnlyCredentialsInsideAnArgumentFileNeedPassingOn(string first, string? second) =>
-        AgentDirectRoute.CredentialsInAtFile(second is null ? [first] : [first, second], Path.GetTempPath())
+        AgentDirectRoute.CredentialsInAtFile(second is null ? [first] : [first, second], Path.GetTempPath(), Encoding.UTF8)
             .Should().BeNull();
 
     [Fact]
@@ -203,8 +296,8 @@ public class AgentDirectRouteTests
         {
             File.WriteAllLines(file, ["-proxyCredentials", "file:pw"]);
 
-            AgentDirectRoute.CredentialsInAtFile(["-proxyCredentials", "own:pw", "@" + file], "").Should().Be("file:pw");
-            AgentDirectRoute.CredentialsInAtFile(["@" + file, "-proxyCredentials", "own:pw"], "").Should().BeNull();
+            AgentDirectRoute.CredentialsInAtFile(["-proxyCredentials", "own:pw", "@" + file], "", Encoding.UTF8).Should().Be("file:pw");
+            AgentDirectRoute.CredentialsInAtFile(["@" + file, "-proxyCredentials", "own:pw"], "", Encoding.UTF8).Should().BeNull();
         }
         finally
         {

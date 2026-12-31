@@ -179,6 +179,10 @@ internal static partial class LogMessages
         + $"{ConfigKeys.Inbound.DirectProbePath} can hold it back instead.")]
     internal static partial void DirectProbeFailed(this ILogger logger, string reason);
 
+    [LoggerMessage(LogLevel.Warning,
+        $"{ConfigKeys.Inbound.DirectPath} was not checked: {{Reason}}. The agent is started anyway and tries for itself.")]
+    internal static partial void DirectRouteUnknown(this ILogger logger, string reason);
+
     [LoggerMessage(LogLevel.Information,
         $"{ConfigKeys.Inbound.DirectPath} did not pass the service's check: {{Reason}}. Checking again with the agent's Java, which decides.")]
     internal static partial void DirectProbeAsksJvm(this ILogger logger, string reason);

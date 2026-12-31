@@ -241,11 +241,13 @@ public enum DirectProbe
     /// itself.</summary>
     NativeThenAgent,
 
-    /// <summary>The service's check, and the agent is not started until it passes.</summary>
+    /// <summary>The service's check, and the agent is not started until it passes. When the service cannot tell the
+    /// agent's route, that is a warning and the agent is started.</summary>
     Native,
 
     /// <summary>A short run of <c>agent.jar</c> with the agent's own Java, options and environment connects under a
-    /// made-up name; the agent is not started until it can.</summary>
+    /// made-up name. A failure to connect holds the agent back; a run that shows no result is a warning, and the agent is
+    /// started.</summary>
     Jvm,
 }
 

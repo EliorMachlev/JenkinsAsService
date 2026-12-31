@@ -1276,6 +1276,65 @@ public sealed class SupervisionLoopTests : IDisposable
         await StopQuietly(worker);
     }
 
+    [Theory]
+    [InlineData(DirectProbe.Native)]
+    [InlineData(DirectProbe.NativeThenAgent)]
+    [InlineData(DirectProbe.NativeThenJvm)]
+    public async Task ARouteTheServiceCannotTellDoesNotHoldTheAgentBack(DirectProbe probe)
+    {
+        var asksJvm = probe == DirectProbe.NativeThenJvm;
+        _launcher.OutputFor = psi => psi.ArgumentList.Contains(AgentProbe.ProbeAgentName)
+            ? ["INFO: Remote identity confirmed: 5f:a4"]
+            : [];
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            UseDirect(s, probe);
+            s.Jvm.Arguments = ["-Djava.net.useSystemProxies=true"];
+        });
+        worker.MachineProxy = () => null;
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == (asksJvm ? 2 : 1));
+
+        logger.Messages.Should().Contain(m => m.Contains(asksJvm ? "Checking again with the agent's Java" : "was not checked",
+            StringComparison.Ordinal));
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task TheJvmProbeGetsNonAsciiCredentialsInTheAgentsCharset()
+    {
+        var own = Path.Join(_dataDir, "own.args");
+        await File.WriteAllLinesAsync(own, ["-proxyCredentials", "u:caf\u00e9"], System.Text.Encoding.Latin1, TestContext.Current.CancellationToken);
+        byte[]? given = null;
+        _launcher.OutputFor = psi =>
+        {
+            if (!psi.ArgumentList.Contains(AgentProbe.ProbeAgentName))
+            {
+                return [];
+            }
+
+            given = File.ReadAllBytes(Path.Join(_dataDir, AgentSecretFile.ProbeCredentialsFileName));
+            return ["INFO: Remote identity confirmed: 5f:a4"];
+        };
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            UseDirect(s, DirectProbe.Jvm);
+            s.Jvm.Encoding = "ISO-8859-1";
+            s.Remoting.Arguments = ["@" + own];
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        given.Should().Equal(System.Text.Encoding.Latin1.GetBytes("-proxyCredentials\nu:caf\u00e9"));
+        await StopQuietly(worker);
+    }
+
     [Fact]
     public async Task TheJvmProbeRunsBeforeTheAgent()
     {

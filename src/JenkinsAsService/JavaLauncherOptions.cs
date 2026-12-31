@@ -51,12 +51,30 @@ internal static class JavaLauncherOptions
         return options;
     }
 
-    // One that cannot be read is left out: java.exe refuses to start with it and names it.
+    /// <summary>The system properties the options of <see cref="Effective"/> set.</summary>
+    internal static Dictionary<string, string> Properties(IEnumerable<string> commandLine,
+        IDictionary<string, string?> environment, string workDirectory)
+    {
+        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var option in Effective(commandLine, environment, workDirectory))
+        {
+            if (AgentProxyJvmOptions.PropertyName(option) is { } name)
+            {
+                var equals = option.IndexOf('=', StringComparison.Ordinal);
+                properties[name] = equals < 0 ? "" : option[(equals + 1)..];
+            }
+        }
+
+        return properties;
+    }
+
+    // The launcher reads it in the platform's charset, whatever the JDK. One that cannot be read is left out: java.exe
+    // refuses to start with it and names it.
     private static List<string> ReadFile(string path)
     {
         try
         {
-            return ParseFile(File.ReadAllText(path));
+            return ParseFile(File.ReadAllText(path, AgentJvmOptions.DefaultCharset(null, null)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException)

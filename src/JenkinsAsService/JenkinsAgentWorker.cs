@@ -865,9 +865,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         var (host, port) = DirectTarget(_settings.Inbound.Direct);
         try
         {
-            var route = AgentDirectRoute.Resolve(_jvmPlan.Arguments.Concat(_userJvmArguments), _customArguments,
-                _workDir, _commandLine.AgentEnvironment(), _jvmPlan.PassProxyCredentials ? _secrets.ProxyCredentialPair : null, host, port,
-                HttpClient.DefaultProxy);
+            var route = AgentDirectRoute.Resolve(RouteJvmOptions(), _customArguments, ArgumentFileCharset(), _workDir,
+                _commandLine.AgentEnvironment(), _jvmPlan.PassProxyCredentials ? _secrets.ProxyCredentialPair : null, host, port,
+                MachineProxy());
             if (route.ProxyHost is { } proxyHost)
             {
                 await _connectivityChecker.CheckThroughProxy(proxyHost, route.ProxyPort, route.ProxyCredentials, host,
@@ -877,6 +877,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             {
                 await _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct);
             }
+        }
+        catch (DirectRouteUnknownException ex) when (_settings.Inbound.DirectProbe != DirectProbe.NativeThenJvm)
+        {
+            _logger.DirectRouteUnknown(ex.Message);
         }
         catch (InvalidOperationException ex) when (_settings.Inbound.DirectProbe == DirectProbe.NativeThenAgent)
         {
@@ -888,6 +892,25 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _directNeedsJvmProbe = true;
         }
     }
+
+    /// <summary>The machine's proxy, or null when it is not known; tests replace it.</summary>
+    internal Func<System.Net.IWebProxy?> MachineProxy { get; set; } = AgentDirectRoute.MachineProxy;
+
+    // The agent's JVM options that decide its route and how it reads an @file, in the order it gets them.
+    private List<string> RouteJvmOptions()
+    {
+        List<string> options = [.. _jvmPlan.Arguments];
+        if (_settings.Jvm.EffectiveEncoding is { Length: > 0 } encoding)
+        {
+            options.Add($"-D{AgentJvmOptions.FileEncodingProperty}={encoding.Trim()}");
+        }
+
+        options.AddRange(_userJvmArguments);
+        return options;
+    }
+
+    private System.Text.Encoding ArgumentFileCharset() =>
+        AgentDirectRoute.ArgumentFileCharset(RouteJvmOptions(), _commandLine.AgentEnvironment(), _workDir, _javaMajor);
 
     // Inbound:Direct as host and port (validated: HOST:PORT or [IPv6]:PORT).
     internal static (string Host, int Port) DirectTarget(string direct) =>
@@ -916,9 +939,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             var jarCache = _folders.JarCacheDir ?? Path.Join(_workDir,
                 AgentRemotingOptions.EffectiveInternalDir(_settings.Folders.Internal), AgentRemotingOptions.DefaultJarCacheFolderName);
             // Never on the command line: the operator kept them in a file.
-            var credentialsFile = AgentDirectRoute.CredentialsInAtFile(_customArguments, _workDir) is { } credentials
+            var charset = ArgumentFileCharset();
+            var credentialsFile = AgentDirectRoute.CredentialsInAtFile(_customArguments, _workDir, charset) is { } credentials
                 ? AgentSecretFile.Write(_dataDir, AgentSecretFile.ProbeCredentialsFileName,
-                    $"{AgentProxyJvmOptions.ProxyCredentialsAgentOption}\n{credentials}")
+                    $"{AgentProxyJvmOptions.ProxyCredentialsAgentOption}\n{credentials}", charset)
                 : null;
             try
             {
