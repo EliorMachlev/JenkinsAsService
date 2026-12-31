@@ -73,11 +73,7 @@ internal sealed class AgentConnectionSecrets
         var proxyPassword = "";
         if (!string.IsNullOrEmpty(settings.Proxy.Username))
         {
-            proxyPassword = resolver.ResolveProtected(settings, ProtectedSetting.ProxyPassword);
-            if (ProxyCredentialRules.CheckPassword(proxyPassword) is { } problem)
-            {
-                throw new InvalidOperationException(problem);
-            }
+            proxyPassword = ResolvePassword(settings, resolver, ProtectedSetting.ProxyPassword, ProxyCredentialRules.CheckPassword);
         }
 
         IReadOnlyList<KeyValuePair<string, string>> headers = [];
@@ -91,23 +87,22 @@ internal sealed class AgentConnectionSecrets
         var httpPassword = "";
         if (!string.IsNullOrWhiteSpace(settings.HttpAuth.Username))
         {
-            httpPassword = resolver.ResolveProtected(settings, ProtectedSetting.HttpPassword);
-            if (AgentConnectionOptions.CheckHttpPassword(httpPassword) is { } problem)
-            {
-                throw new InvalidOperationException(problem);
-            }
+            httpPassword = ResolvePassword(settings, resolver, ProtectedSetting.HttpPassword, AgentConnectionOptions.CheckHttpPassword);
         }
 
         var trustStorePassword = "";
         if (settings.EffectiveTrustStore.TakesPassword && !string.IsNullOrWhiteSpace(settings.TrustStore.Password))
         {
-            trustStorePassword = resolver.ResolveProtected(settings, ProtectedSetting.TrustStorePassword);
-            if (TrustStoreRules.CheckPassword(trustStorePassword) is { } problem)
-            {
-                throw new InvalidOperationException(problem);
-            }
+            trustStorePassword = ResolvePassword(settings, resolver, ProtectedSetting.TrustStorePassword, TrustStoreRules.CheckPassword);
         }
 
         return new AgentConnectionSecrets(settings, agentSecret, proxyPassword, httpPassword, headers, trustStorePassword);
+    }
+
+    private static string ResolvePassword(ServiceSettings settings, ISecretResolver resolver, ProtectedSetting setting,
+        Func<string, string?> check)
+    {
+        var password = resolver.ResolveProtected(settings, setting);
+        return check(password) is { } problem ? throw new InvalidOperationException(problem) : password;
     }
 }

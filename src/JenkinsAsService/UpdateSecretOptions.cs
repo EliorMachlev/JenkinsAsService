@@ -923,32 +923,45 @@ internal static class UpdateSecretOptions
     /// </summary>
     internal static bool TryResolveProxyPassword(ParseState state)
     {
-        if (state.ProxyPasswordArg is not null && state.ProxyPasswordEnv is not null)
+        if (!TryReadPassword("--proxy-password", state.ProxyPasswordArg, state.ProxyPasswordEnv,
+                ProxyCredentialRules.CheckPassword, out var password))
         {
-            Console.Error.WriteLine(SecretInput.MutuallyExclusive("--proxy-password", "--proxy-password-env"));
             return false;
         }
 
-        if (state.ProxyPasswordEnv is not null)
+        state.Fields = state.Fields with { ProxyPassword = password };
+        return true;
+    }
+
+    /// <summary>
+    /// Reads a password from <paramref name="option"/> (<paramref name="value"/>) or its <c>-env</c> twin
+    /// (<paramref name="variable"/>) and judges it by <paramref name="check"/>; null when neither was given. False
+    /// (already reported) on a conflict, an empty variable or a refused password.
+    /// </summary>
+    private static bool TryReadPassword(string option, string? value, string? variable, Func<string, string?> check,
+        out string? password)
+    {
+        password = value;
+        var envOption = option + "-env";
+        if (value is not null && variable is not null)
         {
-            // A blank one is refused by CheckPassword, with the rule.
-            if (!SecretInput.TryReadVariable("--proxy-password-env", state.ProxyPasswordEnv, refuseWhitespace: false,
-                    out var fromEnv))
-            {
-                return false;
-            }
-
-            if (ProxyCredentialRules.CheckPassword(fromEnv) is { } problem)
-            {
-                Console.Error.WriteLine($"Error: --proxy-password-env: {problem}");
-                return false;
-            }
-
-            state.Fields = state.Fields with { ProxyPassword = fromEnv };
-            return true;
+            Console.Error.WriteLine(SecretInput.MutuallyExclusive(option, envOption));
+            return false;
         }
 
-        state.Fields = state.Fields with { ProxyPassword = state.ProxyPasswordArg };
+        // Empty only: whitespace is for the check to judge, with its own message.
+        if (variable is not null
+            && !SecretInput.TryReadVariable(envOption, variable, refuseWhitespace: false, out password))
+        {
+            return false;
+        }
+
+        if (password is not null && check(password) is { } problem)
+        {
+            Console.Error.WriteLine($"Error: {(variable is null ? option : envOption)}: {problem}");
+            return false;
+        }
+
         return true;
     }
 
@@ -1000,24 +1013,9 @@ internal static class UpdateSecretOptions
 
         state.Fields = state.Fields with { WebSocketHeaders = headers };
 
-        if (state.HttpPasswordArg is not null && state.HttpPasswordEnv is not null)
+        if (!TryReadPassword("--basic-auth-password", state.HttpPasswordArg, state.HttpPasswordEnv,
+                AgentConnectionOptions.CheckHttpPassword, out var password))
         {
-            Console.Error.WriteLine(SecretInput.MutuallyExclusive("--basic-auth-password", "--basic-auth-password-env"));
-            return false;
-        }
-
-        var password = state.HttpPasswordArg;
-        // Empty only: spaces are a password, and CheckHttpPassword judges the rest.
-        if (state.HttpPasswordEnv is { } passwordVariable
-            && !SecretInput.TryReadVariable("--basic-auth-password-env", passwordVariable, refuseWhitespace: false,
-                out password))
-        {
-            return false;
-        }
-
-        if (password is not null && AgentConnectionOptions.CheckHttpPassword(password) is { } passwordProblem)
-        {
-            Console.Error.WriteLine($"Error: {(state.HttpPasswordEnv is null ? "--basic-auth-password" : "--basic-auth-password-env")}: {passwordProblem}");
             return false;
         }
 
@@ -1032,26 +1030,10 @@ internal static class UpdateSecretOptions
     /// </summary>
     internal static bool TryResolveTrustStorePassword(ParseState state)
     {
-        if (state.TrustStorePasswordArg is not null && state.TrustStorePasswordEnv is not null)
+        if (!TryReadPassword("--trust-store-password", state.TrustStorePasswordArg, state.TrustStorePasswordEnv,
+                TrustStoreRules.CheckPassword, out var password))
         {
-            Console.Error.WriteLine(SecretInput.MutuallyExclusive("--trust-store-password", "--trust-store-password-env"));
             return false;
-        }
-
-        var password = state.TrustStorePasswordArg;
-        if (state.TrustStorePasswordEnv is { } variable)
-        {
-            // A blank one is refused by CheckPassword, with the rule.
-            if (!SecretInput.TryReadVariable("--trust-store-password-env", variable, refuseWhitespace: false, out password))
-            {
-                return false;
-            }
-
-            if (TrustStoreRules.CheckPassword(password) is { } problem)
-            {
-                Console.Error.WriteLine($"Error: --trust-store-password-env: {problem}");
-                return false;
-            }
         }
 
         var discarded = state.Fields.TrustStorePath is ""

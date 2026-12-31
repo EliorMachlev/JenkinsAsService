@@ -578,21 +578,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // JVM would read back differently. Needs the Java version, so it runs after ResolveJavaPath.
     private void CheckArgumentFileCharset()
     {
-        // The proxy credentials reach the JVM as an @argfile, which only the Java 9+ launcher expands: Java 8 would
-        // take it for the main class and exit at every start. An undetected version is let through.
-        if (_jvmPlan.PassProxyCredentials && _javaMajor is < 9)
-        {
-            throw new InvalidOperationException(
-                $"{ConfigKeys.Proxy.PassCredentialsPath} needs Java 9 or later (the credentials go to the JVM in an "
-                + $"argument file, which Java {_javaMajor} does not read). Use a newer Java, or turn the option off.");
-        }
-
-        if (_jvmPlan.PassTrustStorePassword && _javaMajor is < 9)
-        {
-            throw new InvalidOperationException(
-                $"{ConfigKeys.TrustStore.PasswordPath} needs Java 9 or later (the password goes to the JVM in an "
-                + $"argument file, which Java {_javaMajor} does not read). Use a newer Java, or clear the setting.");
-        }
+        RequireArgumentFileSupport(_jvmPlan.PassProxyCredentials, ConfigKeys.Proxy.PassCredentialsPath,
+            "credentials go", "turn the option off");
+        RequireArgumentFileSupport(_jvmPlan.PassTrustStorePassword, ConfigKeys.TrustStore.PasswordPath,
+            "password goes", "clear the setting");
 
         if (AgentConnectionOptions.ArgumentFileCharsetProblem(_javaMajor,
             _userJvmArguments, _settings.Jvm.EffectiveEncoding,
@@ -605,6 +594,18 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ]) is { } problem)
         {
             throw new InvalidOperationException(problem);
+        }
+    }
+
+    // A JVM option in an @argfile is expanded by the Java 9+ launcher only: Java 8 would take it for the main class
+    // and exit at every start. An undetected version is let through.
+    private void RequireArgumentFileSupport(bool used, string setting, string whatGoes, string remedy)
+    {
+        if (used && _javaMajor is < 9)
+        {
+            throw new InvalidOperationException(
+                $"{setting} needs Java 9 or later (the {whatGoes} to the JVM in an argument file, which Java "
+                + $"{_javaMajor} does not read). Use a newer Java, or {remedy}.");
         }
     }
 

@@ -226,10 +226,9 @@ internal static class AgentProxyJvmOptions
 
         var noProxyHost = httpProxyFlagsReachAgent && controllerBypassed ? HostAsWritten(settings.Url) : null;
 
-        var machineStoreReachesAgent = trustGroup is not null && !trustGroupDropped
-            && settings.EffectiveTrustStore.JvmType(java, trustStoreFellBack) == TrustStoreSettings.MachineRoot;
-
         var trustStoreReachesAgent = trustGroup is not null && !trustGroupDropped;
+        var machineStoreReachesAgent = trustStoreReachesAgent
+            && settings.EffectiveTrustStore.JvmType(java, trustStoreFellBack) == TrustStoreSettings.MachineRoot;
         var trustStoreFile = trustStoreReachesAgent && settings.EffectiveTrustStore.IsFile
             ? trustGroup!.Properties.Single(p => p.Name == TrustStoreName).Value
             : null;
