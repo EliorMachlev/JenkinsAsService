@@ -361,6 +361,9 @@ public class AgentDirectRouteTests
     [InlineData("http://env.corp:-5/x", "http://env.corp:80/x", 80)]
     [InlineData("https://env.corp:-3128", "https://env.corp:443", 443)]
     [InlineData("https://env.corp:3128", "https://env.corp:3128", 3128)]
+    [InlineData("http://env.corp:+3128", "http://env.corp:3128", 3128)]
+    [InlineData("http://u:+5@[fd00::1]:+3128/x", "http://u:+5@[fd00::1]:3128/x", 3128)]
+    [InlineData("http://env.corp:\u0663\u0661\u0662\u0668", "http://env.corp:3128", 3128)]
     public void TheAgentGetsAPortInTheVariable(string value, string given, int port)
     {
         var environment = Env(value);
@@ -375,6 +378,8 @@ public class AgentDirectRouteTests
     [InlineData("env.corp")]
     [InlineData("socks://env.corp")]
     [InlineData("http://")]
+    [InlineData("http://env.corp:+")]
+    [InlineData("http://env.corp:31x8")]
     [InlineData("")]
     public void AVariableRemotingCannotUseIsLeftAlone(string value)
     {

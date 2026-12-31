@@ -100,7 +100,7 @@ internal sealed class AgentCommandLine
         return environment;
     }
 
-    private void ApplyEnvironment(IDictionary<string, string?> environment)
+    internal void ApplyEnvironment(IDictionary<string, string?> environment)
     {
         // Strip the inherited service environment so build secrets can't leak into untrusted pipeline
         // scripts running inside the agent. UseShellExecute = false pre-populates psi.Environment with

@@ -47,22 +47,27 @@ internal static partial class AgentProxyPorts
         return arguments;
     }
 
-    /// <summary>Writes the port into the agent's <c>http_proxy</c> when it has none, or a negative one.</summary>
+    /// <summary>Writes the port into the agent's <c>http_proxy</c> when it has none, or a negative one. One that Java
+    /// reads but .NET does not (<c>+3128</c>, or the digits of another script) is written in plain digits.</summary>
     internal static void Complete(IDictionary<string, string?> environment)
     {
         if (environment.TryGetValue(HttpProxyVariable, out var value) && value?.Trim() is { } proxy
-            && !WrittenPort().IsMatch(proxy) && WithoutPort().Match(proxy) is { Success: true } match)
+            && ProxyUrl().Match(proxy) is { Success: true } match)
         {
-            var port = match.Groups["scheme"].Value.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? Https : Http;
-            environment[HttpProxyVariable] = string.Create(CultureInfo.InvariantCulture,
-                $"{match.Groups["address"].Value}:{port}{match.Groups["rest"].Value}");
+            var written = match.Groups["port"].Value;
+            var port = written is "" or ['-', ..]
+                ? DefaultOf(match.Groups["scheme"].Value).ToString(CultureInfo.InvariantCulture)
+                : string.Concat(written.TrimStart('+').Select(CharUnicodeInfo.GetDecimalDigitValue));
+            environment[HttpProxyVariable] = $"{match.Groups["address"].Value}:{port}{match.Groups["rest"].Value}";
         }
     }
 
-    [GeneratedRegex(@"^[^:]+://[^/?#]*:[0-9]+(?:[/?#]|$)", RegexOptions.CultureInvariant)]
-    private static partial Regex WrittenPort();
+    private static int DefaultOf(string scheme) =>
+        scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? Https : Http;
 
-    [GeneratedRegex(@"^(?<address>(?<scheme>https?)://[^/?#]+?)(?::(?:-[0-9]+)?)?(?<rest>[/?#].*)?$",
+    // The port is apart from the host, so that a port Java cannot read leaves the value alone.
+    [GeneratedRegex(
+        @"^(?<address>(?<scheme>https?)://([^/?#@]*@)?(\[[^\]/?#@]*\]|[^:/?#@\[\]]+))(:(?<port>[+-]?\d+)?)?(?<rest>[/?#].*)?$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)]
-    private static partial Regex WithoutPort();
+    private static partial Regex ProxyUrl();
 }
