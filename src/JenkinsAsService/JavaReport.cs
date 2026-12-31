@@ -31,12 +31,16 @@ internal static class JavaReport
     // A kill takes effect a moment later; bounded, so a java.exe that cannot be killed does not hold up the agent.
     private static readonly TimeSpan KillWait = TimeSpan.FromSeconds(5);
 
-    private const string JarOption = "-jar";
+    internal const string JarOption = "-jar";
 
     private static readonly string[] ReportOptions = ["-XX:+PrintFlagsFinal", "-XshowSettings:all", "-version"];
 
     /// <summary>The report's launch, from the <paramref name="agent"/>'s: its java.exe, JVM options and environment.</summary>
-    internal static ProcessStartInfo StartInfo(ProcessStartInfo agent)
+    internal static ProcessStartInfo StartInfo(ProcessStartInfo agent) => StartInfo(agent, ReportOptions);
+
+    /// <summary>The <paramref name="agent"/>'s java.exe, JVM options and environment, with
+    /// <paramref name="arguments"/> in place of <c>-jar</c> and all that follows it.</summary>
+    internal static ProcessStartInfo StartInfo(ProcessStartInfo agent, IEnumerable<string> arguments)
     {
         var report = new ProcessStartInfo(agent.FileName)
         {
@@ -55,7 +59,7 @@ internal static class JavaReport
             report.Environment[name] = value;
         }
 
-        foreach (var option in agent.ArgumentList.TakeWhile(a => a != JarOption).Concat(ReportOptions))
+        foreach (var option in agent.ArgumentList.TakeWhile(a => a != JarOption).Concat(arguments))
         {
             report.ArgumentList.Add(option);
         }

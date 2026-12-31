@@ -58,6 +58,9 @@ internal sealed class AgentCommandLine
     // Jvm:Arguments conflicts are said once per service run: the settings are startup-only.
     private bool _jvmOptionConflictsLogged;
 
+    // The same for a replaced http_proxy port: the environment is built for each check and launch.
+    private bool _proxyPortReplacedLogged;
+
     public AgentCommandLine(ServiceSettings settings, AgentLaunchInputs inputs, AgentConnectionSecrets secrets, ILogger logger)
     {
         _settings = settings;
@@ -86,32 +89,56 @@ internal sealed class AgentCommandLine
 
         AddAgentArguments(psi, jarPath, normalizedUrl);
 
+        ApplyEnvironment(psi.Environment);
+
+        LogLaunchCommand(psi);
+        return psi;
+    }
+
+    /// <summary>The environment the agent is launched with, for checks that must see what it sees.</summary>
+    internal IDictionary<string, string?> AgentEnvironment()
+    {
+        var environment = new ProcessStartInfo().Environment; // the service's own, as a launch starts from
+        ApplyEnvironment(environment);
+        return environment;
+    }
+
+    internal void ApplyEnvironment(IDictionary<string, string?> environment)
+    {
         // Strip the inherited service environment so build secrets can't leak into untrusted pipeline
         // scripts running inside the agent. UseShellExecute = false pre-populates psi.Environment with
         // the parent block; we deny-by-default and keep only what Java + tooling need.
         if (_settings.Environment.Sanitize)
         {
-            EnvironmentSanitizer.Apply(psi.Environment, _settings.Environment.Allowed);
+            EnvironmentSanitizer.Apply(environment, _settings.Environment.Allowed);
         }
 
         // Whatever the sanitizer keeps: the variables this service's own secrets live in are never the agent's.
-        RemoveSecretVariables(psi.Environment, _settings);
+        RemoveSecretVariables(environment, _settings);
 
         // After the sanitizer, so the build steps the agent starts use Folders:Temp whatever it keeps.
         if (_inputs.Folders.TempDir is { } tempDir)
         {
-            psi.Environment[TempVariable] = tempDir;
-            psi.Environment[TmpVariable] = tempDir;
+            environment[TempVariable] = tempDir;
+            environment[TmpVariable] = tempDir;
         }
 
         // After the sanitizer too, so a sanitized environment still carries it (#119).
         if (_inputs.JvmPlan.NoProxyHost is { } noProxyHost)
         {
-            SetNoProxy(psi.Environment, noProxyHost);
+            SetNoProxy(environment, noProxyHost);
         }
 
-        LogLaunchCommand(psi);
-        return psi;
+        AgentProxyPorts.Complete(environment, LogProxyPortReplaced);
+    }
+
+    private void LogProxyPortReplaced(string value, int port)
+    {
+        if (!_proxyPortReplacedLogged)
+        {
+            _proxyPortReplacedLogged = true;
+            _logger.ProxyVariablePortReplaced(value, port);
+        }
     }
 
     private void AddAgentArguments(ProcessStartInfo psi, string jarPath, string normalizedUrl)

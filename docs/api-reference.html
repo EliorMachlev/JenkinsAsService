@@ -74,6 +74,7 @@
           <tr><td><code>Secret</code></td><td><code>string</code></td><td><code>""</code></td><td>Required in Inbound mode; <code>scheme:value</code>, read by <code>SecretReference.Parse</code></td></tr>
           <tr><td><code>ControllerCertThumbprint</code></td><td><code>string</code></td><td><code>""</code></td><td>SHA-256 pin for the <code>agent.jar</code> download</td></tr>
           <tr><td><code>Inbound.Method</code></td><td><code>ConnectionMethod</code></td><td><code>Auto</code></td><td><code>Auto</code> / <code>WebSocket</code> / <code>Https</code> (direct TCP inbound)</td></tr>
+          <tr><td><code>Inbound.DirectProbe</code></td><td><code>DirectProbe</code></td><td><code>NativeThenJvm</code></td><td><code>NativeThenJvm</code> / <code>NativeThenAgent</code> / <code>Native</code> / <code>Jvm</code>: how <code>Inbound.Direct</code> is checked before the agent starts</td></tr>
           <tr><td><code>Inbound.SecretViaFile</code></td><td><code>bool</code></td><td><code>true</code></td><td>Pass the secret as <code>-secret @&lt;file&gt;</code></td></tr>
           <tr><td><code>Proxy.Url</code></td><td><code>string</code></td><td><code>""</code></td><td>Empty = system proxy; <code>direct</code> = none</td></tr>
           <tr><td><code>Proxy.ForAgent</code></td><td><code>bool</code></td><td><code>true</code></td><td>Give the agent JVM the proxy</td></tr>

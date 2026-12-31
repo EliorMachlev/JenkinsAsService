@@ -2,11 +2,15 @@
 
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 
 namespace JenkinsAsService;
 
 public sealed class TcpConnectivityChecker : IConnectivityChecker
 {
+    // The longest status line read from a proxy: enough to say what it answered.
+    private const int MaxStatusLine = 200;
+
     private readonly ILogger<TcpConnectivityChecker> _logger;
 
     public TcpConnectivityChecker(ILogger<TcpConnectivityChecker> logger)
@@ -21,9 +25,96 @@ public sealed class TcpConnectivityChecker : IConnectivityChecker
     /// </summary>
     public async Task Check(string host, int port, int timeoutMs, CancellationToken ct)
     {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        using (await Connect(host, port, timeoutMs, ct))
+        {
+            _logger.JenkinsReachable(host, port, stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task CheckThroughProxy(string proxyHost, int proxyPort, string? proxyCredentials, string host, int port,
+        int timeoutMs, int answerTimeoutMs, CancellationToken ct)
+    {
+        _logger.AskingProxy(proxyHost, proxyPort, host, port);
+        using var socket = await Connect(proxyHost, proxyPort, timeoutMs, ct);
+        await using var stream = new NetworkStream(socket);
+        using var answer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        answer.CancelAfter(answerTimeoutMs);
+
+        string? refusal;
+        try
+        {
+            await stream.WriteAsync(ConnectRequest(host, port, proxyCredentials), answer.Token);
+            var status = await ReadStatusLine(stream, answer.Token);
+            refusal = status is null ? "it closed the connection without an answer"
+                : IsAccepted(status) ? null
+                : $"it answered '{status}'";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            refusal = $"no answer within {answerTimeoutMs}ms";
+        }
+        catch (IOException ex)
+        {
+            refusal = ex.Message;
+        }
+
+        if (refusal is not null)
+        {
+            var reason = $"the proxy {proxyHost}:{proxyPort} does not connect to it: {refusal}";
+            throw Unreachable(host, port, reason);
+        }
+
+        _logger.ProxyConnects(proxyHost, proxyPort, host, port);
+    }
+
+    // The request remoting sends (JnlpAgentEndpoint.open), so the proxy judges both alike:
+    // an IPv6 address goes without brackets.
+    private static byte[] ConnectRequest(string host, int port, string? credentials)
+    {
+        var authorization = credentials is null
+            ? ""
+            : $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes(credentials))}\r\n";
+        return Encoding.UTF8.GetBytes($"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}\r\n{authorization}\r\n");
+    }
+
+    // As remoting: the second word is 200, nothing else will do.
+    private static bool IsAccepted(string status) => status.Split(' ') is [_, "200", ..];
+
+    /// <summary>The first line of the answer without control characters (it is logged), cut at
+    /// <see cref="MaxStatusLine"/>; null when the connection closed before any.</summary>
+    private static async Task<string?> ReadStatusLine(NetworkStream stream, CancellationToken ct)
+    {
+        var line = new StringBuilder();
+        var buffer = new byte[MaxStatusLine];
+        while (line.Length < MaxStatusLine)
+        {
+            var read = await stream.ReadAsync(buffer, ct);
+            if (read == 0)
+            {
+                break;
+            }
+
+            var end = Array.IndexOf(buffer, (byte)'\n', 0, read);
+            foreach (var c in Encoding.ASCII.GetString(buffer, 0, end < 0 ? read : end).Where(c => !char.IsControl(c)))
+            {
+                line.Append(c);
+            }
+
+            if (end >= 0)
+            {
+                return line.ToString().Trim();
+            }
+        }
+
+        return line.Length == 0 ? null : line.ToString(0, Math.Min(line.Length, MaxStatusLine)).Trim();
+    }
+
+    private async Task<Socket> Connect(string host, int port, int timeoutMs, CancellationToken ct)
+    {
         _logger.TestingConnectivity(host, port, timeoutMs);
 
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         IPAddress[] addresses;
         if (IPAddress.TryParse(host, out var literal))
         {
@@ -49,14 +140,15 @@ public sealed class TcpConnectivityChecker : IConnectivityChecker
             }
         }
 
-        var failure = await ConnectToAny(addresses, port, timeoutMs, ConnectSocket, ct);
+        Socket? connected = null;
+        var failure = await ConnectToAny(addresses, port, timeoutMs, async (endpoint, attempt) =>
+            connected = await ConnectSocket(endpoint, attempt), ct);
         if (failure is not null)
         {
             throw Unreachable(host, port, failure.Reason, failure.TimedOut ? timeoutMs : null);
         }
 
-        stopwatch.Stop();
-        _logger.JenkinsReachable(host, port, stopwatch.ElapsedMilliseconds);
+        return connected!;
     }
 
     /// <summary>Why no address answered; <see cref="TimedOut"/> when every attempt ran out of time.</summary>
@@ -97,10 +189,19 @@ public sealed class TcpConnectivityChecker : IConnectivityChecker
                 : new ConnectFailure($"timed out after {timeoutMs}ms", TimedOut: true);
     }
 
-    private static async Task ConnectSocket(IPEndPoint endpoint, CancellationToken ct)
+    private static async Task<Socket> ConnectSocket(IPEndPoint endpoint, CancellationToken ct)
     {
-        using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-        await socket.ConnectAsync(endpoint, ct);
+        var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(endpoint, ct);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     private InvalidOperationException Unreachable(string host, int port, string reason, int? timedOutAfterMs = null)

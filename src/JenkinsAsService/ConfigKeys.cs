@@ -74,6 +74,7 @@ internal static class ConfigKeys
         internal const string Method = "Method";
         internal const string Tunnel = "Tunnel";
         internal const string Direct = "Direct";
+        internal const string DirectProbe = "DirectProbe";
         internal const string InstanceIdentity = "InstanceIdentity";
         internal const string JnlpUrl = "JnlpUrl";
         internal const string WebSocketHeaders = "WebSocketHeaders";
@@ -82,6 +83,7 @@ internal static class ConfigKeys
         internal const string MethodPath = Name + ":" + Method;
         internal const string TunnelPath = Name + ":" + Tunnel;
         internal const string DirectPath = Name + ":" + Direct;
+        internal const string DirectProbePath = Name + ":" + DirectProbe;
         internal const string InstanceIdentityPath = Name + ":" + InstanceIdentity;
         internal const string JnlpUrlPath = Name + ":" + JnlpUrl;
         internal const string WebSocketHeadersPath = Name + ":" + WebSocketHeaders;

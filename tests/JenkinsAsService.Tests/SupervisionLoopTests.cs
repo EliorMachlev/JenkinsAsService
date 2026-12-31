@@ -1222,9 +1222,9 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, "proxy.corp", 3128)]
-    [InlineData(false, "agents.corp", 50000)]
-    public async Task ADirectEndpointIsProbedThroughTheProxyTheAgentIsGiven(bool forAgent, string host, int port)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADirectEndpointIsProbedThroughTheProxyTheAgentIsGiven(bool forAgent)
     {
         var worker = CreateWorker(maxRetries: 0, configure: s =>
         {
@@ -1238,12 +1238,229 @@ public sealed class SupervisionLoopTests : IDisposable
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
 
-        await _connectivity.Received().Check(host, port, Arg.Any<int>(), Arg.Any<CancellationToken>());
-        if (forAgent)
+        await _connectivity.Received(forAgent ? 0 : 1)
+            .Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _connectivity.Received(forAgent ? 1 : 0).CheckThroughProxy("proxy.corp", 3128, null, "agents.corp", 50000,
+            Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+
+        await StopQuietly(worker);
+    }
+
+    private static void UseDirect(ServiceSettings s, DirectProbe probe)
+    {
+        s.Inbound.Direct = "agents.corp:50000";
+        s.Inbound.InstanceIdentity = AgentConnectionOptionsTests.RsaIdentity();
+        s.Inbound.DirectProbe = probe;
+    }
+
+    [Theory]
+    [InlineData(DirectProbe.NativeThenAgent, "did not pass the check: endpoint down")]
+    [InlineData(DirectProbe.Native, "Jenkins unreachable")]
+    public async Task AFailedDirectProbeHoldsTheAgentBackOnlyWhenNative(DirectProbe probe, string expected)
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, probe));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => logger.Messages.Count(m => m.Contains(expected, StringComparison.Ordinal))
+            >= (probe == DirectProbe.Native ? 2 : 1));
+        if (probe == DirectProbe.NativeThenAgent)
         {
-            await _connectivity.DidNotReceive().Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await WaitUntil(() => _launcher.StartCount == 1);
         }
 
+        _launcher.StartCount.Should().Be(probe == DirectProbe.Native ? 0 : 1);
+        await StopQuietly(worker);
+    }
+
+    [Theory]
+    [InlineData(DirectProbe.Native)]
+    [InlineData(DirectProbe.NativeThenAgent)]
+    [InlineData(DirectProbe.NativeThenJvm)]
+    public async Task ARouteTheServiceCannotTellDoesNotHoldTheAgentBack(DirectProbe probe)
+    {
+        var asksJvm = probe == DirectProbe.NativeThenJvm;
+        _launcher.OutputFor = psi => psi.ArgumentList.Contains(AgentProbe.ProbeAgentName)
+            ? ["INFO: Remote identity confirmed: 5f:a4"]
+            : [];
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s =>
+        {
+            UseDirect(s, probe);
+            s.Jvm.Arguments = ["-Djava.net.useSystemProxies=true"];
+        });
+        worker.MachineProxy = () => null;
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == (asksJvm ? 2 : 1));
+
+        logger.Messages.Should().Contain(m => m.Contains(asksJvm ? "Checking again with the agent's Java" : "was not checked",
+            StringComparison.Ordinal));
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task TheJvmProbeGetsNonAsciiCredentialsInTheAgentsCharset()
+    {
+        var own = Path.Join(_dataDir, "own.args");
+        await File.WriteAllLinesAsync(own, ["-proxyCredentials", "u:caf\u00e9"], System.Text.Encoding.Latin1, TestContext.Current.CancellationToken);
+        byte[]? given = null;
+        _launcher.OutputFor = psi =>
+        {
+            if (!psi.ArgumentList.Contains(AgentProbe.ProbeAgentName))
+            {
+                return [];
+            }
+
+            given = File.ReadAllBytes(Path.Join(_dataDir, AgentSecretFile.ProbeCredentialsFileName));
+            return ["INFO: Remote identity confirmed: 5f:a4"];
+        };
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            UseDirect(s, DirectProbe.Jvm);
+            s.Jvm.Encoding = "ISO-8859-1";
+            s.Remoting.Arguments = ["@" + own];
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        given.Should().Equal(System.Text.Encoding.Latin1.GetBytes("-proxyCredentials\nu:caf\u00e9"));
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task TheJvmProbeRunsBeforeTheAgent()
+    {
+        var probe = ExitedProcess(); // shows nothing: a warning, and the agent starts
+        _launcher.Enqueue(probe, new FakeAgentProcess());
+        var worker = CreateWorker(maxRetries: 0, configure: s => UseDirect(s, DirectProbe.Jvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        probe.WasDisposed.Should().BeTrue();
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await _connectivity.DidNotReceive().Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public void TheDirectProbeIsNativeThenJvmByDefault() =>
+        new InboundSettings().DirectProbe.Should().Be(DirectProbe.NativeThenJvm);
+
+    [Fact]
+    public async Task NativeThenJvmStartsTheAgentAtOnceWhenTheNativeCheckPasses()
+    {
+        var worker = CreateWorker(maxRetries: 0, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task NativeThenJvmAsksTheAgentsJavaWhenTheNativeCheckFails()
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        _launcher.Enqueue(ExitedProcess(), new FakeAgentProcess()); // the probe shows nothing: a warning
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        logger.Messages.Should().Contain(m => m.Contains("endpoint down. Checking again with the agent's Java", StringComparison.Ordinal));
+        logger.Messages.Should().Contain(m => m.Contains("gave no result", StringComparison.Ordinal));
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task NativeThenJvmStartsTheAgentWhenItsJavaConnects()
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        _launcher.OutputFor = psi => psi.ArgumentList.Contains(AgentProbe.ProbeAgentName)
+            ? ["INFO: Remote identity confirmed: 5f:a4"]
+            : [];
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        logger.Messages.Should().NotContain(m => m.Contains("gave no result", StringComparison.Ordinal));
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task TheJvmProbeGetsProxyCredentialsThatAreOnlyInAnArgumentFile()
+    {
+        var own = Path.Join(_dataDir, "own.args");
+        await File.WriteAllLinesAsync(own, ["-name", "node", "-proxyCredentials", "u:PLANTED"], TestContext.Current.CancellationToken);
+        var probeFile = Path.Join(_dataDir, AgentSecretFile.ProbeCredentialsFileName);
+        string[]? given = null;
+        ProcessStartInfo? probe = null;
+        _launcher.OutputFor = psi =>
+        {
+            if (!psi.ArgumentList.Contains(AgentProbe.ProbeAgentName))
+            {
+                return [];
+            }
+
+            probe = psi;
+            given = File.ReadAllLines(probeFile);
+            return ["INFO: Remote identity confirmed: 5f:a4"];
+        };
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            UseDirect(s, DirectProbe.Jvm);
+            s.Remoting.Arguments = ["@" + own];
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        given.Should().Equal("-proxyCredentials", "u:PLANTED");
+        probe!.ArgumentList.Should().Contain("@" + probeFile).And.NotContain(a => a.Contains("PLANTED", StringComparison.Ordinal));
+        File.Exists(probeFile).Should().BeFalse("it is needed only while the check runs");
+        _launcher.LastStartInfo!.ArgumentList.Should().Contain("@" + own);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task NativeThenJvmHoldsTheAgentBackWhenTheAgentsJavaCannotConnectEither()
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        _launcher.OutputFor = psi => psi.ArgumentList.Contains(AgentProbe.ProbeAgentName)
+            ? ["java.io.IOException: Failed to connect to agents.corp:50000", "Caused by: java.net.ConnectException: refused"]
+            : [];
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => logger.Messages.Count(m => m.Contains("Jenkins unreachable", StringComparison.Ordinal)) >= 2);
+
+        logger.Messages.Should().NotContain(m => m.Contains("Agent started", StringComparison.OrdinalIgnoreCase));
+        _launcher.LastStartInfo!.ArgumentList.Should().Contain(AgentProbe.ProbeAgentName);
         await StopQuietly(worker);
     }
 

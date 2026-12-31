@@ -382,6 +382,15 @@ internal static class AgentProxyJvmOptions
             .Any(entry => MatchesNonProxyEntry(host, entry));
     }
 
+    /// <summary>Whether the JVM's <c>nonProxyHosts</c> value <paramref name="entries"/> sends
+    /// <paramref name="host"/> (an IPv6 address without brackets) past the proxy.</summary>
+    internal static bool MatchesNonProxyHosts(string host, string entries)
+    {
+        var written = host.Contains(':', StringComparison.Ordinal) ? $"[{host}]" : host;
+        return entries.Split(NonProxySeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Any(entry => MatchesNonProxyEntry(written, entry));
+    }
+
     private static bool MatchesNonProxyEntry(string host, string entry)
     {
         var leading = entry.StartsWith(Wildcard);

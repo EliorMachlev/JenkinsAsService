@@ -1,5 +1,6 @@
 // Copyright (c) 2024 All rights reserved
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -18,7 +19,7 @@ public sealed class AgentCommandLineTests : IDisposable
     public void Dispose() => _dataDir.Dispose();
 
     private AgentCommandLine Create(bool viaFile, string? noProxyHost = null, bool sanitize = false,
-        Action<ServiceSettings>? configure = null)
+        Action<ServiceSettings>? configure = null, ILogger? logger = null)
     {
         var settings = new ServiceSettings();
         settings.Environment.Sanitize = sanitize;
@@ -38,7 +39,7 @@ public sealed class AgentCommandLineTests : IDisposable
             new AgentRemotingOptions.CustomOverrides(null, null, null, false), NullLogger.Instance);
         var inputs = new AgentLaunchInputs(dataDir, agentDir, workDir, @"C:\jdk\bin\java.exe", 21, "node-1", folders,
             [], [], null, null, null, AgentEndpoint.Url, ConnectionMethod.Auto, new AgentJvmPlan([], false, [], noProxyHost));
-        return new AgentCommandLine(settings, inputs, secrets, NullLogger.Instance);
+        return new AgentCommandLine(settings, inputs, secrets, logger ?? NullLogger.Instance);
     }
 
     [Fact]
@@ -159,6 +160,34 @@ public sealed class AgentCommandLineTests : IDisposable
         psi.Environment.Where(e => e.Key.Equals(AgentProxyJvmOptions.NoProxyVariable, StringComparison.OrdinalIgnoreCase))
             .Should().ContainSingle().Which.Value!.Split(',', '|').Select(e => e.Trim())
             .Should().Contain("Jenkins.example", "an inherited value may already name the host anywhere in its list");
+    }
+
+    [Fact]
+    public void TheAgentIsLaunchedWithAPortInItsProxyVariable()
+    {
+        var environment = new Dictionary<string, string?> { [AgentProxyPorts.HttpProxyVariable] = "https://proxy.corp" };
+
+        Create(viaFile: true).ApplyEnvironment(environment);
+
+        environment[AgentProxyPorts.HttpProxyVariable].Should().Be("https://proxy.corp:443");
+    }
+
+    [Fact]
+    public void AReplacedProxyPortIsWarnedAboutOnceWithoutTheCredentials()
+    {
+        var logger = new CapturingLogger<AgentCommandLine>();
+        var commandLine = Create(viaFile: true, logger: logger);
+
+        for (var launch = 0; launch < 2; launch++)
+        {
+            commandLine.ApplyEnvironment(new Dictionary<string, string?>
+            {
+                [AgentProxyPorts.HttpProxyVariable] = "http://bob:pw@proxy.corp:70000",
+            });
+        }
+
+        logger.Entries.Should().Equal((LogLevel.Warning,
+            "The http_proxy variable has the port 70000, which is not from 1 to 65535, so the agent is given 80"));
     }
 
     [Fact]

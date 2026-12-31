@@ -40,10 +40,15 @@ internal static class AgentSecretFile
     /// </summary>
     internal const string CertificateArgsFileName = ".agent-cert.args";
 
+    /// <summary>The remoting argument file holding the <c>-proxyCredentials</c> of the <c>Inbound:Direct</c> check
+    /// (#191), when the agent takes them from an <c>@file</c> of its own. Deleted once the check is over.</summary>
+    internal const string ProbeCredentialsFileName = ".agent-probe.args";
+
     /// <summary>Every file the service writes next to the data folder for one agent launch, for the clean-up at
     /// start and stop (a crash or power loss skips the delete at stop).</summary>
     internal static readonly string[] LaunchFileNames =
-        [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName];
+        [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName,
+            ProbeCredentialsFileName];
 
     /// <summary>The launch file <paramref name="path"/> names in <paramref name="directory"/>, or null. A configured
     /// input that is one would be deleted (or overwritten) by the clean-up around each launch.</summary>
@@ -76,12 +81,16 @@ internal static class AgentSecretFile
     /// cannot be created that way is not written at all, so the agent is never launched with an unrestricted one.
     /// </para>
     /// </summary>
+    /// <param name="directory">Where to write it.</param>
+    /// <param name="fileName">Its name.</param>
+    /// <param name="secret">What to write.</param>
+    /// <param name="encoding">The charset to write it in, UTF-8 when null.</param>
     /// <exception cref="InvalidOperationException">The restricted file could not be created; nothing is left behind.</exception>
-    internal static string Write(string directory, string fileName, string secret)
+    internal static string Write(string directory, string fileName, string secret, Encoding? encoding = null)
     {
         var path = Path.Join(directory, fileName);
-        // UTF-8 without BOM: a BOM would be read by the agent as part of the secret and break the handshake.
-        var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(secret);
+        // Without a BOM (GetBytes never adds one): it would be read by the agent as part of the secret and break the handshake.
+        var bytes = (encoding ?? Encoding.UTF8).GetBytes(secret);
 
         var created = false;
         try
