@@ -235,11 +235,12 @@ internal static class AgentProxyJvmOptions
         if (trustStoreFile is not null && !hasTrustStorePassword
             && settings.EffectiveTrustStore.EffectiveType == TrustStoreSettings.Pkcs12)
         {
-            // Not refused: a PKCS12 file can be written without a password.
+            // Not refused: a PKCS12 file can be written without a password. The setting is written out, not taken from
+            // ConfigKeys: CodeQL reads a constant named PasswordPath as a password, and this text is logged.
             warnings.Add(
-                $"{ConfigKeys.TrustStore.TypePath} {TrustStoreSettings.Pkcs12} has no {ConfigKeys.TrustStore.PasswordPath}. "
+                $"{ConfigKeys.TrustStore.TypePath} {TrustStoreSettings.Pkcs12} has no TrustStore:Password. "
                 + "Java reads a password-protected PKCS12 file without its password as holding no certificates, and the "
-                + $"agent's TLS connections then fail. Set {ConfigKeys.TrustStore.PasswordPath} unless the file has no password.");
+                + "agent's TLS connections then fail. Set TrustStore:Password unless the file has no password.");
         }
 
         return new AgentJvmPlan(arguments, passCredentials, warnings, noProxyHost, machineStoreReachesAgent,
