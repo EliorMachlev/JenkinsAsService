@@ -224,7 +224,8 @@ internal static class ServiceSettingsValidator
             : null;
 
     /// <summary>
-    /// <c>TrustStore</c> (#189): a known type, and a file for a file type. The file itself is opened by the JVM.
+    /// <c>TrustStore</c> (#189): a known type, a file for a file type, a password only for a type that
+    /// takes one. The file itself is checked by the worker (<see cref="TrustStoreRules.CheckFile"/>).
     /// </summary>
     internal static void ValidateTrustStore(TrustStoreSettings trustStore)
     {
@@ -256,9 +257,15 @@ internal static class ServiceSettingsValidator
             return $"'{ConfigKeys.TrustStore.TypePath}' {trustStore.EffectiveType} reads a file: set '{ConfigKeys.TrustStore.PathPath}'.";
         }
 
-        return !trustStore.IsFile && !string.IsNullOrWhiteSpace(trustStore.Path)
-            ? $"'{ConfigKeys.TrustStore.PathPath}' is only read with a file '{ConfigKeys.TrustStore.TypePath}' " +
-              $"({string.Join(", ", TrustStoreSettings.FileTypes)}): clear it or change the type."
+        if (!trustStore.IsFile && !string.IsNullOrWhiteSpace(trustStore.Path))
+        {
+            return $"'{ConfigKeys.TrustStore.PathPath}' is only read with a file '{ConfigKeys.TrustStore.TypePath}' " +
+                   $"({string.Join(", ", TrustStoreSettings.FileTypes)}): clear it or change the type.";
+        }
+
+        return !trustStore.TakesPassword && !string.IsNullOrWhiteSpace(trustStore.Password)
+            ? $"'{ConfigKeys.TrustStore.PasswordPath}' is only read with a file '{ConfigKeys.TrustStore.TypePath}' " +
+              $"({string.Join(", ", TrustStoreSettings.FileTypes)}) or {TrustStoreSettings.Pkcs11}: clear it or change the type."
             : null;
     }
 
@@ -360,6 +367,7 @@ internal static class ServiceSettingsValidator
                  {
                      (ConfigKeys.Remoting.LoggingConfigPath, settings.Remoting.LoggingConfig),
                      (ConfigKeys.CaCertificate, settings.CaCertificate),
+                     (ConfigKeys.TrustStore.PathPath, settings.TrustStore.Path),
                  })
         {
             var path = AgentDirectories.Resolve(dataDir, value);

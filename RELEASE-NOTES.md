@@ -35,6 +35,12 @@ left out.
   proxy. An `http.proxyPort` or `https.proxyPort` in `Jvm:Arguments` that is negative or above 65535 becomes 80 or
   443 too. The log has a warning for each port that is replaced. One in an `@file` or a Java option variable is not
   changed, and still fails.
+- **New `TrustStore:Password` (#231)**: the password of a `PKCS12`, `JKS` or other trust-store file (or a `PKCS11`
+  PIN), protected like the agent secret and given to Java in an access-restricted file, never on the command line.
+  Set it with `update-secret --merge --trust-store-password-env VAR`. It needs Java 9 or later. Java reads a
+  protected `PKCS12` file without its password as empty, with no error, so the log now warns when a `PKCS12` store has no password.
+- **A `TrustStore:Path` file that is missing or cannot be read now stops the service from starting.** Before, Java
+  silently trusted its own `cacerts` instead. Check the path before upgrading.
 
 ## 1.16.1
 

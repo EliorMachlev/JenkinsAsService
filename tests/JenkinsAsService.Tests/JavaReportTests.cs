@@ -69,6 +69,15 @@ public sealed class JavaReportTests : IDisposable
     }
 
     [Fact]
+    public async Task ASecretThatEndsInASpaceIsRedactedAtTheEndOfALine()
+    {
+        await JavaReport.RunAsync(new Java([], ["    my.name = PLANTED "]), Agent(),
+            _file, _folder, [Planted + " "], _logger, TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Report.Should().Equal("    my.name = *****");
+    }
+
+    [Fact]
     public void ItRunsWithTheAgentsJvmOptionsAndEnvironmentAndNothingAfterJar()
     {
         var agent = Agent("-Xmx1g", "--add-opens", "java.base/java.lang=ALL-UNNAMED");

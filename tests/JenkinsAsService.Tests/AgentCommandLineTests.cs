@@ -121,12 +121,14 @@ public sealed class AgentCommandLineTests : IDisposable
         settings.Proxy.Password = "env:" + SecretStoreNames.ProxyPasswordEnvironmentVariable;
         settings.HttpAuth.Password = "env:" + SecretStoreNames.HttpPasswordEnvironmentVariable;
         settings.Inbound.WebSocketHeaders = "env:" + SecretStoreNames.WebSocketHeadersEnvironmentVariable;
+        settings.TrustStore.Password = "env:" + SecretStoreNames.TrustStorePasswordEnvironmentVariable;
         var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             [SecretStoreNames.EnvironmentVariable.ToLowerInvariant()] = "a",
             [SecretStoreNames.ProxyPasswordEnvironmentVariable] = "b",
             [SecretStoreNames.HttpPasswordEnvironmentVariable] = "c",
             [SecretStoreNames.WebSocketHeadersEnvironmentVariable] = "d",
+            [SecretStoreNames.TrustStorePasswordEnvironmentVariable] = "e",
             ["PATH"] = "x",
         };
 

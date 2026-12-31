@@ -27,8 +27,8 @@ internal sealed record AgentLaunchInputs(
 
 /// <summary>
 /// Builds the java.exe command line and environment for one agent launch (#166 D11), and writes the launch files
-/// it references: the secret, CA certificate, WebSocket header, HTTP credential and proxy credential argument
-/// files (<see cref="AgentSecretFile"/>, ACL-restricted, deleted by the worker at start, stop and exit). Secrets
+/// it references: the secret, CA certificate, WebSocket header, HTTP credential, proxy credential and trust store
+/// password argument files (<see cref="AgentSecretFile"/>, ACL-restricted, deleted by the worker at start, stop and exit). Secrets
 /// reach the agent only through those files unless <c>Inbound:SecretViaFile</c> is off, and the logged command line is
 /// redacted.
 /// </summary>
@@ -155,6 +155,12 @@ internal sealed class AgentCommandLine
         if (_inputs.JvmPlan.PassProxyCredentials)
         {
             psi.ArgumentList.Add(ResolveProxyCredentialsArgument());
+        }
+
+        if (_inputs.JvmPlan.PassTrustStorePassword)
+        {
+            psi.ArgumentList.Add(WriteLaunchFile(AgentSecretFile.TrustStoreArgsFileName,
+                AgentProxyJvmOptions.TrustStorePasswordArgumentFile(_secrets.TrustStorePassword)));
         }
 
         var jvm = BuildJvmOptions(_inputs.UserJvmArguments);

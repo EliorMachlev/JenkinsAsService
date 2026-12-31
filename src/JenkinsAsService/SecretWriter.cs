@@ -1038,6 +1038,9 @@ public sealed record ConfigMergeFields
 
     /// <summary><c>TrustStore:Path</c>: the KeyStore file of a file-based type.</summary>
     public string? TrustStorePath { get; init; }
+
+    /// <summary>PLAINTEXT. Protected like <see cref="ProxyPassword"/>.</summary>
+    public string? TrustStorePassword { get; init; }
     public bool? UseConnectionProxy { get; init; }
     public bool? PassProxyCredentials { get; init; }
 
@@ -1049,7 +1052,9 @@ public sealed record ConfigMergeFields
             .Append(", ").Append(nameof(WebSocketHeaders)).Append(" = ")
             .Append(WebSocketHeaders is null ? "null" : SecretRedactor.Replacement)
             .Append(", ").Append(nameof(HttpPassword)).Append(" = ")
-            .Append(HttpPassword is null ? "null" : SecretRedactor.Replacement);
+            .Append(HttpPassword is null ? "null" : SecretRedactor.Replacement)
+            .Append(", ").Append(nameof(TrustStorePassword)).Append(" = ")
+            .Append(TrustStorePassword is null ? "null" : SecretRedactor.Replacement);
         return true;
     }
 

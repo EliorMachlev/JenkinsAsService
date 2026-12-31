@@ -187,6 +187,8 @@ All settings live in the `Jenkins` section of `appsettings.json`, grouped into t
 | `Remoting:Arguments` | No | *(empty)* | Extra `java.exe` args (supports quoted values and escaped quotes) |
 | `Folders:Data` | No | `%ProgramData%\JenkinsAsService` | Writable root for runtime data, separate from the read-only install folder: logs + secret at the root, cached `agent.jar` under `agent\`, Jenkins `-workDir` under `work\`. Must be a full path (env vars expanded); a relative one is refused |
 | `TrustStore:Type` | No | `Windows-ROOT-Auto` | The agent JVM's trust store: a KeyStore type (`Windows-ROOT-Auto` = the computer store `Windows-ROOT-LOCALMACHINE` on Java 17.0.17, 21.0.9, 24 or later, falling back to the service identity's `Windows-ROOT` on a trust failure, else `Windows-ROOT`; `Windows-MY`, `PKCS12`, ...) or `Off` for the JVM's own `cacerts`; `Off` when unset and `CaCertificate` is set. A version 1 `true` becomes `Windows-ROOT` |
+| `TrustStore:Path` | No | *(empty)* | The KeyStore file of a file type (`PKCS12`, `JKS`, ...); the service does not start when it is missing or unreadable |
+| `TrustStore:Password` | No | *(empty)* | Its password (or a `PKCS11` PIN), protected like the agent secret; a protected `PKCS12` file reads as empty without it |
 | `Proxy:ForAgent` | No | `false` (fresh install `true`) | Agent JVM gets proxy flags derived from `Proxy:Url` / `Proxy:Bypass` |
 | `Proxy:PassCredentials` | No | `false` | Opt-in: also hand the proxy credentials to the agent JVM (off the process table, but a JVM system property) |
 | `Environment:Sanitize` | No | `true` | Launch the agent with a deny-by-default environment (curated allow-list only) |

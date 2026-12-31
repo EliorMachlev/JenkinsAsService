@@ -134,6 +134,7 @@ internal static class SecretPurger
         SecretStoreNames.ProxyPasswordEnvironmentVariable, SecretStoreNames.ProxyPasswordCredentialTarget,
         SecretStoreNames.WebSocketHeadersEnvironmentVariable, SecretStoreNames.WebSocketHeadersCredentialTarget,
         SecretStoreNames.HttpPasswordEnvironmentVariable, SecretStoreNames.HttpPasswordCredentialTarget,
+        SecretStoreNames.TrustStorePasswordEnvironmentVariable, SecretStoreNames.TrustStorePasswordCredentialTarget,
     };
 
     private static bool IsDefaultName(string name) => DefaultNames.Contains(name);
