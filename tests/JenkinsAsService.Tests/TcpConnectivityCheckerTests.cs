@@ -158,11 +158,11 @@ public class TcpConnectivityCheckerTests
     }
 
     [Fact]
-    public async Task AnIPv6EndpointIsBracketedAndNoCredentialsAreSentWithoutAny()
+    public async Task AnIPv6EndpointHasNoBracketsAsInRemotingAndNoCredentialsAreSentWithoutAny()
     {
         var (_, request) = await AskProxy("HTTP/1.1 200 OK\r\n\r\n", host: "2001:db8::1");
 
-        request.Should().Be("CONNECT [2001:db8::1]:50000 HTTP/1.1\r\nHost: [2001:db8::1]\r\n\r\n");
+        request.Should().Be("CONNECT 2001:db8::1:50000 HTTP/1.1\r\nHost: 2001:db8::1\r\n\r\n");
     }
 
     [Theory]

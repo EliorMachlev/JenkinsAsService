@@ -44,17 +44,17 @@ internal static class AgentProbe
             AgentRemotingOptions.NoReconnectOption,
         ];
 
-        // Credentials given in Remoting:Arguments decide whether the proxy lets the agent through.
-        var own = arguments.FindIndex(a => a == AgentProxyJvmOptions.ProxyCredentialsAgentOption
+        // Credentials given in Remoting:Arguments decide whether the proxy lets the agent through; it uses the last.
+        var own = arguments.FindLastIndex(a => a == AgentProxyJvmOptions.ProxyCredentialsAgentOption
             || a.StartsWith(AgentProxyJvmOptions.ProxyCredentialsAgentOption + "=", StringComparison.Ordinal));
-        if (own >= 0)
+        if (credentialsFile is not null)
+        {
+            probe.Add("@" + credentialsFile);
+        }
+        else if (own >= 0)
         {
             probe.AddRange(arguments.Skip(own)
                 .Take(arguments[own] == AgentProxyJvmOptions.ProxyCredentialsAgentOption ? 2 : 1));
-        }
-        else if (credentialsFile is not null)
-        {
-            probe.Add("@" + credentialsFile);
         }
 
         return JavaReport.StartInfo(agent, probe);

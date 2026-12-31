@@ -111,6 +111,22 @@ public class AgentProbeTests
         probe.ArgumentList.Should().EndWith("@probe.args").And.NotContain("@own.args");
     }
 
+    [Theory]
+    [InlineData(null, "-proxyCredentials=last:pw")]
+    [InlineData("probe.args", "@probe.args")] // from an @file after them, so the agent uses those
+    public void TheProbeGetsTheCredentialsTheAgentUses(string? credentialsFile, string expected)
+    {
+        var agent = new ProcessStartInfo("java.exe");
+        foreach (var argument in (string[])["-jar", "agent.jar", "-proxyCredentials", "first:pw", "-proxyCredentials=last:pw"])
+        {
+            agent.ArgumentList.Add(argument);
+        }
+
+        var probe = AgentProbe.StartInfo(agent, new InboundSettings { Direct = Direct, InstanceIdentity = "KEY" }, "cache", credentialsFile);
+
+        probe.ArgumentList.Should().EndWith(expected).And.NotContain("first:pw");
+    }
+
     // Prints its lines; exits only when given an exit code, else runs until killed.
     private sealed class Java(string[] errors, int? exitCode = null) : IAgentProcessLauncher
     {

@@ -69,14 +69,14 @@ public sealed class TcpConnectivityChecker : IConnectivityChecker
         _logger.ProxyConnects(proxyHost, proxyPort, host, port);
     }
 
-    // The request remoting sends (JnlpAgentEndpoint.open), so the proxy judges both alike.
+    // The request remoting sends (JnlpAgentEndpoint.open), so the proxy judges both alike:
+    // an IPv6 address goes without brackets.
     private static byte[] ConnectRequest(string host, int port, string? credentials)
     {
-        var name = host.Contains(':', StringComparison.Ordinal) ? $"[{host}]" : host;
         var authorization = credentials is null
             ? ""
             : $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes(credentials))}\r\n";
-        return Encoding.UTF8.GetBytes($"CONNECT {name}:{port} HTTP/1.1\r\nHost: {name}\r\n{authorization}\r\n");
+        return Encoding.UTF8.GetBytes($"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}\r\n{authorization}\r\n");
     }
 
     // As remoting: the second word is 200, nothing else will do.

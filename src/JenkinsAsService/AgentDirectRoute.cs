@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Net;
+using System.Text.RegularExpressions;
 
 namespace JenkinsAsService;
 
@@ -10,9 +11,18 @@ namespace JenkinsAsService;
 /// <see cref="ProxyHost"/>. A plain class on purpose: <see cref="ProxyCredentials"/> must not end up in a
 /// generated <c>ToString</c>.
 /// </summary>
-internal sealed class AgentDirectRoute
+internal sealed partial class AgentDirectRoute
 {
     private const int DefaultProxyPort = 80;
+    private const string HostSuffix = "Host";
+    private const string PortSuffix = "Port";
+
+    /// <summary>The JDK's own bypass entries.</summary>
+    private const string JdkNonProxyHosts = AgentProxyJvmOptions.LocalNonProxyHosts + "|0.0.0.0|[::0]";
+
+    /// <summary>The properties the JVM takes an HTTP proxy from, first one first: <c>http.proxyHost</c>, then the old
+    /// <c>proxyHost</c>.</summary>
+    private static readonly string[] HttpProxyPrefixes = ["http.proxy", "proxy"];
 
     /// <summary>The variable remoting takes a proxy from when the JVM gives it none.</summary>
     private const string HttpProxyVariable = "http_proxy";
@@ -39,7 +49,9 @@ internal sealed class AgentDirectRoute
     /// matches on every port, as the JVM's <c>nonProxyHosts</c> has none. Without
     /// one from the JVM it takes <c>http_proxy</c>, unless <c>no_proxy</c> exempts the host.
     /// </summary>
-    /// <param name="jvmArguments">The JVM options in order; the last of a repeated one wins, as in java.exe.</param>
+    /// <exception cref="InvalidOperationException"><c>http_proxy</c> would be used but has no port.</exception>
+    /// <param name="jvmArguments">The JVM options in order. Those in an <c>@file</c> or a Java option variable of
+    /// <paramref name="environment"/> are added (<see cref="JavaLauncherOptions"/>); the last of a repeated one wins.</param>
     /// <param name="remotingArguments"><c>Remoting:Arguments</c>, which may carry <c>-proxyCredentials</c>.</param>
     /// <param name="workDirectory">Where the agent runs: an <c>@file</c> argument may be relative to it.</param>
     /// <param name="environment">The agent's environment, as <see cref="AgentCommandLine.AgentEnvironment"/> gives it.</param>
@@ -51,7 +63,7 @@ internal sealed class AgentDirectRoute
         string workDirectory, IDictionary<string, string?> environment, string? passedCredentials, string host, int port, IWebProxy systemProxy)
     {
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var argument in jvmArguments)
+        foreach (var argument in JavaLauncherOptions.Effective(jvmArguments, environment, workDirectory))
         {
             if (AgentProxyJvmOptions.PropertyName(argument) is { } name)
             {
@@ -64,19 +76,20 @@ internal sealed class AgentDirectRoute
             ?? properties.GetValueOrDefault(AgentProxyJvmOptions.ProxyCredentialsName)
             ?? passedCredentials;
 
-        // Remoting applies the property to http_proxy too, so it is looked at with or without a proxy host.
-        if (AgentProxyJvmOptions.MatchesNonProxyHosts(host,
-            properties.GetValueOrDefault(AgentProxyJvmOptions.NonProxyHostsName, AgentProxyJvmOptions.LocalNonProxyHosts)))
+        // As the JDK's DefaultProxySelector: the bypass list is looked at only when a proxy host is set, never for the
+        // machine's proxy. A SOCKS host rules the machine's proxy out, and remoting then ignores it.
+        var bypass = properties.GetValueOrDefault(AgentProxyJvmOptions.NonProxyHostsName);
+        var prefix = Array.Find(HttpProxyPrefixes, p => IsSet(properties, p + HostSuffix));
+        if (prefix is not null)
         {
-            return Straight();
+            // The JVM adds its own entries to the list, unless that is set to nothing.
+            if (bypass is "" || !AgentProxyJvmOptions.MatchesNonProxyHosts(host, $"{bypass}|{JdkNonProxyHosts}"))
+            {
+                return new(properties[prefix + HostSuffix], ProxyPortOf(properties, prefix), credentials);
+            }
         }
-
-        if (properties.GetValueOrDefault(AgentProxyJvmOptions.HttpProxyHostName) is { Length: > 0 } proxyHost)
-        {
-            return new(proxyHost, ProxyPortOf(properties), credentials);
-        }
-
-        if (bool.TryParse(properties.GetValueOrDefault(AgentProxyJvmOptions.UseSystemProxiesName), out var system) && system)
+        else if (!IsSet(properties, AgentProxyJvmOptions.SocksProxyHostName)
+            && bool.TryParse(properties.GetValueOrDefault(AgentProxyJvmOptions.UseSystemProxiesName), out var system) && system)
         {
             var target = new UriBuilder(Uri.UriSchemeHttp, host, port).Uri;
             if (!systemProxy.IsBypassed(target) && systemProxy.GetProxy(target) is { } via && via != target
@@ -86,13 +99,35 @@ internal sealed class AgentDirectRoute
             }
         }
 
-        // Only a full URL, as java.net.URL needs; its user info is not used.
-        return Uri.TryCreate(environment.TryGetValue(HttpProxyVariable, out var value) ? value : null, UriKind.Absolute, out var variable)
-            && (variable.Scheme == Uri.UriSchemeHttp || variable.Scheme == Uri.UriSchemeHttps)
-            && !RemotingNoProxy.Exempts(NoProxyOf(environment), host)
-                ? new(variable.IdnHost, variable.Port, credentials)
-                : Straight();
+        // Remoting applies the property to http_proxy too.
+        return bypass is not null && AgentProxyJvmOptions.MatchesNonProxyHosts(host, bypass)
+            ? Straight()
+            : FromVariable(environment, host, credentials);
     }
+
+    // Only a full URL, as java.net.URL needs; its user info is not used.
+    private static AgentDirectRoute FromVariable(IDictionary<string, string?> environment, string host, string? credentials)
+    {
+        if (!Uri.TryCreate(environment.TryGetValue(HttpProxyVariable, out var value) ? value : null, UriKind.Absolute, out var proxy)
+            || (proxy.Scheme != Uri.UriSchemeHttp && proxy.Scheme != Uri.UriSchemeHttps)
+            || RemotingNoProxy.Exempts(NoProxyOf(environment), host))
+        {
+            return Straight();
+        }
+
+        // Remoting takes no default port: the agent fails with "port out of range:-1". Uri would say 80.
+        return WrittenPort().IsMatch(proxy.OriginalString)
+            ? new(proxy.IdnHost, proxy.Port, credentials)
+            : throw new InvalidOperationException(
+                $"the agent cannot use the proxy '{proxy.IdnHost}' of the {HttpProxyVariable} variable, which has no port; " +
+                "write it as http://HOST:PORT");
+    }
+
+    [GeneratedRegex(@"^[^:]+://[^/?#]*:[0-9]+(?:[/?#]|\s*$)", RegexOptions.CultureInvariant)]
+    private static partial Regex WrittenPort();
+
+    private static bool IsSet(Dictionary<string, string> properties, string name) =>
+        properties.GetValueOrDefault(name) is { Length: > 0 };
 
     private static string? NoProxyOf(IDictionary<string, string?> environment) =>
         environment.TryGetValue(AgentProxyJvmOptions.NoProxyVariableLower, out var lower) && lower is not null
@@ -101,20 +136,22 @@ internal sealed class AgentDirectRoute
 
     private static AgentDirectRoute Straight() => new(null, 0, null);
 
-    private static int ProxyPortOf(Dictionary<string, string> properties) =>
-        int.TryParse(properties.GetValueOrDefault(AgentProxyJvmOptions.HttpProxyPortName), NumberStyles.None,
-            CultureInfo.InvariantCulture, out var port) && port is > 0 and <= IPEndPoint.MaxPort
-            ? port
-            : DefaultProxyPort;
+    // The port that goes with the host, else the other property's, else 80: the JDK's order.
+    private static int ProxyPortOf(Dictionary<string, string> properties, string prefix) =>
+        HttpProxyPrefixes.OrderBy(p => p != prefix)
+            .Select(p => int.TryParse(properties.GetValueOrDefault(p + PortSuffix), NumberStyles.None,
+                CultureInfo.InvariantCulture, out var port) && port <= IPEndPoint.MaxPort ? port : 0)
+            .FirstOrDefault(port => port > 0, DefaultProxyPort);
 
     /// <summary>
-    /// The <c>-proxyCredentials</c> that <paramref name="remotingArguments"/> only gives inside an <c>@file</c>,
-    /// PLAINTEXT, or null: when there is none, or when the option itself is among the arguments.
+    /// The <c>-proxyCredentials</c> the agent uses, PLAINTEXT, when it comes from an <c>@file</c> in
+    /// <paramref name="remotingArguments"/>; null when there is none, or when the arguments themselves show it.
     /// </summary>
-    internal static string? CredentialsInAtFile(IReadOnlyList<string> remotingArguments, string workDirectory) =>
-        RemotingCredentials([.. remotingArguments]) is null
-            ? RemotingCredentials(ExpandAtFiles(remotingArguments, workDirectory))
-            : null;
+    internal static string? CredentialsInAtFile(IReadOnlyList<string> remotingArguments, string workDirectory)
+    {
+        var used = RemotingCredentials(ExpandAtFiles(remotingArguments, workDirectory));
+        return used == RemotingCredentials([.. remotingArguments]) ? null : used;
+    }
 
     /// <summary>
     /// The arguments as agent.jar's parser (args4j) sees them: one that starts with <c>@</c> stands for the lines of
@@ -145,23 +182,24 @@ internal sealed class AgentDirectRoute
         return expanded;
     }
 
-    /// <summary>The value of <c>-proxyCredentials</c> in <paramref name="arguments"/>, or null.</summary>
+    /// <summary>The value of the last <c>-proxyCredentials</c> in <paramref name="arguments"/>, the one agent.jar
+    /// uses, or null.</summary>
     private static string? RemotingCredentials(List<string> arguments)
     {
         const string joined = AgentProxyJvmOptions.ProxyCredentialsAgentOption + "=";
+        string? credentials = null;
         for (var i = 0; i < arguments.Count; i++)
         {
             if (arguments[i].StartsWith(joined, StringComparison.Ordinal))
             {
-                return arguments[i][joined.Length..];
+                credentials = arguments[i][joined.Length..];
             }
-
-            if (arguments[i] == AgentProxyJvmOptions.ProxyCredentialsAgentOption && i + 1 < arguments.Count)
+            else if (arguments[i] == AgentProxyJvmOptions.ProxyCredentialsAgentOption && i + 1 < arguments.Count)
             {
-                return arguments[i + 1];
+                credentials = arguments[++i];
             }
         }
 
-        return null;
+        return credentials;
     }
 }

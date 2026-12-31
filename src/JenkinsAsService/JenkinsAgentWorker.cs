@@ -863,11 +863,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private async Task ProbeDirect((string Host, int Port) alreadyProbed, CancellationToken ct)
     {
         var (host, port) = DirectTarget(_settings.Inbound.Direct);
-        var route = AgentDirectRoute.Resolve(_jvmPlan.Arguments.Concat(_userJvmArguments), _customArguments,
-            _workDir, _commandLine.AgentEnvironment(), _jvmPlan.PassProxyCredentials ? _secrets.ProxyCredentialPair : null, host, port,
-            HttpClient.DefaultProxy);
         try
         {
+            var route = AgentDirectRoute.Resolve(_jvmPlan.Arguments.Concat(_userJvmArguments), _customArguments,
+                _workDir, _commandLine.AgentEnvironment(), _jvmPlan.PassProxyCredentials ? _secrets.ProxyCredentialPair : null, host, port,
+                HttpClient.DefaultProxy);
             if (route.ProxyHost is { } proxyHost)
             {
                 await _connectivityChecker.CheckThroughProxy(proxyHost, route.ProxyPort, route.ProxyCredentials, host,
