@@ -40,10 +40,15 @@ internal static class AgentSecretFile
     /// </summary>
     internal const string CertificateArgsFileName = ".agent-cert.args";
 
+    /// <summary>The remoting argument file holding the <c>-proxyCredentials</c> of the <c>Inbound:Direct</c> check
+    /// (#191), when the agent takes them from an <c>@file</c> of its own. Deleted once the check is over.</summary>
+    internal const string ProbeCredentialsFileName = ".agent-probe.args";
+
     /// <summary>Every file the service writes next to the data folder for one agent launch, for the clean-up at
     /// start and stop (a crash or power loss skips the delete at stop).</summary>
     internal static readonly string[] LaunchFileNames =
-        [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName];
+        [FileName, ProxyCredentialsFileName, WebSocketHeadersFileName, HttpCredentialsFileName, CertificateArgsFileName,
+            ProbeCredentialsFileName];
 
     /// <summary>The launch file <paramref name="path"/> names in <paramref name="directory"/>, or null. A configured
     /// input that is one would be deleted (or overwritten) by the clean-up around each launch.</summary>

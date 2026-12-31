@@ -26,9 +26,11 @@ internal static class AgentProbe
     /// <summary>
     /// The probe's launch, from the <paramref name="agent"/>'s. Its secret, name and work directory are left out;
     /// <paramref name="jarCache"/> is the agent's own, since without a work directory remoting would create one in the
-    /// account's profile.
+    /// account's profile. <paramref name="credentialsFile"/> holds the proxy credentials when the agent's own
+    /// arguments do not show them; its <c>@file</c> is not passed on, as it may also hold a name or an address.
     /// </summary>
-    internal static ProcessStartInfo StartInfo(ProcessStartInfo agent, InboundSettings inbound, string jarCache)
+    internal static ProcessStartInfo StartInfo(ProcessStartInfo agent, InboundSettings inbound, string jarCache,
+        string? credentialsFile = null)
     {
         var arguments = agent.ArgumentList.SkipWhile(a => a != JavaReport.JarOption).ToList();
         List<string> probe =
@@ -49,6 +51,10 @@ internal static class AgentProbe
         {
             probe.AddRange(arguments.Skip(own)
                 .Take(arguments[own] == AgentProxyJvmOptions.ProxyCredentialsAgentOption ? 2 : 1));
+        }
+        else if (credentialsFile is not null)
+        {
+            probe.Add("@" + credentialsFile);
         }
 
         return JavaReport.StartInfo(agent, probe);

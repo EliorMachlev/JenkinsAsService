@@ -1350,6 +1350,42 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task TheJvmProbeGetsProxyCredentialsThatAreOnlyInAnArgumentFile()
+    {
+        var own = Path.Join(_dataDir, "own.args");
+        await File.WriteAllLinesAsync(own, ["-name", "node", "-proxyCredentials", "u:PLANTED"], TestContext.Current.CancellationToken);
+        var probeFile = Path.Join(_dataDir, AgentSecretFile.ProbeCredentialsFileName);
+        string[]? given = null;
+        ProcessStartInfo? probe = null;
+        _launcher.OutputFor = psi =>
+        {
+            if (!psi.ArgumentList.Contains(AgentProbe.ProbeAgentName))
+            {
+                return [];
+            }
+
+            probe = psi;
+            given = File.ReadAllLines(probeFile);
+            return ["INFO: Remote identity confirmed: 5f:a4"];
+        };
+        var worker = CreateWorker(maxRetries: 0, configure: s =>
+        {
+            UseDirect(s, DirectProbe.Jvm);
+            s.Remoting.Arguments = ["@" + own];
+        });
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        given.Should().Equal("-proxyCredentials", "u:PLANTED");
+        probe!.ArgumentList.Should().Contain("@" + probeFile).And.NotContain(a => a.Contains("PLANTED", StringComparison.Ordinal));
+        File.Exists(probeFile).Should().BeFalse("it is needed only while the check runs");
+        _launcher.LastStartInfo!.ArgumentList.Should().Contain("@" + own);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task NativeThenJvmHoldsTheAgentBackWhenTheAgentsJavaCannotConnectEither()
     {
         _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())

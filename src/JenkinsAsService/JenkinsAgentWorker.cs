@@ -915,8 +915,21 @@ public sealed class JenkinsAgentWorker : BackgroundService
         {
             var jarCache = _folders.JarCacheDir ?? Path.Join(_workDir,
                 AgentRemotingOptions.EffectiveInternalDir(_settings.Folders.Internal), AgentRemotingOptions.DefaultJarCacheFolderName);
-            await AgentProbe.RunAsync(_launcher, AgentProbe.StartInfo(psi, _settings.Inbound, jarCache),
-                _settings.Inbound.Direct.Trim(), _secretPatterns, _logger, AgentProbe.Timeout, ct);
+            // Never on the command line: the operator kept them in a file.
+            var credentialsFile = AgentDirectRoute.CredentialsInAtFile(_customArguments, _workDir) is { } credentials
+                ? AgentSecretFile.Write(_dataDir, AgentSecretFile.ProbeCredentialsFileName,
+                    $"{AgentProxyJvmOptions.ProxyCredentialsAgentOption}\n{credentials}")
+                : null;
+            try
+            {
+                await AgentProbe.RunAsync(_launcher, AgentProbe.StartInfo(psi, _settings.Inbound, jarCache, credentialsFile),
+                    _settings.Inbound.Direct.Trim(), _secretPatterns, _logger, AgentProbe.Timeout, ct);
+            }
+            finally
+            {
+                AgentSecretFile.Delete(credentialsFile);
+            }
+
             ct.ThrowIfCancellationRequested();
         }
 

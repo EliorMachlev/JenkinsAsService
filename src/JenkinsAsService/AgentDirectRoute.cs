@@ -108,6 +108,15 @@ internal sealed class AgentDirectRoute
             : DefaultProxyPort;
 
     /// <summary>
+    /// The <c>-proxyCredentials</c> that <paramref name="remotingArguments"/> only gives inside an <c>@file</c>,
+    /// PLAINTEXT, or null: when there is none, or when the option itself is among the arguments.
+    /// </summary>
+    internal static string? CredentialsInAtFile(IReadOnlyList<string> remotingArguments, string workDirectory) =>
+        RemotingCredentials([.. remotingArguments]) is null
+            ? RemotingCredentials(ExpandAtFiles(remotingArguments, workDirectory))
+            : null;
+
+    /// <summary>
     /// The arguments as agent.jar's parser (args4j) sees them: one that starts with <c>@</c> stands for the lines of
     /// that file. One that cannot be read is left out; agent.jar refuses to start with it and names it.
     /// </summary>

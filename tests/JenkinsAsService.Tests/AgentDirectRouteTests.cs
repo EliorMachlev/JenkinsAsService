@@ -103,6 +103,15 @@ public class AgentDirectRouteTests
         }
     }
 
+    [Theory]
+    [InlineData("-proxyCredentials", "u:p")]
+    [InlineData("-proxyCredentials=u:p", null)]
+    [InlineData("-proxyCredentials", "@missing.args")]
+    [InlineData("@missing.args", null)]
+    public void OnlyCredentialsInsideAnArgumentFileNeedPassingOn(string first, string? second) =>
+        AgentDirectRoute.CredentialsInAtFile(second is null ? [first] : [first, second], Path.GetTempPath())
+            .Should().BeNull();
+
     [Fact]
     public void AnArgumentFileThatCannotBeReadIsNotSentAsCredentials() =>
         Resolve(Proxied, ["-proxyCredentials", "@missing.args"], workDirectory: Path.GetTempPath())
