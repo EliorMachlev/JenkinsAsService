@@ -316,6 +316,10 @@ internal static partial class LogMessages
         $"Agent JVM: the controller host {{Host}} bypasses the proxy, so it is added to the agent's {AgentProxyJvmOptions.NoProxyVariable}")]
     internal static partial void ControllerBypassesProxy(this ILogger logger, string host);
 
+    [LoggerMessage(LogLevel.Warning,
+        $"{ConfigKeys.Jvm.ArgumentsPath}: {{Property}}={{Value}} is not a port, so the agent is given {{Port}}")]
+    internal static partial void ProxyPortReplaced(this ILogger logger, string property, string value, int port);
+
     [LoggerMessage(LogLevel.Information, "Java: {Java}")]
     internal static partial void JavaFound(this ILogger logger, string java);
 

@@ -501,7 +501,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ? DataPaths.ComputeWorkDirectory(_dataDir)
             : DataPaths.ResolveWorkDirectory(_dataDir);
         _logger.DataDirectories(_dataDir, _agentDir, _workDir);
-        _userJvmArguments = AgentArgumentParser.Parse(_settings.Jvm.Arguments);
+        _userJvmArguments = AgentProxyPorts.Complete(AgentArgumentParser.Parse(_settings.Jvm.Arguments),
+            _logger.ProxyPortReplaced);
         _customArguments = AgentArgumentParser.Parse(_settings.Remoting.Arguments);
         _customOverrides = AgentRemotingOptions.OverridesIn(_customArguments);
         // Before the agent folders: one under work\ (TempDirectory = work/temp) would otherwise re-create the

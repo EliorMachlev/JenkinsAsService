@@ -353,16 +353,52 @@ public class AgentDirectRouteTests
         Resolve([], environment: Env(value)).ProxyHost.Should().BeNull();
 
     [Theory]
-    [InlineData("http://env.corp")]
-    [InlineData("https://env.corp/")]
-    [InlineData("http://u:pw@env.corp")]
-    [InlineData("http://[fd00::1]")]
-    public void AVariableWithoutAPortFailsAsInTheAgent(string value)
+    [InlineData("http://env.corp", "http://env.corp:80", 80)]
+    [InlineData("https://env.corp/", "https://env.corp:443/", 443)]
+    [InlineData("HTTPS://env.corp:", "HTTPS://env.corp:443", 443)]
+    [InlineData("http://u:pw@env.corp", "http://u:pw@env.corp:80", 80)]
+    [InlineData("http://[fd00::1]", "http://[fd00::1]:80", 80)]
+    [InlineData("http://env.corp:-5/x", "http://env.corp:80/x", 80)]
+    [InlineData("https://env.corp:-3128", "https://env.corp:443", 443)]
+    [InlineData("https://env.corp:3128", "https://env.corp:3128", 3128)]
+    public void TheAgentGetsAPortInTheVariable(string value, string given, int port)
     {
-        var resolve = () => Resolve([], environment: Env(value));
+        var environment = Env(value);
+        AgentProxyPorts.Complete(environment);
 
-        resolve.Should().Throw<InvalidOperationException>().WithMessage("*has no port*").Which.Message.Should().NotContain("pw");
-        Resolve([], environment: Env(value, "agents.corp")).ProxyHost.Should().BeNull("no_proxy exempts the host");
+        environment["http_proxy"].Should().Be(given);
+        Resolve([], environment: environment).ProxyPort.Should().Be(port);
+        Resolve([], environment: Env(given, "agents.corp")).ProxyHost.Should().BeNull("no_proxy exempts the host");
+    }
+
+    [Theory]
+    [InlineData("env.corp")]
+    [InlineData("socks://env.corp")]
+    [InlineData("http://")]
+    [InlineData("")]
+    public void AVariableRemotingCannotUseIsLeftAlone(string value)
+    {
+        var environment = Env(value);
+        AgentProxyPorts.Complete(environment);
+
+        environment["http_proxy"].Should().Be(value);
+    }
+
+    [Theory]
+    [InlineData("-Dhttp.proxyPort=-5", "-Dhttp.proxyPort=80")]
+    [InlineData("-Dhttps.proxyPort=-5", "-Dhttps.proxyPort=443")]
+    [InlineData("-DproxyPort=-0x5", "-DproxyPort=80")]
+    [InlineData("-Dhttps.proxyPort=-2147483648", "-Dhttps.proxyPort=443")]
+    [InlineData("-Dhttp.proxyPort=3128", "-Dhttp.proxyPort=3128")]
+    [InlineData("-Dhttp.proxyPort=70000", "-Dhttp.proxyPort=70000")]
+    [InlineData("-Dother=-5", "-Dother=-5")]
+    [InlineData("-Xmx512m", "-Xmx512m")]
+    public void ANegativePortInTheJvmArgumentsBecomesTheDefault(string argument, string given)
+    {
+        var warnings = 0;
+
+        AgentProxyPorts.Complete([argument], (_, _, _) => warnings++).Should().Equal(given);
+        warnings.Should().Be(argument == given ? 0 : 1);
     }
 
     [Theory]

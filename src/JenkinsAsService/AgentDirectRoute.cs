@@ -3,7 +3,6 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace JenkinsAsService;
 
@@ -15,7 +14,7 @@ internal sealed class DirectRouteUnknownException(string message) : InvalidOpera
 /// <see cref="ProxyHost"/>. A plain class on purpose: <see cref="ProxyCredentials"/> must not end up in a
 /// generated <c>ToString</c>.
 /// </summary>
-internal sealed partial class AgentDirectRoute
+internal sealed class AgentDirectRoute
 {
     private const int DefaultProxyPort = 80;
     private const string HostSuffix = "Host";
@@ -27,9 +26,6 @@ internal sealed partial class AgentDirectRoute
     /// <summary>The properties the JVM takes an HTTP proxy from, first one first: <c>http.proxyHost</c>, then the old
     /// <c>proxyHost</c>.</summary>
     private static readonly string[] HttpProxyPrefixes = ["http.proxy", "proxy"];
-
-    /// <summary>The variable remoting takes a proxy from when the JVM gives it none.</summary>
-    private const string HttpProxyVariable = "http_proxy";
 
     private AgentDirectRoute(string? proxyHost, int proxyPort, string? proxyCredentials)
     {
@@ -56,7 +52,7 @@ internal sealed partial class AgentDirectRoute
     /// matches on every port, as the JVM's <c>nonProxyHosts</c> has none. Without
     /// one from the JVM it takes <c>http_proxy</c>, unless <c>no_proxy</c> exempts the host.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The proxy the agent would use has no port, or one out of range.</exception>
+    /// <exception cref="InvalidOperationException">The proxy the agent would use has a port out of range.</exception>
     /// <exception cref="DirectRouteUnknownException">The JVM uses the machine's proxy, which is not known.</exception>
     /// <param name="jvmArguments">The JVM options in order. Those in an <c>@file</c> or a Java option variable of
     /// <paramref name="environment"/> are added (<see cref="JavaLauncherOptions"/>); the last of a repeated one wins.</param>
@@ -147,23 +143,16 @@ internal sealed partial class AgentDirectRoute
     // Only a full URL, as java.net.URL needs; its user info is not used.
     private static AgentDirectRoute FromVariable(IDictionary<string, string?> environment, string host, string? credentials)
     {
-        if (!Uri.TryCreate(environment.TryGetValue(HttpProxyVariable, out var value) ? value : null, UriKind.Absolute, out var proxy)
+        if (!Uri.TryCreate(environment.TryGetValue(AgentProxyPorts.HttpProxyVariable, out var value) ? value : null, UriKind.Absolute, out var proxy)
             || (proxy.Scheme != Uri.UriSchemeHttp && proxy.Scheme != Uri.UriSchemeHttps)
             || RemotingNoProxy.Exempts(NoProxyOf(environment), host))
         {
             return Straight();
         }
 
-        // Remoting takes no default port: the agent fails with "port out of range:-1". Uri would say 80.
-        return WrittenPort().IsMatch(proxy.OriginalString)
-            ? new(proxy.IdnHost, proxy.Port, credentials)
-            : throw new InvalidOperationException(
-                $"the agent cannot use the proxy '{proxy.IdnHost}' of the {HttpProxyVariable} variable, which has no port; " +
-                "write it as http://HOST:PORT");
+        // Its port is always written: AgentProxyPorts sees to that.
+        return new(proxy.IdnHost, proxy.Port, credentials);
     }
-
-    [GeneratedRegex(@"^[^:]+://[^/?#]*:[0-9]+(?:[/?#]|\s*$)", RegexOptions.CultureInvariant)]
-    private static partial Regex WrittenPort();
 
     private static bool IsSet(Dictionary<string, string> properties, string name) =>
         properties.GetValueOrDefault(name) is { Length: > 0 };
@@ -187,7 +176,7 @@ internal sealed partial class AgentDirectRoute
     }
 
     // Java's Integer.decode, which reads the port properties: a sign, then 0x, # or 0 for another base. 0 if no number.
-    private static int DecodeInteger(string? text)
+    internal static int DecodeInteger(string? text)
     {
         var digits = text ?? "";
         var negative = digits.StartsWith('-');

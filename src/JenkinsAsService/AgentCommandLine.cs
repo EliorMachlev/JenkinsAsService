@@ -125,6 +125,8 @@ internal sealed class AgentCommandLine
         {
             SetNoProxy(environment, noProxyHost);
         }
+
+        AgentProxyPorts.Complete(environment);
     }
 
     private void AddAgentArguments(ProcessStartInfo psi, string jarPath, string normalizedUrl)
