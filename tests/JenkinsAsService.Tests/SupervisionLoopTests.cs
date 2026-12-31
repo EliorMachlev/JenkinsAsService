@@ -96,6 +96,26 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task WithTheOrphanCleanupOffEverythingACrashedAgentLeftRunsOn()
+    {
+        var left = new FakeSurvivors(new SurvivingProcess(12, "orphan", DateTime.UtcNow.AddMinutes(-1), 500, "orphan.exe"));
+        var first = new FakeAgentProcess { FixedId = 500, LeftBehind = left };
+        _launcher.Enqueue(first, new FakeAgentProcess());
+
+        var worker = CreateWorker(maxRetries: 0, configure: s => s.OrphanCleanup.Enabled = false);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        first.SignalExit(exitCode: 1);
+        await WaitUntil(() => _launcher.StartCount == 2);
+        await StopQuietly(worker);
+
+        first.LetSurvivorsRunCount.Should().Be(1);
+        left.Ended.Should().BeEmpty();
+        left.AllEnded.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task GivingUpEndsWhatTheCrashedAgentsLeftRunning()
     {
         var left = new FakeSurvivors(

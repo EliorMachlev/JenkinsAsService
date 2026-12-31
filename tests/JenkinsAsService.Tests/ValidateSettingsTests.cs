@@ -228,18 +228,18 @@ public class ValidateSettingsTests
     }
 
     [Fact]
-    public void AnEndOrphansAfterOutsideItsRangeIsRefused()
+    public void AnOrphanCleanupAfterOfMoreThanAWeekIsRefused()
     {
         var settings = new ServiceSettings
         {
             Url = "https://jenkins:8443",
             Secret = "secret",
-            Recovery = new() { EndOrphansAfter = Duration.FromSeconds(30) },
+            OrphanCleanup = new() { After = Duration.FromMinutes(8 * 24 * 60) },
         };
 
         var act = () => ServiceSettingsValidator.Validate(settings);
 
-        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.Recovery.EndOrphansAfterPath}*1m to 7d*6m*");
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.OrphanCleanup.AfterPath}*at most 7d*6m*");
     }
 
     [Fact]

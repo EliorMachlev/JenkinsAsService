@@ -102,6 +102,8 @@ public sealed class ServiceSettings
 
     public RecoverySettings Recovery { get; set; } = new();
 
+    public OrphanCleanupSettings OrphanCleanup { get; set; } = new();
+
     public WindowsServiceSettings Service { get; set; } = new();
 
     public TelemetrySettings Telemetry { get; set; } = new();
@@ -668,13 +670,20 @@ public sealed class RecoverySettings
     internal static bool IsValidMaxRetries(int value) => value >= 0;
 
     internal const string MaxRetriesFormat = "0 (retry forever) or a positive whole number";
+}
+
+/// <summary>Ending what a crashed agent left running (<c>OrphanCleanup</c>). See <see cref="CrashedAgentCleanup"/>.</summary>
+public sealed class OrphanCleanupSettings
+{
+    /// <summary>False: everything a crashed agent left behind runs on. Default true.</summary>
+    public bool Enabled { get; set; } = true;
 
     /// <summary>
     /// How long an agent that crashed has to come back before everything it left running is ended. What Jenkins cannot
-    /// reattach to is ended before that. Not shorter than the controller's own wait (5 minutes by default), or a step
-    /// Jenkins still waits for is ended. <c>0</c> never ends anything. Default 6m. See <see cref="CrashedAgentCleanup"/>.
+    /// reattach to is ended before that. Shorter than the controller's own wait (5 minutes by default) also ends steps
+    /// Jenkins still waits for; <c>0</c> ends everything at once. Default 6m, at most 7d.
     /// </summary>
-    public Duration EndOrphansAfter { get; set; } = CrashedAgentCleanup.DefaultLimit;
+    public Duration After { get; set; } = CrashedAgentCleanup.DefaultLimit;
 }
 
 /// <summary>

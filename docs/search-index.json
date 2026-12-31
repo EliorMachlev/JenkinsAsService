@@ -115,7 +115,7 @@
       {
         "title": "After an agent crash",
         "url": "configuration.html#crashed-agent",
-        "keywords": ["EndOrphansAfter", "orphan", "crash", "reattach", "durable-task", "pipeline step", "leftover processes", "recovery", "job object"]
+        "keywords": ["OrphanCleanup", "orphan", "crash", "reattach", "durable-task", "pipeline step", "leftover processes", "recovery", "job object"]
       },
       {
         "title": "Config migration on MSI upgrade",

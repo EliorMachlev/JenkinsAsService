@@ -169,7 +169,7 @@ Property settings:
           <tr>
             <td><code>Ended &lt;name&gt; (PID N), left running by a crashed agent: &hellip;</code></td>
             <td>Warning</td>
-            <td>The agent's <code>java.exe</code> crashed and Jenkins could no longer reattach to this process. If it was left running on purpose, set <code>Recovery:EndOrphansAfter</code> to <code>0</code>. See <a href="configuration.html#crashed-agent">After an agent crash</a>.</td>
+            <td>The agent's <code>java.exe</code> crashed and Jenkins could no longer reattach to this process. If it was left running on purpose, set <code>OrphanCleanup:Enabled</code> to <code>false</code>. See <a href="configuration.html#crashed-agent">After an agent crash</a>.</td>
           </tr>
           <tr>
             <td><code>Url uses http &mdash; agent secret will be sent unencrypted. Consider HTTPS.</code></td>

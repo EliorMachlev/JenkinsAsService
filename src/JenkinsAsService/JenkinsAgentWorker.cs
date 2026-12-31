@@ -84,7 +84,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IAgentProcess? _agent;
     private int _severeCount;
 
-    // Recovery:EndOrphansAfter: what a crashed agent left running, until Jenkins can no longer reattach to it.
+    // OrphanCleanup: what a crashed agent left running, until Jenkins can no longer reattach to it.
     private readonly CrashedAgentCleanup _crashCleanup;
 
     // An agent of this service run logged that it connected. Until then the line may be switched off by the operator's
@@ -191,7 +191,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _basePath = AppContext.BaseDirectory;
         _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.StopTimeoutSeconds(_settings.Service.StopTimeout));
 
-        _crashCleanup = new CrashedAgentCleanup(_settings.Recovery.EndOrphansAfter.Value, logger);
+        _crashCleanup = new CrashedAgentCleanup(
+            _settings.OrphanCleanup.Enabled ? _settings.OrphanCleanup.After.Value : null, logger);
 
         _meter = new Meter(MeterName, MeterVersion);
         _restartCounter = _meter.CreateCounter<long>(

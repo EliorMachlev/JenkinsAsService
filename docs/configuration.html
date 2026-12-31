@@ -404,10 +404,16 @@
             <td>Maximum consecutive agent <em>crashes</em> before the watchdog gives up and stops the service (so Windows Service Recovery / SCM can act, instead of leaving a dead agent behind a still-running service). A controller that is merely unreachable is retried indefinitely and does <strong>not</strong> count toward this limit. <code>0</code> = infinite (recommended). A negative value fails the start.</td>
           </tr>
           <tr>
-            <td><code>Recovery:EndOrphansAfter</code></td>
+            <td><code>OrphanCleanup:Enabled</code></td>
+            <td>No</td>
+            <td><code>true</code></td>
+            <td>End the processes a crashed agent left running, once Jenkins can no longer reattach to them. <code>false</code> lets all of them run on. See <a href="#crashed-agent">After an agent crash</a>.</td>
+          </tr>
+          <tr>
+            <td><code>OrphanCleanup:After</code></td>
             <td>No</td>
             <td><code>6m</code></td>
-            <td>How long the agent has to come back after a crash before everything the crashed one left running is ended; a duration from <code>1m</code> to <code>7d</code>. <code>0</code> = never end anything. See <a href="#crashed-agent">After an agent crash</a>.</td>
+            <td>How long the agent has to come back before everything still running is ended; a duration up to 7 days. <code>0</code> = end everything at once, Pipeline steps included.</td>
           </tr>
           <tr>
             <td><code>Service:StopTimeout</code></td>
@@ -470,7 +476,8 @@
   "JarUpdate": { "Enabled": true, "CheckEvery": "15m", "IdleFor": "30m" },
   "Environment": { "Sanitize": true, "Allowed": [] },
   "Logging": { "Level": "Information", "Compact": false, "Retained": 3 },
-  "Recovery": { "MaxRetries": 0, "EndOrphansAfter": "6m" },
+  "Recovery": { "MaxRetries": 0 },
+  "OrphanCleanup": { "Enabled": true, "After": "6m" },
   "Service": { "StopTimeout": "10s", "DelayedAutoStart": false, "Dependencies": [] },
   "Telemetry": { "Enabled": false, "OtlpEndpoint": null, "ServiceName": "JenkinsAsService" }
 }</code></pre>
@@ -1087,18 +1094,19 @@
       </ul>
     </div>
 
-    <h3 id="crashed-agent">After an agent crash (<code>Recovery:EndOrphansAfter</code>)</h3>
+    <h3 id="crashed-agent">After an agent crash (<code>OrphanCleanup</code>)</h3>
     <p>When only <code>java.exe</code> dies, the processes of its builds can live on. Jenkins reattaches to a Pipeline step (<code>bat</code>, <code>powershell</code>) when the agent is back in time; to anything else, a freestyle build included, it cannot. The service logs what was left running and ends:</p>
     <ul>
       <li><strong>At once</strong>, what the agent started itself outside a Pipeline step, with its child processes. A step is recognised by the <code>durable-&hellip;</code> folder in its command line.</li>
       <li><strong>When Jenkins has finished with it</strong>, a step whose <code>durable-&hellip;</code> folder was there and is gone.</li>
-      <li><strong>After the time limit</strong>, everything still running, when no agent has connected by then.</li>
+      <li><strong>After the time limit</strong> (<code>OrphanCleanup:After</code>), everything still running, when no agent has connected by then. This is checked every 10 seconds.</li>
       <li><strong>When the service stops or gives up</strong>, everything still running. A graceful stop waits for the steps first, within <code>Service:StopTimeout</code>.</li>
     </ul>
     <p>A step whose agent came back in time runs on. A process that cannot be judged, because its command line cannot be read or its parent is gone, is ended only by the last two rules. Each process that is ended is logged with its name, PID and the reason, and for a Pipeline step the path of its <code>jenkins-log.txt</code>.</p>
     <ul>
-      <li><strong>The limit must not be shorter than the controller's own wait</strong>, or a step Jenkins still waits for is ended. That wait is 5 minutes unless the controller sets <code>org.jenkinsci.plugins.workflow.support.pickles.ExecutorPickle.timeoutForNodeMillis</code>.</li>
-      <li><strong><code>0</code> turns all of this off</strong>, for jobs that leave a process running on purpose: after an agent crash everything runs on, also after the service stops. It does not change a crash of the service, which ends the agent and its builds.</li>
+      <li><strong>A limit of <code>0</code> ends everything at once</strong>, so no Pipeline step survives an agent crash and its build fails.</li>
+      <li><strong>A limit shorter than the controller's own wait</strong> can end a step Jenkins still waits for. That wait is 5 minutes unless the controller sets <code>org.jenkinsci.plugins.workflow.support.pickles.ExecutorPickle.timeoutForNodeMillis</code>.</li>
+      <li><strong><code>OrphanCleanup:Enabled</code> = <code>false</code> turns all of this off</strong>, for jobs that leave a process running on purpose: after an agent crash everything runs on, also after the service stops. It does not change a crash of the service, which ends the agent and its builds.</li>
       <li><strong>One case stays unknown.</strong> When a build is cancelled while the agent is away, its step looks like a healthy one and is left running. The log warns about what was left when the agent is back.</li>
       <li><strong>Out of reach:</strong> a process that left the agent's job (<code>CREATE_BREAKAWAY_FROM_JOB</code>), and every process where Windows refused the job object.</li>
     </ul>

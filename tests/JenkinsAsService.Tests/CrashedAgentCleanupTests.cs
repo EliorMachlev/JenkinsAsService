@@ -4,7 +4,7 @@ using FluentAssertions;
 
 namespace JenkinsAsService.Tests;
 
-/// <summary>Which processes of a crashed agent are ended, and when (<c>Recovery:EndOrphansAfter</c>, #227).</summary>
+/// <summary>Which processes of a crashed agent are ended, and when (<c>OrphanCleanup</c>, #227).</summary>
 public sealed class CrashedAgentCleanupTests : IDisposable
 {
     private const string Step = @"cmd /c """"C:\ws\job@tmp\durable-0a1b2c3d\jenkins-wrap.bat""""";
@@ -137,12 +137,26 @@ public sealed class CrashedAgentCleanupTests : IDisposable
     [Fact]
     public void SwitchedOffNothingIsTakenOver()
     {
-        using var off = new CrashedAgentCleanup(TimeSpan.Zero, _logger);
+        using var off = new CrashedAgentCleanup(null, _logger);
         var left = Crash(agent => [Process(11, agent, "orphan.exe")], off);
 
         off.Close();
         left.Ended.Should().BeEmpty();
         left.AllEnded.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ALimitOfZeroEndsEverythingAtOnceAStepIncluded()
+    {
+        using var immediate = new CrashedAgentCleanup(TimeSpan.Zero, _logger, () => _now);
+        var id = new FakeAgentProcess().Id;
+        var left = new FakeSurvivors(Process(11, id, Step), Process(12, id, null));
+        immediate.TakeOver(new FakeAgentProcess { FixedId = id, LeftBehind = left }).Should().BeTrue();
+
+        left.AllEnded.Should().BeTrue();
+        left.Disposed.Should().BeTrue();
+        immediate.HasReattachableStep.Should().BeFalse();
+        _logger.Entries.Should().Contain(e => e.Message.Contains("OrphanCleanup:After is 0", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -205,11 +219,11 @@ public sealed class CrashedAgentCleanupTests : IDisposable
 
     [Theory]
     [InlineData("0", true)]
-    [InlineData("59s", false)]
+    [InlineData("30s", true)]
     [InlineData("1m", true)]
     [InlineData("7d", true)]
     [InlineData("8d", false)]
-    public void TheLimitIsOffOrFromAMinuteToAWeek(string text, bool valid)
+    public void TheLimitIsAtMostAWeek(string text, bool valid)
     {
         Duration.TryParse(text, out var value).Should().BeTrue();
         CrashedAgentCleanup.IsValidLimit(value).Should().Be(valid);

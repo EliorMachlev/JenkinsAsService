@@ -146,10 +146,10 @@ internal static class ServiceSettingsValidator
                 $"'{ConfigKeys.Recovery.MaxRetriesPath}' must be {RecoverySettings.MaxRetriesFormat}.");
         }
 
-        if (!CrashedAgentCleanup.IsValidLimit(settings.Recovery.EndOrphansAfter))
+        if (!CrashedAgentCleanup.IsValidLimit(settings.OrphanCleanup.After))
         {
             throw new InvalidOperationException(
-                $"'{ConfigKeys.Recovery.EndOrphansAfterPath}' must be {CrashedAgentCleanup.LimitFormat} " +
+                $"'{ConfigKeys.OrphanCleanup.AfterPath}' must be {CrashedAgentCleanup.LimitFormat} " +
                 $"(default {CrashedAgentCleanup.DefaultLimit}).");
         }
 

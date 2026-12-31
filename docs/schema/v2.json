@@ -862,9 +862,35 @@
                 }
               ],
               "default": 0
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "OrphanCleanup": {
+      "description": "Ending the processes a crashed agent left running.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Enabled": {
+              "description": "End them; false lets all of them run on.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true
             },
-            "EndOrphansAfter": {
-              "description": "How long a crashed agent has to come back before everything it left running is ended (1m to 7d); 0 = never end anything. A number with a unit: ms, s, m, h or d (0 needs none).",
+            "After": {
+              "description": "How long the agent has to come back before everything still running is ended (at most 7d); 0 = end everything at once. A number with a unit: ms, s, m, h or d (0 needs none).",
               "anyOf": [
                 {
                   "type": "string",

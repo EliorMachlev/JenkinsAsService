@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace JenkinsAsService;
 
 /// <summary>
-/// Ends what a crashed agent left running once Jenkins can no longer reattach to it (<c>Recovery:EndOrphansAfter</c>,
+/// Ends what a crashed agent left running once Jenkins can no longer reattach to it (<c>OrphanCleanup</c>,
 /// #227), and leaves the rest alone. Jenkins reattaches to a Pipeline step through the files in its
 /// <c>durable-…</c> folder, which the step's command line names; nothing on this machine shows that it did. So only
 /// what is certain is ended:
@@ -15,29 +15,29 @@ namespace JenkinsAsService;
 /// <item>everything, when no agent connected within the limit: Jenkins has given the steps up;</item>
 /// <item>everything, when the service stops or gives up: no agent will come back.</item>
 /// </list>
+/// With a limit of zero everything is ended at once.
 /// Anything else (a command line that cannot be read, a process whose parent is gone) may belong to a live build and
 /// is ended by the last two only.
 /// </summary>
 internal sealed partial class CrashedAgentCleanup : IDisposable
 {
     /// <summary>
-    /// Default <c>Recovery:EndOrphansAfter</c>: the 5 minutes the controller waits for a lost agent by default
+    /// Default <c>OrphanCleanup:After</c>: the 5 minutes the controller waits for a lost agent by default
     /// (<c>ExecutorPickle.timeoutForNodeMillis</c>), plus one.
     /// </summary>
     internal static readonly Duration DefaultLimit = Duration.FromMinutes(6);
 
-    private static readonly Duration MinLimit = Duration.FromMinutes(1);
     private static readonly Duration MaxLimit = Duration.FromMinutes(7 * 24 * 60);
 
-    /// <summary>What <c>Recovery:EndOrphansAfter</c> accepts, for messages.</summary>
-    internal const string LimitFormat = "0 (never end them) or a time from 1m to 7d";
+    /// <summary>What <c>OrphanCleanup:After</c> accepts, for messages.</summary>
+    internal const string LimitFormat = "0 (end them at once) or a time of at most 7d";
 
-    internal static bool IsValidLimit(Duration value) =>
-        value == default || (value >= MinLimit && value <= MaxLimit);
+    internal static bool IsValidLimit(Duration value) => value <= MaxLimit;
 
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StepPollInterval = TimeSpan.FromMilliseconds(500);
 
+    private readonly bool _enabled;
     private readonly TimeSpan _limit;
     private readonly ILogger _logger;
     private readonly Func<TimeSpan> _now;
@@ -46,12 +46,13 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private Timer? _timer;
     private bool _closed;
 
-    /// <param name="limit">The time an agent has to come back; zero turns the clean-up off.</param>
+    /// <param name="limit">The time an agent has to come back; zero ends everything at once, null turns the clean-up off.</param>
     /// <param name="logger">The service log.</param>
     /// <param name="now">A clock that only goes forward; the default is the system's uptime.</param>
-    internal CrashedAgentCleanup(TimeSpan limit, ILogger logger, Func<TimeSpan>? now = null)
+    internal CrashedAgentCleanup(TimeSpan? limit, ILogger logger, Func<TimeSpan>? now = null)
     {
-        _limit = limit;
+        _enabled = limit is not null;
+        _limit = limit ?? TimeSpan.Zero;
         _logger = logger;
         _now = now ?? (() => TimeSpan.FromMilliseconds(Environment.TickCount64));
     }
@@ -88,7 +89,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     /// </summary>
     internal bool TakeOver(IAgentProcess agent)
     {
-        if (_limit <= TimeSpan.Zero)
+        if (!_enabled)
         {
             return false;
         }
@@ -107,6 +108,12 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             if (_closed)
             {
                 End(crash, left, StoppingReason);
+                return true;
+            }
+
+            if (_limit == TimeSpan.Zero)
+            {
+                End(crash, left, $"{ConfigKeys.OrphanCleanup.AfterPath} is 0");
                 return true;
             }
 
@@ -254,7 +261,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
 
         if (crash.AwaySince is { } since && _now() - since > _limit)
         {
-            End(crash, running, $"no agent connected within {ConfigKeys.Recovery.EndOrphansAfterPath} " +
+            End(crash, running, $"no agent connected within {ConfigKeys.OrphanCleanup.AfterPath} " +
                                 $"({new Duration(_limit)}), so Jenkins has given it up");
             return true;
         }
