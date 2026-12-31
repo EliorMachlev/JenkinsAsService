@@ -283,6 +283,12 @@ internal static class ServiceSettingsValidator
                 $"Leave it empty to connect through {ConfigKeys.Url}.");
         }
 
+        if (!Enum.IsDefined(connection.Inbound.DirectProbe))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.Inbound.DirectProbePath}' must be {AgentConnectionOptions.DirectProbeNames}.");
+        }
+
         if (!AgentConnectionOptions.IsValidInstanceIdentity(connection.Inbound.InstanceIdentity))
         {
             throw new InvalidOperationException(

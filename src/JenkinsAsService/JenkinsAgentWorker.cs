@@ -18,6 +18,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     // ─── Misc ─────────────────────────────────────────────────────────────────
     private const int ConnectivityTimeoutMs = 2_000;
+
+    // A proxy answers CONNECT once its own connection to the endpoint is made or has failed.
+    private const int ProxyAnswerTimeoutMs = 10_000;
     private const int BannerWidth = 80;
     private const char BannerChar = '=';
 
@@ -55,6 +58,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private AgentConnectionSecrets _secrets = null!;
     // Built once every startup input is resolved; each launch asks it for a start info.
     private AgentCommandLine _commandLine = null!;
+
+    // Whether this bring-up checks Inbound:Direct with the agent's Java: always for Jvm, for NativeThenJvm once the
+    // service's own check failed. Set by TestConnectivity.
+    private bool _directNeedsJvmProbe;
     private string[] _secretPatterns = [];
     private AgentJvmPlan _jvmPlan = new([], false, []);
     private bool _javaReportMade;
@@ -494,7 +501,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ? DataPaths.ComputeWorkDirectory(_dataDir)
             : DataPaths.ResolveWorkDirectory(_dataDir);
         _logger.DataDirectories(_dataDir, _agentDir, _workDir);
-        _userJvmArguments = AgentArgumentParser.Parse(_settings.Jvm.Arguments);
+        _userJvmArguments = AgentProxyPorts.Complete(AgentArgumentParser.Parse(_settings.Jvm.Arguments),
+            _logger.ProxyPortReplaced);
         _customArguments = AgentArgumentParser.Parse(_settings.Remoting.Arguments);
         _customOverrides = AgentRemotingOptions.OverridesIn(_customArguments);
         // Before the agent folders: one under work\ (TempDirectory = work/temp) would otherwise re-create the
@@ -811,6 +819,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // proxy is then the download's to find out, and a failed download is retried just the same.
     private async Task TestConnectivity(CancellationToken ct)
     {
+        _directNeedsJvmProbe = _settings.Inbound.DirectProbe == DirectProbe.Jvm;
         var controller = new Uri(_settings.Url);
         var proxy = ProxyResolver.ForReachability(_settings.Proxy.Url, _settings.Proxy.Bypass);
         var (host, port, viaProxy) = ProxyResolver.ReachabilityTarget(controller, proxy);
@@ -821,19 +830,23 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
         var probes = new List<Task> { _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct) };
 
-        // The agent's own endpoint, when it is not the controller URL the download uses. Probed through the
-        // proxy when the agent JVM is given one (Proxy:ForAgent) and it does not bypass the endpoint, else directly. Both probes run at
-        // once; when both fail, the controller's failure is the one reported, as when they ran one after another.
-        var agentProxy = _settings.Proxy.ForAgent ? proxy : null;
-        (string Host, int Port)? endpoint = _endpoint switch
+        // The agent's own endpoint, when it is not the controller URL the download uses. Both probes run at once; when
+        // both fail, the controller's failure is the one reported, as when they ran one after another.
+        switch (_endpoint)
         {
-            AgentEndpoint.Direct => Target(ProxyResolver.ReachabilityTarget(DirectUri(_settings.Inbound.Direct), agentProxy)),
-            AgentEndpoint.JnlpUrl => Target(ProxyResolver.ReachabilityTarget(new Uri(_settings.Inbound.JnlpUrl.Trim()), agentProxy)),
-            _ => null,
-        };
-        if (endpoint is { } target && (target.Host, target.Port) != (host, port))
-        {
-            probes.Add(_connectivityChecker.Check(target.Host, target.Port, ConnectivityTimeoutMs, ct));
+            case AgentEndpoint.Direct when _settings.Inbound.DirectProbe != DirectProbe.Jvm: // Jvm needs the jar: later
+                probes.Add(ProbeDirect((host, port), ct));
+                break;
+            case AgentEndpoint.JnlpUrl:
+                // Through the proxy when the agent JVM is given one (Proxy:ForAgent) and does not bypass it.
+                var target = ProxyResolver.ReachabilityTarget(new Uri(_settings.Inbound.JnlpUrl.Trim()),
+                    _settings.Proxy.ForAgent ? proxy : null);
+                if ((target.Host, target.Port) != (host, port))
+                {
+                    probes.Add(_connectivityChecker.Check(target.Host, target.Port, ConnectivityTimeoutMs, ct));
+                }
+
+                break;
         }
 
         try
@@ -845,15 +858,60 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // Task.WhenAll reports failures in the order they happened; the controller's is the one to report.
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
         }
+    }
 
-        static (string, int) Target((string Host, int Port, bool ViaProxy) t) => (t.Host, t.Port);
-        // Remoting reaches a direct endpoint through the JVM's HTTP proxy (CONNECT), so it is routed like a URL.
-        static Uri DirectUri(string direct)
+    // Inbound:Direct by the agent's route (#191). alreadyProbed is where the controller's probe connects.
+    private async Task ProbeDirect((string Host, int Port) alreadyProbed, CancellationToken ct)
+    {
+        var (host, port) = DirectTarget(_settings.Inbound.Direct);
+        try
         {
-            var (directHost, directPort) = DirectTarget(direct);
-            return new UriBuilder(Uri.UriSchemeHttp, directHost, directPort).Uri;
+            var route = AgentDirectRoute.Resolve(RouteJvmOptions(), _customArguments, ArgumentFileCharset(), _workDir,
+                _commandLine.AgentEnvironment(), _jvmPlan.PassProxyCredentials ? _secrets.ProxyCredentialPair : null, host, port,
+                MachineProxy());
+            if (route.ProxyHost is { } proxyHost)
+            {
+                await _connectivityChecker.CheckThroughProxy(proxyHost, route.ProxyPort, route.ProxyCredentials, host,
+                    port, ConnectivityTimeoutMs, ProxyAnswerTimeoutMs, ct);
+            }
+            else if ((host, port) != alreadyProbed)
+            {
+                await _connectivityChecker.Check(host, port, ConnectivityTimeoutMs, ct);
+            }
+        }
+        catch (DirectRouteUnknownException ex) when (_settings.Inbound.DirectProbe != DirectProbe.NativeThenJvm)
+        {
+            _logger.DirectRouteUnknown(ex.Message);
+        }
+        catch (InvalidOperationException ex) when (_settings.Inbound.DirectProbe == DirectProbe.NativeThenAgent)
+        {
+            _logger.DirectProbeFailed(ex.Message);
+        }
+        catch (InvalidOperationException ex) when (_settings.Inbound.DirectProbe == DirectProbe.NativeThenJvm)
+        {
+            _logger.DirectProbeAsksJvm(ex.Message);
+            _directNeedsJvmProbe = true;
         }
     }
+
+    /// <summary>The machine's proxy, or null when it is not known; tests replace it.</summary>
+    internal Func<System.Net.IWebProxy?> MachineProxy { get; set; } = AgentDirectRoute.MachineProxy;
+
+    // The agent's JVM options that decide its route and how it reads an @file, in the order it gets them.
+    private List<string> RouteJvmOptions()
+    {
+        List<string> options = [.. _jvmPlan.Arguments];
+        if (_settings.Jvm.EffectiveEncoding is { Length: > 0 } encoding)
+        {
+            options.Add($"-D{AgentJvmOptions.FileEncodingProperty}={encoding.Trim()}");
+        }
+
+        options.AddRange(_userJvmArguments);
+        return options;
+    }
+
+    private System.Text.Encoding ArgumentFileCharset() =>
+        AgentDirectRoute.ArgumentFileCharset(RouteJvmOptions(), _commandLine.AgentEnvironment(), _workDir, _javaMajor);
 
     // Inbound:Direct as host and port (validated: HOST:PORT or [IPv6]:PORT).
     internal static (string Host, int Port) DirectTarget(string direct) =>
@@ -874,6 +932,29 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _javaReportMade = true;
             await JavaReport.RunAsync(_launcher, psi, _javaReportFile, _dataDir, _secretPatterns, _logger,
                 JavaReport.Timeout, ct);
+            ct.ThrowIfCancellationRequested();
+        }
+
+        if (_endpoint == AgentEndpoint.Direct && _directNeedsJvmProbe)
+        {
+            var jarCache = _folders.JarCacheDir ?? Path.Join(_workDir,
+                AgentRemotingOptions.EffectiveInternalDir(_settings.Folders.Internal), AgentRemotingOptions.DefaultJarCacheFolderName);
+            // Never on the command line: the operator kept them in a file.
+            var charset = ArgumentFileCharset();
+            var credentialsFile = AgentDirectRoute.CredentialsInAtFile(_customArguments, _workDir, charset) is { } credentials
+                ? AgentSecretFile.Write(_dataDir, AgentSecretFile.ProbeCredentialsFileName,
+                    $"{AgentProxyJvmOptions.ProxyCredentialsAgentOption}\n{credentials}", charset)
+                : null;
+            try
+            {
+                await AgentProbe.RunAsync(_launcher, AgentProbe.StartInfo(psi, _settings.Inbound, jarCache, credentialsFile),
+                    _settings.Inbound.Direct.Trim(), _secretPatterns, _logger, AgentProbe.Timeout, ct);
+            }
+            finally
+            {
+                AgentSecretFile.Delete(credentialsFile);
+            }
+
             ct.ThrowIfCancellationRequested();
         }
 
@@ -1318,6 +1399,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 : null;
             _logger.AgentStarted(started.Id, _effectiveMethod);
             return true;
+        }
+        catch (AgentProbeFailedException ex)
+        {
+            DeleteLaunchFiles(); // written for a launch that did not happen; the next attempt writes them again
+            _logger.JenkinsUnreachable(ex.Message);
+            return false;
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested)
                                    && ex is not WorkDirectoryMissingException)

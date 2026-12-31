@@ -11,6 +11,8 @@
 e920e8db01d887f89c0d464ca957847d8eb77a60ec4934c1254ef4dea0ba5708
 # generic-credential-uri: '8443?contact=a' in InstallerUrlPrecheckAuthoringTests.cs
 eb94cce396bef840b6a3e3e835261d6bfa38160f36cfa67c99b820965592dcc2
+# generic-credential-uri: '+5' in AgentDirectRouteTests.cs
+03dec1b6379a35cbe10edb6ca30cf987b00116202c3825dece1d98c7a0718a09
 # generic-credential-uri: 'pa55' in UpdateSecretVerificationTests.cs
 6fcb5c247e745f625b524676ff53a8280d309762f246385973f32830fe311a0a
 # generic-credential-uri: 'pass' in ControllerUrl.cs, Security.md, UpdateSecretVerificationTests.cs, configuration.html

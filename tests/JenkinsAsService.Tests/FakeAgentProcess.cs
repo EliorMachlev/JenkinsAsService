@@ -183,6 +183,9 @@ internal sealed class FakeAgentProcessLauncher : IAgentProcessLauncher
         }
     }
 
+    /// <summary>The lines a started process writes at once, by its launch; null for none.</summary>
+    public Func<ProcessStartInfo, IEnumerable<string>>? OutputFor { get; set; }
+
     /// <summary>The <see cref="AgentJobLimits"/> from the most recent <see cref="Start"/> call.</summary>
     public AgentJobLimits? LastLimits { get; private set; }
 
@@ -195,6 +198,11 @@ internal sealed class FakeAgentProcessLauncher : IAgentProcessLauncher
         Interlocked.Increment(ref _startCount);
         var process = _queued.TryDequeue(out var next) ? next : new FakeAgentProcess();
         Started.Enqueue(process);
+        foreach (var line in OutputFor?.Invoke(startInfo) ?? [])
+        {
+            onOutputLine(line);
+        }
+
         return process;
     }
 }

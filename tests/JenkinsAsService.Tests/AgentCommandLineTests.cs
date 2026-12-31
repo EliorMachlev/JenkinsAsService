@@ -162,6 +162,16 @@ public sealed class AgentCommandLineTests : IDisposable
     }
 
     [Fact]
+    public void TheAgentIsLaunchedWithAPortInItsProxyVariable()
+    {
+        var environment = new Dictionary<string, string?> { [AgentProxyPorts.HttpProxyVariable] = "https://proxy.corp" };
+
+        Create(viaFile: true).ApplyEnvironment(environment);
+
+        environment[AgentProxyPorts.HttpProxyVariable].Should().Be("https://proxy.corp:443");
+    }
+
+    [Fact]
     public void WithoutABypassedControllerTheEnvironmentIsLeftAlone()
     {
         var inherited = Environment.GetEnvironmentVariable(AgentProxyJvmOptions.NoProxyVariable);

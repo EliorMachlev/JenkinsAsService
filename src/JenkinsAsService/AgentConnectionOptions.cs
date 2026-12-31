@@ -69,6 +69,9 @@ internal static partial class AgentConnectionOptions
         return AgentRemotingOptions.ParseHostPort(value) is { Host.Length: > 0, Port: not null };
     }
 
+    /// <summary>What <c>Inbound:DirectProbe</c> accepts, in words.</summary>
+    internal static readonly string DirectProbeNames = AgentJobLimits.OrList(Enum.GetNames<DirectProbe>());
+
     /// <summary>What <c>Inbound:InstanceIdentity</c> accepts, in words: the validator's message and <c>update-secret</c>'s share it.</summary>
     internal const string InstanceIdentityFormat =
         "the controller's instance identity: the base64 RSA public key shown at /instance-identity/ (one line, no spaces)";
