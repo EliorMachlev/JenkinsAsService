@@ -25,9 +25,11 @@ left out.
   which the service will not catch until it is updated. We advise against debugging a production agent this way.
 - **New `Inbound:DirectProbe` (#191)**: how `Inbound:Direct` is checked before the agent starts. The check now
   follows the agent's own route, through its HTTP proxy too, so a proxy that blocks the agent port is seen.
-  The default, `NativeThenAgent`, only warns when the check fails and starts the agent anyway; before, a failed
-  check held the agent back. Set `Native` to keep that. `Jvm` checks with a short run of `agent.jar` instead; the
-  controller may log a dropped connection, or a refused login from `JenkinsAsService-DirectProbe`, each time.
+  With the default, `NativeThenJvm`, a failed check is repeated by a short run of `agent.jar` with the agent's
+  own Java, and the agent is held back only when that cannot connect either. `Native` holds it back on the
+  service's check alone, as before; `NativeThenAgent` only warns and starts the agent; `Jvm` always uses the
+  `agent.jar` run. The controller may log a dropped connection, or a refused login from
+  `JenkinsAsService-DirectProbe`, for each such run.
 
 ## 1.16.1
 

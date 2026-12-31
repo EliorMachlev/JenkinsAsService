@@ -201,7 +201,7 @@ public sealed class InboundSettings
     public string Direct { get; set; } = "";
 
     /// <summary>How <see cref="Direct"/> is checked before the agent is started. Unused without it.</summary>
-    public DirectProbe DirectProbe { get; set; } = DirectProbe.NativeThenAgent;
+    public DirectProbe DirectProbe { get; set; } = DirectProbe.NativeThenJvm;
 
     /// <summary>The controller's instance identity (<c>-instanceIdentity</c>): its base64 RSA public key, from
     /// <c>/instance-identity/</c>. Required with <see cref="Direct"/> and only with it.</summary>
@@ -233,11 +233,15 @@ public sealed class InboundSettings
 /// <summary>How <c>Inbound:Direct</c> is checked before each agent start (<c>Inbound:DirectProbe</c>).</summary>
 public enum DirectProbe
 {
-    /// <summary>The service connects by the agent's route (through its HTTP proxy, if it has one). A failure is a
-    /// warning and the agent is started anyway, to try for itself.</summary>
+    /// <summary>The service connects by the agent's route (through its HTTP proxy, if it has one). When it cannot,
+    /// <see cref="Jvm"/> decides.</summary>
+    NativeThenJvm,
+
+    /// <summary>The service's check, but a failure is a warning and the agent is started anyway, to try for
+    /// itself.</summary>
     NativeThenAgent,
 
-    /// <summary>The same check, but the agent is not started until it passes.</summary>
+    /// <summary>The service's check, and the agent is not started until it passes.</summary>
     Native,
 
     /// <summary>A short run of <c>agent.jar</c> with the agent's own Java, options and environment connects under a

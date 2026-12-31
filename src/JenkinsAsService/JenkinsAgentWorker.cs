@@ -58,6 +58,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private AgentConnectionSecrets _secrets = null!;
     // Built once every startup input is resolved; each launch asks it for a start info.
     private AgentCommandLine _commandLine = null!;
+
+    // Whether this bring-up checks Inbound:Direct with the agent's Java: always for Jvm, for NativeThenJvm once the
+    // service's own check failed. Set by TestConnectivity.
+    private bool _directNeedsJvmProbe;
     private string[] _secretPatterns = [];
     private AgentJvmPlan _jvmPlan = new([], false, []);
     private bool _javaReportMade;
@@ -814,6 +818,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // proxy is then the download's to find out, and a failed download is retried just the same.
     private async Task TestConnectivity(CancellationToken ct)
     {
+        _directNeedsJvmProbe = _settings.Inbound.DirectProbe == DirectProbe.Jvm;
         var controller = new Uri(_settings.Url);
         var proxy = ProxyResolver.ForReachability(_settings.Proxy.Url, _settings.Proxy.Bypass);
         var (host, port, viaProxy) = ProxyResolver.ReachabilityTarget(controller, proxy);
@@ -859,7 +864,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
     {
         var (host, port) = DirectTarget(_settings.Inbound.Direct);
         var route = AgentDirectRoute.Resolve(_jvmPlan.Arguments.Concat(_userJvmArguments), _customArguments,
-            _jvmPlan.PassProxyCredentials ? _secrets.ProxyCredentialPair : null, host, port, HttpClient.DefaultProxy);
+            _workDir, _commandLine.AgentEnvironment(), _jvmPlan.PassProxyCredentials ? _secrets.ProxyCredentialPair : null, host, port,
+            HttpClient.DefaultProxy);
         try
         {
             if (route.ProxyHost is { } proxyHost)
@@ -875,6 +881,11 @@ public sealed class JenkinsAgentWorker : BackgroundService
         catch (InvalidOperationException ex) when (_settings.Inbound.DirectProbe == DirectProbe.NativeThenAgent)
         {
             _logger.DirectProbeFailed(ex.Message);
+        }
+        catch (InvalidOperationException ex) when (_settings.Inbound.DirectProbe == DirectProbe.NativeThenJvm)
+        {
+            _logger.DirectProbeAsksJvm(ex.Message);
+            _directNeedsJvmProbe = true;
         }
     }
 
@@ -900,7 +911,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             ct.ThrowIfCancellationRequested();
         }
 
-        if (_endpoint == AgentEndpoint.Direct && _settings.Inbound.DirectProbe == DirectProbe.Jvm)
+        if (_endpoint == AgentEndpoint.Direct && _directNeedsJvmProbe)
         {
             var jarCache = _folders.JarCacheDir ?? Path.Join(_workDir,
                 AgentRemotingOptions.EffectiveInternalDir(_settings.Folders.Internal), AgentRemotingOptions.DefaultJarCacheFolderName);

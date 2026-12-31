@@ -9,7 +9,7 @@ namespace JenkinsAsService;
 internal sealed class AgentProbeFailedException(string message) : Exception(message);
 
 /// <summary>
-/// <c>Inbound:DirectProbe</c> <c>Jvm</c> (#191): a short run of <c>agent.jar</c> with the agent's java.exe, JVM
+/// <c>Inbound:DirectProbe</c> <c>Jvm</c> and <c>NativeThenJvm</c> (#191): a short run of <c>agent.jar</c> with the agent's java.exe, JVM
 /// options, environment and proxy credentials, connecting to <c>Inbound:Direct</c> under a made-up name and secret. The
 /// controller refuses that login, which is the point: a refusal shows the route works, and no node is touched.
 /// </summary>

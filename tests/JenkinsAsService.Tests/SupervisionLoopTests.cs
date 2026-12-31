@@ -1294,6 +1294,82 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public void TheDirectProbeIsNativeThenJvmByDefault() =>
+        new InboundSettings().DirectProbe.Should().Be(DirectProbe.NativeThenJvm);
+
+    [Fact]
+    public async Task NativeThenJvmStartsTheAgentAtOnceWhenTheNativeCheckPasses()
+    {
+        var worker = CreateWorker(maxRetries: 0, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task NativeThenJvmAsksTheAgentsJavaWhenTheNativeCheckFails()
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        _launcher.Enqueue(ExitedProcess(), new FakeAgentProcess()); // the probe shows nothing: a warning
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        logger.Messages.Should().Contain(m => m.Contains("endpoint down. Checking again with the agent's Java", StringComparison.Ordinal));
+        logger.Messages.Should().Contain(m => m.Contains("gave no result", StringComparison.Ordinal));
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task NativeThenJvmStartsTheAgentWhenItsJavaConnects()
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        _launcher.OutputFor = psi => psi.ArgumentList.Contains(AgentProbe.ProbeAgentName)
+            ? ["INFO: Remote identity confirmed: 5f:a4"]
+            : [];
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        logger.Messages.Should().NotContain(m => m.Contains("gave no result", StringComparison.Ordinal));
+        _launcher.LastStartInfo!.ArgumentList.Should().NotContain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
+    public async Task NativeThenJvmHoldsTheAgentBackWhenTheAgentsJavaCannotConnectEither()
+    {
+        _connectivity.Check("agents.corp", 50000, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("endpoint down")));
+        _launcher.OutputFor = psi => psi.ArgumentList.Contains(AgentProbe.ProbeAgentName)
+            ? ["java.io.IOException: Failed to connect to agents.corp:50000", "Caused by: java.net.ConnectException: refused"]
+            : [];
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, configure: s => UseDirect(s, DirectProbe.NativeThenJvm));
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => logger.Messages.Count(m => m.Contains("Jenkins unreachable", StringComparison.Ordinal)) >= 2);
+
+        logger.Messages.Should().NotContain(m => m.Contains("Agent started", StringComparison.OrdinalIgnoreCase));
+        _launcher.LastStartInfo!.ArgumentList.Should().Contain(AgentProbe.ProbeAgentName);
+        await StopQuietly(worker);
+    }
+
+    [Fact]
     public async Task TheAgentsEndpointIsProbedWhileTheControllerProbeIsStillRunning()
     {
         // The controller's probe answers only once the endpoint's has started: run one after the other, the
