@@ -58,6 +58,9 @@ internal sealed class AgentCommandLine
     // Jvm:Arguments conflicts are said once per service run: the settings are startup-only.
     private bool _jvmOptionConflictsLogged;
 
+    // The same for a replaced http_proxy port: the environment is built for each check and launch.
+    private bool _proxyPortReplacedLogged;
+
     public AgentCommandLine(ServiceSettings settings, AgentLaunchInputs inputs, AgentConnectionSecrets secrets, ILogger logger)
     {
         _settings = settings;
@@ -126,7 +129,16 @@ internal sealed class AgentCommandLine
             SetNoProxy(environment, noProxyHost);
         }
 
-        AgentProxyPorts.Complete(environment);
+        AgentProxyPorts.Complete(environment, LogProxyPortReplaced);
+    }
+
+    private void LogProxyPortReplaced(string value, int port)
+    {
+        if (!_proxyPortReplacedLogged)
+        {
+            _proxyPortReplacedLogged = true;
+            _logger.ProxyVariablePortReplaced(value, port);
+        }
     }
 
     private void AddAgentArguments(ProcessStartInfo psi, string jarPath, string normalizedUrl)

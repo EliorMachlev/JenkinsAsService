@@ -317,8 +317,12 @@ internal static partial class LogMessages
     internal static partial void ControllerBypassesProxy(this ILogger logger, string host);
 
     [LoggerMessage(LogLevel.Warning,
-        $"{ConfigKeys.Jvm.ArgumentsPath}: {{Property}}={{Value}} is not a port, so the agent is given {{Port}}")]
+        $"{ConfigKeys.Jvm.ArgumentsPath}: {{Property}}={{Value}} is not a port from 1 to 65535, so the agent is given {{Port}}")]
     internal static partial void ProxyPortReplaced(this ILogger logger, string property, string value, int port);
+
+    [LoggerMessage(LogLevel.Warning,
+        $"The {AgentProxyPorts.HttpProxyVariable} variable has the port {{Value}}, which is not from 1 to 65535, so the agent is given {{Port}}")]
+    internal static partial void ProxyVariablePortReplaced(this ILogger logger, string value, int port);
 
     [LoggerMessage(LogLevel.Information, "Java: {Java}")]
     internal static partial void JavaFound(this ILogger logger, string java);

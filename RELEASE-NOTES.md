@@ -30,10 +30,11 @@ left out.
   service's check alone, as before; `NativeThenAgent` only warns and starts the agent; `Jvm` always uses the
   `agent.jar` run. The controller may log a dropped connection, or a refused login from
   `JenkinsAsService-DirectProbe`, for each such run.
-- **Default proxy ports for the agent**: an `http_proxy` variable without a port, or with a negative one, is now
-  given to the agent with port 80 for http and 443 for https. Before, the agent failed without a port and ignored
-  a proxy with a negative one. A negative `http.proxyPort` or `https.proxyPort` in `Jvm:Arguments` becomes 80 or
-  443 too, with a warning in the log. One in an `@file` or a Java option variable is not changed, and still fails.
+- **Default proxy ports for the agent**: an `http_proxy` variable without a port, or with one that is not from 1 to
+  65535, is now given to the agent with port 80 for http and 443 for https. Before, the agent could not use such a
+  proxy. An `http.proxyPort` or `https.proxyPort` in `Jvm:Arguments` that is negative or above 65535 becomes 80 or
+  443 too. The log has a warning for each port that is replaced. One in an `@file` or a Java option variable is not
+  changed, and still fails.
 
 ## 1.16.1
 

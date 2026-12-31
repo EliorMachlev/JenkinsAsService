@@ -360,6 +360,12 @@ public class AgentDirectRouteTests
     [InlineData("http://[fd00::1]", "http://[fd00::1]:80", 80)]
     [InlineData("http://env.corp:-5/x", "http://env.corp:80/x", 80)]
     [InlineData("https://env.corp:-3128", "https://env.corp:443", 443)]
+    [InlineData("http://env.corp:65536", "http://env.corp:80", 80)]
+    [InlineData("https://u:pw@env.corp:70000/x", "https://u:pw@env.corp:443/x", 443)]
+    [InlineData("http://env.corp:99999999999", "http://env.corp:80", 80)]
+    [InlineData("http://env.corp:0", "http://env.corp:80", 80)]
+    [InlineData("http://env.corp:65535", "http://env.corp:65535", 65535)]
+    [InlineData("http://env.corp:0003128", "http://env.corp:3128", 3128)]
     [InlineData("https://env.corp:3128", "https://env.corp:3128", 3128)]
     [InlineData("http://env.corp:+3128", "http://env.corp:3128", 3128)]
     [InlineData("http://u:+5@[fd00::1]:+3128/x", "http://u:+5@[fd00::1]:3128/x", 3128)]
@@ -367,7 +373,7 @@ public class AgentDirectRouteTests
     public void TheAgentGetsAPortInTheVariable(string value, string given, int port)
     {
         var environment = Env(value);
-        AgentProxyPorts.Complete(environment);
+        AgentProxyPorts.Complete(environment, (_, _) => { });
 
         environment["http_proxy"].Should().Be(given);
         Resolve([], environment: environment).ProxyPort.Should().Be(port);
@@ -384,9 +390,23 @@ public class AgentDirectRouteTests
     public void AVariableRemotingCannotUseIsLeftAlone(string value)
     {
         var environment = Env(value);
-        AgentProxyPorts.Complete(environment);
+        AgentProxyPorts.Complete(environment, (_, _) => { });
 
         environment["http_proxy"].Should().Be(value);
+    }
+
+    [Theory]
+    [InlineData("https://u:pw@env.corp:70000/x", "70000", 443)]
+    [InlineData("http://env.corp:-5", "-5", 80)]
+    [InlineData("http://env.corp", null, 0)] // no port is no mistake
+    [InlineData("http://env.corp:+3128", null, 0)]
+    public void APortOutOfRangeInTheVariableIsReported(string value, string? reported, int port)
+    {
+        var reports = new List<(string, int)>();
+
+        AgentProxyPorts.Complete(Env(value), (written, used) => reports.Add((written, used)));
+
+        reports.Should().Equal(reported is null ? [] : new[] { (reported, port) });
     }
 
     [Theory]
@@ -395,10 +415,13 @@ public class AgentDirectRouteTests
     [InlineData("-DproxyPort=-0x5", "-DproxyPort=80")]
     [InlineData("-Dhttps.proxyPort=-2147483648", "-Dhttps.proxyPort=443")]
     [InlineData("-Dhttp.proxyPort=3128", "-Dhttp.proxyPort=3128")]
-    [InlineData("-Dhttp.proxyPort=70000", "-Dhttp.proxyPort=70000")]
+    [InlineData("-Dhttp.proxyPort=65535", "-Dhttp.proxyPort=65535")]
+    [InlineData("-Dhttp.proxyPort=65536", "-Dhttp.proxyPort=80")]
+    [InlineData("-Dhttps.proxyPort=0x11170", "-Dhttps.proxyPort=443")]
+    [InlineData("-Dhttp.proxyPort=99999999999", "-Dhttp.proxyPort=99999999999")] // Java takes its own default
     [InlineData("-Dother=-5", "-Dother=-5")]
     [InlineData("-Xmx512m", "-Xmx512m")]
-    public void ANegativePortInTheJvmArgumentsBecomesTheDefault(string argument, string given)
+    public void APortOutOfRangeInTheJvmArgumentsBecomesTheDefault(string argument, string given)
     {
         var warnings = 0;
 
