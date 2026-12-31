@@ -668,6 +668,13 @@ public sealed class RecoverySettings
     internal static bool IsValidMaxRetries(int value) => value >= 0;
 
     internal const string MaxRetriesFormat = "0 (retry forever) or a positive whole number";
+
+    /// <summary>
+    /// How long an agent that crashed has to come back before everything it left running is ended. What Jenkins cannot
+    /// reattach to is ended before that. Not shorter than the controller's own wait (5 minutes by default), or a step
+    /// Jenkins still waits for is ended. <c>0</c> never ends anything. Default 6m. See <see cref="CrashedAgentCleanup"/>.
+    /// </summary>
+    public Duration EndOrphansAfter { get; set; } = CrashedAgentCleanup.DefaultLimit;
 }
 
 /// <summary>

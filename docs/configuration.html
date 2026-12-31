@@ -404,6 +404,12 @@
             <td>Maximum consecutive agent <em>crashes</em> before the watchdog gives up and stops the service (so Windows Service Recovery / SCM can act, instead of leaving a dead agent behind a still-running service). A controller that is merely unreachable is retried indefinitely and does <strong>not</strong> count toward this limit. <code>0</code> = infinite (recommended). A negative value fails the start.</td>
           </tr>
           <tr>
+            <td><code>Recovery:EndOrphansAfter</code></td>
+            <td>No</td>
+            <td><code>6m</code></td>
+            <td>How long the agent has to come back after a crash before everything the crashed one left running is ended; a duration from <code>1m</code> to <code>7d</code>. <code>0</code> = never end anything. See <a href="#crashed-agent">After an agent crash</a>.</td>
+          </tr>
+          <tr>
             <td><code>Service:StopTimeout</code></td>
             <td>No</td>
             <td><code>10s</code></td>
@@ -464,7 +470,7 @@
   "JarUpdate": { "Enabled": true, "CheckEvery": "15m", "IdleFor": "30m" },
   "Environment": { "Sanitize": true, "Allowed": [] },
   "Logging": { "Level": "Information", "Compact": false, "Retained": 3 },
-  "Recovery": { "MaxRetries": 0 },
+  "Recovery": { "MaxRetries": 0, "EndOrphansAfter": "6m" },
   "Service": { "StopTimeout": "10s", "DelayedAutoStart": false, "Dependencies": [] },
   "Telemetry": { "Enabled": false, "OtlpEndpoint": null, "ServiceName": "JenkinsAsService" }
 }</code></pre>
@@ -1076,10 +1082,26 @@
       <ul>
         <li><strong>Only the agent receives the signal.</strong> The JDK starts build processes with <code>CREATE_NO_WINDOW</code>, so each has a console of its own and never sees the CTRL+C. The timeout gives builds that are about to finish the chance to finish, and lets step processes that outlive the agent by design (durable-task <code>bat</code>/<code>sh</code> steps) end on their own; it does not ask them to stop.</li>
         <li><strong>The controller sees a disconnect.</strong> The agent leaving is what the controller observes; a running build is not handed back or put on hold. Letting builds drain cleanly would mean taking the node offline through the controller's API first, which needs controller credentials this service deliberately does not have.</li>
-        <li><strong>Processes that left the agent's job are not waited for.</strong> The service tracks the agent's processes in a Windows job object (so it still sees build processes once <code>java.exe</code> has exited). A tool that starts a child with <code>CREATE_BREAKAWAY_FROM_JOB</code> is allowed to, and that child is outside what the stop waits for and kills, as it always was. A crash, as opposed to a stop, still kills only the live process tree: a build step that outlives a crashed agent is left running, as before.</li>
+        <li><strong>Processes that left the agent's job are not waited for.</strong> The service tracks the agent's processes in a Windows job object (so it still sees build processes once <code>java.exe</code> has exited). A tool that starts a child with <code>CREATE_BREAKAWAY_FROM_JOB</code> is allowed to, and that child is outside what the stop waits for and kills, as it always was. A crash of the agent, as opposed to a stop, kills only the live process tree: a build step that outlives a crashed agent is left running, so Jenkins can reattach to it (see <a href="#crashed-agent">After an agent crash</a>). A crash of the service ends the agent and its builds with it.</li>
         <li><strong>The host's own limit.</strong> The service host is given the stop timeout plus 15&nbsp;s; if that runs out first, the wait is cut short and everything is killed.</li>
       </ul>
     </div>
+
+    <h3 id="crashed-agent">After an agent crash (<code>Recovery:EndOrphansAfter</code>)</h3>
+    <p>When only <code>java.exe</code> dies, the processes of its builds can live on. Jenkins reattaches to a Pipeline step (<code>bat</code>, <code>powershell</code>) when the agent is back in time; to anything else, a freestyle build included, it cannot. The service logs what was left running and ends:</p>
+    <ul>
+      <li><strong>At once</strong>, what the agent started itself outside a Pipeline step, with its child processes. A step is recognised by the <code>durable-&hellip;</code> folder in its command line.</li>
+      <li><strong>When Jenkins has finished with it</strong>, a step whose <code>durable-&hellip;</code> folder was there and is gone.</li>
+      <li><strong>After the time limit</strong>, everything still running, when no agent has connected by then.</li>
+      <li><strong>When the service stops or gives up</strong>, everything still running. A graceful stop waits for the steps first, within <code>Service:StopTimeout</code>.</li>
+    </ul>
+    <p>A step whose agent came back in time runs on. A process that cannot be judged, because its command line cannot be read or its parent is gone, is ended only by the last two rules. Each process that is ended is logged with its name, PID and the reason, and for a Pipeline step the path of its <code>jenkins-log.txt</code>.</p>
+    <ul>
+      <li><strong>The limit must not be shorter than the controller's own wait</strong>, or a step Jenkins still waits for is ended. That wait is 5 minutes unless the controller sets <code>org.jenkinsci.plugins.workflow.support.pickles.ExecutorPickle.timeoutForNodeMillis</code>.</li>
+      <li><strong><code>0</code> turns all of this off</strong>, for jobs that leave a process running on purpose: after an agent crash everything runs on, also after the service stops. It does not change a crash of the service, which ends the agent and its builds.</li>
+      <li><strong>One case stays unknown.</strong> When a build is cancelled while the agent is away, its step looks like a healthy one and is left running. The log warns about what was left when the agent is back.</li>
+      <li><strong>Out of reach:</strong> a process that left the agent's job (<code>CREATE_BREAKAWAY_FROM_JOB</code>), and every process where Windows refused the job object.</li>
+    </ul>
 
     <div class="callout callout-note">
       <div class="callout-title">Why these are commands rather than installer authoring</div>

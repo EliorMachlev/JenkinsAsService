@@ -71,6 +71,23 @@ public interface IAgentProcess : IDisposable
     /// the crash path keeps <see cref="Kill"/>, so a build step that survives an agent crash still survives it.
     /// </summary>
     void KillAll();
+
+    /// <summary>
+    /// Lets the processes that outlived a crashed agent run on once this is disposed, although it was started with
+    /// <see cref="AgentJobLimits.EndWithService"/>: Jenkins can reattach to a Pipeline step. False with
+    /// <paramref name="failure"/> set when Windows refused; disposing then ends them. Never throws.
+    /// </summary>
+    bool TryLetSurvivorsRun(out string? failure)
+    {
+        failure = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Hands over the processes that outlived a crashed agent; disposing this no longer touches them. Null when there
+    /// are none, or none can be seen (no job object). Call it after <see cref="Kill"/>. Never throws.
+    /// </summary>
+    IAgentSurvivors? TakeSurvivors() => null;
 }
 
 /// <summary>Production launcher backed by <see cref="System.Diagnostics.Process"/>.</summary>
@@ -415,6 +432,29 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             {
                 _job?.TerminateAll();
             }
+        }
+
+        public bool TryLetSurvivorsRun(out string? failure)
+        {
+            failure = null;
+            return _disposed || _job is not { } job || job.TryClearEndWithService(out failure);
+        }
+
+        public IAgentSurvivors? TakeSurvivors()
+        {
+            if (_disposed || _job is not { } job)
+            {
+                return null;
+            }
+
+            var survivors = new JobSurvivors(job);
+            if (survivors.Processes().All(p => p.IsConsoleHost))
+            {
+                return null;
+            }
+
+            _job = null;
+            return survivors;
         }
 
         public void Dispose()

@@ -16,10 +16,11 @@ namespace JenkinsAsService;
 /// and, when the stop timeout runs out, terminate them.
 /// </para>
 /// <para>
-/// Deliberately <b>not</b> <c>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</c> for the agent (only a helper started with
-/// <see cref="AgentJobLimits.EndWithService"/> gets it): closing the handle (disposing the agent
-/// after a crash, or this service dying) leaves the processes alone, exactly as before the job existed, so
-/// nothing changes outside a deliberate stop. <c>JOB_OBJECT_LIMIT_BREAKAWAY_OK</c> is set so a build tool that
+/// With <see cref="AgentJobLimits.EndWithService"/> the job is <c>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</c>: Windows
+/// closes the handle of a service that died, which ends the agent and its builds at once instead of leaving them
+/// connected and unsupervised. After a crash of the agent alone <see cref="TryClearEndWithService"/> takes that
+/// back before the handle is closed, so a Pipeline step that outlived its agent runs on and Jenkins can reattach
+/// to it. <c>JOB_OBJECT_LIMIT_BREAKAWAY_OK</c> is set so a build tool that
 /// asks to leave the job with <c>CREATE_BREAKAWAY_FROM_JOB</c> still can - without it that CreateProcess fails
 /// with access denied, a build break this service would have introduced.
 /// </para>
@@ -306,6 +307,35 @@ internal sealed class AgentJobObject : IDisposable
         }
 
         return [];
+    }
+
+    /// <summary>
+    /// Takes <see cref="AgentJobLimits.EndWithService"/> back, so closing the handle leaves the processes running;
+    /// the other limits stay as they are. False, with <paramref name="error"/>, when Windows refused.
+    /// </summary>
+    internal bool TryClearEndWithService(out string? error)
+    {
+        error = null;
+        if (_job.IsClosed)
+        {
+            return true; // closing it already decided what happened to the processes
+        }
+
+        // Read back rather than rebuilt: a limit Windows refused at the start must not be tried again here.
+        var size = Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>();
+        if (NativeMethods.QueryInformationJobObject(_job, NativeMethods.JobObjectExtendedLimitInformationClass,
+                out NativeMethods.JobObjectExtendedLimitInformation info, size, IntPtr.Zero))
+        {
+            info.BasicLimitInformation.LimitFlags &= ~NativeMethods.JobObjectLimitKillOnJobClose;
+            if (NativeMethods.SetInformationJobObject(
+                    _job, NativeMethods.JobObjectExtendedLimitInformationClass, ref info, size))
+            {
+                return true;
+            }
+        }
+
+        error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+        return false;
     }
 
     /// <summary>Terminates every process in the job. False when that failed or the handle is closed.</summary>

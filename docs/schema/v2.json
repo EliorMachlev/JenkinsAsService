@@ -862,6 +862,19 @@
                 }
               ],
               "default": 0
+            },
+            "EndOrphansAfter": {
+              "description": "How long a crashed agent has to come back before everything it left running is ended (1m to 7d); 0 = never end anything. A number with a unit: ms, s, m, h or d (0 needs none).",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|\\d{1,12}(ms|s|m|h|d))$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "6m"
             }
           }
         },

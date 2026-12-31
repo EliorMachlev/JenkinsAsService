@@ -207,8 +207,10 @@ internal static class ConfigKeys
     {
         internal const string Name = "Recovery";
         internal const string MaxRetries = "MaxRetries";
+        internal const string EndOrphansAfter = "EndOrphansAfter";
 
         internal const string MaxRetriesPath = Name + ":" + MaxRetries;
+        internal const string EndOrphansAfterPath = Name + ":" + EndOrphansAfter;
     }
 
     internal static class Service

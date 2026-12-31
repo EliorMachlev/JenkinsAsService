@@ -113,6 +113,11 @@
         "keywords": ["stop timeout", "StopTimeout", "graceful", "ctrl+c", "pre-shutdown", "preshutdown", "shutdown", "reboot", "job object"]
       },
       {
+        "title": "After an agent crash",
+        "url": "configuration.html#crashed-agent",
+        "keywords": ["EndOrphansAfter", "orphan", "crash", "reattach", "durable-task", "pipeline step", "leftover processes", "recovery", "job object"]
+      },
+      {
         "title": "Config migration on MSI upgrade",
         "url": "configuration.html#config-migration-on-upgrade",
         "keywords": ["upgrade", "migration", "schema", "reconcile", "normalize", "prune", "preserve secret", "in-place upgrade"]

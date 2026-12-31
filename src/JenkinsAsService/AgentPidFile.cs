@@ -12,12 +12,13 @@ public readonly record struct AgentProcessIdentity(int Id, string Name, DateTime
 /// <summary>
 /// The runaway-agent guard - this service's counterpart of WinSW's Runaway Process Killer (JENKINS-39231).
 /// <para>
-/// The agent's job object deliberately has no kill-on-close (see <see cref="AgentJobObject"/>), so when this
-/// service dies without a stop (a crash, a kill from Task Manager, a failed <c>sc stop</c>), <c>java.exe</c> and
-/// its builds keep running, still connected. The next start would launch a second agent under the same name,
+/// When this service dies without a stop (a crash, a kill from Task Manager), the agent's job object ends
+/// <c>java.exe</c> and its builds with it (see <see cref="AgentJobObject"/>). Where Windows refused that job they
+/// keep running, still connected, and the next start would launch a second agent under the same name,
 /// which the controller refuses or which fights the first over the workspace. So every started agent is recorded
 /// in <see cref="FileName"/> in the data folder's service-only subfolder (<see cref="PathIn"/>), the record is dropped when the agent is killed, and a record found
-/// at start-up names an agent the previous run left behind: its tree is killed before a new one starts.
+/// at start-up names an agent the previous run left behind: its tree is killed before a new one starts. A record whose
+/// agent is gone is reported: it is the only trace of that death in this service's own log.
 /// </para>
 /// <para>
 /// The process is killed only when PID, image name and start time all still match, so a reused PID never costs an
@@ -184,7 +185,12 @@ internal static class AgentPidFile
             if (process is null || (identity is not null && identity != recorded)
                 || (identity is null && !string.Equals(process.Name, recorded.Name, StringComparison.OrdinalIgnoreCase)))
             {
-                Delete(dataDirectory); // gone, or the PID now belongs to something else
+                // Gone, or the PID now belongs to something else. A stop deletes the record, so there was none. The
+                // wording has to fit a power loss and a machine restart too: they leave the same file.
+                warn($"The previous run of this service ended without a normal stop (a crash, a kill, or the machine " +
+                     $"going down). Its agent ({recorded.Name}, PID {recorded.Id}) is no longer running; builds that " +
+                     "were running on it may have been lost.");
+                Delete(dataDirectory);
                 return null;
             }
 

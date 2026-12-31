@@ -84,6 +84,13 @@ public sealed class JenkinsAgentWorker : BackgroundService
     private IAgentProcess? _agent;
     private int _severeCount;
 
+    // Recovery:EndOrphansAfter: what a crashed agent left running, until Jenkins can no longer reattach to it.
+    private readonly CrashedAgentCleanup _crashCleanup;
+
+    // An agent of this service run logged that it connected. Until then the line may be switched off by the operator's
+    // own logging configuration, and a started agent has to count as a connected one.
+    private volatile bool _connectedLineSeen;
+
     // JarUpdate:Enabled's schedule for the running agent; null when it is off or no agent has started.
     private AgentJarUpdate? _jarUpdate;
 
@@ -184,6 +191,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
         _basePath = AppContext.BaseDirectory;
         _stopTimeout = TimeSpan.FromSeconds(ServiceLifecycle.StopTimeoutSeconds(_settings.Service.StopTimeout));
 
+        _crashCleanup = new CrashedAgentCleanup(_settings.Recovery.EndOrphansAfter.Value, logger);
+
         _meter = new Meter(MeterName, MeterVersion);
         _restartCounter = _meter.CreateCounter<long>(
             "jenkins_agent_restarts_total",
@@ -227,8 +236,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // possibly holding a credential from before the operator changed how it is stored. Start clean.
             DeleteLaunchFiles();
 
-            // The same kind of death leaves the agent itself running and connected (its job has no kill-on-close):
-            // stop it before a second one starts under the same name (JENKINS-39231's Runaway Process Killer).
+            // The same kind of death ends the agent with it, through its job. Where Windows refused the job the agent
+            // is still running and connected: stop it before a second one starts under the same name (JENKINS-39231's
+            // Runaway Process Killer).
             if (AgentPidFile.KillLeftover(_dataDir, msg => _logger.RelayedWarning(msg)) is { } leftover)
             {
                 _logger.LeftoverAgentStopped(leftover.Name, leftover.Id);
@@ -262,6 +272,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
             // that (the late agent is killed by the gate; its files are not). The supervision loop has exited here,
             // so nothing can write a launch file any more.
             DeleteLaunchFiles();
+
+            // Given up (Recovery:MaxRetries, a failure): no agent comes back. A stop does it itself, after its wait.
+            if (!_stopping)
+            {
+                _crashCleanup.Close();
+            }
         }
     }
 
@@ -333,7 +349,17 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     OnStopSignalledForTests?.Invoke();
                 }
 
-                await StopAgentGracefully(owned, cancellationToken);
+                var waiting = Stopwatch.StartNew();
+                if (await StopAgentGracefully(owned, cancellationToken))
+                {
+                    // Steps a crashed agent left behind and this one took over are its builds too.
+                    await _crashCleanup.WaitForStepsAsync(_stopTimeout - waiting.Elapsed, cancellationToken);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The host's deadline, while waiting for those steps: kill now.
+                _logger.ShutdownDeadlineReached();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -366,6 +392,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         // the loop must classify the exit as the stop it is, not a crash to recover from.
         _stopping = true;
         KillAgent(deliberateStop: true);
+        _crashCleanup.Close();
         DeleteLaunchFiles();
         _logger.AgentStopped();
         OnStopKilledForTests?.Invoke();
@@ -375,27 +402,27 @@ public sealed class JenkinsAgentWorker : BackgroundService
     /// <summary>
     /// The graceful half of a stop: CTRL+C to <c>java.exe</c>, then a wait of up to the stop timeout for it and
     /// every process it started to exit. Never kills - the caller does, whatever this returns - and never
-    /// throws. Logs what it is about to cut off, which is the point of having waited.
+    /// throws. Logs what it is about to cut off, which is the point of having waited. True when all of it exited.
     /// </summary>
-    private async Task StopAgentGracefully(IAgentProcess? agent, CancellationToken cancellationToken)
+    private async Task<bool> StopAgentGracefully(IAgentProcess? agent, CancellationToken cancellationToken)
     {
         if (agent is null)
         {
-            return;
+            return false;
         }
 
         var seconds = (int)_stopTimeout.TotalSeconds;
         if (_stopTimeout <= TimeSpan.Zero)
         {
             _logger.KillingWithoutStopSignal(ConfigKeys.Service.StopTimeoutPath);
-            return;
+            return false;
         }
 
         if (!agent.RequestGracefulExit(out var failure))
         {
             // No signal means nothing will exit on its own: waiting would only delay the same kill.
             _logger.StopSignalNotSent(failure);
-            return;
+            return false;
         }
 
         _logger.StopSignalSent(agent.Id, seconds);
@@ -414,7 +441,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
         if (exited)
         {
             _logger.AgentExitedInTime();
-            return;
+            return true;
         }
 
         var survivors = agent.RunningProcesses();
@@ -423,6 +450,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.StopTimeoutReached(
                 seconds, survivors.Count, string.Join(", ", survivors), ConfigKeys.Service.StopTimeoutPath);
         }
+
+        return false;
     }
 
     // Test seam: shrink the stability window and backoff so the supervision loop runs in milliseconds.
@@ -981,7 +1010,8 @@ public sealed class JenkinsAgentWorker : BackgroundService
             RemotingLog.Rotate(_remotingLogFile, _settings.Logging.Retained, msg => _logger.RelayedWarning(msg));
         }
 
-        var agent = _launcher.Start(psi, ParseAgentStdout, _jobLimits, ParseAgentOutput);
+        // EndWithService: a crash of this service must not leave the agent connected with nobody supervising it.
+        var agent = _launcher.Start(psi, ParseAgentStdout, _jobLimits with { EndWithService = true }, ParseAgentOutput);
         if (agent.Identity is { } identity)
         {
             AgentPidFile.Write(_dataDir, identity, msg => _logger.RelayedWarning(msg));
@@ -991,11 +1021,19 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.ResourceLimitsProblem(limitError);
         }
 
+        if (!_connectedLineSeen)
+        {
+            _crashCleanup.AgentConnected();
+        }
+
         // The agent is up: now the old temp trees can go, without anything waiting for it (C3). Once per run.
         _ = _folders.StartBackgroundCleanup(_cleanupToken);
 
         return agent;
     }
+
+    // What remoting's Engine reports, at INFO, once it is connected over any transport.
+    private const string ConnectedMessage = "Connected";
 
     // A line on stderr, where java.util.logging writes.
     internal void ParseAgentOutput(string line) => ParseAgentOutput(line, _stderrRecord);
@@ -1056,6 +1094,12 @@ public sealed class JenkinsAgentWorker : BackgroundService
                     _logger.AgentOutputError(message);
                     break;
                 default:
+                    if (message.Trim() == ConnectedMessage)
+                    {
+                        _connectedLineSeen = true;
+                        _crashCleanup.AgentConnected();
+                    }
+
                     _logger.AgentOutput(message);
                     break;
             }
@@ -1260,7 +1304,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             return;
         }
 
-        update.Observe(agent.SampleActivity(), NowForJarUpdate());
+        update.Observe(SampleBuilds(agent), NowForJarUpdate());
 
         if (update.CheckDue(NowForJarUpdate()))
         {
@@ -1284,7 +1328,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
             // The controller check can take a while: a build that started meanwhile must reset the idle window
             // before it is judged, not one pass later.
-            update.Observe(agent.SampleActivity(), NowForJarUpdate());
+            update.Observe(SampleBuilds(agent), NowForJarUpdate());
         }
 
         if (!update.ShouldApply(NowForJarUpdate()) || _stopping)
@@ -1298,6 +1342,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _jarUpdate = null;
         }
     }
+
+    // Null (= busy) while a step a crashed agent left behind runs on: it is not in this agent's own job.
+    private AgentTreeActivity? SampleBuilds(IAgentProcess agent) =>
+        _crashCleanup.HasReattachableStep ? null : agent.SampleActivity();
 
     /// <summary>
     /// Stops <paramref name="agent"/> (graceful, then killed) so the loop brings up a new one. False when a service stop
@@ -1593,8 +1641,9 @@ public sealed class JenkinsAgentWorker : BackgroundService
         }
 
         _logger.KillingAgentTree(agent.Id);
+        _crashCleanup.AgentGone();
         // Never throws — handled inside the launcher. A deliberate stop also takes the build processes the agent
-        // left behind when it exited on the stop signal; a crash does not, as before.
+        // left behind when it exited on the stop signal; after a crash Jenkins may still reattach to them.
         if (deliberateStop || _stopping)
         {
             agent.KillAll();
@@ -1602,6 +1651,10 @@ public sealed class JenkinsAgentWorker : BackgroundService
         else
         {
             agent.Kill();
+            if (!_crashCleanup.TakeOver(agent) && !agent.TryLetSurvivorsRun(out var failure))
+            {
+                _logger.SurvivorsEndWithAgent(failure);
+            }
         }
 
         // Only once it is gone: Kill never throws, so a tree it could not end would otherwise lose its record, and
@@ -1637,6 +1690,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
 
     public override void Dispose()
     {
+        _crashCleanup.Dispose();
         _meter.Dispose();
         base.Dispose();
     }

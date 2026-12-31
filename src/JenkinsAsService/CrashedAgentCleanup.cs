@@ -1,0 +1,423 @@
+// Copyright (c) 2024 All rights reserved
+
+using System.Text.RegularExpressions;
+
+namespace JenkinsAsService;
+
+/// <summary>
+/// Ends what a crashed agent left running once Jenkins can no longer reattach to it (<c>Recovery:EndOrphansAfter</c>,
+/// #227), and leaves the rest alone. Jenkins reattaches to a Pipeline step through the files in its
+/// <c>durable-…</c> folder, which the step's command line names; nothing on this machine shows that it did. So only
+/// what is certain is ended:
+/// <list type="number">
+/// <item>a process the agent started itself, outside a step, with everything under it: at once;</item>
+/// <item>a step whose folder was there and is gone: Jenkins has finished with it;</item>
+/// <item>everything, when no agent connected within the limit: Jenkins has given the steps up;</item>
+/// <item>everything, when the service stops or gives up: no agent will come back.</item>
+/// </list>
+/// Anything else (a command line that cannot be read, a process whose parent is gone) may belong to a live build and
+/// is ended by the last two only.
+/// </summary>
+internal sealed partial class CrashedAgentCleanup : IDisposable
+{
+    /// <summary>
+    /// Default <c>Recovery:EndOrphansAfter</c>: the 5 minutes the controller waits for a lost agent by default
+    /// (<c>ExecutorPickle.timeoutForNodeMillis</c>), plus one.
+    /// </summary>
+    internal static readonly Duration DefaultLimit = Duration.FromMinutes(6);
+
+    private static readonly Duration MinLimit = Duration.FromMinutes(1);
+    private static readonly Duration MaxLimit = Duration.FromMinutes(7 * 24 * 60);
+
+    /// <summary>What <c>Recovery:EndOrphansAfter</c> accepts, for messages.</summary>
+    internal const string LimitFormat = "0 (never end them) or a time from 1m to 7d";
+
+    internal static bool IsValidLimit(Duration value) =>
+        value == default || (value >= MinLimit && value <= MaxLimit);
+
+    private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan StepPollInterval = TimeSpan.FromMilliseconds(500);
+
+    private readonly TimeSpan _limit;
+    private readonly ILogger _logger;
+    private readonly Func<TimeSpan> _now;
+    private readonly Lock _gate = new();
+    private readonly List<Crash> _crashes = [];
+    private Timer? _timer;
+    private bool _closed;
+
+    /// <param name="limit">The time an agent has to come back; zero turns the clean-up off.</param>
+    /// <param name="logger">The service log.</param>
+    /// <param name="now">A clock that only goes forward; the default is the system's uptime.</param>
+    internal CrashedAgentCleanup(TimeSpan limit, ILogger logger, Func<TimeSpan>? now = null)
+    {
+        _limit = limit;
+        _logger = logger;
+        _now = now ?? (() => TimeSpan.FromMilliseconds(Environment.TickCount64));
+    }
+
+    // One crashed agent's processes.
+    private sealed class Crash(IAgentSurvivors survivors, int agentId, TimeSpan awaySince)
+    {
+        public IAgentSurvivors Survivors { get; } = survivors;
+
+        /// <summary>Since when no agent is connected; null while one is.</summary>
+        public TimeSpan? AwaySince { get; set; } = awaySince;
+
+        /// <summary>An agent came back since the last sweep, which reports what was left for it.</summary>
+        public bool JustReturned { get; set; }
+
+        /// <summary>The agent and the orphans ended since, with when they were gone: a child names its parent by a
+        /// PID, and one that started later had another parent under that PID.</summary>
+        public Dictionary<int, DateTime> Gone { get; } = new() { [agentId] = DateTime.UtcNow };
+
+        /// <summary>Step folders that were there; only those can go missing. True once missing in the last sweep.</summary>
+        public Dictionary<string, bool> Folders { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public HashSet<int> NotEnded { get; } = [];
+        public bool HasStep { get; set; }
+    }
+
+    private enum Kind { Undecided, Step, Orphan }
+
+    private readonly record struct Verdict(Kind Kind, string? Folder = null);
+
+    /// <summary>
+    /// Takes over what <paramref name="agent"/>, which has just crashed, left running. False when there is nothing
+    /// to take over (the clean-up is off, no job object, no process left); the caller then lets it run on.
+    /// </summary>
+    internal bool TakeOver(IAgentProcess agent)
+    {
+        if (_limit <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        var agentId = agent.Id;
+        if (agent.TakeSurvivors() is not { } survivors)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            var crash = new Crash(survivors, agentId, _now());
+            var left = Running(crash);
+            _logger.CrashedAgentLeftProcesses(left.Count, Names(left));
+            if (_closed)
+            {
+                End(crash, left, StoppingReason);
+                return true;
+            }
+
+            _crashes.Add(crash);
+            SweepLocked();
+            if (_crashes.Count > 0)
+            {
+                _timer ??= new Timer(_ => OnTimer());
+                _timer.Change(SweepInterval, SweepInterval);
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The agent has gone, crashed or stopped for a restart: the time it has to come back starts now.</summary>
+    internal void AgentGone()
+    {
+        lock (_gate)
+        {
+            foreach (var crash in _crashes)
+            {
+                crash.AwaySince ??= _now();
+                crash.JustReturned = false;
+            }
+        }
+    }
+
+    /// <summary>An agent has connected: in time, Jenkins reattaches to the steps, so they run on.</summary>
+    internal void AgentConnected()
+    {
+        lock (_gate)
+        {
+            // One that is too late changes nothing: the next sweep ends what is left.
+            foreach (var crash in _crashes.Where(c => c.AwaySince is { } since && _now() - since <= _limit))
+            {
+                crash.AwaySince = null;
+                crash.JustReturned = true;
+            }
+        }
+    }
+
+    /// <summary>True while a step of a crashed agent runs on under a connected one: the agent is not idle.</summary>
+    internal bool HasReattachableStep
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _crashes.Exists(c => c.HasStep && c.AwaySince is null);
+            }
+        }
+    }
+
+    /// <summary>Waits up to <paramref name="timeout"/> for the steps in <see cref="HasReattachableStep"/> to end.</summary>
+    internal async Task WaitForStepsAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var deadline = _now() + timeout;
+        while (HasReattachableStep && _now() < deadline)
+        {
+            await Task.Delay(StepPollInterval, cancellationToken);
+            Sweep();
+        }
+    }
+
+    /// <summary>Applies the rules once. Runs by itself on a timer; internal for the tests.</summary>
+    internal void Sweep()
+    {
+        lock (_gate)
+        {
+            SweepLocked();
+        }
+    }
+
+    /// <summary>No agent will come back (the service stops or gives up): ends everything, now and from here on.</summary>
+    internal void Close()
+    {
+        lock (_gate)
+        {
+            _closed = true;
+            foreach (var crash in _crashes)
+            {
+                End(crash, Running(crash), StoppingReason);
+            }
+
+            _crashes.Clear();
+            _timer?.Dispose();
+            _timer = null;
+        }
+    }
+
+    public void Dispose() => Close();
+
+    private const string StoppingReason = "the service is stopping, so no agent will come back for it";
+
+    private void OnTimer()
+    {
+        // The last sweep is still busy: skip this one.
+        if (!_gate.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            SweepLocked();
+        }
+        catch (Exception ex)
+        {
+            // An exception on a timer thread would end the service, and the agent with it.
+            _logger.OrphanSweepFailed(ex);
+        }
+        finally
+        {
+            _gate.Exit();
+        }
+    }
+
+    private void SweepLocked()
+    {
+        for (var i = _crashes.Count - 1; i >= 0; i--)
+        {
+            if (Finished(_crashes[i]))
+            {
+                _crashes.RemoveAt(i);
+            }
+        }
+
+        if (_crashes.Count == 0)
+        {
+            _timer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+    }
+
+    // One sweep over one crash; true when it needs no other.
+    private bool Finished(Crash crash)
+    {
+        var running = Running(crash);
+        if (running.Count == 0)
+        {
+            // Released, not disposed: a job that could not be read looks empty too, and disposing would end it.
+            crash.Survivors.Release();
+            return true;
+        }
+
+        if (crash.AwaySince is { } since && _now() - since > _limit)
+        {
+            End(crash, running, $"no agent connected within {ConfigKeys.Recovery.EndOrphansAfterPath} " +
+                                $"({new Duration(_limit)}), so Jenkins has given it up");
+            return true;
+        }
+
+        var verdicts = Judge(crash, running);
+        var missing = UpdateFolders(crash, verdicts.Values);
+        var left = new List<SurvivingProcess>();
+        crash.HasStep = false;
+        foreach (var process in running)
+        {
+            var verdict = verdicts[process.Id];
+            var reason = verdict switch
+            {
+                { Kind: Kind.Orphan } => "it is not part of a Pipeline step, so Jenkins cannot reattach to it",
+                { Kind: Kind.Step, Folder: { } folder } when missing.Contains(folder) =>
+                    "the folder of its Pipeline step is gone, so Jenkins has finished with it",
+                _ => null,
+            };
+            if (reason is null)
+            {
+                left.Add(process);
+                crash.HasStep |= verdict.Kind == Kind.Step;
+            }
+            else if (crash.Survivors.TryEnd(process, out var failure))
+            {
+                crash.Gone[process.Id] = DateTime.UtcNow;
+                Report(crash, process, verdict, reason);
+            }
+            else if (crash.NotEnded.Add(process.Id))
+            {
+                _logger.OrphanNotEnded(process.Name, process.Id, failure);
+            }
+        }
+
+        if (crash.JustReturned)
+        {
+            crash.JustReturned = false;
+            if (left.Count > 0)
+            {
+                _logger.ProcessesLeftForReattach(left.Count, Names(left));
+            }
+        }
+
+        return false;
+    }
+
+    private void End(Crash crash, List<SurvivingProcess> running, string reason)
+    {
+        var verdicts = Judge(crash, running);
+        UpdateFolders(crash, verdicts.Values);
+        var ended = crash.Survivors.EndAll();
+        foreach (var process in running)
+        {
+            if (ended)
+            {
+                Report(crash, process, verdicts[process.Id], reason);
+            }
+            else
+            {
+                _logger.OrphanNotEnded(process.Name, process.Id, "the job object could not be terminated");
+            }
+        }
+
+        crash.Survivors.Dispose();
+    }
+
+    private void Report(Crash crash, SurvivingProcess process, Verdict verdict, string reason)
+    {
+        // The path only, never the contents: build output can hold secrets.
+        var log = verdict.Folder is { } folder && crash.Folders.TryGetValue(folder, out var gone) && !gone
+            ? $" Its output is in {Path.Join(folder, "jenkins-log.txt")}."
+            : "";
+        _logger.OrphanEnded(process.Name, process.Id, reason, log);
+    }
+
+    private static List<SurvivingProcess> Running(Crash crash) =>
+        crash.Survivors.Processes().Where(p => !p.IsConsoleHost).ToList();
+
+    private static string Names(IEnumerable<SurvivingProcess> processes) =>
+        string.Join(", ", processes.Select(p => $"{p.Name} ({p.Id})"));
+
+    /// <summary>
+    /// Records which step folders exist and returns those missing twice in a row. One never seen is not missing: the
+    /// path may have been read wrongly, or its drive is not reachable. Nor is one whose drive has gone.
+    /// </summary>
+    private static HashSet<string> UpdateFolders(Crash crash, IEnumerable<Verdict> verdicts)
+    {
+        var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in verdicts.Select(v => v.Folder).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (Directory.Exists(folder))
+            {
+                crash.Folders[folder] = false;
+            }
+            else if (crash.Folders.TryGetValue(folder, out var missingBefore) && Directory.Exists(Path.GetPathRoot(folder)))
+            {
+                crash.Folders[folder] = true;
+                if (missingBefore)
+                {
+                    missing.Add(folder);
+                }
+            }
+        }
+
+        return missing;
+    }
+
+    private static Dictionary<int, Verdict> Judge(Crash crash, List<SurvivingProcess> running)
+    {
+        var byId = running.ToDictionary(p => p.Id);
+        var verdicts = new Dictionary<int, Verdict>();
+        foreach (var process in running)
+        {
+            JudgeOne(process);
+        }
+
+        return verdicts;
+
+        Verdict JudgeOne(SurvivingProcess process)
+        {
+            if (verdicts.TryGetValue(process.Id, out var known))
+            {
+                return known;
+            }
+
+            verdicts[process.Id] = default; // a loop of reused PIDs ends here, undecided
+            return verdicts[process.Id] = Decide(process);
+        }
+
+        Verdict Decide(SurvivingProcess process)
+        {
+            if (process.CommandLine is null || process.StartedUtc is not { } started)
+            {
+                return default;
+            }
+
+            if (StepFolder(process.CommandLine) is { } folder)
+            {
+                return new Verdict(Kind.Step, folder);
+            }
+
+            if (process.ParentId is not { } parentId)
+            {
+                return default;
+            }
+
+            if (byId.TryGetValue(parentId, out var parent) && parent.StartedUtc <= started)
+            {
+                return JudgeOne(parent);
+            }
+
+            return crash.Gone.TryGetValue(parentId, out var gone) && started <= gone
+                ? new Verdict(Kind.Orphan)
+                : default;
+        }
+    }
+
+    /// <summary>The <c>durable-…</c> folder of the Pipeline step <paramref name="commandLine"/> runs, or null.</summary>
+    internal static string? StepFolder(string commandLine) =>
+        StepFolderPattern().Match(commandLine) is { Success: true } match ? match.Value : null;
+
+    // "durable-" and 8 hex digits, as durable-task's FileMonitoringTask names it, under a drive or a share.
+    [GeneratedRegex("""(?:[A-Z]:[\\/]|\\\\)[^"<>|*?:\r\n]*?[\\/]durable-[0-9a-f]{8}(?![0-9a-z])""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StepFolderPattern();
+}

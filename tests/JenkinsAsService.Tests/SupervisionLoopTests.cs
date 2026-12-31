@@ -58,10 +58,59 @@ public sealed class SupervisionLoopTests : IDisposable
         await WaitUntil(() => _launcher.StartCount == 2);
         first.WasKilled.Should().BeTrue("the crashed process must be reaped");
         first.WasDisposed.Should().BeTrue();
+        first.LetSurvivorsRunCount.Should().Be(1, "Jenkins can reattach to a step that outlived the agent");
+        _launcher.LastLimits!.EndWithService.Should().BeTrue("the agent must not outlive a crash of the service");
         _lifetime.DidNotReceive().StopApplication();
 
         await StopQuietly(worker);
+        second.LetSurvivorsRunCount.Should().Be(0, "a stop leaves nothing running");
         _exitStatus.Failed.Should().BeFalse("a requested stop exits 0, or SCM recovery would restart a stopped service");
+    }
+
+    private const string StepCommandLine = @"cmd /c ""C:\ws\job@tmp\durable-0a1b2c3d\jenkins-wrap.bat""";
+
+    [Fact]
+    public async Task AfterAnAgentCrashOnlyThePipelineStepRunsOnUntilTheServiceStops()
+    {
+        var started = DateTime.UtcNow.AddMinutes(-1);
+        var left = new FakeSurvivors(
+            new SurvivingProcess(11, "cmd", started, 500, StepCommandLine),
+            new SurvivingProcess(12, "orphan", started, 500, "orphan.exe"));
+        var first = new FakeAgentProcess { FixedId = 500, LeftBehind = left };
+        _launcher.Enqueue(first, new FakeAgentProcess());
+
+        // No stop timeout: the stop does not wait for the step.
+        var worker = CreateWorker(maxRetries: 0, stopTimeoutSeconds: 0);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        first.SignalExit(exitCode: 1);
+        await WaitUntil(() => _launcher.StartCount == 2);
+
+        left.Ended.Should().Equal(12);
+        left.AllEnded.Should().BeFalse("Jenkins can reattach to the step");
+        first.LetSurvivorsRunCount.Should().Be(0, "the service keeps hold of them");
+
+        await StopQuietly(worker);
+        left.AllEnded.Should().BeTrue("no agent will come back for the step");
+    }
+
+    [Fact]
+    public async Task GivingUpEndsWhatTheCrashedAgentsLeftRunning()
+    {
+        var left = new FakeSurvivors(
+            new SurvivingProcess(11, "cmd", DateTime.UtcNow.AddMinutes(-1), 500, StepCommandLine));
+        var first = new FakeAgentProcess { FixedId = 500, LeftBehind = left };
+        first.SignalExit(exitCode: 1);
+        _launcher.Enqueue(first, ExitedProcess());
+
+        var worker = CreateWorker(maxRetries: 1);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+        await worker.StartAsync(CancellationToken.None);
+
+        await WaitUntil(() => left.AllEnded);
+        await StopQuietly(worker);
+        _exitStatus.Failed.Should().BeTrue();
     }
 
     [Fact]

@@ -56,8 +56,8 @@ public sealed record AgentJobLimits(AgentPriority Priority, int MemoryLimitMb, i
     public static AgentJobLimits None { get; } = new(AgentPriority.Normal, 0, 0);
 
     /// <summary>
-    /// True when Windows ends the job's processes once this service is gone, a crash included. Never for the agent:
-    /// see <see cref="AgentJobObject"/>.
+    /// True when Windows ends the job's processes once this service is gone, a crash included. The agent's job
+    /// loses it when the agent alone crashes: see <see cref="IAgentProcess.TryLetSurvivorsRun"/>.
     /// </summary>
     public bool EndWithService { get; init; }
 
