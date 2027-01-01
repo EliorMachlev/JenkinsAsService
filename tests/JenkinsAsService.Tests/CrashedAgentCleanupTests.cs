@@ -150,9 +150,16 @@ public sealed class CrashedAgentCleanupTests : IDisposable
         cleanup.AgentConnected();
         var token = TestContext.Current.CancellationToken;
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        await cleanup.WaitForStepsAsync(TimeSpan.FromMilliseconds(50), token);
-        clock.ElapsedMilliseconds.Should().BeLessThan(450, "it does not sleep a whole poll past the timeout");
+        // The fastest of a few: a busy machine can delay any one of them, but a whole poll is never under 450 ms.
+        var fastest = long.MaxValue;
+        for (var attempt = 0; attempt < 10 && fastest >= 450; attempt++)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await cleanup.WaitForStepsAsync(TimeSpan.FromMilliseconds(50), token);
+            fastest = Math.Min(fastest, clock.ElapsedMilliseconds);
+        }
+
+        fastest.Should().BeLessThan(450, "it does not sleep a whole poll past the timeout");
         cleanup.HasReattachableStep.Should().BeTrue();
 
         var wait = cleanup.WaitForStepsAsync(TimeSpan.FromMinutes(1), token);
