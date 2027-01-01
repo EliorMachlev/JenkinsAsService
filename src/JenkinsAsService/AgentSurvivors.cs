@@ -19,9 +19,7 @@ public sealed record SurvivingProcess(int Id, string Name, DateTime? StartedUtc,
     /// A console window host. It exits with the last process on its console, and ending it early would take those
     /// processes along, a healthy step included: it is never judged nor ended by itself.
     /// </summary>
-    internal bool IsConsoleHost =>
-        string.Equals(Name, "conhost", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Name, "OpenConsole", StringComparison.OrdinalIgnoreCase);
+    internal bool IsConsoleHost => ProcessDetails.IsConsoleHost(Name);
 }
 
 /// <summary>
@@ -102,8 +100,8 @@ internal sealed class JobSurvivors(AgentJobObject job) : IAgentSurvivors
                 // Access denied: unknown.
             }
 
-            return new SurvivingProcess(id, process.ProcessName, started, ProcessDetails.ParentId(id),
-                ProcessDetails.CommandLine(id));
+            var (parentId, commandLine) = ProcessDetails.Read(id);
+            return new SurvivingProcess(id, process.ProcessName, started, parentId, commandLine);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -119,42 +117,35 @@ internal sealed class JobSurvivors(AgentJobObject job) : IAgentSurvivors
 /// <summary>What <see cref="Process"/> does not tell about another process: its parent and its command line.</summary>
 internal static class ProcessDetails
 {
-    /// <summary>The PID that started <paramref name="id"/>, or null when it cannot be read.</summary>
-    internal static int? ParentId(int id)
+    /// <summary>True for the image name (without extension) of a console window host.</summary>
+    internal static bool IsConsoleHost(string name) =>
+        string.Equals(name, "conhost", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "OpenConsole", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The PID that started <paramref name="id"/> and its command line; null for what cannot be read.</summary>
+    internal static (int? ParentId, string? CommandLine) Read(int id)
     {
-        using var process = Open(id);
-        if (process is null)
+        if (!OperatingSystem.IsWindows())
         {
-            return null;
+            return default;
         }
 
-        var size = 6 * IntPtr.Size; // PROCESS_BASIC_INFORMATION
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            return NativeMethods.NtQueryInformationProcess(
-                process, NativeMethods.ProcessBasicInformation, buffer, size, out _) == 0
-                ? (int)Marshal.ReadIntPtr(buffer, 5 * IntPtr.Size) // InheritedFromUniqueProcessId
-                : null;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
+        using var process = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, id);
+        return process.IsInvalid ? default : (ParentId(process), CommandLine(process));
     }
 
-    /// <summary>The command line of <paramref name="id"/>, or null when it cannot be read.</summary>
-    internal static string? CommandLine(int id)
-    {
-        using var process = Open(id);
-        if (process is null)
-        {
-            return null;
-        }
+    private static int? ParentId(SafeProcessHandle process) =>
+        NativeMethods.NtQueryInformationProcess(process, NativeMethods.ProcessBasicInformationClass,
+            out NativeMethods.ProcessBasicInformation info, Marshal.SizeOf<NativeMethods.ProcessBasicInformation>(),
+            out _) == 0
+            ? info.InheritedFromUniqueProcessId.ToInt32()
+            : null;
 
+    private static string? CommandLine(SafeProcessHandle process)
+    {
         // The first call only asks for the size. A UNICODE_STRING, its text behind it in the same buffer.
         _ = NativeMethods.NtQueryInformationProcess(
-            process, NativeMethods.ProcessCommandLineInformation, IntPtr.Zero, 0, out var size);
+            process, NativeMethods.ProcessCommandLineInformationClass, IntPtr.Zero, 0, out var size);
         if (size < 2 * IntPtr.Size)
         {
             return null;
@@ -164,7 +155,7 @@ internal static class ProcessDetails
         try
         {
             if (NativeMethods.NtQueryInformationProcess(
-                    process, NativeMethods.ProcessCommandLineInformation, buffer, size, out _) != 0)
+                    process, NativeMethods.ProcessCommandLineInformationClass, buffer, size, out _) != 0)
             {
                 return null;
             }
@@ -179,28 +170,23 @@ internal static class ProcessDetails
         }
     }
 
-    private static SafeProcessHandle? Open(int id)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
-        var handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, id);
-        if (!handle.IsInvalid)
-        {
-            return handle;
-        }
-
-        handle.Dispose();
-        return null;
-    }
-
     private static class NativeMethods
     {
         internal const uint ProcessQueryLimitedInformation = 0x1000;
-        internal const int ProcessBasicInformation = 0;
-        internal const int ProcessCommandLineInformation = 60; // Windows 8.1 / Server 2012 R2 and later
+        internal const int ProcessBasicInformationClass = 0;
+        internal const int ProcessCommandLineInformationClass = 60; // Windows 8.1 / Server 2012 R2 and later
+
+        // PROCESS_BASIC_INFORMATION; its 32-bit fields are padded to pointer size on 64-bit Windows.
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ProcessBasicInformation
+        {
+            public IntPtr ExitStatus;
+            public IntPtr PebBaseAddress;
+            public IntPtr AffinityMask;
+            public IntPtr BasePriority;
+            public IntPtr UniqueProcessId;
+            public IntPtr InheritedFromUniqueProcessId;
+        }
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -211,5 +197,11 @@ internal static class ProcessDetails
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         internal static extern int NtQueryInformationProcess(
             SafeProcessHandle process, int informationClass, IntPtr information, int length, out int returnLength);
+
+        [DllImport("ntdll.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static extern int NtQueryInformationProcess(
+            SafeProcessHandle process, int informationClass, out ProcessBasicInformation information, int length,
+            out int returnLength);
     }
 }

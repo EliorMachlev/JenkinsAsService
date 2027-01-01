@@ -23,12 +23,13 @@ public sealed class CrashedAgentCleanupTests : IDisposable
         DateTime? started = null) => new(id, name, started ?? Started, parent, commandLine);
 
     // Hands the processes over as a crash does; build(agentId) makes them, so they can name the agent as parent.
-    private FakeSurvivors Crash(Func<int, SurvivingProcess[]> build, CrashedAgentCleanup? cleanup = null)
+    private FakeSurvivors Crash(Func<int, SurvivingProcess[]> build, CrashedAgentCleanup? cleanup = null,
+        bool takenOver = true, string? endFailure = null)
     {
-        var id = new FakeAgentProcess().Id;
-        var survivors = new FakeSurvivors(build(id));
+        const int id = 500;
+        var survivors = new FakeSurvivors(build(id)) { EndFailure = endFailure };
         var agent = new FakeAgentProcess { FixedId = id, LeftBehind = survivors };
-        (cleanup ?? _cleanup).TakeOver(agent).Should().Be(cleanup is null);
+        (cleanup ?? _cleanup).TakeOver(agent).Should().Be(takenOver);
         return survivors;
     }
 
@@ -138,7 +139,7 @@ public sealed class CrashedAgentCleanupTests : IDisposable
     public void SwitchedOffNothingIsTakenOver()
     {
         using var off = new CrashedAgentCleanup(null, _logger);
-        var left = Crash(agent => [Process(11, agent, "orphan.exe")], off);
+        var left = Crash(agent => [Process(11, agent, "orphan.exe")], off, takenOver: false);
 
         off.Close();
         left.Ended.Should().BeEmpty();
@@ -149,9 +150,7 @@ public sealed class CrashedAgentCleanupTests : IDisposable
     public void ALimitOfZeroEndsEverythingAtOnceAStepIncluded()
     {
         using var immediate = new CrashedAgentCleanup(TimeSpan.Zero, _logger, () => _now);
-        var id = new FakeAgentProcess().Id;
-        var left = new FakeSurvivors(Process(11, id, Step), Process(12, id, null));
-        immediate.TakeOver(new FakeAgentProcess { FixedId = id, LeftBehind = left }).Should().BeTrue();
+        var left = Crash(agent => [Process(11, agent, Step), Process(12, agent, null)], immediate);
 
         left.AllEnded.Should().BeTrue();
         left.Disposed.Should().BeTrue();
@@ -162,9 +161,7 @@ public sealed class CrashedAgentCleanupTests : IDisposable
     [Fact]
     public void AProcessThatCannotBeEndedIsReportedOnce()
     {
-        var id = new FakeAgentProcess().Id;
-        var survivors = new FakeSurvivors(Process(11, id, "orphan.exe")) { EndFailure = "Access is denied" };
-        _cleanup.TakeOver(new FakeAgentProcess { FixedId = id, LeftBehind = survivors }).Should().BeTrue();
+        Crash(agent => [Process(11, agent, "orphan.exe")], endFailure: "Access is denied");
         _cleanup.Sweep();
 
         _logger.Entries.Count(e => e.Message.Contains("Access is denied", StringComparison.Ordinal)).Should().Be(1);

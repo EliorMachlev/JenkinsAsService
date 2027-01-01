@@ -401,7 +401,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             try
             {
                 using var process = Process.GetProcessById(id);
-                return string.Equals(process.ProcessName, "conhost", StringComparison.OrdinalIgnoreCase);
+                return ProcessDetails.IsConsoleHost(process.ProcessName);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
             {
@@ -447,14 +447,13 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
                 return null;
             }
 
-            var survivors = new JobSurvivors(job);
-            if (survivors.Processes().All(p => p.IsConsoleHost))
+            if (job.ProcessIds().All(IsConsoleHost))
             {
                 return null;
             }
 
             _job = null;
-            return survivors;
+            return new JobSurvivors(job);
         }
 
         public void Dispose()

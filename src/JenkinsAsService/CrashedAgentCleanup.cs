@@ -37,8 +37,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StepPollInterval = TimeSpan.FromMilliseconds(500);
 
-    private readonly bool _enabled;
-    private readonly TimeSpan _limit;
+    private readonly TimeSpan? _limit; // null = off
     private readonly ILogger _logger;
     private readonly Func<TimeSpan> _now;
     private readonly Lock _gate = new();
@@ -51,8 +50,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     /// <param name="now">A clock that only goes forward; the default is the system's uptime.</param>
     internal CrashedAgentCleanup(TimeSpan? limit, ILogger logger, Func<TimeSpan>? now = null)
     {
-        _enabled = limit is not null;
-        _limit = limit ?? TimeSpan.Zero;
+        _limit = limit;
         _logger = logger;
         _now = now ?? (() => TimeSpan.FromMilliseconds(Environment.TickCount64));
     }
@@ -89,31 +87,19 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     /// </summary>
     internal bool TakeOver(IAgentProcess agent)
     {
-        if (!_enabled)
-        {
-            return false;
-        }
-
-        var agentId = agent.Id;
-        if (agent.TakeSurvivors() is not { } survivors)
+        if (_limit is null || agent.TakeSurvivors() is not { } survivors)
         {
             return false;
         }
 
         lock (_gate)
         {
-            var crash = new Crash(survivors, agentId, _now());
+            var crash = new Crash(survivors, agent.Id, _now());
             var left = Running(crash);
             _logger.CrashedAgentLeftProcesses(left.Count, Names(left));
-            if (_closed)
+            if (_closed || _limit == TimeSpan.Zero)
             {
-                End(crash, left, StoppingReason);
-                return true;
-            }
-
-            if (_limit == TimeSpan.Zero)
-            {
-                End(crash, left, $"{ConfigKeys.OrphanCleanup.AfterPath} is 0");
+                End(crash, left, _closed ? StoppingReason : $"{ConfigKeys.OrphanCleanup.AfterPath} is 0");
                 return true;
             }
 
@@ -148,7 +134,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         lock (_gate)
         {
             // One that is too late changes nothing: the next sweep ends what is left.
-            foreach (var crash in _crashes.Where(c => c.AwaySince is { } since && _now() - since <= _limit))
+            foreach (var crash in _crashes.Where(c => _now() - c.AwaySince <= _limit))
             {
                 crash.AwaySince = null;
                 crash.JustReturned = true;
@@ -259,10 +245,10 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             return true;
         }
 
-        if (crash.AwaySince is { } since && _now() - since > _limit)
+        if (_limit is { } limit && _now() - crash.AwaySince > limit)
         {
             End(crash, running, $"no agent connected within {ConfigKeys.OrphanCleanup.AfterPath} " +
-                                $"({new Duration(_limit)}), so Jenkins has given it up");
+                                $"({new Duration(limit)}), so Jenkins has given it up");
             return true;
         }
 
