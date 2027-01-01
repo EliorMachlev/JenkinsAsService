@@ -333,6 +333,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             try
             {
                 OnGracefulStopClaimedForTests?.Invoke();
+                _crashCleanup.Stopping();
                 IAgentProcess? owned;
                 lock (_gracefulOwnerLock)
                 {
@@ -1007,7 +1008,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             RemotingLog.Rotate(_remotingLogFile, _settings.Logging.Retained, msg => _logger.RelayedWarning(msg));
         }
 
-        var loggingConfig = RemotingLog.ReadConfig(_loggingConfigFile); // as the agent is about to read it
+        _crashCleanup.AgentStarting(RemotingLog.ReadConfig(_loggingConfigFile)); // as the agent is about to read it
         // EndWithService: a crash of this service must not leave the agent connected with nobody supervising it.
         var agent = _launcher.Start(psi, ParseAgentStdout, _jobLimits with { EndWithService = true }, ParseAgentOutput);
         if (agent.Identity is { } identity)
@@ -1019,7 +1020,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.ResourceLimitsProblem(limitError);
         }
 
-        _crashCleanup.AgentStarted(agent, loggingConfig);
+        _crashCleanup.AgentStarted(agent);
 
         // The agent is up: now the old temp trees can go, without anything waiting for it (C3). Once per run.
         _ = _folders.StartBackgroundCleanup(_cleanupToken);

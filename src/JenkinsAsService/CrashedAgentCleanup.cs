@@ -49,6 +49,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private readonly Lock _gate = new();
     private readonly List<Crash> _crashes = [];
     private Timer? _timer;
+    private bool _stopping;
     private bool _closed;
 
     // The running agent, when it started, and for each of its connections when it may have opened
@@ -143,16 +144,23 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         return true;
     }
 
-    /// <summary>A new agent runs; its connections tell when it is connected, should its log not say so.</summary>
-    /// <param name="agent">The agent.</param>
-    /// <param name="loggingConfig">The content of the logging configuration it was started with, null when there is
-    /// none: another one than the last agent's may hide the line that one logged.</param>
-    internal void AgentStarted(IAgentProcess agent, string? loggingConfig = null)
+    /// <summary>A new agent is about to be started. Called before it runs: it may log at once that it connected.</summary>
+    /// <param name="loggingConfig">The content of its logging configuration, null when there is none: another one than
+    /// the last agent's may hide the line that one logged.</param>
+    internal void AgentStarting(string? loggingConfig)
     {
         lock (_gate)
         {
             _logsConnected &= loggingConfig == _loggingConfig;
             _loggingConfig = loggingConfig;
+        }
+    }
+
+    /// <summary>A new agent runs; its connections tell when it is connected, should its log not say so.</summary>
+    internal void AgentStarted(IAgentProcess agent)
+    {
+        lock (_gate)
+        {
             _agent = agent;
             _agentStarted = _now();
             ForgetConnections();
@@ -247,6 +255,18 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             {
                 return _crashes.Exists(c => c.HasStep && c.AwaySince is null);
             }
+        }
+    }
+
+    /// <summary>
+    /// The service is stopping, so the agent goes before it can show that it is connected. The time it had for that
+    /// no longer ends a step: <see cref="Close"/> does, after the wait for it.
+    /// </summary>
+    internal void Stopping()
+    {
+        lock (_gate)
+        {
+            _stopping = true;
         }
     }
 
@@ -356,7 +376,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             return crash.Survivors.TryRelease();
         }
 
-        if (_limit is { } limit && _now() - crash.AwaySince > limit)
+        if (!_stopping && _limit is { } limit && _now() - crash.AwaySince > limit)
         {
             if (_unlistedAt is not null && InTime(crash, _agentStarted))
             {

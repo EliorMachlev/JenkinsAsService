@@ -173,7 +173,7 @@ internal sealed class FakeAgentProcess : IAgentProcess
     /// <summary>The ports of the connections it has open; null (the default) = they cannot be listed.</summary>
     public int[]? OpenPorts { get; set; }
 
-    public IReadOnlyCollection<AgentConnection>? Connections() => OpenPorts?.Select(port => new AgentConnection(
+    public IReadOnlyCollection<AgentConnection>? Connections() => (HasExited ? [] : OpenPorts)?.Select(port => new AgentConnection(
         new IPEndPoint(IPAddress.Loopback, port), new IPEndPoint(IPAddress.Loopback, 50000))).ToList();
 
     public void Dispose() => Interlocked.Increment(ref DisposeCount);

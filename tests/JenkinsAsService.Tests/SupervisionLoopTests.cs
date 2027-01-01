@@ -96,9 +96,10 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)] // its log leaves the line out, and its connection is still too new to tell
-    public async Task AStopWaitsForTheStepTheNewAgentTookOver(bool logsConnected)
+    [InlineData(true, false)]
+    [InlineData(false, false)] // its log leaves the line out, and its connection is still too new to tell
+    [InlineData(false, true)] // and the time to come back is over when the stop comes
+    public async Task AStopWaitsForTheStepTheNewAgentTookOver(bool logsConnected, bool pastTheLimit)
     {
         var left = new FakeSurvivors(
             new SurvivingProcess(11, "cmd", DateTime.UtcNow.AddMinutes(-1), 500, StepCommandLine));
@@ -107,7 +108,8 @@ public sealed class SupervisionLoopTests : IDisposable
         _launcher.Enqueue(first, second);
 
         var logger = new CapturingLogger<JenkinsAgentWorker>();
-        var worker = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 60);
+        var worker = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 60,
+            configure: s => s.OrphanCleanup.After = pastTheLimit ? new Duration(TimeSpan.FromSeconds(3)) : s.OrphanCleanup.After);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
@@ -119,9 +121,14 @@ public sealed class SupervisionLoopTests : IDisposable
             worker.ParseAgentOutput("INFO: Connected");
         }
 
+        if (pastTheLimit)
+        {
+            await Task.Delay(3_200, TestContext.Current.CancellationToken);
+        }
+
         var stop = StopQuietly(worker);
         await WaitUntil(() => second.HasExited);
-        await Task.Delay(300, TestContext.Current.CancellationToken);
+        await Task.Delay(1_000, TestContext.Current.CancellationToken);
         stop.IsCompleted.Should().BeFalse("the step is a build of the agent that took it over");
         left.AllEnded.Should().BeFalse();
 

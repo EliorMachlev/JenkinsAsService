@@ -276,10 +276,12 @@ public sealed class CrashedAgentCleanupTests : IDisposable
     [InlineData("as before", false)]
     public void AChangedLoggingConfigurationMayHideTheLineSoAHeldConnectionCountsAgain(string config, bool back)
     {
-        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = [] }, "as before");
-        _cleanup.AgentConnected();
+        _cleanup.AgentStarting("as before");
+        _cleanup.AgentConnected(); // it can be this early
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = [] });
         var left = Crash(agent => [Process(11, agent, Step)]);
-        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = [1] }, config);
+        _cleanup.AgentStarting(config);
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = [1] });
         _now += CrashedAgentCleanup.HeldConnection;
         _cleanup.Sweep();
         _cleanup.HasReattachableStep.Should().Be(back);
