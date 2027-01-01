@@ -41,7 +41,8 @@ public class ConfigBindingTests
           "Environment": { "Sanitize": false, "Allowed": ["MAVEN_OPTS"] },
           "ExternalDllExeProtection": "BlockRemoteDlls, PreferSystem32Dlls",
           "Logging": { "Level": "Debug", "Compact": true, "Retained": 7 },
-          "Recovery": { "MaxRetries": 5 }
+          "Recovery": { "MaxRetries": 5 },
+          "OrphanCleanup": { "Enabled": false, "After": "0" }
         }
         """;
 
@@ -70,6 +71,8 @@ public class ConfigBindingTests
         s.Logging.Compact.Should().BeTrue();
         s.Logging.Retained.Should().Be(7);
         s.Recovery.MaxRetries.Should().Be(5);
+        s.OrphanCleanup.Enabled.Should().BeFalse();
+        s.OrphanCleanup.After.Should().Be(default(Duration));
     }
 
     [Fact]
@@ -94,6 +97,8 @@ public class ConfigBindingTests
         s.Proxy.Bypass.Should().BeEmpty();
         s.Logging.Retained.Should().Be(3);
         s.Recovery.MaxRetries.Should().Be(0);
+        s.OrphanCleanup.Enabled.Should().BeTrue();
+        s.OrphanCleanup.After.Should().Be(Duration.FromMinutes(6));
     }
 
     [Fact]

@@ -224,6 +224,43 @@ public sealed class GracefulStopProcessTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABuildOfACrashedAgentOutlivesItsJobOnlyWhenLetRun(bool letRun)
+    {
+        // The agent's job has every limit set, so clearing kill-on-close is shown to work beside them.
+        var agent = await StartParentWithLongChild(
+            limits: new AgentJobLimits(AgentPriority.BelowNormal, 512, 0) { EndWithService = true });
+        using var ping = Process.GetProcessById(OrphanId(agent));
+        try
+        {
+            using (var cmd = Process.GetProcessById(agent.Id))
+            {
+                cmd.Kill(entireProcessTree: false);
+                await cmd.WaitForExitAsync(TestContext.Current.CancellationToken);
+            }
+
+            agent.Kill();
+            if (letRun)
+            {
+                agent.TryLetSurvivorsRun(out var failure).Should().BeTrue(failure);
+            }
+
+            agent.Dispose();
+
+            ping.WaitForExit(letRun ? TimeSpan.FromSeconds(1) : Generous).Should().Be(!letRun);
+        }
+        finally
+        {
+            agent.Dispose();
+            if (!ping.HasExited)
+            {
+                ping.Kill();
+            }
+        }
+    }
+
     [Fact]
     public async Task SignallingAProcessThatHasExitedReportsSuccessWithoutSending()
     {
@@ -292,13 +329,13 @@ public sealed class GracefulStopProcessTests
     }
 
     private static (IAgentProcess Agent, Task Ready) StartWithReadiness(string fileName, params string[] arguments) =>
-        StartWithReadinessIn(null, fileName, arguments);
+        StartWithReadinessIn(null, null, fileName, arguments);
 
     private static (IAgentProcess Agent, Task Ready) StartWithReadinessIn(
-        string? workingDirectory, string fileName, params string[] arguments)
+        string? workingDirectory, AgentJobLimits? limits, string fileName, params string[] arguments)
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var agent = Start(fileName, arguments, _ => ready.TrySetResult(), workingDirectory);
+        var agent = Start(fileName, arguments, _ => ready.TrySetResult(), workingDirectory, limits);
         return (agent, ready.Task.WaitAsync(Generous));
     }
 
@@ -306,7 +343,8 @@ public sealed class GracefulStopProcessTests
         Start(fileName, arguments, _ => { });
 
     private static IAgentProcess Start(
-        string fileName, string[] arguments, Action<string> onOutput, string? workingDirectory = null)
+        string fileName, string[] arguments, Action<string> onOutput, string? workingDirectory = null,
+        AgentJobLimits? limits = null)
     {
         var psi = new ProcessStartInfo(fileName)
         {
@@ -321,14 +359,15 @@ public sealed class GracefulStopProcessTests
             psi.ArgumentList.Add(argument);
         }
 
-        return new AgentProcessLauncher().Start(psi, onOutput);
+        return new AgentProcessLauncher().Start(psi, onOutput, limits);
     }
 
     // cmd that starts a long-running ping only once the test says the job is assigned. AgentProcessLauncher.Start
     // assigns the job just after creating the parent (see AgentJobObject), not suspended, so a child created
     // before then is outside it; a fixed pause only makes that unlikely. cmd instead polls for a marker file the
     // test writes after Start has returned, which is after the assignment.
-    private static async Task<IAgentProcess> StartParentWithLongChild(string? directory = null)
+    private static async Task<IAgentProcess> StartParentWithLongChild(
+        string? directory = null, AgentJobLimits? limits = null)
     {
         // cmd runs in the temp directory and checks a bare file name, so a temp path with spaces (a profile
         // such as C:\Users\Jane Doe) never reaches its command line: quoting it there would not survive
@@ -340,7 +379,7 @@ public sealed class GracefulStopProcessTests
         // Up to ~60 one-second polls; once the marker exists the remaining iterations are no-ops. The polls' output
         // goes to nul, so the first line on stdout is the long ping's: it is running, inside the job. The loop is
         // parenthesised because cmd otherwise reads the trailing "& ping" as part of the if/for body.
-        var (agent, ready) = StartWithReadinessIn(directory, "cmd.exe", "/c",
+        var (agent, ready) = StartWithReadinessIn(directory, limits, "cmd.exe", "/c",
             $"(for /l %i in (1,1,60) do @if not exist {markerName} ping -n 2 127.0.0.1 >nul)"
             + " & ping -n 60 127.0.0.1");
         try

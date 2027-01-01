@@ -167,6 +167,11 @@ Property settings:
             <td>A persistent crash-loop hit <code>Recovery:MaxRetries</code>; the service stops itself so Windows Service Recovery restarts it. Set <code>Logging:Level</code> to <code>Debug</code> and inspect the exit codes.</td>
           </tr>
           <tr>
+            <td><code>Ended &lt;name&gt; (PID N), left running by a crashed agent: &hellip;</code></td>
+            <td>Warning</td>
+            <td>The agent's <code>java.exe</code> crashed and Jenkins could no longer reattach to this process. If it was left running on purpose, set <code>OrphanCleanup:Enabled</code> to <code>false</code>. See <a href="configuration.html#crashed-agent">After an agent crash</a>.</td>
+          </tr>
+          <tr>
             <td><code>Url uses http &mdash; agent secret will be sent unencrypted. Consider HTTPS.</code></td>
             <td>Warning</td>
             <td>Plain HTTP sends the secret in cleartext. Use HTTPS. (Not blocked.)</td>
@@ -286,6 +291,7 @@ Property settings:
       <li>First / Second / Third failure: <strong>Restart the Service</strong> (after 10 seconds)</li>
       <li>Reset fail count after: <strong>1 day</strong></li>
     </ul>
+    <p>When the service process dies, Windows ends the agent and the builds running on it at once, so no agent stays connected without supervision. The next start logs a warning: <em>The previous run of this service ended without a normal stop</em>. A power loss or a hard reset leaves the same warning.</p>
 
     <p>Applied during installation by the <code>ConfigureRecovery</code> custom action &mdash; no manual configuration needed. Verify or re-apply it at any time:</p>
     <pre data-lang="powershell"><code>sc.exe qfailure Jenkins

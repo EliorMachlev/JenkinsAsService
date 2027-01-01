@@ -228,6 +228,21 @@ public class ValidateSettingsTests
     }
 
     [Fact]
+    public void AnOrphanCleanupAfterOfMoreThanAWeekIsRefused()
+    {
+        var settings = new ServiceSettings
+        {
+            Url = "https://jenkins:8443",
+            Secret = "secret",
+            OrphanCleanup = new() { After = Duration.FromMinutes(8 * 24 * 60) },
+        };
+
+        var act = () => ServiceSettingsValidator.Validate(settings);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{ConfigKeys.OrphanCleanup.AfterPath}*at most 7d*6m*");
+    }
+
+    [Fact]
     public void ANegativeMaxRetriesIsRefused()
     {
         // HasExceededMaxRetries treats anything below 1 as "retry forever", so -1 used to pass as infinite.

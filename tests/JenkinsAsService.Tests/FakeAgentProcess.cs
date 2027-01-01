@@ -16,6 +16,9 @@ internal sealed class FakeAgentProcess : IAgentProcess
 
     private readonly int _id = Random.Shared.Next(1000, 9999);
 
+    /// <summary>Sets the PID instead of a random one.</summary>
+    public int FixedId { init => _id = value; }
+
     // As System.Diagnostics.Process: a disposed one has no process associated, so reading its Id throws.
     public int Id => WasDisposed
         ? throw new InvalidOperationException("No process is associated with this object.")
@@ -144,7 +147,86 @@ internal sealed class FakeAgentProcess : IAgentProcess
         Kill();
     }
 
+    /// <summary>Why <see cref="TryLetSurvivorsRun"/> fails; null (the default) = it succeeds.</summary>
+    public string? LetSurvivorsRunFailure { get; init; }
+
+    /// <summary>How often survivors were let run before the process was disposed; later it would be too late.</summary>
+    public int LetSurvivorsRunCount;
+
+    public bool TryLetSurvivorsRun(out string? failure)
+    {
+        if (!WasDisposed)
+        {
+            Interlocked.Increment(ref LetSurvivorsRunCount);
+        }
+
+        failure = LetSurvivorsRunFailure;
+        return failure is null;
+    }
+
+    /// <summary>What the crashed agent left running; null (the default) = nothing.</summary>
+    public IAgentSurvivors? LeftBehind { get; init; }
+
+    public IAgentSurvivors? TakeSurvivors() => LeftBehind;
+
     public void Dispose() => Interlocked.Increment(ref DisposeCount);
+}
+
+/// <summary>Scripted <see cref="IAgentSurvivors"/>: a list of processes and what was done to them.</summary>
+internal sealed class FakeSurvivors(params SurvivingProcess[] processes) : IAgentSurvivors
+{
+    private readonly Lock _gate = new();
+    private readonly List<SurvivingProcess> _running = [.. processes];
+
+    public string? EndFailure { get; init; }
+    public ConcurrentQueue<int> Ended { get; } = new();
+    public volatile bool AllEnded;
+    public volatile bool Released;
+    public volatile bool Disposed;
+
+    public IReadOnlyList<SurvivingProcess> Processes()
+    {
+        lock (_gate)
+        {
+            return [.. _running];
+        }
+    }
+
+    public void Exit(int id)
+    {
+        lock (_gate)
+        {
+            _running.RemoveAll(p => p.Id == id);
+        }
+    }
+
+    public bool TryEnd(SurvivingProcess process, out string? failure)
+    {
+        failure = EndFailure;
+        if (failure is not null)
+        {
+            return false;
+        }
+
+        Ended.Enqueue(process.Id);
+        Exit(process.Id);
+        return true;
+    }
+
+    public bool EndAll()
+    {
+        AllEnded = true;
+        lock (_gate)
+        {
+            _running.Clear();
+        }
+
+        return true;
+    }
+
+    public void Release() => Released = true;
+
+    public void Dispose() => Disposed = true;
 }
 
 internal enum GracefulExit

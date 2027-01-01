@@ -211,6 +211,16 @@ internal static class ConfigKeys
         internal const string MaxRetriesPath = Name + ":" + MaxRetries;
     }
 
+    internal static class OrphanCleanup
+    {
+        internal const string Name = "OrphanCleanup";
+        internal const string Enabled = "Enabled";
+        internal const string After = "After";
+
+        internal const string EnabledPath = Name + ":" + Enabled;
+        internal const string AfterPath = Name + ":" + After;
+    }
+
     internal static class Service
     {
         internal const string Name = "Service";

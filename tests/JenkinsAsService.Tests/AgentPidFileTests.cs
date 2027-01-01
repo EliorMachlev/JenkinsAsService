@@ -76,10 +76,17 @@ public sealed class AgentPidFileTests
     {
         using var dir = new TempDirectory();
         var process = new FakeLeftover(Agent);
-        AgentPidFile.KillLeftover(dir, _ => { }, _ => process).Should().BeNull();
+        List<string> warnings = [];
+        AgentPidFile.KillLeftover(dir, warnings.Add, _ => process).Should().BeNull();
+        warnings.Should().BeEmpty("a normal stop leaves no record");
 
         AgentPidFile.Write(dir, Agent, _ => { });
-        AgentPidFile.KillLeftover(dir, _ => { }, _ => null).Should().BeNull();
+        AgentPidFile.KillLeftover(dir, warnings.Add, _ => null).Should().BeNull();
+        warnings.Should().ContainSingle().Which.Should().Contain("without a normal stop").And.Contain("PID 4242");
+
+        // Reported once: the record is gone.
+        AgentPidFile.KillLeftover(dir, warnings.Add, _ => null).Should().BeNull();
+        warnings.Should().ContainSingle();
 
         process.Kills.Should().Be(0);
         File.Exists(PidPath(dir)).Should().BeFalse();

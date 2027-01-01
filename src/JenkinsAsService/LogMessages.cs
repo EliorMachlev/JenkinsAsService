@@ -191,6 +191,28 @@ internal static partial class LogMessages
         "Stopped the agent a previous run of this service left running ({Name}, PID {Pid}).")]
     internal static partial void LeftoverAgentStopped(this ILogger logger, string name, int pid);
 
+    [LoggerMessage(LogLevel.Warning,
+        "Could not let the processes of the crashed agent run on ({Reason}); its running builds are ended with it.")]
+    internal static partial void SurvivorsEndWithAgent(this ILogger logger, string? reason);
+
+    [LoggerMessage(LogLevel.Warning,
+        "The crashed agent left {Count} process(es) running: {Processes}. Those Jenkins cannot reattach to are ended.")]
+    internal static partial void CrashedAgentLeftProcesses(this ILogger logger, int count, string processes);
+
+    [LoggerMessage(LogLevel.Warning,
+        "The agent is back. Left running for Jenkins to reattach to: {Count} process(es): {Processes}. If their " +
+        "build was cancelled meanwhile, end them by hand.")]
+    internal static partial void ProcessesLeftForReattach(this ILogger logger, int count, string processes);
+
+    [LoggerMessage(LogLevel.Warning, "Ended {Name} (PID {Pid}), left running by a crashed agent: {Reason}.{Log}")]
+    internal static partial void OrphanEnded(this ILogger logger, string name, int pid, string reason, string log);
+
+    [LoggerMessage(LogLevel.Warning, "Could not end {Name} (PID {Pid}), left running by a crashed agent: {Reason}")]
+    internal static partial void OrphanNotEnded(this ILogger logger, string name, int pid, string? reason);
+
+    [LoggerMessage(LogLevel.Warning, "Could not check what a crashed agent left running; trying again.")]
+    internal static partial void OrphanSweepFailed(this ILogger logger, Exception ex);
+
     [LoggerMessage(LogLevel.Error, "{Reason} Stopping the service.")]
     internal static partial void ServiceStopping(this ILogger logger, string reason);
 

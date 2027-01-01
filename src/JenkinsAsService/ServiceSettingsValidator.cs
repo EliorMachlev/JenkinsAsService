@@ -146,6 +146,13 @@ internal static class ServiceSettingsValidator
                 $"'{ConfigKeys.Recovery.MaxRetriesPath}' must be {RecoverySettings.MaxRetriesFormat}.");
         }
 
+        if (!CrashedAgentCleanup.IsValidLimit(settings.OrphanCleanup.After))
+        {
+            throw new InvalidOperationException(
+                $"'{ConfigKeys.OrphanCleanup.AfterPath}' must be {CrashedAgentCleanup.LimitFormat} " +
+                $"(default {CrashedAgentCleanup.DefaultLimit}).");
+        }
+
         if (!LoggingSettings.IsValidRetained(settings.Logging.Retained))
         {
             throw new InvalidOperationException(
