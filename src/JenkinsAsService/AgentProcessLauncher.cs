@@ -356,7 +356,7 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 
             try
             {
-                IReadOnlyList<int> ids = _job is not null ? _job.ProcessIds() : _process.HasExited ? [] : [_process.Id];
+                IReadOnlyList<int> ids = _job is not null ? _job.ProcessIds() ?? [] : _process.HasExited ? [] : [_process.Id];
                 return ids.Select(Describe).OfType<string>().ToList();
             }
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or Win32Exception or NotSupportedException)
@@ -382,7 +382,12 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
                 }
 
                 var agentPid = _process.Id;
-                var builds = job.ProcessIds().Count(id => id != agentPid && !IsConsoleHost(id));
+                if (job.ProcessIds() is not { } ids)
+                {
+                    return null;
+                }
+
+                var builds = ids.Count(id => id != agentPid && !IsConsoleHost(id));
 
                 // A step that started and ended during the listing is in neither the old count nor the list: a
                 // changed count means the sample is not one consistent moment, so report it as unknown (= busy).
@@ -447,7 +452,8 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
                 return null;
             }
 
-            if (job.ProcessIds().All(IsConsoleHost))
+            // An unreadable job is handed over too: it may hold processes, and the clean-up looks again.
+            if (job.ProcessIds() is { } ids && ids.All(IsConsoleHost))
             {
                 return null;
             }

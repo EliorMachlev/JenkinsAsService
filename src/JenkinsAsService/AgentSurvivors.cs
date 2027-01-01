@@ -24,12 +24,12 @@ public sealed record SurvivingProcess(int Id, string Name, DateTime? StartedUtc,
 
 /// <summary>
 /// The processes that outlived a crashed agent, taken over from it (<see cref="IAgentProcess.TakeSurvivors"/>).
-/// Disposing ends them, and so does the death of this service; <see cref="Release"/> lets them run on.
+/// Disposing ends them, and so does the death of this service; <see cref="TryRelease"/> lets them run on.
 /// </summary>
 public interface IAgentSurvivors : IDisposable
 {
-    /// <summary>The processes still running. Never throws.</summary>
-    IReadOnlyList<SurvivingProcess> Processes();
+    /// <summary>The processes still running; null when they cannot be listed right now. Never throws.</summary>
+    IReadOnlyList<SurvivingProcess>? Processes();
 
     /// <summary>Ends one process, if it is still the one described. False, with <paramref name="failure"/>, when it
     /// could not be ended; true when it is gone already. Never throws.</summary>
@@ -38,14 +38,15 @@ public interface IAgentSurvivors : IDisposable
     /// <summary>Ends every process at once. False when Windows refused.</summary>
     bool EndAll();
 
-    /// <summary>Lets go of the processes without ending them.</summary>
-    void Release();
+    /// <summary>Lets go of the processes without ending them. False when Windows refused; they are still held then.</summary>
+    bool TryRelease();
 }
 
 /// <summary>The production <see cref="IAgentSurvivors"/>: the crashed agent's job object.</summary>
 internal sealed class JobSurvivors(AgentJobObject job) : IAgentSurvivors
 {
-    public IReadOnlyList<SurvivingProcess> Processes() => job.ProcessIds().Select(Describe).OfType<SurvivingProcess>().ToList();
+    public IReadOnlyList<SurvivingProcess>? Processes() =>
+        job.ProcessIds()?.Select(Describe).OfType<SurvivingProcess>().ToList();
 
     public bool TryEnd(SurvivingProcess process, out string? failure)
     {
@@ -76,10 +77,16 @@ internal sealed class JobSurvivors(AgentJobObject job) : IAgentSurvivors
 
     public bool EndAll() => job.TerminateAll();
 
-    public void Release()
+    public bool TryRelease()
     {
-        job.TryClearEndWithService(out _);
+        // Closing the job with kill-on-close still set would end them.
+        if (!job.TryClearEndWithService(out _))
+        {
+            return false;
+        }
+
         job.Dispose();
+        return true;
     }
 
     public void Dispose() => job.Dispose();

@@ -291,7 +291,7 @@ Property settings:
       <li>First / Second / Third failure: <strong>Restart the Service</strong> (after 10 seconds)</li>
       <li>Reset fail count after: <strong>1 day</strong></li>
     </ul>
-    <p>When the service process dies, Windows ends the agent and the builds running on it at once, so no agent stays connected without supervision. The next start logs a warning: <em>The previous run of this service ended without a normal stop</em>. A power loss or a hard reset leaves the same warning.</p>
+    <p>When the service process dies, Windows ends the agent and the builds running on it at once, so no agent stays connected without supervision. If the record of that agent is still there, the next start logs a warning: <em>The previous run of this service may have ended without a normal stop</em>. A power loss or a hard reset leaves the same warning. There is no record, and so no warning, if the service died while no agent was running.</p>
 
     <p>Applied during installation by the <code>ConfigureRecovery</code> custom action &mdash; no manual configuration needed. Verify or re-apply it at any time:</p>
     <pre data-lang="powershell"><code>sc.exe qfailure Jenkins

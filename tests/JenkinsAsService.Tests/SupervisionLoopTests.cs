@@ -96,6 +96,34 @@ public sealed class SupervisionLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task AStopWaitsForTheStepTheNewAgentTookOver()
+    {
+        var left = new FakeSurvivors(
+            new SurvivingProcess(11, "cmd", DateTime.UtcNow.AddMinutes(-1), 500, StepCommandLine));
+        var first = new FakeAgentProcess { FixedId = 500, LeftBehind = left };
+        var second = new FakeAgentProcess();
+        _launcher.Enqueue(first, second);
+
+        var worker = CreateWorker(maxRetries: 0, stopTimeoutSeconds: 60);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        first.SignalExit(exitCode: 1);
+        await WaitUntil(() => _launcher.StartCount == 2);
+        worker.ParseAgentOutput("INFO: Connected");
+
+        var stop = StopQuietly(worker);
+        await WaitUntil(() => second.HasExited);
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        stop.IsCompleted.Should().BeFalse("the step is a build of the agent that took it over");
+        left.AllEnded.Should().BeFalse();
+
+        left.Exit(11);
+        await stop.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        left.AllEnded.Should().BeFalse("it ended by itself");
+    }
+
+    [Fact]
     public async Task WithTheOrphanCleanupOffEverythingACrashedAgentLeftRunsOn()
     {
         var left = new FakeSurvivors(new SurvivingProcess(12, "orphan", DateTime.UtcNow.AddMinutes(-1), 500, "orphan.exe"));

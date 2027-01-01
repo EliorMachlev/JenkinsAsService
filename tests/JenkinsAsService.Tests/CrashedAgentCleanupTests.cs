@@ -24,10 +24,10 @@ public sealed class CrashedAgentCleanupTests : IDisposable
 
     // Hands the processes over as a crash does; build(agentId) makes them, so they can name the agent as parent.
     private FakeSurvivors Crash(Func<int, SurvivingProcess[]> build, CrashedAgentCleanup? cleanup = null,
-        bool takenOver = true, string? endFailure = null)
+        bool takenOver = true, string? endFailure = null, bool unreadable = false)
     {
         const int id = 500;
-        var survivors = new FakeSurvivors(build(id)) { EndFailure = endFailure };
+        var survivors = new FakeSurvivors(build(id)) { EndFailure = endFailure, Unreadable = unreadable };
         var agent = new FakeAgentProcess { FixedId = id, LeftBehind = survivors };
         (cleanup ?? _cleanup).TakeOver(agent).Should().Be(takenOver);
         return survivors;
@@ -79,6 +79,86 @@ public sealed class CrashedAgentCleanupTests : IDisposable
         _cleanup.Sweep();
         left.Released.Should().BeTrue();
         left.AllEnded.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ProcessesThatCannotBeListedAreKeptAndJudgedLater()
+    {
+        var left = Crash(agent => [Process(11, agent, "orphan.exe"), Process(12, agent, Step)], unreadable: true);
+        _cleanup.Sweep();
+        left.Released.Should().BeFalse("unknown is not the same as none");
+        left.Disposed.Should().BeFalse();
+
+        left.Unreadable = false;
+        _cleanup.Sweep();
+        left.Ended.Should().Equal(11);
+
+        left.Unreadable = true;
+        _now += Limit + TimeSpan.FromSeconds(1);
+        _cleanup.Sweep();
+        left.AllEnded.Should().BeTrue("the limit holds for what cannot be listed too");
+    }
+
+    [Fact]
+    public void AJobWindowsRefusesToLetGoOfIsKeptAndTriedAgain()
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        left.ReleaseRefused = true;
+        left.Exit(11);
+        _cleanup.Sweep();
+        left.Disposed.Should().BeFalse("closing it would end what is in it");
+
+        left.ReleaseRefused = false;
+        _cleanup.Sweep();
+        left.Released.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AProcessStaysPartOfItsStepWhenTheOneBetweenThemExits()
+    {
+        var left = Crash(agent => [Process(11, agent, Step), Process(12, 11, "powershell.exe"), Process(13, 12, "tool.exe")]);
+        _cleanup.AgentConnected();
+
+        left.Exit(11);
+        left.Exit(12);
+        _cleanup.Sweep();
+        _cleanup.Sweep();
+
+        _cleanup.HasReattachableStep.Should().BeTrue();
+        left.Ended.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AProcessOlderThanTheOrphanThatTookItsParentsPidIsLeft()
+    {
+        // 12's parent had the PID 11 and has gone; the orphan that has it now started later.
+        var left = Crash(agent =>
+        [
+            Process(11, agent, "orphan.exe", started: Started.AddMinutes(5)),
+            Process(12, 11, "tool.exe"),
+        ]);
+        _cleanup.Sweep();
+
+        left.Ended.Should().Equal(11);
+    }
+
+    [Fact]
+    public async Task WaitingForAStepEndsWithTheStepOrAtTheTimeout()
+    {
+        using var cleanup = new CrashedAgentCleanup(Limit, _logger); // the real clock
+        var left = Crash(agent => [Process(11, agent, Step)], cleanup);
+        cleanup.AgentConnected();
+        var token = TestContext.Current.CancellationToken;
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await cleanup.WaitForStepsAsync(TimeSpan.FromMilliseconds(50), token);
+        clock.ElapsedMilliseconds.Should().BeLessThan(450, "it does not sleep a whole poll past the timeout");
+        cleanup.HasReattachableStep.Should().BeTrue();
+
+        var wait = cleanup.WaitForStepsAsync(TimeSpan.FromMinutes(1), token);
+        wait.IsCompleted.Should().BeFalse();
+        left.Exit(11);
+        await wait.WaitAsync(TimeSpan.FromSeconds(15), token);
     }
 
     [Fact]

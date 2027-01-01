@@ -136,7 +136,7 @@ public sealed class CrashedAgentProcessTests : IAsyncLifetime
         agent.Dispose();
 
         survivors.Should().NotBeNull();
-        var left = survivors!.Processes();
+        var left = survivors!.Processes()!;
         var leftTool = left.Single(p => p.Id == tool.Id);
         leftTool.ParentId.Should().Be(agentId, "the agent started it, though it has gone since");
         leftTool.StartedUtc.Should().Be(tool.StartTime.ToUniversalTime());
@@ -156,7 +156,7 @@ public sealed class CrashedAgentProcessTests : IAsyncLifetime
 
         if (release)
         {
-            survivors.Release();
+            survivors.TryRelease().Should().BeTrue();
         }
         else
         {

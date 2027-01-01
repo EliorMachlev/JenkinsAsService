@@ -82,7 +82,7 @@ public sealed class AgentPidFileTests
 
         AgentPidFile.Write(dir, Agent, _ => { });
         AgentPidFile.KillLeftover(dir, warnings.Add, _ => null).Should().BeNull();
-        warnings.Should().ContainSingle().Which.Should().Contain("without a normal stop").And.Contain("PID 4242");
+        warnings.Should().ContainSingle().Which.Should().Contain("may have ended without a normal stop").And.Contain("PID 4242");
 
         // Reported once: the record is gone.
         AgentPidFile.KillLeftover(dir, warnings.Add, _ => null).Should().BeNull();

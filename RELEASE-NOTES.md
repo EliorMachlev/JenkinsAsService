@@ -42,8 +42,8 @@ left out.
 - **A `TrustStore:Path` file that is missing or cannot be read now stops the service from starting.** Before, Java
   silently trusted its own `cacerts` instead. Check the path before upgrading.
 - **A crash of the service now ends the agent and its builds at once (#227).** Before, the agent stayed connected
-  with nothing supervising it until the service started again. The next start logs a warning that the previous run
-  ended without a normal stop.
+  with nothing supervising it until the service started again. If the record of that agent is still there, the next start
+  logs a warning that the previous run may have ended without a normal stop.
 - **After a crash of the agent alone, what it left running is cleaned up (#227).** Pipeline steps run on so Jenkins
   can reattach to them. Other processes the agent started, such as a freestyle build, are ended at once; everything
   left is ended when no agent connects within the new `OrphanCleanup:After` (default `6m`), or when the service

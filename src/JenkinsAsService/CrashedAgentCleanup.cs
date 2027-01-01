@@ -66,9 +66,15 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         /// <summary>An agent came back since the last sweep, which reports what was left for it.</summary>
         public bool JustReturned { get; set; }
 
-        /// <summary>The agent and the orphans ended since, with when they were gone: a child names its parent by a
-        /// PID, and one that started later had another parent under that PID.</summary>
-        public Dictionary<int, DateTime> Gone { get; } = new() { [agentId] = DateTime.UtcNow };
+        /// <summary>The agent and the orphans ended since, with when they ran: a child names its parent by a PID, and
+        /// one that started before or after had another parent under that PID. The agent's start does not matter:
+        /// nothing in its job is older.</summary>
+        public Dictionary<int, (DateTime Started, DateTime Ended)> Gone { get; } =
+            new() { [agentId] = (DateTime.MinValue, DateTime.UtcNow) };
+
+        /// <summary>The step folder of each process found to be part of a step: it stays part of it when the process
+        /// that linked it to the step exits.</summary>
+        public Dictionary<(int Id, DateTime? Started), string> StepMembers { get; } = [];
 
         /// <summary>Step folders that were there; only those can go missing. True once missing in the last sweep.</summary>
         public Dictionary<string, bool> Folders { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -96,7 +102,11 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         {
             var crash = new Crash(survivors, agent.Id, _now());
             var left = Running(crash);
-            _logger.CrashedAgentLeftProcesses(left.Count, Names(left));
+            if (left is not null)
+            {
+                _logger.CrashedAgentLeftProcesses(left.Count, Names(left));
+            }
+
             if (_closed || _limit == TimeSpan.Zero)
             {
                 End(crash, left, _closed ? StoppingReason : $"{ConfigKeys.OrphanCleanup.AfterPath} is 0");
@@ -158,9 +168,9 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     internal async Task WaitForStepsAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         var deadline = _now() + timeout;
-        while (HasReattachableStep && _now() < deadline)
+        while (HasReattachableStep && deadline - _now() is var left && left > TimeSpan.Zero)
         {
-            await Task.Delay(StepPollInterval, cancellationToken);
+            await Task.Delay(left < StepPollInterval ? left : StepPollInterval, cancellationToken);
             Sweep();
         }
     }
@@ -238,11 +248,11 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private bool Finished(Crash crash)
     {
         var running = Running(crash);
-        if (running.Count == 0)
+        if (running is { Count: 0 })
         {
-            // Released, not disposed: a job that could not be read looks empty too, and disposing would end it.
-            crash.Survivors.Release();
-            return true;
+            // Released, not disposed: a console host may still be there. Refused: the next sweep tries again.
+            crash.HasStep = false;
+            return crash.Survivors.TryRelease();
         }
 
         if (_limit is { } limit && _now() - crash.AwaySince > limit)
@@ -250,6 +260,11 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             End(crash, running, $"no agent connected within {ConfigKeys.OrphanCleanup.AfterPath} " +
                                 $"({new Duration(limit)}), so Jenkins has given it up");
             return true;
+        }
+
+        if (running is null)
+        {
+            return false; // unknown, which is not the same as none: the next sweep looks again
         }
 
         var verdicts = Judge(crash, running);
@@ -273,7 +288,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             }
             else if (crash.Survivors.TryEnd(process, out var failure))
             {
-                crash.Gone[process.Id] = DateTime.UtcNow;
+                crash.Gone[process.Id] = (process.StartedUtc ?? DateTime.MaxValue, DateTime.UtcNow);
                 Report(crash, process, verdict, reason);
             }
             else if (crash.NotEnded.Add(process.Id))
@@ -294,8 +309,14 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         return false;
     }
 
-    private void End(Crash crash, List<SurvivingProcess> running, string reason)
+    private void End(Crash crash, List<SurvivingProcess>? running, string reason)
     {
+        if (running is null)
+        {
+            _logger.RelayedWarning($"Ending what a crashed agent left running, which could not be listed: {reason}.");
+            running = [];
+        }
+
         var verdicts = Judge(crash, running);
         UpdateFolders(crash, verdicts.Values);
         var ended = crash.Survivors.EndAll();
@@ -323,8 +344,9 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         _logger.OrphanEnded(process.Name, process.Id, reason, log);
     }
 
-    private static List<SurvivingProcess> Running(Crash crash) =>
-        crash.Survivors.Processes().Where(p => !p.IsConsoleHost).ToList();
+    // Null when they cannot be listed right now.
+    private static List<SurvivingProcess>? Running(Crash crash) =>
+        crash.Survivors.Processes()?.Where(p => !p.IsConsoleHost).ToList();
 
     private static string Names(IEnumerable<SurvivingProcess> processes) =>
         string.Join(", ", processes.Select(p => $"{p.Name} ({p.Id})"));
@@ -364,6 +386,16 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             JudgeOne(process);
         }
 
+        // Only those still running: a process that has gone needs no memory.
+        crash.StepMembers.Clear();
+        foreach (var process in running)
+        {
+            if (verdicts[process.Id] is { Kind: Kind.Step, Folder: { } folder })
+            {
+                crash.StepMembers[(process.Id, process.StartedUtc)] = folder;
+            }
+        }
+
         return verdicts;
 
         Verdict JudgeOne(SurvivingProcess process)
@@ -379,7 +411,17 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
 
         Verdict Decide(SurvivingProcess process)
         {
-            if (process.CommandLine is null || process.StartedUtc is not { } started)
+            if (process.StartedUtc is not { } started)
+            {
+                return default;
+            }
+
+            if (crash.StepMembers.TryGetValue((process.Id, started), out var known))
+            {
+                return new Verdict(Kind.Step, known);
+            }
+
+            if (process.CommandLine is null)
             {
                 return default;
             }
@@ -399,7 +441,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
                 return JudgeOne(parent);
             }
 
-            return crash.Gone.TryGetValue(parentId, out var gone) && started <= gone
+            return crash.Gone.TryGetValue(parentId, out var gone) && started >= gone.Started && started <= gone.Ended
                 ? new Verdict(Kind.Orphan)
                 : default;
         }
