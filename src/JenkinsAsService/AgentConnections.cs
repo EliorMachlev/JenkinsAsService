@@ -21,7 +21,10 @@ internal static class AgentConnections
     /// The established connections the process opened to another one; null when they cannot be listed. Left out are
     /// those it accepted, and those between two sockets of its own, which a JVM may use internally. Never throws.
     /// </summary>
-    internal static IReadOnlyCollection<AgentConnection>? Of(int processId)
+    /// <param name="processId">The process.</param>
+    /// <param name="listened">The ports the process was seen listening on, kept by the caller from call to call: a
+    /// connection it accepted outlives the listener.</param>
+    internal static IReadOnlyCollection<AgentConnection>? Of(int processId, HashSet<int> listened)
     {
         if (!OperatingSystem.IsWindows()
             || Rows(NativeMethods.AfInet, processId) is not { } rows
@@ -31,11 +34,11 @@ internal static class AgentConnections
         }
 
         rows.AddRange(rowsV6);
-        var listening = rows.Where(r => r.State == NativeMethods.StateListen).Select(r => r.Local.Port).ToHashSet();
+        listened.UnionWith(rows.Where(r => r.State == NativeMethods.StateListen).Select(r => r.Local.Port));
         var established = rows.Where(r => r.State == NativeMethods.StateEstablished)
             .Select(r => new AgentConnection(r.Local, r.Remote)).ToHashSet();
         return established
-            .Where(c => !listening.Contains(c.Local.Port) && !established.Contains(new AgentConnection(c.Remote, c.Local)))
+            .Where(c => !listened.Contains(c.Local.Port) && !established.Contains(new AgentConnection(c.Remote, c.Local)))
             .ToList();
     }
 

@@ -62,13 +62,67 @@ public sealed class AgentConnectionsTests
             using var accepted = await listener.AcceptTcpClientAsync(token).AsTask().WaitAsync(Generous, token);
             var opened = new AgentConnection((IPEndPoint)accepted.Client.RemoteEndPoint!, server);
             agent.Connections().Should().Contain(opened);
-            AgentConnections.Of(Environment.ProcessId).Should().NotContain(
+            AgentConnections.Of(Environment.ProcessId, []).Should().NotContain(
                 new AgentConnection(opened.Remote, opened.Local), "this process accepted it");
 
             accepted.Close();
             agent.Kill();
             await agent.Exited.WaitAsync(Generous, token);
             agent.Connections().Should().BeEmpty();
+        }
+        finally
+        {
+            agent.KillAll();
+        }
+    }
+
+    [Fact]
+    public async Task AnAcceptedConnectionStaysLeftOutWhenTheListenerHasGone()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs the Windows TCP table.");
+        var token = TestContext.Current.CancellationToken;
+        using var ready = new TcpListener(IPAddress.Loopback, 0);
+        ready.Start();
+
+        // The process listens, says on which port, accepts one connection and stops listening when told to.
+        var startInfo = new ProcessStartInfo("powershell.exe")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        foreach (var argument in new[]
+                 {
+                     "-NoProfile", "-NonInteractive", "-Command",
+                     "$l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0; $l.Start(); "
+                     + $"$c = New-Object Net.Sockets.TcpClient '127.0.0.1', {((IPEndPoint)ready.LocalEndpoint).Port}; "
+                     + "$s = $c.GetStream(); $w = New-Object IO.StreamWriter $s; $w.AutoFlush = $true; "
+                     + "$w.WriteLine($l.LocalEndpoint.Port); $a = $l.AcceptTcpClient(); $w.WriteLine('accepted'); "
+                     + "[void]$s.ReadByte(); $l.Stop(); $w.WriteLine('stopped'); Start-Sleep 300",
+                 })
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var agent = new AgentProcessLauncher().Start(
+            startInfo, _ => { }, AgentJobLimits.None with { EndWithService = true });
+        try
+        {
+            using var control = await ready.AcceptTcpClientAsync(token).AsTask().WaitAsync(Generous, token);
+            using var reader = new StreamReader(control.GetStream());
+            var port = int.Parse((await ReadAsync())!, System.Globalization.CultureInfo.InvariantCulture);
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port, token);
+            (await ReadAsync()).Should().Be("accepted");
+            agent.Connections().Should().NotBeNull().And.NotContain(c => c.Local.Port == port);
+
+            control.GetStream().WriteByte(1);
+            (await ReadAsync()).Should().Be("stopped");
+            agent.Connections().Should().Contain(c => c.Remote.Equals(ready.LocalEndpoint), "it opened that one")
+                .And.NotContain(c => c.Local.Port == port, "it accepted that one while it was listening");
+
+            async Task<string?> ReadAsync() => await reader.ReadLineAsync(token).AsTask().WaitAsync(Generous, token);
         }
         finally
         {
@@ -91,7 +145,7 @@ public sealed class AgentConnectionsTests
         using var accepted = await listener.AcceptTcpClientAsync(token);
         listener.Stop(); // as a JVM does: only the pair stays
 
-        AgentConnections.Of(Environment.ProcessId).Should().NotBeNull()
+        AgentConnections.Of(Environment.ProcessId, []).Should().NotBeNull()
             .And.NotContain(c => c.Local.Port == server.Port || c.Remote.Port == server.Port);
     }
 }

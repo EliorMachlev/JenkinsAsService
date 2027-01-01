@@ -16,8 +16,8 @@ namespace JenkinsAsService;
 /// <item>everything, when the service stops or gives up: no agent will come back.</item>
 /// </list>
 /// With a limit of zero everything is ended at once.
-/// An agent is connected once it logs so, or once it has kept one network connection open for a while: the operator's
-/// own logging configuration can switch the line off.
+/// An agent is connected once it logs so. Until an agent of this run has, the line may be switched off (the operator's
+/// own logging configuration can do that), so one that keeps a network connection open for a while counts as well.
 /// Anything else (a command line that cannot be read, a process whose parent is gone) may belong to a live build and
 /// is ended by the last two only.
 /// </summary>
@@ -55,6 +55,9 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private IAgentProcess? _agent;
     private TimeSpan _agentStarted;
     private Dictionary<AgentConnection, TimeSpan> _openSince = [];
+
+    // An agent of this run has logged that it connected, so the line is not switched off: only it counts from then on.
+    private bool _logsConnected;
 
     /// <param name="limit">The time an agent has to come back; zero ends everything at once, null turns the clean-up off.</param>
     /// <param name="logger">The service log.</param>
@@ -168,6 +171,8 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     {
         lock (_gate)
         {
+            _logsConnected = true;
+            _openSince = [];
             ConnectedSince(_now());
         }
     }
@@ -185,10 +190,10 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     // False too when the crash waits for no agent.
     private bool InTime(Crash crash, TimeSpan connected) => connected - crash.AwaySince <= _limit;
 
-    // Looks for a connection the agent has held long enough, while a crash waits for one.
+    // Looks for a connection the agent has held long enough, while a crash waits for one and the log cannot tell.
     private void CheckConnections()
     {
-        if (_agent is null || !_crashes.Exists(c => c.AwaySince is not null))
+        if (_logsConnected || _agent is null || !_crashes.Exists(c => c.AwaySince is not null))
         {
             return;
         }

@@ -238,6 +238,25 @@ public sealed class CrashedAgentCleanupTests : IDisposable
         left.AllEnded.Should().Be(!held);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // they cannot be listed
+    public void OnceAnAgentHasLoggedThatItConnectedOnlyThatLineCounts(bool listed)
+    {
+        _cleanup.AgentConnected(); // the agent that crashes next
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = listed ? [1] : null });
+        _now += CrashedAgentCleanup.HeldConnection;
+        _cleanup.Sweep();
+        _now += CrashedAgentCleanup.HeldConnection;
+        _cleanup.Sweep();
+        _cleanup.HasReattachableStep.Should().BeFalse("the line is not switched off, and this agent has not logged it");
+
+        _now += Limit;
+        _cleanup.Sweep();
+        left.AllEnded.Should().BeTrue();
+    }
+
     [Fact]
     public void AnAgentWhoseConnectionsCannotBeListedCountsAsBack()
     {

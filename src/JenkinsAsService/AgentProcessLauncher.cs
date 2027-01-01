@@ -90,7 +90,7 @@ public interface IAgentProcess : IDisposable
     IAgentSurvivors? TakeSurvivors() => null;
 
     /// <summary>The TCP connections the agent process has open to others, which tell whether it is connected; empty
-    /// once it has exited, null when they cannot be listed. Never throws.</summary>
+    /// once it has exited, null when they cannot be listed. Never throws. Not for concurrent calls.</summary>
     IReadOnlyCollection<AgentConnection>? Connections() => null;
 }
 
@@ -466,11 +466,13 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
             return new JobSurvivors(job);
         }
 
+        private readonly HashSet<int> _listened = []; // see AgentConnections.Of
+
         public IReadOnlyCollection<AgentConnection>? Connections()
         {
             try
             {
-                return _disposed || _process.HasExited ? [] : AgentConnections.Of(_process.Id);
+                return _disposed || _process.HasExited ? [] : AgentConnections.Of(_process.Id, _listened);
             }
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
             {
