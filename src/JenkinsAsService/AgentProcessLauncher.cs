@@ -88,6 +88,10 @@ public interface IAgentProcess : IDisposable
     /// are none, or none can be seen (no job object). Call it after <see cref="Kill"/>. Never throws.
     /// </summary>
     IAgentSurvivors? TakeSurvivors() => null;
+
+    /// <summary>The TCP connections the agent process has open to others, which tell whether it is connected; empty
+    /// once it has exited, null when they cannot be listed. Never throws.</summary>
+    IReadOnlyCollection<AgentConnection>? Connections() => null;
 }
 
 /// <summary>Production launcher backed by <see cref="System.Diagnostics.Process"/>.</summary>
@@ -460,6 +464,22 @@ internal sealed class AgentProcessLauncher : IAgentProcessLauncher
 
             _job = null;
             return new JobSurvivors(job);
+        }
+
+        public IReadOnlyCollection<AgentConnection>? Connections()
+        {
+            try
+            {
+                return _disposed || _process.HasExited ? [] : AgentConnections.Of(_process.Id);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                return []; // disposed in the meantime
+            }
+            catch (Exception ex) when (ex is Win32Exception or NotSupportedException)
+            {
+                return null;
+            }
         }
 
         public void Dispose()

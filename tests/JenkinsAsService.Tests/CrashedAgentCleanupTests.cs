@@ -178,6 +178,68 @@ public sealed class CrashedAgentCleanupTests : IDisposable
     }
 
     [Fact]
+    public void AnAgentThatHoldsAConnectionIsBackWithoutLoggingIt()
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        var agent = new FakeAgentProcess { OpenPorts = [] };
+        _cleanup.AgentStarted(agent);
+        agent.OpenPorts = [1];
+        _cleanup.Sweep();
+        _cleanup.HasReattachableStep.Should().BeFalse("a failed attempt opens a connection too");
+
+        _now += CrashedAgentCleanup.HeldConnection;
+        _cleanup.Sweep();
+        _cleanup.HasReattachableStep.Should().BeTrue();
+
+        _now += TimeSpan.FromDays(1);
+        _cleanup.Sweep();
+        left.AllEnded.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AnAgentThatOnlyKeepsTryingToConnectIsNotBack()
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        var agent = new FakeAgentProcess { OpenPorts = [] };
+        _cleanup.AgentStarted(agent);
+        for (var port = 1; !left.AllEnded; port++)
+        {
+            port.Should().BeLessThan(100, "the limit ends the step");
+            agent.OpenPorts = [port]; // a new connection each time
+            _now += TimeSpan.FromSeconds(10);
+            _cleanup.Sweep();
+            _cleanup.HasReattachableStep.Should().BeFalse();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AConnectionOpenedJustInTimeIsGivenTheTimeToProveItself(bool held)
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        var agent = new FakeAgentProcess { OpenPorts = [1] };
+        _now += Limit;
+        _cleanup.AgentStarted(agent);
+        _now += TimeSpan.FromSeconds(10);
+        _cleanup.Sweep();
+        left.AllEnded.Should().BeFalse("the agent may be connected");
+
+        agent.OpenPorts = held ? [1] : [2];
+        _now += CrashedAgentCleanup.HeldConnection;
+        _cleanup.Sweep();
+        left.AllEnded.Should().Be(!held);
+    }
+
+    [Fact]
+    public void AnAgentWhoseConnectionsCannotBeListedCountsAsBack()
+    {
+        Crash(agent => [Process(11, agent, Step)]);
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = null });
+        _cleanup.HasReattachableStep.Should().BeTrue();
+    }
+
+    [Fact]
     public void AnAgentBackTooLateDoesNotSaveTheStep()
     {
         var left = Crash(agent => [Process(11, agent, Step)]);

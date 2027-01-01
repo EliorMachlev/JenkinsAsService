@@ -16,6 +16,8 @@ namespace JenkinsAsService;
 /// <item>everything, when the service stops or gives up: no agent will come back.</item>
 /// </list>
 /// With a limit of zero everything is ended at once.
+/// An agent is connected once it logs so, or once it has kept one network connection open for a while: the operator's
+/// own logging configuration can switch the line off.
 /// Anything else (a command line that cannot be read, a process whose parent is gone) may belong to a live build and
 /// is ended by the last two only.
 /// </summary>
@@ -37,6 +39,10 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StepPollInterval = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>How long a started agent keeps the same network connection open until it counts as connected: a
+    /// failed attempt opens one too, but is over sooner.</summary>
+    internal static readonly TimeSpan HeldConnection = TimeSpan.FromSeconds(30);
+
     private readonly TimeSpan? _limit; // null = off
     private readonly ILogger _logger;
     private readonly Func<TimeSpan> _now;
@@ -44,6 +50,11 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private readonly List<Crash> _crashes = [];
     private Timer? _timer;
     private bool _closed;
+
+    // The running agent, when it started, and since when each of its connections has been seen open.
+    private IAgentProcess? _agent;
+    private TimeSpan _agentStarted;
+    private Dictionary<AgentConnection, TimeSpan> _openSince = [];
 
     /// <param name="limit">The time an agent has to come back; zero ends everything at once, null turns the clean-up off.</param>
     /// <param name="logger">The service log.</param>
@@ -125,11 +136,25 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         return true;
     }
 
+    /// <summary>A new agent runs; its connections tell when it is connected, should its log not say so.</summary>
+    internal void AgentStarted(IAgentProcess agent)
+    {
+        lock (_gate)
+        {
+            _agent = agent;
+            _agentStarted = _now();
+            _openSince = [];
+            CheckConnections();
+        }
+    }
+
     /// <summary>The agent has gone, crashed or stopped for a restart: the time it has to come back starts now.</summary>
     internal void AgentGone()
     {
         lock (_gate)
         {
+            _agent = null;
+            _openSince = [];
             foreach (var crash in _crashes)
             {
                 crash.AwaySince ??= _now();
@@ -138,17 +163,48 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         }
     }
 
-    /// <summary>An agent has connected: in time, Jenkins reattaches to the steps, so they run on.</summary>
+    /// <summary>The agent has logged that it connected: in time, Jenkins reattaches to the steps, so they run on.</summary>
     internal void AgentConnected()
     {
         lock (_gate)
         {
-            // One that is too late changes nothing: the next sweep ends what is left.
-            foreach (var crash in _crashes.Where(c => _now() - c.AwaySince <= _limit))
-            {
-                crash.AwaySince = null;
-                crash.JustReturned = true;
-            }
+            ConnectedSince(_now());
+        }
+    }
+
+    // One that is too late changes nothing: the next sweep ends what is left.
+    private void ConnectedSince(TimeSpan since)
+    {
+        foreach (var crash in _crashes.Where(c => InTime(c, since)))
+        {
+            crash.AwaySince = null;
+            crash.JustReturned = true;
+        }
+    }
+
+    // False too when the crash waits for no agent.
+    private bool InTime(Crash crash, TimeSpan connected) => connected - crash.AwaySince <= _limit;
+
+    // Looks for a connection the agent has held long enough, while a crash waits for one.
+    private void CheckConnections()
+    {
+        if (_agent is null || !_crashes.Exists(c => c.AwaySince is not null))
+        {
+            return;
+        }
+
+        if (_agent.Connections() is not { } open)
+        {
+            // Unknown: a started agent counts as a connected one, or a healthy step could be ended.
+            ConnectedSince(_agentStarted);
+            return;
+        }
+
+        var now = _now();
+        _openSince = open.ToDictionary(c => c, c => _openSince.GetValueOrDefault(c, now));
+        foreach (var since in _openSince.Values.Where(since => now - since >= HeldConnection))
+        {
+            ConnectedSince(since);
         }
     }
 
@@ -230,6 +286,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
 
     private void SweepLocked()
     {
+        CheckConnections();
         for (var i = _crashes.Count - 1; i >= 0; i--)
         {
             if (Finished(_crashes[i]))
@@ -255,7 +312,9 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             return crash.Survivors.TryRelease();
         }
 
-        if (_limit is { } limit && _now() - crash.AwaySince > limit)
+        // A connection opened in time that has not been held long enough yet is waited for.
+        if (_limit is { } limit && _now() - crash.AwaySince > limit
+            && !_openSince.Values.Any(since => InTime(crash, since)))
         {
             End(crash, running, $"no agent connected within {ConfigKeys.OrphanCleanup.AfterPath} " +
                                 $"({new Duration(limit)}), so Jenkins has given it up");

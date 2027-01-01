@@ -87,10 +87,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
     // OrphanCleanup: what a crashed agent left running, until Jenkins can no longer reattach to it.
     private readonly CrashedAgentCleanup _crashCleanup;
 
-    // An agent of this service run logged that it connected. Until then the line may be switched off by the operator's
-    // own logging configuration, and a started agent has to count as a connected one.
-    private volatile bool _connectedLineSeen;
-
     // JarUpdate:Enabled's schedule for the running agent; null when it is off or no agent has started.
     private AgentJarUpdate? _jarUpdate;
 
@@ -1022,10 +1018,7 @@ public sealed class JenkinsAgentWorker : BackgroundService
             _logger.ResourceLimitsProblem(limitError);
         }
 
-        if (!_connectedLineSeen)
-        {
-            _crashCleanup.AgentConnected();
-        }
+        _crashCleanup.AgentStarted(agent);
 
         // The agent is up: now the old temp trees can go, without anything waiting for it (C3). Once per run.
         _ = _folders.StartBackgroundCleanup(_cleanupToken);
@@ -1097,7 +1090,6 @@ public sealed class JenkinsAgentWorker : BackgroundService
                 default:
                     if (message.Trim() == ConnectedMessage)
                     {
-                        _connectedLineSeen = true;
                         _crashCleanup.AgentConnected();
                     }
 
