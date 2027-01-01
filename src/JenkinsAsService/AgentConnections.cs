@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 
 namespace JenkinsAsService;
@@ -15,15 +16,16 @@ public readonly record struct AgentConnection(IPEndPoint Local, IPEndPoint Remot
 /// </summary>
 internal static class AgentConnections
 {
-    private readonly record struct Row(int State, IPEndPoint Local, IPEndPoint Remote);
+    /// <summary>A row of the TCP table. Windows numbers the states as <see cref="TcpState"/> does.</summary>
+    internal readonly record struct Row(TcpState State, IPEndPoint Local, IPEndPoint Remote);
 
     /// <summary>
     /// The established connections the process opened to another one; null when they cannot be listed. Left out are
     /// those it accepted, and those between two sockets of its own, which a JVM may use internally. Never throws.
     /// </summary>
     /// <param name="processId">The process.</param>
-    /// <param name="listened">The ports the process was seen listening on, kept by the caller from call to call: a
-    /// connection it accepted outlives the listener.</param>
+    /// <param name="listened">The ports the process was seen listening on and still uses, kept by the caller from call
+    /// to call: a connection it accepted outlives the listener.</param>
     internal static IReadOnlyCollection<AgentConnection>? Of(int processId, HashSet<int> listened)
     {
         if (!OperatingSystem.IsWindows()
@@ -34,8 +36,16 @@ internal static class AgentConnections
         }
 
         rows.AddRange(rowsV6);
-        listened.UnionWith(rows.Where(r => r.State == NativeMethods.StateListen).Select(r => r.Local.Port));
-        var established = rows.Where(r => r.State == NativeMethods.StateEstablished)
+        return Opened(rows, listened);
+    }
+
+    /// <summary>The connections among the process's rows that <see cref="Of"/> returns.</summary>
+    internal static IReadOnlyCollection<AgentConnection> Opened(IReadOnlyCollection<Row> rows, HashSet<int> listened)
+    {
+        // A port nothing uses any more is forgotten: Windows may give it to a connection the process opens.
+        listened.IntersectWith(rows.Select(r => r.Local.Port));
+        listened.UnionWith(rows.Where(r => r.State == TcpState.Listen).Select(r => r.Local.Port));
+        var established = rows.Where(r => r.State == TcpState.Established)
             .Select(r => new AgentConnection(r.Local, r.Remote)).ToHashSet();
         return established
             .Where(c => !listened.Contains(c.Local.Port) && !established.Contains(new AgentConnection(c.Remote, c.Local)))
@@ -83,8 +93,8 @@ internal static class AgentConnections
             }
 
             rows.Add(v6
-                ? new Row(BitConverter.ToInt32(row[48..]), EndPointV6(row), EndPointV6(row[24..]))
-                : new Row(BitConverter.ToInt32(row), EndPoint(row[4..8], row[8..]), EndPoint(row[12..16], row[16..])));
+                ? new Row((TcpState)BitConverter.ToInt32(row[48..]), EndPointV6(row), EndPointV6(row[24..]))
+                : new Row((TcpState)BitConverter.ToInt32(row), EndPoint(row[4..8], row[8..]), EndPoint(row[12..16], row[16..])));
         }
 
         return rows;
@@ -102,8 +112,6 @@ internal static class AgentConnections
         internal const int AfInet = 2;
         internal const int AfInet6 = 23;
         internal const int TcpTableOwnerPidAll = 5;
-        internal const int StateListen = 2;
-        internal const int StateEstablished = 5;
         internal const uint NoError = 0;
         internal const uint ErrorNotSupported = 50;
         internal const uint ErrorInsufficientBuffer = 122;

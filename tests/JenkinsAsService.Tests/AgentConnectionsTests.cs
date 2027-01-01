@@ -131,6 +131,25 @@ public sealed class AgentConnectionsTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APortCountsAsListenedOnUntilNothingUsesIt(bool accepted)
+    {
+        var any = new IPEndPoint(IPAddress.Any, 0);
+        var local = new IPEndPoint(IPAddress.Loopback, 50000);
+        var listener = new AgentConnections.Row(TcpState.Listen, local, any);
+        var connection = new AgentConnections.Row(
+            TcpState.Established, local, new IPEndPoint(IPAddress.Parse("192.0.2.1"), 443));
+        HashSet<int> listened = [];
+        AgentConnections.Opened(accepted ? [listener, connection] : [listener], listened).Should().BeEmpty();
+
+        // The listener has gone. What it accepted is still there, or the port is free.
+        AgentConnections.Opened(accepted ? [connection] : [], listened).Should().BeEmpty();
+
+        AgentConnections.Opened([connection], listened).Should().HaveCount(accepted ? 0 : 1);
+    }
+
+    [Theory]
     [InlineData("127.0.0.1")]
     [InlineData("::1")]
     public async Task AConnectionBetweenTwoSocketsOfTheProcessIsNotListed(string address)
