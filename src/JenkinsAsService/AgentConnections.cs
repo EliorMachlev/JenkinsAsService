@@ -80,7 +80,7 @@ internal static class AgentConnections
             }
 
             rows.Add(v6
-                ? new Row(BitConverter.ToInt32(row[48..]), EndPoint(row[..16], row[20..]), EndPoint(row[24..40], row[44..]))
+                ? new Row(BitConverter.ToInt32(row[48..]), EndPointV6(row), EndPointV6(row[24..]))
                 : new Row(BitConverter.ToInt32(row), EndPoint(row[4..8], row[8..]), EndPoint(row[12..16], row[16..])));
         }
 
@@ -89,6 +89,10 @@ internal static class AgentConnections
 
     private static IPEndPoint EndPoint(ReadOnlySpan<byte> address, ReadOnlySpan<byte> port) =>
         new(new IPAddress(address), BinaryPrimitives.ReadUInt16BigEndian(port));
+
+    // The address, its scope ID and the port. The scope tells apart link-local addresses of different interfaces.
+    private static IPEndPoint EndPointV6(ReadOnlySpan<byte> end) =>
+        new(new IPAddress(end[..16], BitConverter.ToUInt32(end[16..])), BinaryPrimitives.ReadUInt16BigEndian(end[20..]));
 
     private static class NativeMethods
     {

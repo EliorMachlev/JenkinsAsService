@@ -95,22 +95,29 @@ public sealed class SupervisionLoopTests : IDisposable
         left.AllEnded.Should().BeTrue("no agent will come back for the step");
     }
 
-    [Fact]
-    public async Task AStopWaitsForTheStepTheNewAgentTookOver()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // its log leaves the line out, and its connection is still too new to tell
+    public async Task AStopWaitsForTheStepTheNewAgentTookOver(bool logsConnected)
     {
         var left = new FakeSurvivors(
             new SurvivingProcess(11, "cmd", DateTime.UtcNow.AddMinutes(-1), 500, StepCommandLine));
         var first = new FakeAgentProcess { FixedId = 500, LeftBehind = left };
-        var second = new FakeAgentProcess();
+        var second = new FakeAgentProcess { OpenPorts = [1] };
         _launcher.Enqueue(first, second);
 
-        var worker = CreateWorker(maxRetries: 0, stopTimeoutSeconds: 60);
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 60);
         worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
         await worker.StartAsync(CancellationToken.None);
         await WaitUntil(() => _launcher.StartCount == 1);
         first.SignalExit(exitCode: 1);
-        await WaitUntil(() => _launcher.StartCount == 2);
-        worker.ParseAgentOutput("INFO: Connected");
+        // Logged once the worker holds the new agent; the launch itself is counted before that.
+        await WaitUntil(() => logger.Messages.Count(m => m.StartsWith("Jenkins Agent started", StringComparison.Ordinal)) == 2);
+        if (logsConnected)
+        {
+            worker.ParseAgentOutput("INFO: Connected");
+        }
 
         var stop = StopQuietly(worker);
         await WaitUntil(() => second.HasExited);

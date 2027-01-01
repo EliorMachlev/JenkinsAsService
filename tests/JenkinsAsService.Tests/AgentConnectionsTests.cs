@@ -2,6 +2,7 @@
 
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using FluentAssertions;
 
@@ -11,6 +12,20 @@ namespace JenkinsAsService.Tests;
 public sealed class AgentConnectionsTests
 {
     private static readonly TimeSpan Generous = TimeSpan.FromSeconds(60);
+
+    [Fact]
+    public async Task AConnectionToALinkLocalAddressIsListedWithItsScope()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs the Windows TCP table.");
+        var address = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(i => i.OperationalStatus == OperationalStatus.Up)
+            .SelectMany(i => i.GetIPProperties().UnicastAddresses)
+            .FirstOrDefault(a => a.Address is { IsIPv6LinkLocal: true, ScopeId: > 0 }
+                && a.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred)?.Address;
+        Assert.SkipWhen(address is null, "Needs a link-local IPv6 address.");
+
+        await OnlyAConnectionTheProcessOpenedToAnotherOneIsListed(address.ToString());
+    }
 
     [Theory]
     [InlineData("127.0.0.1")]

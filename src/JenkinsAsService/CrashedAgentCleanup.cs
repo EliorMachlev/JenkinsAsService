@@ -220,14 +220,28 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         }
     }
 
-    /// <summary>Waits up to <paramref name="timeout"/> for the steps in <see cref="HasReattachableStep"/> to end.</summary>
+    /// <summary>
+    /// Waits up to <paramref name="timeout"/> for the steps of crashed agents to end. Unlike
+    /// <see cref="HasReattachableStep"/>, also for those whose new agent has not shown yet that it is connected: it may be.
+    /// </summary>
     internal async Task WaitForStepsAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         var deadline = _now() + timeout;
-        while (HasReattachableStep && deadline - _now() is var left && left > TimeSpan.Zero)
+        while (HasStep && deadline - _now() is var left && left > TimeSpan.Zero)
         {
             await Task.Delay(left < StepPollInterval ? left : StepPollInterval, cancellationToken);
             Sweep();
+        }
+    }
+
+    private bool HasStep
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _crashes.Exists(c => c.HasStep);
+            }
         }
     }
 
