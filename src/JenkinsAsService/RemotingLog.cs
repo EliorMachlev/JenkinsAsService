@@ -262,4 +262,17 @@ internal static class RemotingLog
         var extension = Path.GetExtension(path);
         return Path.Join(directory, $"{Path.GetFileNameWithoutExtension(path)}.{n}{extension}");
     }
+
+    /// <summary>The content of a logging configuration file; null when there is none or it cannot be read.</summary>
+    internal static string? ReadConfig(string? path)
+    {
+        try
+        {
+            return path is null ? null : File.ReadAllText(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }

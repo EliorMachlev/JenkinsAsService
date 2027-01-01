@@ -219,6 +219,20 @@ public sealed class CrashedAgentCleanupTests : IDisposable
         }
     }
 
+    [Fact]
+    public void AConnectionOpenedInTimeStillCountsWhenItsConnectedLineComesAfterTheLimit()
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        _now += Limit;
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = [1] });
+        _now += TimeSpan.FromSeconds(5);
+        _cleanup.AgentConnected();
+        _cleanup.Sweep();
+
+        left.AllEnded.Should().BeFalse();
+        _cleanup.HasReattachableStep.Should().BeTrue();
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -257,12 +271,80 @@ public sealed class CrashedAgentCleanupTests : IDisposable
         left.AllEnded.Should().BeTrue();
     }
 
-    [Fact]
-    public void AnAgentWhoseConnectionsCannotBeListedCountsAsBack()
+    [Theory]
+    [InlineData("hides the line", true)]
+    [InlineData("as before", false)]
+    public void AChangedLoggingConfigurationMayHideTheLineSoAHeldConnectionCountsAgain(string config, bool back)
     {
-        Crash(agent => [Process(11, agent, Step)]);
-        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = null });
-        _cleanup.HasReattachableStep.Should().BeTrue();
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = [] }, "as before");
+        _cleanup.AgentConnected();
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = [1] }, config);
+        _now += CrashedAgentCleanup.HeldConnection;
+        _cleanup.Sweep();
+        _cleanup.HasReattachableStep.Should().Be(back);
+
+        _now += Limit;
+        _cleanup.Sweep();
+        left.AllEnded.Should().Be(!back);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnAgentWhoseConnectionsCannotBeListedCountsAsBackOnlyAtTheLimit(bool listedLater)
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        var agent = new FakeAgentProcess { OpenPorts = null };
+        _cleanup.AgentStarted(agent);
+        _now += Limit;
+        _cleanup.Sweep();
+        _cleanup.HasReattachableStep.Should().BeFalse("listing them is tried again until the limit");
+
+        agent.OpenPorts = listedLater ? [] : null;
+        _now += TimeSpan.FromSeconds(1);
+        _cleanup.Sweep();
+        left.AllEnded.Should().Be(listedLater);
+        _cleanup.HasReattachableStep.Should().Be(!listedLater);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AConnectionFirstListedAfterTheLimitMayHaveBeenOpenBefore(bool held)
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        var agent = new FakeAgentProcess { OpenPorts = null };
+        _cleanup.AgentStarted(agent);
+        _now += Limit;
+        _cleanup.Sweep();
+        agent.OpenPorts = [1];
+        _now += TimeSpan.FromSeconds(10);
+        _cleanup.Sweep();
+        left.AllEnded.Should().BeFalse();
+
+        agent.OpenPorts = held ? [1] : [2];
+        _now += CrashedAgentCleanup.HeldConnection;
+        _cleanup.Sweep();
+        left.AllEnded.Should().Be(!held);
+    }
+
+    [Fact]
+    public void TheLoggingConfigurationIsReadWhenThereIsOne()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, ".level=OFF");
+            RemotingLog.ReadConfig(path).Should().Be(".level=OFF");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        RemotingLog.ReadConfig(path).Should().BeNull();
+        RemotingLog.ReadConfig(null).Should().BeNull();
     }
 
     [Fact]
