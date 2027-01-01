@@ -330,6 +330,39 @@ public sealed class CrashedAgentCleanupTests : IDisposable
     }
 
     [Fact]
+    public void AConnectedLineAfterTheLimitCountsWhenTheConnectionsCouldNotBeListedInTime()
+    {
+        var left = Crash(agent => [Process(11, agent, Step)]);
+        _cleanup.AgentStarted(new FakeAgentProcess { OpenPorts = null });
+        _now += Limit;
+        _cleanup.Sweep();
+        _now += TimeSpan.FromSeconds(1);
+        _cleanup.AgentConnected();
+        _cleanup.Sweep();
+
+        left.AllEnded.Should().BeFalse();
+        _cleanup.HasReattachableStep.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AConnectionIsHeldFromWhenItWasFirstListedNotFromAFailedListingBefore()
+    {
+        Crash(agent => [Process(11, agent, Step)]);
+        var agent = new FakeAgentProcess { OpenPorts = null };
+        _cleanup.AgentStarted(agent);
+        agent.OpenPorts = [1];
+        _now += TimeSpan.FromSeconds(10);
+        _cleanup.Sweep();
+        _now += CrashedAgentCleanup.HeldConnection - TimeSpan.FromSeconds(10);
+        _cleanup.Sweep();
+        _cleanup.HasReattachableStep.Should().BeFalse("it has been seen open for 20 seconds only");
+
+        _now += TimeSpan.FromSeconds(10);
+        _cleanup.Sweep();
+        _cleanup.HasReattachableStep.Should().BeTrue();
+    }
+
+    [Fact]
     public void TheLoggingConfigurationIsReadWhenThereIsOne()
     {
         var path = Path.GetTempFileName();

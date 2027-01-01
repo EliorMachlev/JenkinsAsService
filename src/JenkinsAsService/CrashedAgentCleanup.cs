@@ -51,10 +51,11 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private Timer? _timer;
     private bool _closed;
 
-    // The running agent, when it started, and since when each of its connections has been seen open.
+    // The running agent, when it started, and for each of its connections when it may have opened
+    // (which the limit is about) and when it was first seen (from then on it has to be held).
     private IAgentProcess? _agent;
     private TimeSpan _agentStarted;
-    private Dictionary<AgentConnection, TimeSpan> _openSince = [];
+    private Dictionary<AgentConnection, (TimeSpan Opened, TimeSpan Seen)> _open = [];
     private TimeSpan? _unlistedAt; // when they were last asked for, if they could not be listed then
 
     // An agent of this run has logged that it connected, so the line is not switched off: only it counts from then on,
@@ -181,14 +182,17 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         {
             _logsConnected = true;
             // The line follows the connection: one opened in time counts, even when the line comes after the limit.
-            ConnectedSince(_openSince.Values.Append(_now()).Min());
+            ConnectedSince(_open.Values.Select(c => c.Opened).Append(MayHaveOpened(_now())).Min());
             ForgetConnections();
         }
     }
 
+    // A connection not seen before may have been open already when they could not be listed.
+    private TimeSpan MayHaveOpened(TimeSpan now) => _unlistedAt ?? now;
+
     private void ForgetConnections()
     {
-        _openSince = [];
+        _open = [];
         _unlistedAt = null;
     }
 
@@ -225,13 +229,12 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             return; // the next sweep tries again; Finished decides when the limit is over
         }
 
-        // One not seen before may have been open already when they could not be listed.
-        var firstSeen = _unlistedAt ?? now;
+        var opened = MayHaveOpened(now);
         _unlistedAt = null;
-        _openSince = open.ToDictionary(c => c, c => _openSince.GetValueOrDefault(c, firstSeen));
-        foreach (var since in _openSince.Values.Where(since => now - since >= HeldConnection))
+        _open = open.ToDictionary(c => c, c => _open.GetValueOrDefault(c, (opened, now)));
+        foreach (var held in _open.Values.Where(c => now - c.Seen >= HeldConnection))
         {
-            ConnectedSince(since);
+            ConnectedSince(held.Opened);
         }
     }
 
@@ -360,7 +363,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
                 // Still unknown: an agent started in time counts as connected, or a healthy step could be ended.
                 Returned(crash);
             }
-            else if (!_openSince.Values.Any(since => InTime(crash, since))) // one not held long enough yet is waited for
+            else if (!_open.Values.Any(c => InTime(crash, c.Opened))) // one not held long enough yet is waited for
             {
                 End(crash, running, $"no agent connected within {ConfigKeys.OrphanCleanup.AfterPath} " +
                                     $"({new Duration(limit)}), so Jenkins has given it up");
