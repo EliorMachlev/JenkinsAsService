@@ -16,6 +16,8 @@ namespace JenkinsAsService;
 /// <item>everything, when the service stops or gives up: no agent will come back.</item>
 /// </list>
 /// With a limit of zero everything is ended at once.
+/// An agent is connected once it logs so. Until an agent of this run has, the line may be switched off (the operator's
+/// own logging configuration can do that), so one that keeps a network connection open for a while counts as well.
 /// Anything else (a command line that cannot be read, a process whose parent is gone) may belong to a live build and
 /// is ended by the last two only.
 /// </summary>
@@ -37,13 +39,30 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StepPollInterval = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>How long a started agent keeps the same network connection open until it counts as connected: a
+    /// failed attempt opens one too, but is over sooner.</summary>
+    internal static readonly TimeSpan HeldConnection = TimeSpan.FromSeconds(30);
+
     private readonly TimeSpan? _limit; // null = off
     private readonly ILogger _logger;
     private readonly Func<TimeSpan> _now;
     private readonly Lock _gate = new();
     private readonly List<Crash> _crashes = [];
     private Timer? _timer;
+    private bool _stopping;
     private bool _closed;
+
+    // The running agent, when it started, and for each of its connections when it may have opened
+    // (which the limit is about) and when it was first seen (from then on it has to be held).
+    private IAgentProcess? _agent;
+    private TimeSpan _agentStarted;
+    private Dictionary<AgentConnection, (TimeSpan Opened, TimeSpan Seen)> _open = [];
+    private TimeSpan? _unlistedAt; // when they were last asked for, if they could not be listed then
+
+    // An agent of this run has logged that it connected, so the line is not switched off: only it counts from then on,
+    // until the logging configuration changes.
+    private bool _logsConnected;
+    private string? _loggingConfig;
 
     /// <param name="limit">The time an agent has to come back; zero ends everything at once, null turns the clean-up off.</param>
     /// <param name="logger">The service log.</param>
@@ -66,9 +85,15 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         /// <summary>An agent came back since the last sweep, which reports what was left for it.</summary>
         public bool JustReturned { get; set; }
 
-        /// <summary>The agent and the orphans ended since, with when they were gone: a child names its parent by a
-        /// PID, and one that started later had another parent under that PID.</summary>
-        public Dictionary<int, DateTime> Gone { get; } = new() { [agentId] = DateTime.UtcNow };
+        /// <summary>The agent and the orphans ended since, with when they ran: a child names its parent by a PID, and
+        /// one that started before or after had another parent under that PID. The agent's start does not matter:
+        /// nothing in its job is older.</summary>
+        public Dictionary<int, (DateTime Started, DateTime Ended)> Gone { get; } =
+            new() { [agentId] = (DateTime.MinValue, DateTime.UtcNow) };
+
+        /// <summary>The step folder of each process found to be part of a step: it stays part of it when the process
+        /// that linked it to the step exits.</summary>
+        public Dictionary<(int Id, DateTime? Started), string> StepMembers { get; } = [];
 
         /// <summary>Step folders that were there; only those can go missing. True once missing in the last sweep.</summary>
         public Dictionary<string, bool> Folders { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -96,7 +121,11 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         {
             var crash = new Crash(survivors, agent.Id, _now());
             var left = Running(crash);
-            _logger.CrashedAgentLeftProcesses(left.Count, Names(left));
+            if (left is not null)
+            {
+                _logger.CrashedAgentLeftProcesses(left.Count, Names(left));
+            }
+
             if (_closed || _limit == TimeSpan.Zero)
             {
                 End(crash, left, _closed ? StoppingReason : $"{ConfigKeys.OrphanCleanup.AfterPath} is 0");
@@ -115,11 +144,37 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         return true;
     }
 
+    /// <summary>A new agent is about to be started. Called before it runs: it may log at once that it connected.</summary>
+    /// <param name="loggingConfig">The content of its logging configuration, null when there is none: another one than
+    /// the last agent's may hide the line that one logged.</param>
+    internal void AgentStarting(string? loggingConfig)
+    {
+        lock (_gate)
+        {
+            _logsConnected &= loggingConfig == _loggingConfig;
+            _loggingConfig = loggingConfig;
+        }
+    }
+
+    /// <summary>A new agent runs; its connections tell when it is connected, should its log not say so.</summary>
+    internal void AgentStarted(IAgentProcess agent)
+    {
+        lock (_gate)
+        {
+            _agent = agent;
+            _agentStarted = _now();
+            ForgetConnections();
+            CheckConnections();
+        }
+    }
+
     /// <summary>The agent has gone, crashed or stopped for a restart: the time it has to come back starts now.</summary>
     internal void AgentGone()
     {
         lock (_gate)
         {
+            _agent = null;
+            ForgetConnections();
             foreach (var crash in _crashes)
             {
                 crash.AwaySince ??= _now();
@@ -128,17 +183,66 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         }
     }
 
-    /// <summary>An agent has connected: in time, Jenkins reattaches to the steps, so they run on.</summary>
+    /// <summary>The agent has logged that it connected: in time, Jenkins reattaches to the steps, so they run on.</summary>
     internal void AgentConnected()
     {
         lock (_gate)
         {
-            // One that is too late changes nothing: the next sweep ends what is left.
-            foreach (var crash in _crashes.Where(c => _now() - c.AwaySince <= _limit))
-            {
-                crash.AwaySince = null;
-                crash.JustReturned = true;
-            }
+            _logsConnected = true;
+            // The line follows the connection: one opened in time counts, even when the line comes after the limit.
+            ConnectedSince(_open.Values.Select(c => c.Opened).Append(MayHaveOpened(_now())).Min());
+            ForgetConnections();
+        }
+    }
+
+    // A connection not seen before may have been open already when they could not be listed.
+    private TimeSpan MayHaveOpened(TimeSpan now) => _unlistedAt ?? now;
+
+    private void ForgetConnections()
+    {
+        _open = [];
+        _unlistedAt = null;
+    }
+
+    // One that is too late changes nothing: the next sweep ends what is left.
+    private void ConnectedSince(TimeSpan since)
+    {
+        foreach (var crash in _crashes.Where(c => InTime(c, since)))
+        {
+            Returned(crash);
+        }
+    }
+
+    private static void Returned(Crash crash)
+    {
+        crash.AwaySince = null;
+        crash.JustReturned = true;
+    }
+
+    // False too when the crash waits for no agent.
+    private bool InTime(Crash crash, TimeSpan connected) => connected - crash.AwaySince <= _limit;
+
+    // Looks for a connection the agent has held long enough, while a crash waits for one and the log cannot tell.
+    private void CheckConnections()
+    {
+        if (_logsConnected || _agent is null || !_crashes.Exists(c => c.AwaySince is not null))
+        {
+            return;
+        }
+
+        var now = _now();
+        if (_agent.Connections() is not { } open)
+        {
+            _unlistedAt = now;
+            return; // the next sweep tries again; Finished decides when the limit is over
+        }
+
+        var opened = MayHaveOpened(now);
+        _unlistedAt = null;
+        _open = open.ToDictionary(c => c, c => _open.GetValueOrDefault(c, (opened, now)));
+        foreach (var held in _open.Values.Where(c => now - c.Seen >= HeldConnection))
+        {
+            ConnectedSince(held.Opened);
         }
     }
 
@@ -154,14 +258,40 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         }
     }
 
-    /// <summary>Waits up to <paramref name="timeout"/> for the steps in <see cref="HasReattachableStep"/> to end.</summary>
+    /// <summary>
+    /// The service is stopping, so the agent goes before it can show that it is connected. The time it had for that
+    /// no longer ends a step: <see cref="Close"/> does, after the wait for it.
+    /// </summary>
+    internal void Stopping()
+    {
+        lock (_gate)
+        {
+            _stopping = true;
+        }
+    }
+
+    /// <summary>
+    /// Waits up to <paramref name="timeout"/> for the steps of crashed agents to end. Unlike
+    /// <see cref="HasReattachableStep"/>, also for those whose new agent has not shown yet that it is connected: it may be.
+    /// </summary>
     internal async Task WaitForStepsAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         var deadline = _now() + timeout;
-        while (HasReattachableStep && _now() < deadline)
+        while (HasStep && deadline - _now() is var left && left > TimeSpan.Zero)
         {
-            await Task.Delay(StepPollInterval, cancellationToken);
+            await Task.Delay(left < StepPollInterval ? left : StepPollInterval, cancellationToken);
             Sweep();
+        }
+    }
+
+    private bool HasStep
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _crashes.Exists(c => c.HasStep);
+            }
         }
     }
 
@@ -220,6 +350,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
 
     private void SweepLocked()
     {
+        CheckConnections();
         for (var i = _crashes.Count - 1; i >= 0; i--)
         {
             if (Finished(_crashes[i]))
@@ -238,18 +369,31 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
     private bool Finished(Crash crash)
     {
         var running = Running(crash);
-        if (running.Count == 0)
+        if (running is { Count: 0 })
         {
-            // Released, not disposed: a job that could not be read looks empty too, and disposing would end it.
-            crash.Survivors.Release();
-            return true;
+            // Released, not disposed: a console host may still be there. Refused: the next sweep tries again.
+            crash.HasStep = false;
+            return crash.Survivors.TryRelease();
         }
 
-        if (_limit is { } limit && _now() - crash.AwaySince > limit)
+        if (!_stopping && _limit is { } limit && _now() - crash.AwaySince > limit)
         {
-            End(crash, running, $"no agent connected within {ConfigKeys.OrphanCleanup.AfterPath} " +
-                                $"({new Duration(limit)}), so Jenkins has given it up");
-            return true;
+            if (_unlistedAt is not null && InTime(crash, _agentStarted))
+            {
+                // Still unknown: an agent started in time counts as connected, or a healthy step could be ended.
+                Returned(crash);
+            }
+            else if (!_open.Values.Any(c => InTime(crash, c.Opened))) // one not held long enough yet is waited for
+            {
+                End(crash, running, $"no agent connected within {ConfigKeys.OrphanCleanup.AfterPath} " +
+                                    $"({new Duration(limit)}), so Jenkins has given it up");
+                return true;
+            }
+        }
+
+        if (running is null)
+        {
+            return false; // unknown, which is not the same as none: the next sweep looks again
         }
 
         var verdicts = Judge(crash, running);
@@ -273,7 +417,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             }
             else if (crash.Survivors.TryEnd(process, out var failure))
             {
-                crash.Gone[process.Id] = DateTime.UtcNow;
+                crash.Gone[process.Id] = (process.StartedUtc ?? DateTime.MaxValue, DateTime.UtcNow);
                 Report(crash, process, verdict, reason);
             }
             else if (crash.NotEnded.Add(process.Id))
@@ -294,8 +438,14 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         return false;
     }
 
-    private void End(Crash crash, List<SurvivingProcess> running, string reason)
+    private void End(Crash crash, List<SurvivingProcess>? running, string reason)
     {
+        if (running is null)
+        {
+            _logger.RelayedWarning($"Ending what a crashed agent left running, which could not be listed: {reason}.");
+            running = [];
+        }
+
         var verdicts = Judge(crash, running);
         UpdateFolders(crash, verdicts.Values);
         var ended = crash.Survivors.EndAll();
@@ -323,8 +473,9 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
         _logger.OrphanEnded(process.Name, process.Id, reason, log);
     }
 
-    private static List<SurvivingProcess> Running(Crash crash) =>
-        crash.Survivors.Processes().Where(p => !p.IsConsoleHost).ToList();
+    // Null when they cannot be listed right now.
+    private static List<SurvivingProcess>? Running(Crash crash) =>
+        crash.Survivors.Processes()?.Where(p => !p.IsConsoleHost).ToList();
 
     private static string Names(IEnumerable<SurvivingProcess> processes) =>
         string.Join(", ", processes.Select(p => $"{p.Name} ({p.Id})"));
@@ -364,6 +515,16 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
             JudgeOne(process);
         }
 
+        // Only those still running: a process that has gone needs no memory.
+        crash.StepMembers.Clear();
+        foreach (var process in running)
+        {
+            if (verdicts[process.Id] is { Kind: Kind.Step, Folder: { } folder })
+            {
+                crash.StepMembers[(process.Id, process.StartedUtc)] = folder;
+            }
+        }
+
         return verdicts;
 
         Verdict JudgeOne(SurvivingProcess process)
@@ -379,7 +540,17 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
 
         Verdict Decide(SurvivingProcess process)
         {
-            if (process.CommandLine is null || process.StartedUtc is not { } started)
+            if (process.StartedUtc is not { } started)
+            {
+                return default;
+            }
+
+            if (crash.StepMembers.TryGetValue((process.Id, started), out var known))
+            {
+                return new Verdict(Kind.Step, known);
+            }
+
+            if (process.CommandLine is null)
             {
                 return default;
             }
@@ -399,7 +570,7 @@ internal sealed partial class CrashedAgentCleanup : IDisposable
                 return JudgeOne(parent);
             }
 
-            return crash.Gone.TryGetValue(parentId, out var gone) && started <= gone
+            return crash.Gone.TryGetValue(parentId, out var gone) && started >= gone.Started && started <= gone.Ended
                 ? new Verdict(Kind.Orphan)
                 : default;
         }

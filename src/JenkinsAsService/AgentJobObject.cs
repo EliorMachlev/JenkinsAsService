@@ -266,8 +266,8 @@ internal sealed class AgentJobObject : IDisposable
         }
     }
 
-    /// <summary>The IDs of the processes in the job. Empty when it cannot be read or the handle is closed.</summary>
-    internal IReadOnlyList<int> ProcessIds()
+    /// <summary>The IDs of the processes in the job; empty once the handle is closed, null when it cannot be read.</summary>
+    internal IReadOnlyList<int>? ProcessIds()
     {
         if (_job.IsClosed)
         {
@@ -297,7 +297,7 @@ internal sealed class AgentJobObject : IDisposable
 
                 if (Marshal.GetLastWin32Error() != NativeMethods.ErrorMoreData)
                 {
-                    return [];
+                    return null;
                 }
             }
             finally
@@ -306,7 +306,7 @@ internal sealed class AgentJobObject : IDisposable
             }
         }
 
-        return [];
+        return null;
     }
 
     /// <summary>

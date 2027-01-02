@@ -1099,7 +1099,7 @@
     <ul>
       <li><strong>At once</strong>, what the agent started itself outside a Pipeline step, with its child processes. A step is recognised by the <code>durable-&hellip;</code> folder in its command line.</li>
       <li><strong>When Jenkins has finished with it</strong>, a step whose <code>durable-&hellip;</code> folder was there and is gone.</li>
-      <li><strong>After the time limit</strong> (<code>OrphanCleanup:After</code>), everything still running, when no agent has connected by then. This is checked every 10 seconds.</li>
+      <li><strong>After the time limit</strong> (<code>OrphanCleanup:After</code>), everything still running, when no agent has connected by then. This is checked every 10 seconds. An agent counts as connected when it logs <code>Connected</code>. A logging configuration of your own, such as <code>Remoting:LoggingConfig</code>, can hide that line. So if no agent has logged it since the service started, or the content of that file has changed since, one that has kept the same network connection open for 30 seconds counts as connected too. If Windows cannot list its connections, this is tried again until the time limit; if it still fails then, an agent started in time counts as connected.</li>
       <li><strong>When the service stops or gives up</strong>, everything still running. A graceful stop waits for the steps first, within <code>Service:StopTimeout</code>.</li>
     </ul>
     <p>A step whose agent came back in time runs on. A process that cannot be judged, because its command line cannot be read or its parent is gone, is ended only by the last two rules. Each process that is ended is logged with its name, PID and the reason, and for a Pipeline step the path of its <code>jenkins-log.txt</code>.</p>

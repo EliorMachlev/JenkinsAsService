@@ -185,11 +185,11 @@ internal static class AgentPidFile
             if (process is null || (identity is not null && identity != recorded)
                 || (identity is null && !string.Equals(process.Name, recorded.Name, StringComparison.OrdinalIgnoreCase)))
             {
-                // Gone, or the PID now belongs to something else. A stop deletes the record, so there was none. The
-                // wording has to fit a power loss and a machine restart too: they leave the same file.
-                warn($"The previous run of this service ended without a normal stop (a crash, a kill, or the machine " +
-                     $"going down). Its agent ({recorded.Name}, PID {recorded.Id}) is no longer running; builds that " +
-                     "were running on it may have been lost.");
+                // Gone, or the PID now belongs to something else. A stop deletes the record, so there was most likely
+                // none, but the delete can fail. The wording has to fit a power loss and a machine restart too.
+                warn($"The previous run of this service may have ended without a normal stop (a crash, a kill, or the " +
+                     $"machine going down): it left the record of its agent ({recorded.Name}, PID {recorded.Id}), " +
+                     "which is no longer running. Builds that were running on it may have been lost.");
                 Delete(dataDirectory);
                 return null;
             }

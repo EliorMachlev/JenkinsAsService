@@ -2,6 +2,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 
 namespace JenkinsAsService.Tests;
 
@@ -169,6 +170,12 @@ internal sealed class FakeAgentProcess : IAgentProcess
 
     public IAgentSurvivors? TakeSurvivors() => LeftBehind;
 
+    /// <summary>The ports of the connections it has open; null (the default) = they cannot be listed.</summary>
+    public int[]? OpenPorts { get; set; }
+
+    public IReadOnlyCollection<AgentConnection>? Connections() => (HasExited ? [] : OpenPorts)?.Select(port => new AgentConnection(
+        new IPEndPoint(IPAddress.Loopback, port), new IPEndPoint(IPAddress.Loopback, 50000))).ToList();
+
     public void Dispose() => Interlocked.Increment(ref DisposeCount);
 }
 
@@ -184,8 +191,19 @@ internal sealed class FakeSurvivors(params SurvivingProcess[] processes) : IAgen
     public volatile bool Released;
     public volatile bool Disposed;
 
-    public IReadOnlyList<SurvivingProcess> Processes()
+    /// <summary>The list cannot be read.</summary>
+    public volatile bool Unreadable;
+
+    /// <summary>Windows refuses to let go of them.</summary>
+    public volatile bool ReleaseRefused;
+
+    public IReadOnlyList<SurvivingProcess>? Processes()
     {
+        if (Unreadable)
+        {
+            return null;
+        }
+
         lock (_gate)
         {
             return [.. _running];
@@ -224,7 +242,7 @@ internal sealed class FakeSurvivors(params SurvivingProcess[] processes) : IAgen
         return true;
     }
 
-    public void Release() => Released = true;
+    public bool TryRelease() => Released = !ReleaseRefused;
 
     public void Dispose() => Disposed = true;
 }

@@ -95,6 +95,48 @@ public sealed class SupervisionLoopTests : IDisposable
         left.AllEnded.Should().BeTrue("no agent will come back for the step");
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)] // its log leaves the line out, and its connection is still too new to tell
+    [InlineData(false, true)] // and the time to come back is over when the stop comes
+    public async Task AStopWaitsForTheStepTheNewAgentTookOver(bool logsConnected, bool pastTheLimit)
+    {
+        var left = new FakeSurvivors(
+            new SurvivingProcess(11, "cmd", DateTime.UtcNow.AddMinutes(-1), 500, StepCommandLine));
+        var first = new FakeAgentProcess { FixedId = 500, LeftBehind = left };
+        var second = new FakeAgentProcess { OpenPorts = [1] };
+        _launcher.Enqueue(first, second);
+
+        var logger = new CapturingLogger<JenkinsAgentWorker>();
+        var worker = CreateWorker(maxRetries: 0, logger: logger, stopTimeoutSeconds: 60,
+            configure: s => s.OrphanCleanup.After = pastTheLimit ? new Duration(TimeSpan.FromSeconds(3)) : s.OrphanCleanup.After);
+        worker.UseFastTimingForTests(stabilityMs: 10_000, backoffBaseSec: 0, backoffMaxSec: 0);
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntil(() => _launcher.StartCount == 1);
+        first.SignalExit(exitCode: 1);
+        // Logged once the worker holds the new agent; the launch itself is counted before that.
+        await WaitUntil(() => logger.Messages.Count(m => m.StartsWith("Jenkins Agent started", StringComparison.Ordinal)) == 2);
+        if (logsConnected)
+        {
+            worker.ParseAgentOutput("INFO: Connected");
+        }
+
+        if (pastTheLimit)
+        {
+            await Task.Delay(3_200, TestContext.Current.CancellationToken);
+        }
+
+        var stop = StopQuietly(worker);
+        await WaitUntil(() => second.HasExited);
+        await Task.Delay(1_000, TestContext.Current.CancellationToken);
+        stop.IsCompleted.Should().BeFalse("the step is a build of the agent that took it over");
+        left.AllEnded.Should().BeFalse();
+
+        left.Exit(11);
+        await stop.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        left.AllEnded.Should().BeFalse("it ended by itself");
+    }
+
     [Fact]
     public async Task WithTheOrphanCleanupOffEverythingACrashedAgentLeftRunsOn()
     {
